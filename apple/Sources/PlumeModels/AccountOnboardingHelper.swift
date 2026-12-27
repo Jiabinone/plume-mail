@@ -78,6 +78,28 @@ public enum AccountOnboardingHelper {
                 helpURL: URL(string: "https://mail.qq.com"),
                 recommendsProxyHint: false
             )
+        case "exmail":
+            return ProviderUIProfile(
+                id: "exmail",
+                shortBadgeText: "EX",
+                symbolName: nil,
+                emailPlaceholder: "name@company.com",
+                domainHint: "exmail.qq.com",
+                secretLabelKey: "onboarding.secret.exmail",
+                helpURL: URL(string: "https://exmail.qq.com"),
+                recommendsProxyHint: false
+            )
+        case "linuxdo":
+            return ProviderUIProfile(
+                id: "linuxdo",
+                shortBadgeText: "LD",
+                symbolName: nil,
+                emailPlaceholder: "name@linux.do",
+                domainHint: "linux.do",
+                secretLabelKey: "onboarding.secret.linuxdo",
+                helpURL: URL(string: "https://mail.linux.do"),
+                recommendsProxyHint: false
+            )
         case "netease163":
             return ProviderUIProfile(
                 id: "netease163",

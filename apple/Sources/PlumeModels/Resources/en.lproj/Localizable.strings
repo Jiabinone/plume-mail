@@ -125,10 +125,14 @@
 "preset.gmail.hint" = "Recommended: Google OAuth2 or an App Password.";
 "preset.outlook.name" = "Outlook / Microsoft 365";
 "preset.outlook.hint" = "Recommended: Microsoft OAuth2 (Graph API or XOAUTH2).";
-"preset.icloud.name" = "iCloud Mail";
+"preset.icloud.name" = "Apple Mail (iCloud)";
 "preset.icloud.hint" = "Generate an app-specific password at appleid.apple.com.";
 "preset.qq.name" = "QQ Mail";
 "preset.qq.hint" = "Enable IMAP/SMTP in QQ Mail Settings -> Account and generate an authorization code.";
+"preset.exmail.name" = "Tencent Exmail";
+"preset.exmail.hint" = "Enable IMAP/SMTP in Exmail Settings -> Send/Receive. Use a client-specific password if Secure Login is enabled.";
+"preset.linuxdo.name" = "LINUX DO Mail";
+"preset.linuxdo.hint" = "Use your full @linux.do email address and mailbox password (mail.linux.do, IMAP 993 / SMTP 465 SSL).";
 "preset.netease163.name" = "NetEase 163 Mail";
 "preset.netease163.hint" = "Enable POP3/SMTP/IMAP in 163 Mail Settings and obtain a client authorization password.";
 "preset.netease126.name" = "NetEase 126 Mail";
@@ -141,8 +145,10 @@
 "preset.custom.hint" = "Enter your custom mail server host and port.";
 "preset.gmail.short" = "Gmail";
 "preset.outlook.short" = "Outlook";
-"preset.icloud.short" = "iCloud";
+"preset.icloud.short" = "Apple Mail";
 "preset.qq.short" = "QQ Mail";
+"preset.exmail.short" = "Tencent Exmail";
+"preset.linuxdo.short" = "LINUX DO";
 "preset.netease163.short" = "NetEase 163";
 "preset.netease126.short" = "NetEase 126";
 "preset.alimail.short" = "Alibaba Mail";
@@ -280,6 +286,8 @@
 "onboarding.secret.outlook" = "App Password / OAuth Token";
 "onboarding.secret.icloud" = "Apple App-Specific Password";
 "onboarding.secret.qq" = "QQ Mail Authorization Code";
+"onboarding.secret.exmail" = "Exmail Password / Client Code";
+"onboarding.secret.linuxdo" = "LINUX DO Mail Password";
 "onboarding.secret.netease" = "Client Authorization Code";
 "onboarding.secret.alimail" = "Enterprise Mail Password";
 "onboarding.secret.fastmail" = "App Password / API Token";

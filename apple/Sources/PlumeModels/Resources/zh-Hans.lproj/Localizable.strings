@@ -125,10 +125,14 @@
 "preset.gmail.hint" = "推荐使用 Google OAuth2 或应用专用密码（App Password）。";
 "preset.outlook.name" = "Outlook / Microsoft 365";
 "preset.outlook.hint" = "推荐使用 Microsoft OAuth2（Graph API 或 XOAUTH2）。";
-"preset.icloud.name" = "iCloud 邮箱";
+"preset.icloud.name" = "苹果邮箱 (iCloud)";
 "preset.icloud.hint" = "在 appleid.apple.com 生成 App 专用密码。";
 "preset.qq.name" = "QQ 邮箱";
 "preset.qq.hint" = "在 QQ 邮箱设置 -> 账户中开启 IMAP/SMTP 并生成授权码。";
+"preset.exmail.name" = "腾讯企业邮箱";
+"preset.exmail.hint" = "在腾讯企业邮箱设置 -> 收发信设置中开启 IMAP/SMTP；若开启安全登录需使用客户端专用密码。";
+"preset.linuxdo.name" = "LINUX DO 邮箱";
+"preset.linuxdo.hint" = "使用完整的 @linux.do 邮箱地址与邮箱密码（mail.linux.do，IMAP 993 / SMTP 465 SSL）。";
 "preset.netease163.name" = "网易 163 邮箱";
 "preset.netease163.hint" = "在 163 邮箱设置 -> POP3/SMTP/IMAP 中开启并获取客户端授权密码。";
 "preset.netease126.name" = "网易 126 邮箱";
@@ -141,8 +145,10 @@
 "preset.custom.hint" = "填写自定义邮件服务器主机与端口。";
 "preset.gmail.short" = "Gmail";
 "preset.outlook.short" = "Outlook";
-"preset.icloud.short" = "iCloud 邮箱";
+"preset.icloud.short" = "苹果邮箱";
 "preset.qq.short" = "QQ 邮箱";
+"preset.exmail.short" = "腾讯企业邮箱";
+"preset.linuxdo.short" = "LINUX DO";
 "preset.netease163.short" = "网易 163";
 "preset.netease126.short" = "网易 126";
 "preset.alimail.short" = "阿里企业邮箱";
@@ -280,6 +286,8 @@
 "onboarding.secret.outlook" = "应用密码 / 授权令牌";
 "onboarding.secret.icloud" = "Apple App 专用密码";
 "onboarding.secret.qq" = "QQ 邮箱 16 位授权码";
+"onboarding.secret.exmail" = "企业邮箱密码 / 客户端专用密码";
+"onboarding.secret.linuxdo" = "LINUX DO 邮箱密码";
 "onboarding.secret.netease" = "客户端授权密码";
 "onboarding.secret.alimail" = "企业邮箱安全密码";
 "onboarding.secret.fastmail" = "应用密码 / API Token";

@@ -42,7 +42,7 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
         },
         ProviderPreset {
             id: "icloud".to_owned(),
-            name: "iCloud Mail".to_owned(),
+            name: "苹果邮箱 (iCloud)".to_owned(),
             domains: vec![
                 "icloud.com".to_owned(),
                 "me.com".to_owned(),
@@ -77,6 +77,40 @@ pub fn provider_presets() -> Vec<ProviderPreset> {
             oauth_provider: None,
             auth_hint: "在 QQ 邮箱设置 -> 账户 -> 开启 IMAP/SMTP 并生成授权码".to_owned(),
             suggested_color: AccountColor::Green,
+        },
+        ProviderPreset {
+            id: "exmail".to_owned(),
+            name: "腾讯企业邮箱".to_owned(),
+            domains: vec!["exmail.qq.com".to_owned()],
+            protocol: AccountProtocol::ImapSmtp,
+            imap_host: Some("imap.exmail.qq.com".to_owned()),
+            imap_port: Some(993),
+            imap_tls: true,
+            smtp_host: Some("smtp.exmail.qq.com".to_owned()),
+            smtp_port: Some(465),
+            smtp_tls: true,
+            smtp_starttls: false,
+            supports_oauth2: false,
+            oauth_provider: None,
+            auth_hint: "在腾讯企业邮箱设置 -> 收发信设置中开启 IMAP/SMTP；若开启安全登录需使用客户端专用密码".to_owned(),
+            suggested_color: AccountColor::Blue,
+        },
+        ProviderPreset {
+            id: "linuxdo".to_owned(),
+            name: "LINUX DO 邮箱".to_owned(),
+            domains: vec!["linux.do".to_owned()],
+            protocol: AccountProtocol::ImapSmtp,
+            imap_host: Some("mail.linux.do".to_owned()),
+            imap_port: Some(993),
+            imap_tls: true,
+            smtp_host: Some("mail.linux.do".to_owned()),
+            smtp_port: Some(465),
+            smtp_tls: true,
+            smtp_starttls: false,
+            supports_oauth2: false,
+            oauth_provider: None,
+            auth_hint: "使用完整的 @linux.do 邮箱地址与邮箱密码（mail.linux.do，IMAP 993 / SMTP 465 SSL）".to_owned(),
+            suggested_color: AccountColor::Amber,
         },
         ProviderPreset {
             id: "netease163".to_owned(),
@@ -175,4 +209,31 @@ pub fn detect_preset_for_email(address: &str) -> Option<ProviderPreset> {
     provider_presets()
         .into_iter()
         .find(|p| p.domains.iter().any(|d| d == &domain))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn includes_exmail_linuxdo_and_apple_mail_presets() {
+        let exmail = preset_by_id("exmail").expect("exmail preset");
+        assert_eq!(exmail.imap_host.as_deref(), Some("imap.exmail.qq.com"));
+        assert_eq!(exmail.smtp_host.as_deref(), Some("smtp.exmail.qq.com"));
+
+        let linuxdo = preset_by_id("linuxdo").expect("linuxdo preset");
+        assert_eq!(linuxdo.imap_host.as_deref(), Some("mail.linux.do"));
+        assert_eq!(linuxdo.smtp_host.as_deref(), Some("mail.linux.do"));
+        assert_eq!(
+            detect_preset_for_email("user@linux.do").map(|p| p.id),
+            Some("linuxdo".to_owned())
+        );
+
+        let apple = preset_by_id("icloud").expect("icloud preset");
+        assert_eq!(apple.name, "苹果邮箱 (iCloud)");
+        assert_eq!(
+            detect_preset_for_email("user@icloud.com").map(|p| p.id),
+            Some("icloud".to_owned())
+        );
+    }
 }

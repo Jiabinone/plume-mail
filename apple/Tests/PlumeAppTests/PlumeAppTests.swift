@@ -190,10 +190,17 @@ import PlumeClient
             smtpHost: "smtp.qq.com", smtpPort: 465, smtpTls: true, smtpStarttls: false,
             supportsOauth2: false, oauthProvider: nil, authHint: "", suggestedColor: .green
         ),
+        ProviderPreset(
+            id: "linuxdo", name: "LINUX DO Mail", domains: ["linux.do"],
+            protocolType: .imapSmtp, imapHost: "mail.linux.do", imapPort: 993, imapTls: true,
+            smtpHost: "mail.linux.do", smtpPort: 465, smtpTls: true, smtpStarttls: false,
+            supportsOauth2: false, oauthProvider: nil, authHint: "", suggestedColor: .amber
+        ),
     ]
 
     #expect(AccountOnboardingHelper.detectPreset(forEmail: "Alice@Foxmail.com", in: presets)?.id == "qq")
     #expect(AccountOnboardingHelper.detectPreset(forEmail: "dev@gmail.com", in: presets)?.id == "gmail")
+    #expect(AccountOnboardingHelper.detectPreset(forEmail: "user@linux.do", in: presets)?.id == "linuxdo")
     #expect(AccountOnboardingHelper.detectPreset(forEmail: "hello@custom.org", in: presets) == nil)
 
     let id1 = AccountOnboardingHelper.generateAccountId(email: "jiabin@qq.com", existingIds: [])
@@ -208,7 +215,7 @@ import PlumeClient
     let tlsErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "TLS handshake error", presetId: "custom", localeCode: "en")
     #expect(tlsErr.contains("TLS"))
 
-    for pid in ["gmail", "outlook", "icloud", "qq", "netease163", "netease126", "alimail", "fastmail", "custom"] {
+    for pid in ["gmail", "outlook", "icloud", "qq", "exmail", "linuxdo", "netease163", "netease126", "alimail", "fastmail", "custom"] {
         let p = AccountOnboardingHelper.profile(for: pid)
         #expect(p.shortBadgeText != nil || p.symbolName != nil)
         #expect(!L10n.string(p.secretLabelKey, localeCode: "zh-Hans").hasPrefix("onboarding."))

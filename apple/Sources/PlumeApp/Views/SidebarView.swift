@@ -97,6 +97,7 @@ struct SidebarView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
+                    store.selectedSettingsTab = .accounts
                     openSettings()
                 } label: {
                     Image(systemName: "plus.circle")

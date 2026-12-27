@@ -137,7 +137,7 @@
 "preset.custom.hint" = "填写自定义邮件服务器主机与端口。";
 
 /* Search & Message List */
-"search.placeholder" = "搜索邮件（支持全文与中文检索）...";
+"search.placeholder" = "搜索邮件...";
 "filter.unread" = "未读";
 "search.scope.local" = "本地";
 "search.scope.remote" = "云端";
@@ -215,7 +215,7 @@
 "settings.undo.seconds" = "%lld 秒";
 "settings.tempmail.section" = "临时邮箱";
 "settings.tempmail.domain" = "默认临时邮箱域名";
-"settings.save_preferences" = "保存偏好设置";
+"settings.autosave_hint" = "所有修改将自动保存。";
 
 /* Settings: Accounts */
 "settings.accounts.title" = "已连接的邮箱账户";
@@ -267,6 +267,7 @@
 "palette.settings.title" = "打开设置";
 "palette.settings.subtitle" = "通用、账户、连接、隐私与 AI";
 "palette.smart_view" = "智能视图";
+"palette.footer_hint" = "↑↓ 移动 · ⏎ 执行 · Esc 关闭";
 
 /* Menu Bar Extra */
 "menubar.title" = "Plume 邮件";

@@ -5,30 +5,35 @@ struct SettingsView: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        TabView {
+        TabView(selection: $store.selectedSettingsTab) {
             GeneralSettingsTab(store: store)
                 .tabItem { Label(store.l("settings.tab.general"), systemImage: "gearshape") }
+                .tag(SettingsTab.general)
 
             AccountsSettingsTab(store: store)
                 .tabItem { Label(store.l("settings.tab.accounts"), systemImage: "at") }
+                .tag(SettingsTab.accounts)
 
             ConnectionSettingsTab(store: store)
                 .tabItem { Label(store.l("settings.tab.connection"), systemImage: "network") }
+                .tag(SettingsTab.connection)
 
             PrivacySettingsTab(store: store)
                 .tabItem { Label(store.l("settings.tab.privacy"), systemImage: "shield.lefthalf.filled") }
+                .tag(SettingsTab.privacy)
 
             AiSettingsTab(store: store)
                 .tabItem { Label(store.l("settings.tab.ai"), systemImage: "sparkles") }
+                .tag(SettingsTab.ai)
         }
         .frame(width: 640, height: 500)
-        .padding(16)
+        .padding(.top, 8)
     }
 }
 
 private struct GeneralSettingsTab: View {
     @Bindable var store: AppStore
-    @State private var saved = false
+    @FocusState private var domainFocused: Bool
 
     private var languageBinding: Binding<AppLanguage> {
         Binding(
@@ -39,58 +44,95 @@ private struct GeneralSettingsTab: View {
         )
     }
 
+    private var notificationsBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.notificationsEnabled },
+            set: { newVal in
+                store.settings.notificationsEnabled = newVal
+                Task { await store.persistSettings() }
+            }
+        )
+    }
+
+    private var autoCopyOtpBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.autoCopyOtp },
+            set: { newVal in
+                store.settings.autoCopyOtp = newVal
+                Task { await store.persistSettings() }
+            }
+        )
+    }
+
+    private var undoWindowBinding: Binding<UInt64> {
+        Binding(
+            get: { store.settings.defaultUndoWindowSecs },
+            set: { newVal in
+                store.settings.defaultUndoWindowSecs = newVal
+                Task { await store.persistSettings() }
+            }
+        )
+    }
+
     var body: some View {
-        Form {
-            Section(store.l("language.section")) {
-                Picker(store.l("language.picker"), selection: languageBinding) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
-                            .tag(lang)
-                    }
-                }
-                Text(store.lf("language.hint", AppLanguage.nativeDisplayName(forLocaleCode: store.effectiveLocaleCode)))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section(store.l("settings.otp.section")) {
-                Toggle(store.l("settings.otp.notifications"), isOn: $store.settings.notificationsEnabled)
-                Toggle(store.l("settings.otp.auto_copy"), isOn: $store.settings.autoCopyOtp)
-            }
-
-            Section(store.l("settings.undo.section")) {
-                Picker(store.l("settings.undo.delay"), selection: $store.settings.defaultUndoWindowSecs) {
-                    Text(store.l("settings.undo.disabled")).tag(UInt64(0))
-                    Text(store.lf("settings.undo.seconds", Int64(5))).tag(UInt64(5))
-                    Text(store.lf("settings.undo.seconds", Int64(10))).tag(UInt64(10))
-                    Text(store.lf("settings.undo.seconds", Int64(20))).tag(UInt64(20))
-                    Text(store.lf("settings.undo.seconds", Int64(30))).tag(UInt64(30))
-                }
-            }
-
-            Section(store.l("settings.tempmail.section")) {
-                TextField(store.l("settings.tempmail.domain"), text: $store.settings.tempMailDomain)
-            }
-
-            HStack {
-                if saved {
-                    Text(store.l("common.saved"))
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                }
-                Spacer()
-                Button(store.l("settings.save_preferences")) {
-                    Task {
-                        if let updated = try? await store.client.updateSettings(store.settings) {
-                            store.settings = updated
-                            saved = true
+        VStack(spacing: 0) {
+            Form {
+                Section(store.l("language.section")) {
+                    Picker(store.l("language.picker"), selection: languageBinding) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
+                                .tag(lang)
                         }
                     }
+                    Text(store.lf("language.hint", AppLanguage.nativeDisplayName(forLocaleCode: store.effectiveLocaleCode)))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderedProminent)
+
+                Section(store.l("settings.otp.section")) {
+                    Toggle(store.l("settings.otp.notifications"), isOn: notificationsBinding)
+                    Toggle(store.l("settings.otp.auto_copy"), isOn: autoCopyOtpBinding)
+                }
+
+                Section(store.l("settings.undo.section")) {
+                    Picker(store.l("settings.undo.delay"), selection: undoWindowBinding) {
+                        Text(store.l("settings.undo.disabled")).tag(UInt64(0))
+                        Text(store.lf("settings.undo.seconds", Int64(5))).tag(UInt64(5))
+                        Text(store.lf("settings.undo.seconds", Int64(10))).tag(UInt64(10))
+                        Text(store.lf("settings.undo.seconds", Int64(20))).tag(UInt64(20))
+                        Text(store.lf("settings.undo.seconds", Int64(30))).tag(UInt64(30))
+                    }
+                }
+
+                Section(store.l("settings.tempmail.section")) {
+                    TextField(store.l("settings.tempmail.domain"), text: $store.settings.tempMailDomain)
+                        .focused($domainFocused)
+                        .onSubmit {
+                            Task { await store.persistSettings() }
+                        }
+                        .onChange(of: domainFocused) { _, focused in
+                            if !focused {
+                                Task { await store.persistSettings() }
+                            }
+                        }
+                }
             }
+            .formStyle(.grouped)
+
+            Divider()
+
+            HStack {
+                Image(systemName: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(store.l("settings.autosave_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -111,7 +153,7 @@ private struct AccountsSettingsTab: View {
     @State private var testStatus: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(store.l("settings.accounts.title"))
                     .font(.headline)
@@ -127,6 +169,10 @@ private struct AccountsSettingsTab: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+
+            Divider()
 
             if showWizard {
                 Form {
@@ -171,32 +217,40 @@ private struct AccountsSettingsTab: View {
                             Text(c.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(c)
                         }
                     }
-
-                    HStack {
-                        Button(store.l("settings.accounts.test")) {
-                            Task {
-                                let cfg = buildAccountConfig()
-                                if let res = try? await store.client.testAccount(cfg, secretPlaintext: secret) {
-                                    testStatus = res.message
-                                }
-                            }
-                        }
-                        Button(store.l("settings.accounts.save")) {
-                            Task {
-                                let cfg = buildAccountConfig()
-                                try? await store.client.upsertAccount(cfg, secretPlaintext: secret)
-                                showWizard = false
-                                await store.refreshAll()
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(emailAddr.isEmpty)
-                    }
-                    if !testStatus.isEmpty {
-                        Text(testStatus).font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 .formStyle(.grouped)
+
+                Divider()
+
+                HStack(spacing: 10) {
+                    if !testStatus.isEmpty {
+                        Text(testStatus)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(store.l("settings.accounts.test")) {
+                        Task {
+                            let cfg = buildAccountConfig()
+                            if let res = try? await store.client.testAccount(cfg, secretPlaintext: secret) {
+                                testStatus = res.message
+                            }
+                        }
+                    }
+                    Button(store.l("settings.accounts.save")) {
+                        Task {
+                            let cfg = buildAccountConfig()
+                            try? await store.client.upsertAccount(cfg, secretPlaintext: secret)
+                            showWizard = false
+                            await store.refreshAll()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(emailAddr.isEmpty)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
             } else {
                 List {
                     ForEach(store.accounts) { acct in
@@ -212,7 +266,7 @@ private struct AccountsSettingsTab: View {
                                 if let p = acct.proxy, !p.isEmpty {
                                     Text(store.lf("settings.accounts.proxy_prefix", p))
                                         .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(.secondary)
                                 }
                             }
                             Spacer()
@@ -229,6 +283,7 @@ private struct AccountsSettingsTab: View {
                         .padding(.vertical, 4)
                     }
                 }
+                .listStyle(.inset)
             }
         }
     }
@@ -254,19 +309,24 @@ private struct ConnectionSettingsTab: View {
     @Bindable var store: AppStore
 
     var body: some View {
-        Form {
-            Picker(store.l("settings.connection.mode"), selection: $store.connectionMode) {
-                Text(store.l("settings.connection.local")).tag("local")
-                Text(store.l("settings.connection.remote")).tag("remote")
-            }
-            .pickerStyle(.radioGroup)
+        VStack(spacing: 0) {
+            Form {
+                Picker(store.l("settings.connection.mode"), selection: $store.connectionMode) {
+                    Text(store.l("settings.connection.local")).tag("local")
+                    Text(store.l("settings.connection.remote")).tag("remote")
+                }
+                .pickerStyle(.radioGroup)
 
-            if store.connectionMode == "local" {
-                TextField(store.l("settings.connection.socket_path"), text: $store.localSocketPath)
-            } else {
-                TextField(store.l("settings.connection.remote_url"), text: $store.remoteBaseURL)
-                SecureField(store.l("settings.connection.token"), text: $store.remoteToken)
+                if store.connectionMode == "local" {
+                    TextField(store.l("settings.connection.socket_path"), text: $store.localSocketPath)
+                } else {
+                    TextField(store.l("settings.connection.remote_url"), text: $store.remoteBaseURL)
+                    SecureField(store.l("settings.connection.token"), text: $store.remoteToken)
+                }
             }
+            .formStyle(.grouped)
+
+            Divider()
 
             HStack {
                 Circle()
@@ -281,21 +341,29 @@ private struct ConnectionSettingsTab: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .formStyle(.grouped)
     }
 }
 
 private struct PrivacySettingsTab: View {
     @Bindable var store: AppStore
 
+    private var blockRemoteBinding: Binding<Bool> {
+        Binding(
+            get: { store.settings.blockRemoteImages },
+            set: { newVal in
+                store.settings.blockRemoteImages = newVal
+                Task { await store.persistSettings() }
+            }
+        )
+    }
+
     var body: some View {
         Form {
             Section(store.l("settings.privacy.section")) {
-                Toggle(store.l("settings.privacy.block_remote"), isOn: $store.settings.blockRemoteImages)
-                    .onChange(of: store.settings.blockRemoteImages) { _, _ in
-                        Task { _ = try? await store.client.updateSettings(store.settings) }
-                    }
+                Toggle(store.l("settings.privacy.block_remote"), isOn: blockRemoteBinding)
             }
             Section(store.lf("settings.privacy.trusted_section", Int64(store.trustedSenders.count))) {
                 if store.trustedSenders.isEmpty {
@@ -326,12 +394,17 @@ private struct AiSettingsTab: View {
     @State private var saved: Bool = false
 
     var body: some View {
-        Form {
-            Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
-            TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
-            TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
-            SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
-            TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
+        VStack(spacing: 0) {
+            Form {
+                Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
+                TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
+                TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
+                SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
+                TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
+            }
+            .formStyle(.grouped)
+
+            Divider()
 
             HStack {
                 if saved {
@@ -352,7 +425,8 @@ private struct AiSettingsTab: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .formStyle(.grouped)
     }
 }

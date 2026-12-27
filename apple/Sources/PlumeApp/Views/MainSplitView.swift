@@ -87,7 +87,7 @@ struct MainSplitView: View {
 
             // Command Palette Modal Overlay
             if store.showCommandPalette {
-                Color.black.opacity(0.22)
+                Color.black.opacity(0.36)
                     .ignoresSafeArea()
                     .onTapGesture {
                         withAnimation(PlumeMotion.snappy) {

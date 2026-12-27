@@ -10,6 +10,14 @@ public enum SidebarSelection: Hashable, Sendable {
     case folder(accountId: String, path: String, displayName: String)
 }
 
+public enum SettingsTab: String, Hashable, Sendable {
+    case general
+    case accounts
+    case connection
+    case privacy
+    case ai
+}
+
 public struct ComposeDraftState: Sendable {
     public var accountId: String = ""
     public var to: String = ""
@@ -74,6 +82,7 @@ final class AppStore {
 
     // UI Overlays
     var showCommandPalette: Bool = false
+    var selectedSettingsTab: SettingsTab = .general
     var activeUndoToast: UndoToast? = nil
     var copiedOtpBanner: String? = nil
     var composeState: ComposeDraftState = ComposeDraftState()
@@ -156,6 +165,13 @@ final class AppStore {
         UserDefaults.standard.set(language.rawValue, forKey: "plume.language")
         NotificationService.shared.configure(localeCode: effectiveLocaleCode)
         _ = try? await client.updateSettings(settings)
+    }
+
+    func persistSettings() async {
+        UserDefaults.standard.set(settings.language, forKey: "plume.language")
+        if let updated = try? await client.updateSettings(settings) {
+            settings = updated
+        }
     }
 
     func bootstrap() async {

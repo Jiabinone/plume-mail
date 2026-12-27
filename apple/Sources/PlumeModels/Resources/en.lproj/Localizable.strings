@@ -137,7 +137,7 @@
 "preset.custom.hint" = "Enter your custom mail server host and port.";
 
 /* Search & Message List */
-"search.placeholder" = "Search mail (FTS5 full-text)...";
+"search.placeholder" = "Search mail...";
 "filter.unread" = "Unread";
 "search.scope.local" = "Local";
 "search.scope.remote" = "Remote";
@@ -215,7 +215,7 @@
 "settings.undo.seconds" = "%lld seconds";
 "settings.tempmail.section" = "Temp Mail";
 "settings.tempmail.domain" = "Default Temp Mail Domain";
-"settings.save_preferences" = "Save Preferences";
+"settings.autosave_hint" = "Changes are saved automatically.";
 
 /* Settings: Accounts */
 "settings.accounts.title" = "Connected Mail Accounts";
@@ -267,6 +267,7 @@
 "palette.settings.title" = "Open Settings";
 "palette.settings.subtitle" = "General, Accounts, Connection, Privacy & AI";
 "palette.smart_view" = "Smart View";
+"palette.footer_hint" = "↑↓ Navigate · ⏎ Open · Esc Close";
 
 /* Menu Bar Extra */
 "menubar.title" = "Plume Mail";

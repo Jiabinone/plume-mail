@@ -133,5 +133,45 @@ import PlumeClient
             #expect(!title.hasPrefix("folder.special."), "Unresolved special use \(special) for \(locale)")
         }
         #expect(SpecialUse.custom.localizedTitle(localeCode: locale) == nil)
+        for engine in TranslationEngine.allCases {
+            let title = engine.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("translation.engine."), "Unresolved engine \(engine) for \(locale)")
+        }
+        for mode in TranslationDisplayMode.allCases {
+            let title = mode.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("translation.mode."), "Unresolved mode \(mode) for \(locale)")
+        }
     }
+}
+
+@Test func translationHelpersWorkCleanly() {
+    let plainParagraphs = EmailTranslationHelper.extractParagraphs(
+        textBody: "First paragraph.\r\n\r\nSecond paragraph.\n\nThird line."
+    )
+    #expect(plainParagraphs == ["First paragraph.", "Second paragraph.", "Third line."])
+
+    let htmlParagraphs = EmailTranslationHelper.extractParagraphs(
+        textBody: "",
+        fallbackHTML: "<style>.x{}</style><p>Hello &amp; welcome</p><p>Second &lt;block&gt;</p>"
+    )
+    #expect(htmlParagraphs == ["Hello & welcome", "Second <block>"])
+
+    #expect(EmailTranslationHelper.smartTargetLanguage(for: "Please verify your device sign in attempt.", preferredDefault: .en) == .zhHans)
+    #expect(EmailTranslationHelper.smartTargetLanguage(for: "您好，请确认今天下午四点的评审会议时间。", preferredDefault: .zhHans) == .en)
+
+    let pairedExact = EmailTranslationHelper.pairParagraphs(
+        originals: ["Hello", "Goodbye"],
+        translatedBody: "你好\n\n再见"
+    )
+    #expect(pairedExact.count == 2)
+    #expect(pairedExact[0].original == "Hello" && pairedExact[0].translated == "你好")
+    #expect(pairedExact[1].original == "Goodbye" && pairedExact[1].translated == "再见")
+
+    let pairedCollapsed = EmailTranslationHelper.pairParagraphs(
+        originals: ["Line one", "Line two"],
+        translatedBody: "第一行和第二行"
+    )
+    #expect(pairedCollapsed.count == 1)
+    #expect(pairedCollapsed[0].original.contains("Line one") && pairedCollapsed[0].original.contains("Line two"))
+    #expect(pairedCollapsed[0].translated == "第一行和第二行")
 }

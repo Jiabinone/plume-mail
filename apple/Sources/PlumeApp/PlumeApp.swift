@@ -61,6 +61,13 @@ struct PlumeMailApp: App {
                     }
                 }
                 .keyboardShortcut("u", modifiers: .command)
+
+                Button(store.l("menu.translate")) {
+                    if let detail = store.selectedDetail {
+                        Task { await store.requestTranslation(for: detail) }
+                    }
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
             }
         }
 

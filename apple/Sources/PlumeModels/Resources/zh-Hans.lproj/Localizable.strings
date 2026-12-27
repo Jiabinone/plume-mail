@@ -17,6 +17,7 @@
 "menu.previous_message" = "上一封邮件";
 "menu.archive" = "归档";
 "menu.toggle_read" = "切换已读状态";
+"menu.translate" = "翻译邮件";
 
 /* Toolbar */
 "toolbar.sync" = "同步";
@@ -182,6 +183,26 @@
 "ai.analyzing" = "正在分析邮件...";
 "ai.translation_header" = "译文（%@）：%@";
 "ai.action_items" = "待办事项";
+
+/* Translation */
+"translation.button_help" = "翻译邮件 (⌘⇧T)";
+"translation.engine.system" = "系统离线";
+"translation.engine.ai" = "AI 模型";
+"translation.mode.original" = "原文";
+"translation.mode.bilingual" = "双语对照";
+"translation.mode.translated" = "译文";
+"translation.loading_system" = "正在使用 macOS 离线翻译...";
+"translation.loading_ai" = "正在使用 AI 翻译...";
+"translation.target_label" = "目标语言";
+"translation.engine_label" = "翻译引擎";
+"translation.retry" = "重试";
+"translation.try_ai" = "改用 AI 翻译";
+"translation.close" = "关闭翻译";
+"translation.subject_label" = "主题";
+"translation.empty_content" = "该邮件没有可翻译的文本内容。";
+"settings.translation.section" = "邮件翻译引擎";
+"settings.translation.engine" = "默认翻译引擎";
+"settings.translation.hint" = "默认使用 macOS 15+ 系统离线翻译，无需 API Key；也可切换为自定义 AI 模型翻译。";
 
 /* Compose Window */
 "compose.from" = "发件人：";

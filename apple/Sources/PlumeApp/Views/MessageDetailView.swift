@@ -1,80 +1,169 @@
 import PlumeModels
 import SwiftUI
+import Translation
 
 struct MessageDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @State private var translationConfiguration: TranslationSession.Configuration? = nil
 
     var body: some View {
-        if case .smart(.tempMail) = store.selection {
-            TempMailView(store: store)
-        } else if let detail = store.selectedDetail {
-            VStack(spacing: 0) {
-                detailHeader(detail)
-                Divider()
-
-                // Verification Code Hero Banner
-                if let code = detail.summary.otpCode {
-                    otpBanner(code: code, service: detail.summary.otpService)
-                }
-
-                // Remote Content / Tracker Privacy Banner
-                if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
-                    privacyBanner(detail)
-                }
-
-                // Collapsible AI Assistant Drawer
-                if store.showAiPanel {
-                    aiDrawer(detail)
+        Group {
+            if case .smart(.tempMail) = store.selection {
+                TempMailView(store: store)
+            } else if let detail = store.selectedDetail {
+                VStack(spacing: 0) {
+                    detailHeader(detail)
                     Divider()
-                }
 
-                // Attachments Strip
-                if !detail.attachments.isEmpty {
-                    attachmentsStrip(detail)
-                    Divider()
-                }
-
-                // Thread History Bar
-                if store.threadMessages.count > 1 {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                    // Verification Code Hero Banner
+                    if let code = detail.summary.otpCode {
+                        otpBanner(code: code, service: detail.summary.otpService)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.025))
-                    Divider()
-                }
 
-                // Body Renderer (Sandboxed WKWebView for HTML or crisp native ScrollView for plain text)
-                if let html = detail.sanitizedHtml, !html.isEmpty {
-                    EmailWebView(html: html, allowRemote: detail.remoteAllowed)
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        Text(detail.textBody)
-                            .font(.body)
-                            .textSelection(.enabled)
-                            .lineSpacing(5)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(22)
+                    // Remote Content / Tracker Privacy Banner
+                    if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
+                        privacyBanner(detail)
+                    }
+
+                    // Native Translation Control Bar
+                    if store.showTranslationBar {
+                        translationBar(detail)
+                        Divider()
+                    }
+
+                    // Collapsible AI Assistant Drawer
+                    if store.showAiPanel {
+                        aiDrawer(detail)
+                        Divider()
+                    }
+
+                    // Attachments Strip
+                    if !detail.attachments.isEmpty {
+                        attachmentsStrip(detail)
+                        Divider()
+                    }
+
+                    // Thread History Bar
+                    if store.threadMessages.count > 1 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .background(Color.primary.opacity(0.025))
+                        Divider()
+                    }
+
+                    // Body Renderer: Bilingual / Translated Reader, or Original (Sandboxed WKWebView / plain text)
+                    if let translation = store.activeTranslation,
+                       translation.messageId == detail.summary.id,
+                       store.translationDisplayMode != .original {
+                        if store.translationDisplayMode == .bilingual {
+                            bilingualBodyView(detail: detail, translation: translation)
+                        } else {
+                            translatedBodyView(translation: translation)
+                        }
+                    } else if let html = detail.sanitizedHtml, !html.isEmpty {
+                        EmailWebView(html: html, allowRemote: detail.remoteAllowed)
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            Text(detail.textBody)
+                                .font(.body)
+                                .textSelection(.enabled)
+                                .lineSpacing(5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(22)
+                        }
                     }
                 }
+            } else {
+                ContentUnavailableView(
+                    store.l("detail.empty.title"),
+                    systemImage: "envelope.open",
+                    description: Text(store.l("detail.empty.description"))
+                )
             }
-        } else {
-            ContentUnavailableView(
-                store.l("detail.empty.title"),
-                systemImage: "envelope.open",
-                description: Text(store.l("detail.empty.description"))
-            )
         }
+        .onChange(of: store.systemTranslationRequestNonce) { _, _ in
+            guard let pending = store.pendingSystemTranslation else { return }
+            let targetLang = pending.target.localeLanguage
+            if translationConfiguration == nil || translationConfiguration?.target != targetLang {
+                translationConfiguration = TranslationSession.Configuration(source: nil, target: targetLang)
+            } else {
+                translationConfiguration?.invalidate()
+            }
+        }
+        .translationTask(translationConfiguration) { session in
+            nonisolated(unsafe) let nonIsolatedSession = session
+            guard let pending = store.pendingSystemTranslation else { return }
+
+            var requests: [TranslationSession.Request] = []
+            if !pending.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                requests.append(TranslationSession.Request(sourceText: pending.subject, clientIdentifier: "subject"))
+            }
+            for (idx, paragraph) in pending.paragraphs.enumerated() {
+                requests.append(TranslationSession.Request(sourceText: paragraph, clientIdentifier: "p-\(idx)"))
+            }
+
+            do {
+                let responses = try await Self.performTranslations(nonIsolatedSession, requests: requests)
+                var translatedSubject = pending.subject
+                var translatedMap: [Int: String] = [:]
+                var detectedSource: String? = nil
+
+                for resp in responses {
+                    if detectedSource == nil {
+                        detectedSource = resp.sourceLanguage.minimalIdentifier
+                    }
+                    if resp.clientIdentifier == "subject" {
+                        translatedSubject = resp.targetText
+                    } else if let cid = resp.clientIdentifier, cid.hasPrefix("p-"),
+                              let idx = Int(cid.dropFirst(2)) {
+                        translatedMap[idx] = resp.targetText
+                    }
+                }
+
+                let paired = pending.paragraphs.enumerated().map { idx, orig in
+                    TranslatedParagraph(id: idx, original: orig, translated: translatedMap[idx] ?? orig)
+                }
+                let result = EmailTranslationResult(
+                    messageId: pending.messageId,
+                    engine: .system,
+                    sourceLanguageCode: detectedSource,
+                    targetLanguage: pending.target,
+                    translatedSubject: translatedSubject,
+                    paragraphs: paired
+                )
+                store.completeSystemTranslation(result)
+            } catch {
+                store.failSystemTranslation(
+                    messageId: pending.messageId,
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private struct SendableSessionBox: @unchecked Sendable {
+        let session: TranslationSession
+    }
+
+    nonisolated private static func performTranslations(
+        _ session: TranslationSession,
+        requests: [TranslationSession.Request]
+    ) async throws -> [TranslationSession.Response] {
+        let box = SendableSessionBox(session: session)
+        nonisolated(unsafe) let reqs = requests
+        return try await box.session.translations(from: reqs)
     }
 
     private func detailHeader(_ detail: MessageDetail) -> some View {
@@ -129,6 +218,18 @@ struct MessageDetailView: View {
                     .help(store.l("action.archive_help"))
 
                     Button {
+                        if store.showTranslationBar {
+                            store.dismissTranslation()
+                        } else {
+                            Task { await store.requestTranslation(for: detail) }
+                        }
+                    } label: {
+                        Image(systemName: "translate")
+                            .foregroundStyle(store.showTranslationBar ? .blue : .primary)
+                    }
+                    .help(store.l("translation.button_help"))
+
+                    Button {
                         withAnimation(PlumeMotion.standard) {
                             store.showAiPanel.toggle()
                         }
@@ -175,6 +276,214 @@ struct MessageDetailView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
+    }
+
+    private func translationBar(_ detail: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "translate")
+                    .foregroundStyle(.blue)
+
+                Picker("", selection: $store.translationDisplayMode) {
+                    ForEach(TranslationDisplayMode.allCases) { mode in
+                        Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(maxWidth: 220)
+
+                Spacer(minLength: 8)
+
+                Menu {
+                    ForEach(TranslationTargetLanguage.allCases) { lang in
+                        Button {
+                            Task {
+                                await store.requestTranslation(
+                                    for: detail,
+                                    target: lang,
+                                    engine: store.activeTranslationEngine
+                                )
+                            }
+                        } label: {
+                            HStack {
+                                Text(lang.nativeName)
+                                if lang == store.activeTranslationTarget {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(store.activeTranslationTarget.nativeName)
+                            .font(.caption.weight(.medium))
+                    }
+                }
+                .fixedSize()
+                .controlSize(.small)
+                .help(store.l("translation.target_label"))
+
+                Menu {
+                    ForEach(TranslationEngine.allCases) { engine in
+                        Button {
+                            Task {
+                                await store.requestTranslation(
+                                    for: detail,
+                                    target: store.activeTranslationTarget,
+                                    engine: engine
+                                )
+                            }
+                        } label: {
+                            HStack {
+                                Text(engine.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                if engine == store.activeTranslationEngine {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(store.activeTranslationEngine.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .font(.caption.weight(.medium))
+                }
+                .fixedSize()
+                .controlSize(.small)
+                .help(store.l("translation.engine_label"))
+
+                Button {
+                    store.dismissTranslation()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(store.l("translation.close"))
+            }
+
+            if store.translationLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(
+                        store.activeTranslationEngine == .system
+                            ? store.l("translation.loading_system")
+                            : store.l("translation.loading_ai")
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            }
+
+            if let err = store.translationError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button(store.l("translation.retry")) {
+                        Task {
+                            await store.requestTranslation(
+                                for: detail,
+                                target: store.activeTranslationTarget,
+                                engine: store.activeTranslationEngine
+                            )
+                        }
+                    }
+                    .controlSize(.small)
+                    if store.activeTranslationEngine == .system {
+                        Button(store.l("translation.try_ai")) {
+                            Task {
+                                await store.requestTranslation(
+                                    for: detail,
+                                    target: store.activeTranslationTarget,
+                                    engine: .ai
+                                )
+                            }
+                        }
+                        .controlSize(.small)
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 9)
+        .background(Color.blue.opacity(0.07))
+    }
+
+    private func bilingualBodyView(detail: MessageDetail, translation: EmailTranslationResult) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(detail.summary.subject)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Text(translation.translatedSubject)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.045))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                ForEach(translation.paragraphs) { paragraph in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !paragraph.original.isEmpty {
+                            Text(paragraph.original)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                        }
+                        if !paragraph.translated.isEmpty {
+                            HStack(alignment: .top, spacing: 10) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.75))
+                                    .frame(width: 2.5)
+                                Text(paragraph.translated)
+                                    .font(.body)
+                                    .foregroundStyle(.primary)
+                                    .lineSpacing(5)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(22)
+        }
+    }
+
+    private func translatedBodyView(translation: EmailTranslationResult) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(translation.translatedSubject)
+                    .font(.title3.weight(.semibold))
+                    .textSelection(.enabled)
+
+                ForEach(translation.paragraphs) { paragraph in
+                    if !paragraph.translated.isEmpty {
+                        Text(paragraph.translated)
+                            .font(.body)
+                            .lineSpacing(6)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .padding(22)
+        }
     }
 
     private func otpBanner(code: String, service: String?) -> some View {
@@ -268,7 +577,12 @@ struct MessageDetailView: View {
                     .foregroundStyle(.indigo)
                 Spacer()
                 Button(store.l("ai.summarize")) { Task { await store.runAiSummarize() } }
-                Button(store.lf("ai.translate", targetLang)) { Task { await store.runAiTranslate(lang: targetLang) } }
+                Button(store.lf("ai.translate", targetLang)) {
+                    Task {
+                        let mapped = TranslationTargetLanguage.from(code: targetLang)
+                        await store.requestTranslation(for: detail, target: mapped, engine: .ai)
+                    }
+                }
                 Button(store.l("ai.extract_todos")) { Task { await store.runAiTodos() } }
                 Button(store.l("ai.draft_reply")) {
                     Task {
@@ -301,16 +615,6 @@ struct MessageDetailView: View {
                     ForEach(sum.bulletPoints, id: \.self) { bp in
                         Text("• \(bp)").font(.caption).foregroundStyle(.secondary)
                     }
-                }
-            }
-            if let tr = store.aiTranslation {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.lf("ai.translation_header", tr.targetLanguage, tr.translatedSubject))
-                        .font(.caption.weight(.semibold))
-                    Text(tr.translatedBody)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(6)
                 }
             }
             if !store.aiTodos.isEmpty {

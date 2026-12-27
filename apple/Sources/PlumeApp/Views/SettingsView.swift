@@ -393,14 +393,34 @@ private struct AiSettingsTab: View {
     @State private var apiKeyInput: String = ""
     @State private var saved: Bool = false
 
+    private var translationEngineBinding: Binding<TranslationEngine> {
+        Binding(
+            get: { store.preferredTranslationEngine },
+            set: { store.setPreferredTranslationEngine($0) }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
-                TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
-                TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
-                SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
-                TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
+                Section(store.l("settings.translation.section")) {
+                    Picker(store.l("settings.translation.engine"), selection: translationEngineBinding) {
+                        ForEach(TranslationEngine.allCases) { engine in
+                            Text(engine.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(engine)
+                        }
+                    }
+                    Text(store.l("settings.translation.hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section(store.l("settings.tab.ai")) {
+                    Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
+                    TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
+                    TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
+                    SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
+                    TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
+                }
             }
             .formStyle(.grouped)
 

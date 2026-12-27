@@ -34,6 +34,13 @@ public struct UndoToast: Identifiable, Sendable {
     public let undoUntilTs: Int64
 }
 
+public struct PendingSystemTranslation: Sendable {
+    public let messageId: String
+    public let subject: String
+    public let paragraphs: [String]
+    public let target: TranslationTargetLanguage
+}
+
 @Observable
 @MainActor
 final class AppStore {
@@ -79,6 +86,19 @@ final class AppStore {
     var aiTranslation: AiTranslateResult? = nil
     var aiTodos: [AiTodoItem] = []
     var aiError: String? = nil
+
+    // Translation Bar & Reader View
+    var preferredTranslationEngine: TranslationEngine = .system
+    var showTranslationBar: Bool = false
+    var translationDisplayMode: TranslationDisplayMode = .original
+    var activeTranslationTarget: TranslationTargetLanguage = .zhHans
+    var activeTranslationEngine: TranslationEngine = .system
+    var activeTranslation: EmailTranslationResult? = nil
+    var translationLoading: Bool = false
+    var translationError: String? = nil
+    var pendingSystemTranslation: PendingSystemTranslation? = nil
+    var systemTranslationRequestNonce: Int = 0
+    private var translationCache: [String: EmailTranslationResult] = [:]
 
     // UI Overlays
     var showCommandPalette: Bool = false
@@ -142,6 +162,10 @@ final class AppStore {
         }
         self.client = PlumeAPIClient(config: initialConfig)
         self.settings.language = defaults.string(forKey: "plume.language") ?? "system"
+        if let savedEngine = defaults.string(forKey: "plume.translationEngine"),
+           let parsed = TranslationEngine(rawValue: savedEngine) {
+            self.preferredTranslationEngine = parsed
+        }
     }
 
     private static func parseLaunchLanguageOverride() -> AppLanguage? {
@@ -295,10 +319,19 @@ final class AppStore {
     }
 
     func loadMessageDetail(id: String, allowRemote: Bool) async {
+        let switchedMessage = selectedDetail?.summary.id != id
         aiSummary = nil
         aiTranslation = nil
         aiTodos = []
         aiError = nil
+        if switchedMessage {
+            showTranslationBar = false
+            translationDisplayMode = .original
+            activeTranslation = nil
+            translationLoading = false
+            translationError = nil
+            pendingSystemTranslation = nil
+        }
         do {
             let detail = try await client.readMessage(id: id, allowRemote: allowRemote)
             selectedDetail = detail
@@ -490,6 +523,126 @@ final class AppStore {
         } catch {
             statusError = error.localizedDescription
         }
+    }
+
+    // MARK: - Translation (System Offline + AI)
+
+    var defaultTranslationTarget: TranslationTargetLanguage {
+        effectiveLocaleCode == "zh-Hans" ? .zhHans : .en
+    }
+
+    func setPreferredTranslationEngine(_ engine: TranslationEngine) {
+        preferredTranslationEngine = engine
+        UserDefaults.standard.set(engine.rawValue, forKey: "plume.translationEngine")
+    }
+
+    func requestTranslation(
+        for detail: MessageDetail,
+        target: TranslationTargetLanguage? = nil,
+        engine: TranslationEngine? = nil
+    ) async {
+        let resolvedEngine = engine ?? preferredTranslationEngine
+        let resolvedTarget = target ?? EmailTranslationHelper.smartTargetLanguage(
+            for: detail.summary.subject + "\n" + detail.textBody,
+            preferredDefault: defaultTranslationTarget
+        )
+
+        showTranslationBar = true
+        activeTranslationTarget = resolvedTarget
+        activeTranslationEngine = resolvedEngine
+        translationError = nil
+
+        let cacheKey = "\(detail.summary.id)|\(resolvedEngine.rawValue)|\(resolvedTarget.rawValue)"
+        if let cached = translationCache[cacheKey] {
+            activeTranslation = cached
+            translationLoading = false
+            if translationDisplayMode == .original {
+                translationDisplayMode = .bilingual
+            }
+            return
+        }
+
+        let paragraphs = EmailTranslationHelper.extractParagraphs(
+            textBody: detail.textBody,
+            fallbackHTML: detail.sanitizedHtml ?? detail.htmlBody
+        )
+        let subjectTrimmed = detail.summary.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        if paragraphs.isEmpty && subjectTrimmed.isEmpty {
+            translationLoading = false
+            translationError = l("translation.empty_content")
+            return
+        }
+
+        if resolvedEngine == .system {
+            translationLoading = true
+            pendingSystemTranslation = PendingSystemTranslation(
+                messageId: detail.summary.id,
+                subject: detail.summary.subject,
+                paragraphs: paragraphs,
+                target: resolvedTarget
+            )
+            systemTranslationRequestNonce += 1
+        } else {
+            translationLoading = true
+            pendingSystemTranslation = nil
+            do {
+                let res = try await client.aiTranslate(
+                    messageId: detail.summary.id,
+                    targetLanguage: resolvedTarget.aiLanguageCode
+                )
+                guard selectedMessageId == detail.summary.id else { return }
+                let paired = EmailTranslationHelper.pairParagraphs(
+                    originals: paragraphs,
+                    translatedBody: res.translatedBody
+                )
+                let result = EmailTranslationResult(
+                    messageId: detail.summary.id,
+                    engine: .ai,
+                    sourceLanguageCode: nil,
+                    targetLanguage: resolvedTarget,
+                    translatedSubject: res.translatedSubject,
+                    paragraphs: paired
+                )
+                translationCache[cacheKey] = result
+                activeTranslation = result
+                translationLoading = false
+                if translationDisplayMode == .original {
+                    translationDisplayMode = .bilingual
+                }
+            } catch {
+                guard selectedMessageId == detail.summary.id else { return }
+                translationLoading = false
+                translationError = error.localizedDescription
+            }
+        }
+    }
+
+    func completeSystemTranslation(_ result: EmailTranslationResult) {
+        let cacheKey = "\(result.messageId)|\(result.engine.rawValue)|\(result.targetLanguage.rawValue)"
+        translationCache[cacheKey] = result
+        guard selectedMessageId == result.messageId else { return }
+        activeTranslation = result
+        translationLoading = false
+        translationError = nil
+        pendingSystemTranslation = nil
+        if translationDisplayMode == .original {
+            translationDisplayMode = .bilingual
+        }
+    }
+
+    func failSystemTranslation(messageId: String, message: String) {
+        guard selectedMessageId == messageId else { return }
+        translationLoading = false
+        translationError = message
+        pendingSystemTranslation = nil
+    }
+
+    func dismissTranslation() {
+        showTranslationBar = false
+        translationDisplayMode = .original
+        translationLoading = false
+        translationError = nil
+        pendingSystemTranslation = nil
     }
 
     // MARK: - AI Actions

@@ -17,6 +17,7 @@
 "menu.previous_message" = "Previous Message";
 "menu.archive" = "Archive";
 "menu.toggle_read" = "Toggle Read";
+"menu.translate" = "Translate Message";
 
 /* Toolbar */
 "toolbar.sync" = "Sync";
@@ -182,6 +183,26 @@
 "ai.analyzing" = "Analyzing email...";
 "ai.translation_header" = "Translation (%@): %@";
 "ai.action_items" = "Action Items";
+
+/* Translation */
+"translation.button_help" = "Translate (⌘⇧T)";
+"translation.engine.system" = "System (Offline)";
+"translation.engine.ai" = "AI Model";
+"translation.mode.original" = "Original";
+"translation.mode.bilingual" = "Bilingual";
+"translation.mode.translated" = "Translated";
+"translation.loading_system" = "Translating offline with macOS...";
+"translation.loading_ai" = "Translating with AI...";
+"translation.target_label" = "Target";
+"translation.engine_label" = "Engine";
+"translation.retry" = "Retry";
+"translation.try_ai" = "Try AI";
+"translation.close" = "Close Translation";
+"translation.subject_label" = "Subject";
+"translation.empty_content" = "No translatable text found in this email.";
+"settings.translation.section" = "Translation Engine";
+"settings.translation.engine" = "Default Engine";
+"settings.translation.hint" = "System translation runs locally on macOS 15+ without an API key. Switch to AI Model for LLM-powered translation.";
 
 /* Compose Window */
 "compose.from" = "From:";

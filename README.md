@@ -28,6 +28,11 @@ Plume 融合了轻量常驻引擎（Actor-per-Account、SQLite WAL + FTS5 中文
 # 一键编译 Rust Release 引擎 + SwiftUI 原生客户端并打包 dist/Plume.app
 bash scripts/build-macos-app.sh
 
+# 可选：首次创建 10 年期本地代码签名证书（固定 com.plume.mail 签名身份，避免重编重置系统权限）
+bash scripts/create-local-signing-cert.sh
+# 之后打包脚本会自动使用 "Plume Local Dev" 签名；也可用环境变量指定其他证书：
+# PLUME_SIGN_IDENTITY="Apple Development: ..." bash scripts/build-macos-app.sh
+
 # 方式 A：使用内置 Demo 数据立即体验全部界面与效率功能
 PLUME_DEMO=1 open dist/Plume.app
 

@@ -145,6 +145,27 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-echo "[4/4] Ad-hoc signing Plume.app..."
-codesign --force --deep --sign - "$APP_DIR"
+DEFAULT_LOCAL_CERT="Plume Local Dev"
+SIGN_IDENTITY="${PLUME_SIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"${DEFAULT_LOCAL_CERT}\""; then
+    SIGN_IDENTITY="$DEFAULT_LOCAL_CERT"
+  else
+    SIGN_IDENTITY="-"
+  fi
+fi
+
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  echo "[4/4] Ad-hoc signing Plume.app..."
+  codesign --force --deep --sign - "$APP_DIR"
+else
+  echo "[4/4] Signing Plume.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "com.plume.mail.daemon" "$RESOURCES_DIR/bin/plume"
+  if [ -d "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle" ]; then
+    codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle"
+  fi
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "com.plume.mail" "$APP_DIR"
+fi
+
+codesign --verify --deep --strict "$APP_DIR"
 echo "Built successfully: $APP_DIR"

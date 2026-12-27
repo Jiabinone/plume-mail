@@ -1,0 +1,181 @@
+use async_trait::async_trait;
+use lettre::{
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
+    transport::smtp::{
+        authentication::{Credentials, Mechanism},
+        client::{Tls, TlsParameters},
+    },
+};
+use plume_core::{AccountConfig, CoreError, MailSender, Result, SecretValue, SendRequest};
+
+pub struct SmtpSender {
+    account: AccountConfig,
+    secret: SecretValue,
+}
+
+impl SmtpSender {
+    pub fn new(account: AccountConfig, secret: SecretValue) -> Self {
+        Self { account, secret }
+    }
+
+    pub fn build_message(&self, req: &SendRequest) -> Result<Message> {
+        let from_mailbox = format_mailbox(
+            self.account.email.name.as_deref(),
+            &self.account.email.address,
+        )?;
+        let mut builder = Message::builder()
+            .from(from_mailbox)
+            .subject(&req.subject)
+            .message_id(Some(format!("<{}@plume.local>", uuid::Uuid::new_v4())));
+
+        for to in &req.to {
+            builder = builder.to(format_mailbox(to.name.as_deref(), &to.address)?);
+        }
+        for cc in &req.cc {
+            builder = builder.cc(format_mailbox(cc.name.as_deref(), &cc.address)?);
+        }
+        for bcc in &req.bcc {
+            builder = builder.bcc(format_mailbox(bcc.name.as_deref(), &bcc.address)?);
+        }
+        if let Some(reply_to) = &req.in_reply_to {
+            builder = builder.in_reply_to(reply_to.clone());
+        }
+        for r in &req.references {
+            builder = builder.references(r.clone());
+        }
+
+        let body_part = if let Some(html) = &req.html_body {
+            MultiPart::alternative_plain_html(req.text_body.clone(), html.clone())
+        } else {
+            MultiPart::mixed().singlepart(SinglePart::plain(req.text_body.clone()))
+        };
+
+        let message = if req.attachments.is_empty() {
+            builder
+                .multipart(body_part)
+                .map_err(|e| CoreError::Protocol(format!("build mime message: {e}")))?
+        } else {
+            let mut mixed = MultiPart::mixed().multipart(body_part);
+            for att in &req.attachments {
+                let bytes = std::fs::read(&att.path).map_err(|e| {
+                    CoreError::Io(std::io::Error::new(
+                        e.kind(),
+                        format!("read attachment '{}': {e}", att.filename),
+                    ))
+                })?;
+                let ct = ContentType::parse(&att.content_type)
+                    .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+                mixed = mixed.singlepart(Attachment::new(att.filename.clone()).body(bytes, ct));
+            }
+            builder
+                .multipart(mixed)
+                .map_err(|e| CoreError::Protocol(format!("build mime w/ attachments: {e}")))?
+        };
+
+        Ok(message)
+    }
+}
+
+#[async_trait]
+impl MailSender for SmtpSender {
+    async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
+        let smtp = self
+            .account
+            .smtp
+            .as_ref()
+            .ok_or_else(|| CoreError::Config("missing smtp config".to_owned()))?;
+        let message = self.build_message(req)?;
+        let raw_bytes = message.formatted();
+
+        let user = smtp
+            .username
+            .as_deref()
+            .unwrap_or(&self.account.email.address)
+            .to_owned();
+        let creds = Credentials::new(user, self.secret.expose().to_owned());
+
+        let tls_params = TlsParameters::new_rustls(smtp.host.clone())
+            .map_err(|e| CoreError::Network(format!("smtp tls params: {e}")))?;
+        let tls = if smtp.tls {
+            Tls::Wrapper(tls_params)
+        } else if smtp.starttls {
+            Tls::Required(tls_params)
+        } else {
+            Tls::None
+        };
+
+        let mut transport_builder =
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host)
+                .port(smtp.port)
+                .tls(tls)
+                .credentials(creds);
+
+        if smtp.use_xoauth2 {
+            transport_builder = transport_builder.authentication(vec![Mechanism::Xoauth2]);
+        }
+
+        let transport = transport_builder.build();
+        transport
+            .send(message)
+            .await
+            .map_err(|e| CoreError::Network(format!("smtp send failed: {e}")))?;
+
+        Ok(raw_bytes)
+    }
+}
+
+fn format_mailbox(name: Option<&str>, address: &str) -> Result<Mailbox> {
+    let addr = address
+        .parse()
+        .map_err(|e| CoreError::InvalidArgument(format!("invalid email '{address}': {e}")))?;
+    Ok(Mailbox::new(name.map(ToOwned::to_owned), addr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plume_core::{AccountColor, AccountId, AccountProtocol, EmailAddress};
+
+    #[test]
+    fn builds_valid_rfc822_with_threading_headers() {
+        let account = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(Some("Alice".to_owned()), "alice@example.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+        };
+        let sender = SmtpSender::new(account, SecretValue::new("secret"));
+        let req = SendRequest {
+            account_id: AccountId::new("work"),
+            idempotency_key: "k1".to_owned(),
+            to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Re: Architecture".to_owned(),
+            text_body: "Looks great!".to_owned(),
+            html_body: Some("<p>Looks great!</p>".to_owned()),
+            in_reply_to: Some("<orig-1@example.com>".to_owned()),
+            references: vec!["<orig-1@example.com>".to_owned()],
+            attachments: vec![],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+        let msg = sender.build_message(&req).unwrap();
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        assert!(raw.contains("Subject: Re: Architecture"));
+        assert!(raw.contains("In-Reply-To: <orig-1@example.com>"));
+        assert!(raw.contains("Looks great!"));
+    }
+}

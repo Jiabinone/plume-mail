@@ -1,0 +1,8 @@
+# Plume Dual-Mode (Local Unix Socket + Remote HTTP JSON-RPC/SSE)
+# Generate token: openssl rand -hex 32 > ~/.plume/api.token && chmod 600 ~/.plume/api.token
+# Launch: plume daemon --mode both --listen 127.0.0.1:7878 --api-token-file ~/.plume/api.token
+
+[daemon]
+mode = "both"
+listen = "127.0.0.1:7878"
+api_token_file = "~/.plume/api.token"

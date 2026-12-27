@@ -1,0 +1,157 @@
+use rusqlite::Connection;
+
+pub const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS schema_version (
+    version INTEGER PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY,
+    config_json TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'idle',
+    last_sync_ts INTEGER,
+    last_error TEXT,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+    account_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    special_use TEXT NOT NULL,
+    uid_validity INTEGER,
+    highest_uid INTEGER NOT NULL DEFAULT 0,
+    unread_count INTEGER NOT NULL DEFAULT 0,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, path),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    folder_path TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    message_id_header TEXT,
+    thread_id TEXT NOT NULL,
+    in_reply_to TEXT,
+    references_json TEXT NOT NULL DEFAULT '[]',
+    subject TEXT NOT NULL,
+    from_name TEXT,
+    from_addr TEXT NOT NULL,
+    to_json TEXT NOT NULL DEFAULT '[]',
+    cc_json TEXT NOT NULL DEFAULT '[]',
+    date_ts INTEGER NOT NULL,
+    snippet TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    is_starred INTEGER NOT NULL DEFAULT 0,
+    is_draft INTEGER NOT NULL DEFAULT 0,
+    has_attachments INTEGER NOT NULL DEFAULT 0,
+    needs_reply INTEGER NOT NULL DEFAULT 0,
+    snooze_until_ts INTEGER,
+    follow_up_at_ts INTEGER,
+    otp_code TEXT,
+    otp_service TEXT,
+    raw_size INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(account_id, folder_path, uid),
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_account_folder_date
+    ON messages(account_id, folder_path, date_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_date ON messages(date_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, date_ts ASC);
+CREATE INDEX IF NOT EXISTS idx_messages_snooze ON messages(snooze_until_ts);
+CREATE INDEX IF NOT EXISTS idx_messages_otp ON messages(otp_code, date_ts DESC);
+
+CREATE TABLE IF NOT EXISTS message_bodies (
+    account_id TEXT NOT NULL,
+    message_id_key TEXT NOT NULL,
+    text_body TEXT NOT NULL,
+    html_body TEXT,
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    cached_at_ts INTEGER NOT NULL,
+    PRIMARY KEY (account_id, message_id_key)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    message_id UNINDEXED,
+    account_id UNINDEXED,
+    subject,
+    from_name,
+    from_addr,
+    snippet,
+    text_body,
+    tokenize='trigram'
+);
+
+CREATE TABLE IF NOT EXISTS outbox (
+    id TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    account_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    undo_until_ts INTEGER,
+    send_at_ts INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status, undo_until_ts, send_at_ts);
+
+CREATE TABLE IF NOT EXISTS trusted_senders (
+    sender_addr TEXT PRIMARY KEY,
+    added_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS temp_aliases (
+    id TEXT PRIMARY KEY,
+    address TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL,
+    note TEXT,
+    expires_at_ts INTEGER NOT NULL,
+    created_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS temp_messages (
+    id TEXT PRIMARY KEY,
+    alias_id TEXT NOT NULL,
+    from_addr TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    text_body TEXT NOT NULL,
+    html_body TEXT,
+    otp_code TEXT,
+    received_at_ts INTEGER NOT NULL,
+    FOREIGN KEY (alias_id) REFERENCES temp_aliases(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_cache (
+    cache_key TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    content_json TEXT NOT NULL,
+    created_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS kv_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+"#;
+
+pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+    conn.execute_batch(SCHEMA_SQL)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (1)",
+        [],
+    )?;
+    Ok(())
+}

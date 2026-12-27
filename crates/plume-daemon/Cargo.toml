@@ -1,0 +1,37 @@
+[package]
+name = "plume-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+mail-parser.workspace = true
+plume-ai.workspace = true
+plume-core.workspace = true
+plume-gmail.workspace = true
+plume-graph.workspace = true
+plume-imap.workspace = true
+plume-jmap.workspace = true
+plume-oauth.workspace = true
+plume-protocol.workspace = true
+plume-smtp.workspace = true
+plume-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true

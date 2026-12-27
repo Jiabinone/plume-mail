@@ -1,0 +1,15 @@
+/target
+/apple/.build
+/apple/.swiftpm
+/dist
+/.plume
+vault.json
+*.xcresult
+.env
+*.db
+*.db-wal
+*.db-shm
+*.sock
+*.token
+*.key
+.DS_Store

@@ -1,0 +1,457 @@
+pub mod ops;
+pub mod schema;
+
+use plume_core::{
+    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
+    FolderInfo, FolderPath, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest, SmartFolder,
+    SmartFolderCounts, TempAlias, TempMessage,
+};
+use rusqlite::Connection;
+use std::path::Path;
+use thiserror::Error;
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("sqlite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("serialization error: {0}")]
+    Serde(#[from] serde_json::Error),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("invalid state: {0}")]
+    InvalidState(String),
+    #[error("store worker closed")]
+    Closed,
+}
+
+pub type StoreResult<T> = std::result::Result<T, StoreError>;
+
+#[derive(Debug, Clone)]
+pub struct UpsertMessageInput {
+    pub id: MessageId,
+    pub account_id: AccountId,
+    pub folder_path: FolderPath,
+    pub uid: MessageUid,
+    pub message_id_header: Option<String>,
+    pub thread_id: String,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+    pub subject: String,
+    pub from_name: Option<String>,
+    pub from_addr: String,
+    pub to: Vec<plume_core::EmailAddress>,
+    pub cc: Vec<plume_core::EmailAddress>,
+    pub date_ts: i64,
+    pub snippet: String,
+    pub text_body: String,
+    pub html_body: Option<String>,
+    pub attachments: Vec<AttachmentMeta>,
+    pub is_read: bool,
+    pub is_starred: bool,
+    pub is_draft: bool,
+    pub needs_reply: bool,
+    pub snooze_until_ts: Option<i64>,
+    pub follow_up_at_ts: Option<i64>,
+    pub otp_code: Option<String>,
+    pub otp_service: Option<String>,
+    pub raw_size: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ListMessagesQuery {
+    pub smart_folder: Option<SmartFolder>,
+    pub account_id: Option<AccountId>,
+    pub folder: Option<FolderPath>,
+    pub unread_only: bool,
+    pub sender: Option<String>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+type BoxJob = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
+
+/// Thread-safe async handle to the dedicated SQLite WAL + FTS5 OS thread.
+#[derive(Clone)]
+pub struct Store {
+    tx: mpsc::UnboundedSender<BoxJob>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> StoreResult<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        Self::from_connection(conn)
+    }
+
+    pub fn open_in_memory() -> StoreResult<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::from_connection(conn)
+    }
+
+    fn from_connection(mut conn: Connection) -> StoreResult<Self> {
+        schema::initialize_schema(&conn)?;
+        let (tx, mut rx) = mpsc::unbounded_channel::<BoxJob>();
+        std::thread::Builder::new()
+            .name("plume-sqlite".to_owned())
+            .spawn(move || {
+                while let Some(job) = rx.blocking_recv() {
+                    job(&mut conn);
+                }
+            })
+            .map_err(|_| StoreError::Closed)?;
+        Ok(Self { tx })
+    }
+
+    async fn exec<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> StoreResult<T> + Send + 'static,
+    ) -> StoreResult<T> {
+        let (resp_tx, resp_rx) = oneshot::channel();
+        self.tx
+            .send(Box::new(move |conn| {
+                let res = f(conn);
+                let _ = resp_tx.send(res);
+            }))
+            .map_err(|_| StoreError::Closed)?;
+        resp_rx.await.map_err(|_| StoreError::Closed)?
+    }
+
+    pub async fn upsert_account(&self, config: AccountConfig) -> StoreResult<()> {
+        self.exec(move |conn| ops::upsert_account(conn, &config))
+            .await
+    }
+
+    pub async fn delete_account(&self, account_id: AccountId) -> StoreResult<()> {
+        self.exec(move |conn| ops::delete_account(conn, &account_id))
+            .await
+    }
+
+    pub async fn list_account_configs(&self) -> StoreResult<Vec<AccountConfig>> {
+        self.exec(ops::list_account_configs).await
+    }
+
+    pub async fn get_account_config(&self, account_id: AccountId) -> StoreResult<AccountConfig> {
+        self.exec(move |conn| ops::get_account_config(conn, &account_id))
+            .await
+    }
+
+    pub async fn list_account_infos(&self) -> StoreResult<Vec<AccountInfo>> {
+        self.exec(ops::list_account_infos).await
+    }
+
+    pub async fn set_account_state(
+        &self,
+        account_id: AccountId,
+        state: AccountSyncState,
+        last_sync_ts: Option<i64>,
+        last_error: Option<String>,
+    ) -> StoreResult<()> {
+        self.exec(move |conn| {
+            ops::set_account_state(
+                conn,
+                &account_id,
+                state,
+                last_sync_ts,
+                last_error.as_deref(),
+            )
+        })
+        .await
+    }
+
+    pub async fn upsert_folders(
+        &self,
+        account_id: AccountId,
+        folders: Vec<FolderInfo>,
+    ) -> StoreResult<()> {
+        self.exec(move |conn| ops::upsert_folders(conn, &account_id, &folders))
+            .await
+    }
+
+    pub async fn list_folders(
+        &self,
+        account_id: Option<AccountId>,
+    ) -> StoreResult<Vec<FolderInfo>> {
+        self.exec(move |conn| ops::list_folders(conn, account_id.as_ref()))
+            .await
+    }
+
+    pub async fn get_folder_sync_cursor(
+        &self,
+        account_id: AccountId,
+        folder: FolderPath,
+    ) -> StoreResult<(Option<u32>, u32)> {
+        self.exec(move |conn| ops::get_folder_sync_cursor(conn, &account_id, &folder))
+            .await
+    }
+
+    pub async fn update_folder_sync_cursor(
+        &self,
+        account_id: AccountId,
+        folder: FolderPath,
+        uid_validity: Option<u32>,
+        highest_uid: u32,
+    ) -> StoreResult<()> {
+        self.exec(move |conn| {
+            ops::update_folder_sync_cursor(conn, &account_id, &folder, uid_validity, highest_uid)
+        })
+        .await
+    }
+
+    pub async fn upsert_message(&self, input: UpsertMessageInput) -> StoreResult<()> {
+        self.exec(move |conn| ops::upsert_message(conn, &input))
+            .await
+    }
+
+    pub async fn list_messages(
+        &self,
+        query: ListMessagesQuery,
+    ) -> StoreResult<Vec<MessageSummary>> {
+        self.exec(move |conn| ops::list_messages(conn, &query))
+            .await
+    }
+
+    pub async fn get_message_detail(
+        &self,
+        message_id: MessageId,
+        allow_remote: bool,
+        block_remote_default: bool,
+    ) -> StoreResult<MessageDetail> {
+        self.exec(move |conn| {
+            ops::get_message_detail(conn, &message_id, allow_remote, block_remote_default)
+        })
+        .await
+    }
+
+    pub async fn get_thread(&self, message_id: MessageId) -> StoreResult<Vec<MessageSummary>> {
+        self.exec(move |conn| ops::get_thread(conn, &message_id))
+            .await
+    }
+
+    pub async fn search_messages(
+        &self,
+        query: String,
+        account_id: Option<AccountId>,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageSummary>> {
+        self.exec(move |conn| ops::search_messages(conn, &query, account_id.as_ref(), limit))
+            .await
+    }
+
+    pub async fn set_message_flags(
+        &self,
+        message_id: MessageId,
+        flags: MessageFlagsUpdate,
+    ) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::set_message_flags(conn, &message_id, &flags))
+            .await
+    }
+
+    pub async fn move_message(
+        &self,
+        message_id: MessageId,
+        to_folder: FolderPath,
+    ) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::move_message(conn, &message_id, &to_folder))
+            .await
+    }
+
+    pub async fn delete_message(&self, message_id: MessageId) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::delete_message(conn, &message_id))
+            .await
+    }
+
+    pub async fn set_snooze(
+        &self,
+        message_id: MessageId,
+        until_ts: Option<i64>,
+    ) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::set_snooze(conn, &message_id, until_ts))
+            .await
+    }
+
+    pub async fn wake_expired_snoozes(
+        &self,
+        now_ts: i64,
+    ) -> StoreResult<Vec<(MessageId, AccountId)>> {
+        self.exec(move |conn| ops::wake_expired_snoozes(conn, now_ts))
+            .await
+    }
+
+    pub async fn set_follow_up(
+        &self,
+        message_id: MessageId,
+        remind_at_ts: Option<i64>,
+    ) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::set_follow_up(conn, &message_id, remind_at_ts))
+            .await
+    }
+
+    pub async fn pop_due_follow_ups(
+        &self,
+        now_ts: i64,
+    ) -> StoreResult<Vec<(MessageId, AccountId, String)>> {
+        self.exec(move |conn| ops::pop_due_follow_ups(conn, now_ts))
+            .await
+    }
+
+    pub async fn list_otps(&self, limit: usize) -> StoreResult<Vec<OtpRecord>> {
+        self.exec(move |conn| ops::list_otps(conn, limit)).await
+    }
+
+    pub async fn enqueue_outbox(
+        &self,
+        req: SendRequest,
+        now_ts: i64,
+        default_undo_secs: u64,
+    ) -> StoreResult<OutboxItem> {
+        self.exec(move |conn| ops::enqueue_outbox(conn, &req, now_ts, default_undo_secs))
+            .await
+    }
+
+    pub async fn cancel_outbox(&self, outbox_id: OutboxId, now_ts: i64) -> StoreResult<OutboxItem> {
+        self.exec(move |conn| ops::cancel_outbox(conn, &outbox_id, now_ts))
+            .await
+    }
+
+    pub async fn promote_due_outbox(&self, now_ts: i64) -> StoreResult<Vec<OutboxItem>> {
+        self.exec(move |conn| ops::promote_due_outbox(conn, now_ts))
+            .await
+    }
+
+    pub async fn claim_next_queued_outbox(
+        &self,
+        now_ts: i64,
+    ) -> StoreResult<Option<(OutboxItem, SendRequest)>> {
+        self.exec(move |conn| ops::claim_next_queued_outbox(conn, now_ts))
+            .await
+    }
+
+    pub async fn update_outbox_status(
+        &self,
+        outbox_id: OutboxId,
+        status: OutboxStatus,
+        last_error: Option<String>,
+        now_ts: i64,
+    ) -> StoreResult<OutboxItem> {
+        self.exec(move |conn| {
+            ops::update_outbox_status(conn, &outbox_id, status, last_error.as_deref(), now_ts)
+        })
+        .await
+    }
+
+    pub async fn list_outbox(&self, pending_only: bool) -> StoreResult<Vec<OutboxItem>> {
+        self.exec(move |conn| ops::list_outbox(conn, pending_only))
+            .await
+    }
+
+    pub async fn trust_sender(&self, sender: String) -> StoreResult<()> {
+        self.exec(move |conn| ops::trust_sender(conn, &sender))
+            .await
+    }
+
+    pub async fn untrust_sender(&self, sender: String) -> StoreResult<()> {
+        self.exec(move |conn| ops::untrust_sender(conn, &sender))
+            .await
+    }
+
+    pub async fn list_trusted_senders(&self) -> StoreResult<Vec<String>> {
+        self.exec(ops::list_trusted_senders).await
+    }
+
+    pub async fn create_temp_alias(
+        &self,
+        address: String,
+        domain: String,
+        note: Option<String>,
+        expires_at_ts: i64,
+        now_ts: i64,
+    ) -> StoreResult<TempAlias> {
+        self.exec(move |conn| {
+            ops::create_temp_alias(
+                conn,
+                &address,
+                &domain,
+                note.as_deref(),
+                expires_at_ts,
+                now_ts,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_temp_aliases(&self) -> StoreResult<Vec<TempAlias>> {
+        self.exec(ops::list_temp_aliases).await
+    }
+
+    pub async fn delete_temp_alias(&self, alias_id: AliasId) -> StoreResult<()> {
+        self.exec(move |conn| ops::delete_temp_alias(conn, &alias_id))
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_temp_message(
+        &self,
+        to_address: String,
+        from_addr: String,
+        subject: String,
+        text_body: String,
+        html_body: Option<String>,
+        otp_code: Option<String>,
+        received_at_ts: i64,
+    ) -> StoreResult<TempMessage> {
+        self.exec(move |conn| {
+            ops::insert_temp_message(
+                conn,
+                &to_address,
+                &from_addr,
+                &subject,
+                &text_body,
+                html_body.as_deref(),
+                otp_code.as_deref(),
+                received_at_ts,
+            )
+        })
+        .await
+    }
+
+    pub async fn list_temp_messages(&self, alias_id: AliasId) -> StoreResult<Vec<TempMessage>> {
+        self.exec(move |conn| ops::list_temp_messages(conn, &alias_id))
+            .await
+    }
+
+    pub async fn purge_expired_temp_aliases(&self, now_ts: i64) -> StoreResult<usize> {
+        self.exec(move |conn| ops::purge_expired_temp_aliases(conn, now_ts))
+            .await
+    }
+
+    pub async fn get_ai_cache(&self, key: String) -> StoreResult<Option<String>> {
+        self.exec(move |conn| ops::get_ai_cache(conn, &key)).await
+    }
+
+    pub async fn set_ai_cache(
+        &self,
+        key: String,
+        kind: String,
+        content_json: String,
+    ) -> StoreResult<()> {
+        self.exec(move |conn| ops::set_ai_cache(conn, &key, &kind, &content_json))
+            .await
+    }
+
+    pub async fn get_settings(&self) -> StoreResult<AppSettings> {
+        self.exec(ops::get_settings).await
+    }
+
+    pub async fn save_settings(&self, settings: AppSettings) -> StoreResult<()> {
+        self.exec(move |conn| ops::save_settings(conn, &settings))
+            .await
+    }
+
+    pub async fn smart_folder_counts(&self) -> StoreResult<(u64, SmartFolderCounts)> {
+        self.exec(ops::smart_folder_counts).await
+    }
+}

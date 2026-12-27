@@ -1,0 +1,17 @@
+[package]
+name = "plume"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+plume-cli.workspace = true
+plume-core.workspace = true
+plume-daemon.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

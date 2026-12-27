@@ -1,0 +1,583 @@
+import AppKit
+import Foundation
+import Observation
+import PlumeClient
+import PlumeModels
+import SwiftUI
+
+public enum SidebarSelection: Hashable, Sendable {
+    case smart(SmartFolder)
+    case folder(accountId: String, path: String, displayName: String)
+}
+
+public struct ComposeDraftState: Sendable {
+    public var accountId: String = ""
+    public var to: String = ""
+    public var cc: String = ""
+    public var subject: String = ""
+    public var body: String = ""
+    public var inReplyTo: String? = nil
+    public var draftUid: UInt32? = nil
+}
+
+public struct UndoToast: Identifiable, Sendable {
+    public let id: String
+    public let subject: String
+    public let undoUntilTs: Int64
+}
+
+@Observable
+@MainActor
+final class AppStore {
+    let client: PlumeAPIClient
+    let launcher = DaemonLauncher()
+
+    var connectionMode: String = "local" // "local" or "remote"
+    var localSocketPath: String
+    var remoteBaseURL: String = "http://127.0.0.1:7878"
+    var remoteToken: String = ""
+    var isConnected: Bool = false
+    var isDemoMode: Bool = false
+    var statusError: String? = nil
+
+    var accounts: [AccountInfo] = []
+    var folders: [FolderInfo] = []
+    var presets: [ProviderPreset] = []
+    var smartCounts: SmartFolderCounts = .zero
+    var totalUnread: UInt64 = 0
+    var settings: AppSettings = AppSettings()
+    var trustedSenders: [String] = []
+
+    var selection: SidebarSelection = .smart(.unifiedInbox)
+    var messages: [MessageSummary] = []
+    var selectedMessageId: String? = nil
+    var selectedDetail: MessageDetail? = nil
+    var threadMessages: [MessageSummary] = []
+    var outboxItems: [OutboxItem] = []
+    var otpRecords: [OtpRecord] = []
+    var tempAliases: [TempAlias] = []
+    var selectedTempAliasId: String? = nil
+    var tempMessages: [TempMessage] = []
+
+    var searchText: String = ""
+    var remoteSearch: Bool = false
+    var unreadOnly: Bool = false
+    var isLoadingMessages: Bool = false
+
+    // AI Panel
+    var showAiPanel: Bool = false
+    var aiLoading: Bool = false
+    var aiSummary: AiSummaryResult? = nil
+    var aiTranslation: AiTranslateResult? = nil
+    var aiTodos: [AiTodoItem] = []
+    var aiError: String? = nil
+
+    // UI Overlays
+    var showCommandPalette: Bool = false
+    var activeUndoToast: UndoToast? = nil
+    var copiedOtpBanner: String? = nil
+    var composeState: ComposeDraftState = ComposeDraftState()
+    var quickLookURL: URL? = nil
+
+    private var eventTask: Task<Void, Never>?
+
+    init() {
+        let defaults = UserDefaults.standard
+        let envSock = ProcessInfo.processInfo.environment["PLUME_SOCKET"]
+        let defaultSock = (ProcessInfo.processInfo.environment["PLUME_HOME"] ?? (NSHomeDirectory() + "/.plume")) + "/plume.sock"
+        let sock = envSock ?? defaults.string(forKey: "plume.localSocketPath") ?? defaultSock
+        let mode = envSock != nil ? "local" : (defaults.string(forKey: "plume.connectionMode") ?? "local")
+        let baseURL = defaults.string(forKey: "plume.remoteBaseURL") ?? "http://127.0.0.1:7878"
+        let token = defaults.string(forKey: "plume.remoteToken") ?? ""
+
+        self.localSocketPath = sock
+        self.connectionMode = mode
+        self.remoteBaseURL = baseURL
+        self.remoteToken = token
+
+        let initialConfig: ConnectionConfig
+        if mode == "remote", let url = URL(string: baseURL) {
+            initialConfig = .remoteHTTP(baseURL: url, token: token)
+        } else {
+            initialConfig = .localSocket(path: sock)
+        }
+        self.client = PlumeAPIClient(config: initialConfig)
+    }
+
+    func bootstrap() async {
+        NotificationService.shared.configure()
+        let demoRequested = CommandLine.arguments.contains("--demo")
+            || ProcessInfo.processInfo.environment["PLUME_DEMO"] == "1"
+        if connectionMode == "local" {
+            await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: demoRequested)
+        }
+        await refreshAll()
+        startEventLoop()
+    }
+
+    func applyConnectionSettings() async {
+        let defaults = UserDefaults.standard
+        defaults.set(connectionMode, forKey: "plume.connectionMode")
+        defaults.set(localSocketPath, forKey: "plume.localSocketPath")
+        defaults.set(remoteBaseURL, forKey: "plume.remoteBaseURL")
+        defaults.set(remoteToken, forKey: "plume.remoteToken")
+
+        if connectionMode == "remote", let url = URL(string: remoteBaseURL) {
+            await client.updateConfig(.remoteHTTP(baseURL: url, token: remoteToken))
+        } else {
+            await client.updateConfig(.localSocket(path: localSocketPath))
+        }
+        await refreshAll()
+        startEventLoop()
+    }
+
+    func refreshAll() async {
+        do {
+            let st = try await client.status()
+            isConnected = true
+            isDemoMode = st.demoMode
+            totalUnread = st.totalUnread
+            smartCounts = st.smartCounts
+            statusError = nil
+            updateDockBadge(st.totalUnread)
+
+            async let accts = client.listAccounts()
+            async let flds = client.listFolders()
+            async let pr = client.listPresets()
+            async let set = client.getSettings()
+            async let otps = client.listOtps()
+            async let trusted = client.listTrustedSenders()
+            async let aliases = client.listTempAliases()
+            async let outbox = client.listOutbox(pendingOnly: false)
+
+            accounts = try await accts
+            folders = try await flds
+            presets = try await pr
+            settings = try await set
+            otpRecords = try await otps
+            trustedSenders = try await trusted
+            tempAliases = try await aliases
+            outboxItems = try await outbox
+
+            if composeState.accountId.isEmpty, let first = accounts.first {
+                composeState.accountId = first.id
+            }
+            if selectedTempAliasId == nil, let firstAlias = tempAliases.first {
+                selectedTempAliasId = firstAlias.id
+                tempMessages = (try? await client.listTempMessages(aliasId: firstAlias.id)) ?? []
+            }
+            await loadMessages()
+        } catch {
+            isConnected = false
+            statusError = error.localizedDescription
+        }
+    }
+
+    func loadMessages() async {
+        isLoadingMessages = true
+        defer { isLoadingMessages = false }
+        do {
+            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let accountFilter: String? = if case .folder(let aid, _, _) = selection { aid } else { nil }
+                messages = try await client.searchMessages(query: searchText, accountId: accountFilter, remote: remoteSearch)
+            } else {
+                switch selection {
+                case .smart(let sf):
+                    if sf == .scheduled {
+                        outboxItems = try await client.listOutbox(pendingOnly: true)
+                        messages = []
+                    } else if sf == .tempMail {
+                        tempAliases = try await client.listTempAliases()
+                        if let aid = selectedTempAliasId ?? tempAliases.first?.id {
+                            selectedTempAliasId = aid
+                            tempMessages = try await client.listTempMessages(aliasId: aid)
+                        }
+                        messages = []
+                    } else {
+                        messages = try await client.listMessages(smartFolder: sf, unreadOnly: unreadOnly, limit: 80)
+                    }
+                case .folder(let accountId, let path, _):
+                    messages = try await client.listMessages(accountId: accountId, folder: path, unreadOnly: unreadOnly, limit: 80)
+                }
+            }
+
+            if let sel = selectedMessageId, !messages.contains(where: { $0.id == sel }) {
+                selectedMessageId = messages.first?.id
+            } else if selectedMessageId == nil {
+                selectedMessageId = messages.first?.id
+            }
+            if let mid = selectedMessageId {
+                await loadMessageDetail(id: mid, allowRemote: false)
+            } else {
+                selectedDetail = nil
+                threadMessages = []
+            }
+        } catch {
+            statusError = error.localizedDescription
+        }
+    }
+
+    func loadMessageDetail(id: String, allowRemote: Bool) async {
+        aiSummary = nil
+        aiTranslation = nil
+        aiTodos = []
+        aiError = nil
+        do {
+            let detail = try await client.readMessage(id: id, allowRemote: allowRemote)
+            selectedDetail = detail
+            threadMessages = (try? await client.getThread(messageId: id)) ?? []
+            if !detail.summary.isRead {
+                let updated = try? await client.setFlags(messageId: id, read: true)
+                if let updated, let idx = messages.firstIndex(where: { $0.id == id }) {
+                    messages[idx] = updated
+                }
+                if let st = try? await client.status() {
+                    totalUnread = st.totalUnread
+                    smartCounts = st.smartCounts
+                    updateDockBadge(st.totalUnread)
+                }
+            }
+        } catch {
+            statusError = error.localizedDescription
+        }
+    }
+
+    func copyOtp(_ code: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+            copiedOtpBanner = code
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if copiedOtpBanner == code {
+                withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+                    copiedOtpBanner = nil
+                }
+            }
+        }
+    }
+
+    func toggleStar(_ msg: MessageSummary) async {
+        if let updated = try? await client.setFlags(messageId: msg.id, starred: !msg.isStarred) {
+            replaceMessage(updated)
+            await refreshCounts()
+        }
+    }
+
+    func toggleRead(_ msg: MessageSummary) async {
+        if let updated = try? await client.setFlags(messageId: msg.id, read: !msg.isRead) {
+            replaceMessage(updated)
+            await refreshCounts()
+        }
+    }
+
+    func archiveMessage(_ msg: MessageSummary) async {
+        if (try? await client.moveMessage(messageId: msg.id, toFolder: "Archive")) != nil {
+            messages.removeAll { $0.id == msg.id }
+            if selectedMessageId == msg.id {
+                selectedMessageId = messages.first?.id
+                if let next = selectedMessageId {
+                    await loadMessageDetail(id: next, allowRemote: false)
+                } else {
+                    selectedDetail = nil
+                }
+            }
+            await refreshCounts()
+        }
+    }
+
+    func deleteMessage(_ msg: MessageSummary) async {
+        if (try? await client.deleteMessage(messageId: msg.id)) != nil {
+            messages.removeAll { $0.id == msg.id }
+            if selectedMessageId == msg.id {
+                selectedMessageId = messages.first?.id
+                if let next = selectedMessageId {
+                    await loadMessageDetail(id: next, allowRemote: false)
+                } else {
+                    selectedDetail = nil
+                }
+            }
+            await refreshCounts()
+        }
+    }
+
+    func snoozeMessage(_ msg: MessageSummary, hours: Int) async {
+        let until = Int64(Date().timeIntervalSince1970) + Int64(hours * 3600)
+        if (try? await client.snoozeMessage(messageId: msg.id, untilTs: until)) != nil {
+            messages.removeAll { $0.id == msg.id }
+            await refreshCounts()
+        }
+    }
+
+    func trustSenderAndReload(_ sender: String) async {
+        try? await client.trustSender(sender)
+        trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
+        if let mid = selectedMessageId {
+            await loadMessageDetail(id: mid, allowRemote: true)
+        }
+    }
+
+    func untrustSender(_ sender: String) async {
+        try? await client.untrustSender(sender)
+        trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
+    }
+
+    func sendComposedEmail(sendAt: Date? = nil, followUpDays: Int? = nil) async -> Bool {
+        let toAddrs = parseAddressList(composeState.to)
+        guard !toAddrs.isEmpty else { return false }
+        let ccAddrs = parseAddressList(composeState.cc)
+        let acctId = composeState.accountId.isEmpty ? (accounts.first?.id ?? "work") : composeState.accountId
+        let sendAtTs = sendAt.map { Int64($0.timeIntervalSince1970) }
+        let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
+
+        do {
+            let item = try await client.enqueueSend(
+                accountId: acctId,
+                to: toAddrs,
+                cc: ccAddrs,
+                subject: composeState.subject,
+                textBody: composeState.body,
+                inReplyTo: composeState.inReplyTo,
+                undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
+                sendAtTs: sendAtTs,
+                followUpAfterSecs: followUpSecs
+            )
+            if item.status == .undoWindow, let until = item.undoUntilTs {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.92)) {
+                    activeUndoToast = UndoToast(id: item.id, subject: item.subject, undoUntilTs: until)
+                }
+                let toastId = item.id
+                let waitSecs = max(1, until - Int64(Date().timeIntervalSince1970) + 1)
+                Task {
+                    try? await Task.sleep(nanoseconds: UInt64(waitSecs) * 1_000_000_000)
+                    if activeUndoToast?.id == toastId {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
+                            activeUndoToast = nil
+                        }
+                    }
+                }
+            }
+            composeState = ComposeDraftState(accountId: acctId)
+            await refreshCounts()
+            return true
+        } catch {
+            statusError = error.localizedDescription
+            return false
+        }
+    }
+
+    func undoSend(outboxId: String) async {
+        if (try? await client.cancelSend(outboxId: outboxId)) != nil {
+            withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+                if activeUndoToast?.id == outboxId {
+                    activeUndoToast = nil
+                }
+            }
+            outboxItems = (try? await client.listOutbox(pendingOnly: false)) ?? outboxItems
+            await refreshCounts()
+        }
+    }
+
+    func prepareReply(detail: MessageDetail, replyAll: Bool) {
+        var toList = [detail.summary.from.address]
+        if replyAll {
+            toList.append(contentsOf: detail.summary.to.map(\.address))
+        }
+        let subj = detail.summary.subject.lowercased().hasPrefix("re:")
+            ? detail.summary.subject
+            : "Re: \(detail.summary.subject)"
+        composeState = ComposeDraftState(
+            accountId: detail.summary.accountId,
+            to: Array(Set(toList)).joined(separator: ", "),
+            cc: replyAll ? detail.cc.map(\.address).joined(separator: ", ") : "",
+            subject: subj,
+            body: "\n\n--- On \(detail.summary.date.formatted()) \(detail.summary.from.displayLabel) wrote ---\n\(detail.textBody)",
+            inReplyTo: detail.summary.messageIdHeader
+        )
+    }
+
+    func downloadAndPreviewAttachment(messageId: String, partId: String) async {
+        do {
+            let res = try await client.downloadAttachment(messageId: messageId, partId: partId)
+            guard let data = Data(base64Encoded: res.dataBase64) else { return }
+            let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("plume-preview", isDirectory: true)
+            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            let fileURL = tmpDir.appendingPathComponent(res.filename)
+            try data.write(to: fileURL)
+            NSWorkspace.shared.open(fileURL)
+        } catch {
+            statusError = error.localizedDescription
+        }
+    }
+
+    // MARK: - AI Actions
+
+    func runAiSummarize() async {
+        guard let mid = selectedMessageId else { return }
+        aiLoading = true
+        aiError = nil
+        defer { aiLoading = false }
+        do {
+            aiSummary = try await client.aiSummarize(messageId: mid)
+        } catch {
+            aiError = error.localizedDescription
+        }
+    }
+
+    func runAiTranslate(lang: String) async {
+        guard let mid = selectedMessageId else { return }
+        aiLoading = true
+        aiError = nil
+        defer { aiLoading = false }
+        do {
+            aiTranslation = try await client.aiTranslate(messageId: mid, targetLanguage: lang)
+        } catch {
+            aiError = error.localizedDescription
+        }
+    }
+
+    func runAiTodos() async {
+        guard let mid = selectedMessageId else { return }
+        aiLoading = true
+        aiError = nil
+        defer { aiLoading = false }
+        do {
+            aiTodos = try await client.aiExtractTodos(messageId: mid)
+        } catch {
+            aiError = error.localizedDescription
+        }
+    }
+
+    func runAiDraftReply() async -> AiDraftReplyResult? {
+        guard let mid = selectedMessageId else { return nil }
+        aiLoading = true
+        aiError = nil
+        defer { aiLoading = false }
+        do {
+            return try await client.aiDraftReply(messageId: mid)
+        } catch {
+            aiError = error.localizedDescription
+            return nil
+        }
+    }
+
+    // MARK: - Temp Mail
+
+    func createTempAlias(note: String, ttlSecs: UInt64) async {
+        if let alias = try? await client.createTempAlias(note: note.isEmpty ? nil : note, ttlSecs: ttlSecs) {
+            tempAliases.insert(alias, at: 0)
+            selectedTempAliasId = alias.id
+            tempMessages = []
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(alias.address, forType: .string)
+            await refreshCounts()
+        }
+    }
+
+    func selectTempAlias(_ aliasId: String) async {
+        selectedTempAliasId = aliasId
+        tempMessages = (try? await client.listTempMessages(aliasId: aliasId)) ?? []
+    }
+
+    func deleteTempAlias(_ aliasId: String) async {
+        try? await client.deleteTempAlias(id: aliasId)
+        tempAliases.removeAll { $0.id == aliasId }
+        if selectedTempAliasId == aliasId {
+            selectedTempAliasId = tempAliases.first?.id
+            if let next = selectedTempAliasId {
+                tempMessages = (try? await client.listTempMessages(aliasId: next)) ?? []
+            } else {
+                tempMessages = []
+            }
+        }
+        await refreshCounts()
+    }
+
+    func selectNextMessage(delta: Int) {
+        guard !messages.isEmpty else { return }
+        if let cur = selectedMessageId, let idx = messages.firstIndex(where: { $0.id == cur }) {
+            let next = max(0, min(messages.count - 1, idx + delta))
+            selectedMessageId = messages[next].id
+        } else {
+            selectedMessageId = messages.first?.id
+        }
+    }
+
+    private func replaceMessage(_ updated: MessageSummary) {
+        if let idx = messages.firstIndex(where: { $0.id == updated.id }) {
+            messages[idx] = updated
+        }
+        if selectedDetail?.summary.id == updated.id {
+            selectedDetail?.summary = updated
+        }
+    }
+
+    private func refreshCounts() async {
+        if let st = try? await client.status() {
+            totalUnread = st.totalUnread
+            smartCounts = st.smartCounts
+            updateDockBadge(st.totalUnread)
+        }
+    }
+
+    private func updateDockBadge(_ unread: UInt64) {
+        NSApplication.shared.dockTile.badgeLabel = unread > 0 ? "\(unread)" : nil
+    }
+
+    private func startEventLoop() {
+        eventTask?.cancel()
+        eventTask = Task {
+            let stream = await client.subscribeEvents()
+            for await event in stream {
+                handleEvent(event)
+            }
+        }
+    }
+
+    private func handleEvent(_ event: DaemonEvent) {
+        switch event {
+        case .countsUpdated(let unread, let counts):
+            totalUnread = unread
+            smartCounts = counts
+            updateDockBadge(unread)
+        case .verificationCodeDetected(let record):
+            otpRecords.insert(record, at: 0)
+            if settings.autoCopyOtp {
+                copyOtp(record.code)
+            }
+            if settings.notificationsEnabled {
+                NotificationService.shared.notifyOtp(code: record.code, service: record.service, subject: record.subject)
+            }
+        case .newMessage(let msg):
+            if settings.notificationsEnabled {
+                NotificationService.shared.notifyNewMail(from: msg.from.displayLabel, subject: msg.subject, snippet: msg.snippet)
+            }
+            Task { await loadMessages() }
+        case .outboxUpdated(let item):
+            if let idx = outboxItems.firstIndex(where: { $0.id == item.id }) {
+                outboxItems[idx] = item
+            } else {
+                outboxItems.insert(item, at: 0)
+            }
+        case .tempMailReceived(let aliasId, let msg):
+            if selectedTempAliasId == aliasId {
+                tempMessages.insert(msg, at: 0)
+            }
+            if let code = msg.otpCode, settings.autoCopyOtp {
+                copyOtp(code)
+            }
+        case .snoozeExpired, .messageUpdated, .accountStateChanged:
+            Task { await loadMessages() }
+        default:
+            break
+        }
+    }
+
+    private func parseAddressList(_ raw: String) -> [EmailAddress] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { EmailAddress(name: nil, address: $0) }
+    }
+}

@@ -1,0 +1,452 @@
+import Foundation
+import Network
+import PlumeModels
+
+public enum ConnectionConfig: Sendable, Equatable {
+    case localSocket(path: String)
+    case remoteHTTP(baseURL: URL, token: String)
+
+    public static var defaultLocal: ConnectionConfig {
+        let home = ProcessInfo.processInfo.environment["PLUME_HOME"]
+            ?? (NSHomeDirectory() + "/.plume")
+        return .localSocket(path: home + "/plume.sock")
+    }
+}
+
+public enum PlumeClientError: Error, LocalizedError, Sendable {
+    case connectionFailed(String)
+    case invalidResponse(String)
+    case rpc(RpcError)
+    case unauthorized
+
+    public var errorDescription: String? {
+        switch self {
+        case .connectionFailed(let m): "Connection failed: \(m)"
+        case .invalidResponse(let m): "Invalid response: \(m)"
+        case .rpc(let e): e.message
+        case .unauthorized: "Unauthorized (check Bearer token)"
+        }
+    }
+}
+
+private struct AnyEncodable: Encodable {
+    private let encodeFn: (Encoder) throws -> Void
+    init<T: Encodable>(_ value: T) {
+        self.encodeFn = { try value.encode(to: $0) }
+    }
+    func encode(to encoder: Encoder) throws {
+        try encodeFn(encoder)
+    }
+}
+
+private struct EmptyParams: Encodable, Sendable {}
+
+private struct RawRpcRequest<P: Encodable>: Encodable {
+    let id: String
+    let method: String
+    let params: P
+}
+
+private struct RawRpcResponse<R: Decodable>: Decodable {
+    let id: String
+    let result: R?
+    let error: RpcError?
+}
+
+public actor PlumeAPIClient {
+    private var config: ConnectionConfig
+    private let session: URLSession
+
+    public init(config: ConnectionConfig = .defaultLocal) {
+        self.config = config
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30
+        self.session = URLSession(configuration: cfg)
+    }
+
+    public func updateConfig(_ newConfig: ConnectionConfig) {
+        self.config = newConfig
+    }
+
+    public func currentConfig() -> ConnectionConfig {
+        config
+    }
+
+    public func call<P: Encodable & Sendable, R: Decodable & Sendable>(
+        method: String,
+        params: P
+    ) async throws -> R {
+        let req = RawRpcRequest(id: UUID().uuidString, method: method, params: params)
+        let payload = try JSONEncoder().encode(req)
+
+        let respData: Data
+        switch config {
+        case .localSocket(let path):
+            respData = try await sendOverUnixSocket(path: path, payload: payload)
+        case .remoteHTTP(let baseURL, let token):
+            respData = try await sendOverHTTP(baseURL: baseURL, token: token, payload: payload)
+        }
+
+        let decoded = try JSONDecoder().decode(RawRpcResponse<R>.self, from: respData)
+        if let err = decoded.error {
+            throw PlumeClientError.rpc(err)
+        }
+        guard let result = decoded.result else {
+            throw PlumeClientError.invalidResponse("missing result for \(method)")
+        }
+        return result
+    }
+
+    public func callEmpty<R: Decodable & Sendable>(method: String) async throws -> R {
+        return try await call(method: method, params: EmptyParams())
+    }
+
+    // MARK: - High-Level Typed API
+
+    public func status() async throws -> DaemonStatus {
+        try await callEmpty(method: "status")
+    }
+
+    public func getSettings() async throws -> AppSettings {
+        try await callEmpty(method: "get_settings")
+    }
+
+    public func updateSettings(_ settings: AppSettings, aiApiKey: String? = nil) async throws -> AppSettings {
+        struct P: Encodable, Sendable {
+            let settings: AppSettings
+            let ai_api_key_plaintext: String?
+        }
+        return try await call(method: "update_settings", params: P(settings: settings, ai_api_key_plaintext: aiApiKey))
+    }
+
+    public func listPresets() async throws -> [ProviderPreset] {
+        try await callEmpty(method: "accounts.presets")
+    }
+
+    public func listAccounts() async throws -> [AccountInfo] {
+        try await callEmpty(method: "accounts.list")
+    }
+
+    public func upsertAccount(_ config: AccountConfig, secretPlaintext: String? = nil) async throws {
+        struct P: Encodable, Sendable {
+            let config: AccountConfig
+            let secret_plaintext: String?
+        }
+        struct Res: Decodable, Sendable { let saved: Bool }
+        let _: Res = try await call(method: "accounts.upsert", params: P(config: config, secret_plaintext: secretPlaintext))
+    }
+
+    public func testAccount(_ config: AccountConfig, secretPlaintext: String? = nil) async throws -> AccountTestResult {
+        struct P: Encodable, Sendable {
+            let config: AccountConfig
+            let secret_plaintext: String?
+        }
+        return try await call(method: "accounts.test", params: P(config: config, secret_plaintext: secretPlaintext))
+    }
+
+    public func deleteAccount(id: String) async throws {
+        struct P: Encodable, Sendable { let account_id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let _: Res = try await call(method: "accounts.delete", params: P(account_id: id))
+    }
+
+    public func syncAccount(id: String) async throws {
+        struct P: Encodable, Sendable { let account_id: String }
+        struct Res: Decodable, Sendable { let synced: Int }
+        let _: Res = try await call(method: "accounts.sync_now", params: P(account_id: id))
+    }
+
+    public func listFolders(accountId: String? = nil) async throws -> [FolderInfo] {
+        struct P: Encodable, Sendable { let account_id: String? }
+        return try await call(method: "folders.list", params: P(account_id: accountId))
+    }
+
+    public func listMessages(
+        smartFolder: SmartFolder? = nil,
+        accountId: String? = nil,
+        folder: String? = nil,
+        unreadOnly: Bool = false,
+        limit: Int = 50
+    ) async throws -> [MessageSummary] {
+        struct P: Encodable, Sendable {
+            let smart_folder: SmartFolder?
+            let account_id: String?
+            let folder: String?
+            let unread_only: Bool
+            let limit: Int
+        }
+        return try await call(
+            method: "messages.list",
+            params: P(smart_folder: smartFolder, account_id: accountId, folder: folder, unread_only: unreadOnly, limit: limit)
+        )
+    }
+
+    public func readMessage(id: String, allowRemote: Bool = false) async throws -> MessageDetail {
+        struct P: Encodable, Sendable { let message_id: String; let allow_remote: Bool }
+        return try await call(method: "messages.read", params: P(message_id: id, allow_remote: allowRemote))
+    }
+
+    public func getThread(messageId: String) async throws -> [MessageSummary] {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "messages.thread", params: P(message_id: messageId))
+    }
+
+    public func searchMessages(query: String, accountId: String? = nil, remote: Bool = false, limit: Int = 40) async throws -> [MessageSummary] {
+        struct P: Encodable, Sendable {
+            let query: String
+            let account_id: String?
+            let remote: Bool
+            let limit: Int
+        }
+        return try await call(method: "messages.search", params: P(query: query, account_id: accountId, remote: remote, limit: limit))
+    }
+
+    public func setFlags(messageId: String, read: Bool? = nil, starred: Bool? = nil) async throws -> MessageSummary {
+        struct F: Encodable, Sendable { let read: Bool?; let starred: Bool? }
+        struct P: Encodable, Sendable { let message_id: String; let flags: F }
+        return try await call(method: "messages.set_flags", params: P(message_id: messageId, flags: F(read: read, starred: starred)))
+    }
+
+    public func moveMessage(messageId: String, toFolder: String) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String; let to_folder: String }
+        return try await call(method: "messages.move", params: P(message_id: messageId, to_folder: toFolder))
+    }
+
+    public func deleteMessage(messageId: String) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "messages.delete", params: P(message_id: messageId))
+    }
+
+    public func snoozeMessage(messageId: String, untilTs: Int64) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String; let until_ts: Int64 }
+        return try await call(method: "snooze.set", params: P(message_id: messageId, until_ts: untilTs))
+    }
+
+    public func cancelSnooze(messageId: String) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "snooze.cancel", params: P(message_id: messageId))
+    }
+
+    public func saveDraft(accountId: String, replaceUid: UInt32?, to: [EmailAddress], subject: String, textBody: String) async throws -> DraftSavedResult {
+        struct P: Encodable, Sendable {
+            let account_id: String
+            let replace_uid: UInt32?
+            let to: [EmailAddress]
+            let subject: String
+            let text_body: String
+        }
+        return try await call(
+            method: "drafts.save",
+            params: P(account_id: accountId, replace_uid: replaceUid, to: to, subject: subject, text_body: textBody)
+        )
+    }
+
+    public func enqueueSend(
+        accountId: String,
+        to: [EmailAddress],
+        cc: [EmailAddress] = [],
+        subject: String,
+        textBody: String,
+        inReplyTo: String? = nil,
+        undoWindowSecs: UInt64? = nil,
+        sendAtTs: Int64? = nil,
+        followUpAfterSecs: UInt64? = nil
+    ) async throws -> OutboxItem {
+        struct P: Encodable, Sendable {
+            let account_id: String
+            let idempotency_key: String
+            let to: [EmailAddress]
+            let cc: [EmailAddress]
+            let subject: String
+            let text_body: String
+            let in_reply_to: String?
+            let undo_window_secs: UInt64?
+            let send_at_ts: Int64?
+            let follow_up_after_secs: UInt64?
+        }
+        return try await call(
+            method: "send.enqueue",
+            params: P(
+                account_id: accountId,
+                idempotency_key: UUID().uuidString,
+                to: to,
+                cc: cc,
+                subject: subject,
+                text_body: textBody,
+                in_reply_to: inReplyTo,
+                undo_window_secs: undoWindowSecs,
+                send_at_ts: sendAtTs,
+                follow_up_after_secs: followUpAfterSecs
+            )
+        )
+    }
+
+    public func cancelSend(outboxId: String) async throws -> OutboxItem {
+        struct P: Encodable, Sendable { let outbox_id: String }
+        return try await call(method: "send.cancel", params: P(outbox_id: outboxId))
+    }
+
+    public func listOutbox(pendingOnly: Bool = false) async throws -> [OutboxItem] {
+        struct P: Encodable, Sendable { let pending_only: Bool }
+        return try await call(method: "outbox.list", params: P(pending_only: pendingOnly))
+    }
+
+    public func listOtps() async throws -> [OtpRecord] {
+        try await callEmpty(method: "otp.list")
+    }
+
+    public func downloadAttachment(messageId: String, partId: String) async throws -> AttachmentDownloadResult {
+        struct P: Encodable, Sendable { let message_id: String; let part_id: String }
+        return try await call(method: "attachments.download", params: P(message_id: messageId, part_id: partId))
+    }
+
+    public func trustSender(_ address: String) async throws {
+        struct P: Encodable, Sendable { let sender_address: String }
+        struct Res: Decodable, Sendable { let trusted: Bool }
+        let _: Res = try await call(method: "privacy.trust_sender", params: P(sender_address: address))
+    }
+
+    public func untrustSender(_ address: String) async throws {
+        struct P: Encodable, Sendable { let sender_address: String }
+        struct Res: Decodable, Sendable { let trusted: Bool }
+        let _: Res = try await call(method: "privacy.untrust_sender", params: P(sender_address: address))
+    }
+
+    public func listTrustedSenders() async throws -> [String] {
+        try await callEmpty(method: "privacy.list_trusted")
+    }
+
+    public func aiSummarize(messageId: String) async throws -> AiSummaryResult {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "ai.summarize", params: P(message_id: messageId))
+    }
+
+    public func aiTranslate(messageId: String, targetLanguage: String) async throws -> AiTranslateResult {
+        struct P: Encodable, Sendable { let message_id: String; let target_language: String }
+        return try await call(method: "ai.translate", params: P(message_id: messageId, target_language: targetLanguage))
+    }
+
+    public func aiExtractTodos(messageId: String) async throws -> [AiTodoItem] {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "ai.extract_todos", params: P(message_id: messageId))
+    }
+
+    public func aiDraftReply(messageId: String, instruction: String? = nil) async throws -> AiDraftReplyResult {
+        struct P: Encodable, Sendable { let message_id: String; let instruction: String? }
+        return try await call(method: "ai.draft_reply", params: P(message_id: messageId, instruction: instruction))
+    }
+
+    public func listTempAliases() async throws -> [TempAlias] {
+        try await callEmpty(method: "tempmail.list")
+    }
+
+    public func createTempAlias(note: String? = nil, ttlSecs: UInt64 = 3600) async throws -> TempAlias {
+        struct P: Encodable, Sendable { let note: String?; let ttl_secs: UInt64 }
+        return try await call(method: "tempmail.create", params: P(note: note, ttl_secs: ttlSecs))
+    }
+
+    public func deleteTempAlias(id: String) async throws {
+        struct P: Encodable, Sendable { let alias_id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let _: Res = try await call(method: "tempmail.delete", params: P(alias_id: id))
+    }
+
+    public func listTempMessages(aliasId: String) async throws -> [TempMessage] {
+        struct P: Encodable, Sendable { let alias_id: String }
+        return try await call(method: "tempmail.messages", params: P(alias_id: aliasId))
+    }
+
+    // MARK: - Transports
+
+    private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {
+        let url = baseURL.appendingPathComponent("rpc")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = payload
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 {
+                throw PlumeClientError.unauthorized
+            }
+            if !(200...299).contains(http.statusCode) {
+                throw PlumeClientError.connectionFailed("HTTP \(http.statusCode)")
+            }
+        }
+        return data
+    }
+
+    private func sendOverUnixSocket(path: String, payload: Data) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            let runner = UnixRpcRunner(path: path, payload: payload, continuation: continuation)
+            runner.start()
+        }
+    }
+
+    public func subscribeEvents() -> AsyncStream<DaemonEvent> {
+        let cfg = self.config
+        let urlSession = self.session
+        return AsyncStream { continuation in
+            let task = Task {
+                var backoff: UInt64 = 1
+                while !Task.isCancelled {
+                    switch cfg {
+                    case .localSocket(let path):
+                        await Self.streamUnixEvents(path: path, continuation: continuation)
+                    case .remoteHTTP(let baseURL, let token):
+                        await Self.streamSSEEvents(baseURL: baseURL, token: token, session: urlSession, continuation: continuation)
+                    }
+                    try? await Task.sleep(nanoseconds: backoff * 1_000_000_000)
+                    backoff = min(backoff * 2, 15)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    private static func streamUnixEvents(
+        path: String,
+        continuation: AsyncStream<DaemonEvent>.Continuation
+    ) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let runner = UnixEventRunner(path: path, continuation: continuation, done: done)
+            runner.start()
+        }
+    }
+
+    private static func streamSSEEvents(
+        baseURL: URL,
+        token: String,
+        session: URLSession,
+        continuation: AsyncStream<DaemonEvent>.Continuation
+    ) async {
+        var comps = URLComponents(url: baseURL.appendingPathComponent("events"), resolvingAgainstBaseURL: false)
+        if !token.isEmpty {
+            comps?.queryItems = [URLQueryItem(name: "token", value: token)]
+        }
+        guard let url = comps?.url else { return }
+        var req = URLRequest(url: url)
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        do {
+            let (bytes, _) = try await session.bytes(for: req)
+            for try await line in bytes.lines {
+                if line.hasPrefix("data:") {
+                    let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                    if let data = payload.data(using: .utf8) {
+                        continuation.yield(DaemonEvent.decode(from: data))
+                    }
+                }
+            }
+        } catch {
+            // Reconnect loop handles retry
+        }
+    }
+}

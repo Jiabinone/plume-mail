@@ -1,0 +1,26 @@
+[package]
+name = "plume-imap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-imap.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+futures-util.workspace = true
+mail-parser.workspace = true
+plume-core.workspace = true
+plume-oauth.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true

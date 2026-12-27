@@ -1,0 +1,13 @@
+# Plume Minimal Local Configuration (~/.plume/config.toml)
+# Secrets are stored encrypted in ~/.plume/vault.json (AES-256-GCM) or referenced via env/file.
+
+[daemon]
+mode = "socket"
+socket_path = "~/.plume/plume.sock"
+
+# Accounts can also be added directly via Plume.app -> Settings -> Accounts
+# [[accounts]]
+# id = "gmail"
+# display_name = "Personal Gmail"
+# proxy = "socks5h://127.0.0.1:7890"
+# protocol = "imap_smtp"

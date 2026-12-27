@@ -1,0 +1,82 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/plume-core",
+    "crates/plume-protocol",
+    "crates/plume-store",
+    "crates/plume-oauth",
+    "crates/plume-imap",
+    "crates/plume-smtp",
+    "crates/plume-gmail",
+    "crates/plume-graph",
+    "crates/plume-jmap",
+    "crates/plume-ai",
+    "crates/plume-daemon",
+    "crates/plume-cli",
+    "crates/plume",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+aes-gcm = "0.10"
+ammonia = "4"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "pool", "hostname", "builder", "tokio1-rustls-tls"] }
+mail-parser = { version = "1", features = ["full_encoding"] }
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2", "socks"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "std", "tls12", "ring"] }
+rustls-pki-types = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["rt", "compat"] }
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+webpki-roots = "1"
+
+plume-core = { path = "crates/plume-core" }
+plume-protocol = { path = "crates/plume-protocol" }
+plume-store = { path = "crates/plume-store" }
+plume-oauth = { path = "crates/plume-oauth" }
+plume-imap = { path = "crates/plume-imap" }
+plume-smtp = { path = "crates/plume-smtp" }
+plume-gmail = { path = "crates/plume-gmail" }
+plume-graph = { path = "crates/plume-graph" }
+plume-jmap = { path = "crates/plume-jmap" }
+plume-ai = { path = "crates/plume-ai" }
+plume-daemon = { path = "crates/plume-daemon" }
+plume-cli = { path = "crates/plume-cli" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

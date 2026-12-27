@@ -1,0 +1,20 @@
+services:
+  plume:
+    build: .
+    container_name: plume-daemon
+    restart: unless-stopped
+    ports:
+      - "${PLUME_PORT:-7878}:7878"
+    environment:
+      PLUME_HOME: /data
+      PLUME_MODE: http
+      PLUME_LISTEN: 0.0.0.0:7878
+      PLUME_MASTER_KEY: ${PLUME_MASTER_KEY}
+      PLUME_API_TOKEN_FILE: /data/api.token
+      PLUME_WEBHOOK_SECRET: ${PLUME_WEBHOOK_SECRET:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - plume_data:/data
+
+volumes:
+  plume_data:

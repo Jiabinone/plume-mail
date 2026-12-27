@@ -1,0 +1,16 @@
+[Unit]
+Description=Plume Mail Daemon
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/plume daemon --mode both --listen 127.0.0.1:7878 --api-token-file %h/.plume/api.token
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.plume
+
+[Install]
+WantedBy=default.target

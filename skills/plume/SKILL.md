@@ -1,0 +1,56 @@
+---
+name: plume
+description: Operate the Plume mail daemon via CLI (--json) or remote HTTP JSON-RPC/SSE to read, search, extract OTPs, snooze, draft, and safely send emails without ever accessing credentials.
+---
+
+# Plume Agent Skill
+
+## Security Guardrails
+1. **Never read credential files** (`~/.plume/master.key`, `~/.plume/vault.json`, `~/.plume/api.token`, OAuth token JSONs). Credentials stay isolated inside `plume daemon`.
+2. **Always ask user confirmation before `send` or `delete`.**
+3. **Always pass `--idempotency-key`** when calling `plume send` so retries never duplicate email delivery.
+
+## Common Commands (Local Unix Socket or Remote `--url`)
+
+```bash
+# Health & unread counts
+plume --json status
+
+# List unified inbox or smart folders (unified_inbox, needs_reply, follow_up, snoozed, verification_codes, starred, drafts, sent)
+plume --json list --smart unified_inbox --limit 20
+plume --json list --smart needs_reply
+
+# Read full email (remote images blocked by default)
+plume --json read <message_id>
+
+# Fast local FTS5 trigram search (supports Chinese substrings) or remote server search
+plume --json search "验证码" --limit 10
+plume --json search "from:github" --account gmail --remote
+
+# List recently extracted verification codes (OTPs)
+plume --json otp
+
+# Send with idempotency key & 5s undo window (or --send-at-ts for scheduled send)
+plume --json send --account work --idempotency-key "req-2026-001" \
+  --to bob@example.com --subject "Hello" --body "Hi Bob!" --undo-secs 5
+
+# Cancel within undo window or scheduled send
+plume --json cancel-send <outbox_id>
+
+# Snooze / Follow-up / Temp Mail / AI
+plume --json snooze <message_id> --until-ts 1766900000
+plume --json tempmail create --note "Trial signup" --ttl-secs 3600
+plume --json ai summarize <message_id>
+
+# Stream real-time events (NDJSON)
+plume watch
+```
+
+## Remote HTTP Mode (`curl`)
+
+```bash
+curl -fsS -X POST "$PLUME_URL/rpc" \
+  -H "Authorization: Bearer $PLUME_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"id":"1","method":"otp.list","params":{}}'
+```

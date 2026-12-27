@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+DIST_DIR="$ROOT_DIR/dist"
+APP_DIR="$DIST_DIR/Plume.app"
+CONTENTS_DIR="$APP_DIR/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+
+echo "[1/4] Building Rust plume release binary..."
+cargo build --release --bin plume --manifest-path "$ROOT_DIR/Cargo.toml"
+
+echo "[2/4] Building macOS SwiftUI PlumeApp release binary..."
+swift build -c release --package-path "$ROOT_DIR/apple"
+
+echo "[3/4] Assembling Plume.app bundle..."
+rm -rf "$APP_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin"
+
+cp "$ROOT_DIR/apple/.build/release/PlumeApp" "$MACOS_DIR/PlumeApp"
+cp "$ROOT_DIR/target/release/plume" "$RESOURCES_DIR/bin/plume"
+chmod +x "$MACOS_DIR/PlumeApp" "$RESOURCES_DIR/bin/plume"
+
+# Generate crisp programmatic macOS AppIcon.icns if not already present
+ICON_SRC="$ROOT_DIR/apple/AppIcon.icns"
+if [ ! -f "$ICON_SRC" ]; then
+  ICONSET_DIR="$(mktemp -d)/Plume.iconset"
+  mkdir -p "$ICONSET_DIR"
+  python3 - "$ICONSET_DIR" <<'PY'
+import sys, os, math, struct, zlib
+
+out_dir = sys.argv[1]
+
+def write_png(path, w, h, rgba):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        row_start = y * w * 4
+        raw.extend(rgba[row_start:row_start + w * 4])
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+    png += chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+def render_icon(size):
+    buf = bytearray(size * size * 4)
+    r_corner = size * 0.22
+    pad = size * 0.08
+    for y in range(size):
+        for x in range(size):
+            # Squircle-like rounded rect mask
+            dx = max(abs(x - size / 2) - (size / 2 - pad - r_corner), 0)
+            dy = max(abs(y - size / 2) - (size / 2 - pad - r_corner), 0)
+            dist = math.hypot(dx, dy)
+            alpha = max(0.0, min(1.0, (r_corner - dist) * 1.5))
+            if alpha <= 0:
+                continue
+            t = (x * 0.35 + y * 0.65) / size
+            # Deep Apple indigo -> cerulean gradient
+            r = int((34 + 28 * (1 - t)))
+            g = int((86 + 78 * (1 - t)))
+            b = int((218 + 34 * (1 - t)))
+
+            # Stylized envelope + feather chevron in white
+            nx = (x - size / 2) / (size * 0.32)
+            ny = (y - size / 2) / (size * 0.24)
+            in_env = abs(nx) < 1.0 and abs(ny) < 1.0
+            flap_dist = abs(ny + 0.55 - abs(nx) * 0.85)
+            border = (abs(abs(nx) - 1.0) < 0.09 or abs(abs(ny) - 1.0) < 0.11) and abs(nx) <= 1.05 and abs(ny) <= 1.05
+            if in_env and (border or (flap_dist < 0.12 and ny < 0.35)):
+                r, g, b = 250, 252, 255
+            elif in_env:
+                r = min(255, r + 26)
+                g = min(255, g + 26)
+                b = min(255, b + 20)
+
+            idx = (y * size + x) * 4
+            buf[idx] = r
+            buf[idx + 1] = g
+            buf[idx + 2] = b
+            buf[idx + 3] = int(alpha * 255)
+    return buf
+
+for sz in [16, 32, 64, 128, 256, 512]:
+    rgba = render_icon(sz)
+    write_png(os.path.join(out_dir, f"icon_{sz}x{sz}.png"), sz, sz, rgba)
+    if sz <= 256:
+        rgba2 = render_icon(sz * 2)
+        write_png(os.path.join(out_dir, f"icon_{sz}x{sz}@2x.png"), sz * 2, sz * 2, rgba2)
+PY
+  iconutil -c icns "$ICONSET_DIR" -o "$ICON_SRC"
+fi
+cp "$ICON_SRC" "$RESOURCES_DIR/AppIcon.icns"
+
+cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Plume</string>
+    <key>CFBundleExecutable</key>
+    <string>PlumeApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.plume.mail</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Plume</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
+echo "[4/4] Ad-hoc signing Plume.app..."
+codesign --force --deep --sign - "$APP_DIR"
+echo "Built successfully: $APP_DIR"

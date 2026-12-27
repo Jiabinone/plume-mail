@@ -1,0 +1,551 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+macro_rules! string_newtype {
+    ($name:ident) => {
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(pub String);
+
+        impl $name {
+            pub fn new(v: impl Into<String>) -> Self {
+                Self(v.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(value)
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self(value.to_owned())
+            }
+        }
+    };
+}
+
+string_newtype!(AccountId);
+string_newtype!(FolderPath);
+string_newtype!(MessageId);
+string_newtype!(OutboxId);
+string_newtype!(AliasId);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct MessageUid(pub u32);
+
+impl fmt::Display for MessageUid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailAddress {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub address: String,
+}
+
+impl EmailAddress {
+    pub fn new(name: Option<String>, address: impl Into<String>) -> Self {
+        Self {
+            name,
+            address: address.into(),
+        }
+    }
+
+    pub fn display_label(&self) -> &str {
+        self.name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(&self.address)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountColor {
+    #[default]
+    Blue,
+    Indigo,
+    Purple,
+    Pink,
+    Orange,
+    Amber,
+    Green,
+    Teal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountProtocol {
+    #[default]
+    ImapSmtp,
+    GmailApi,
+    MicrosoftGraph,
+    Jmap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SecretSource {
+    Env {
+        var: String,
+    },
+    File {
+        path: String,
+    },
+    Vault {
+        key_id: String,
+    },
+    Command {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImapConfig {
+    pub host: String,
+    #[serde(default = "default_imap_port")]
+    pub port: u16,
+    #[serde(default = "default_true")]
+    pub tls: bool,
+    #[serde(default)]
+    pub starttls: bool,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub use_xoauth2: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmtpConfig {
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    #[serde(default = "default_true")]
+    pub tls: bool,
+    #[serde(default)]
+    pub starttls: bool,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub use_xoauth2: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthAccountConfig {
+    pub provider: String,
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret_key: Option<String>,
+    pub token_file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountConfig {
+    pub id: AccountId,
+    pub display_name: String,
+    pub email: EmailAddress,
+    #[serde(default)]
+    pub color: AccountColor,
+    #[serde(default)]
+    pub protocol: AccountProtocol,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub proxy: Option<String>,
+    #[serde(default = "default_true")]
+    pub sync_on_start: bool,
+    #[serde(default)]
+    pub imap: Option<ImapConfig>,
+    #[serde(default)]
+    pub smtp: Option<SmtpConfig>,
+    #[serde(default)]
+    pub jmap_session_url: Option<String>,
+    #[serde(default)]
+    pub oauth: Option<OAuthAccountConfig>,
+    #[serde(default)]
+    pub secret: Option<SecretSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub id: AccountId,
+    pub display_name: String,
+    pub email: EmailAddress,
+    pub color: AccountColor,
+    pub protocol: AccountProtocol,
+    pub enabled: bool,
+    pub proxy: Option<String>,
+    pub state: AccountSyncState,
+    pub unread_count: u64,
+    pub last_sync_ts: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSyncState {
+    #[default]
+    Idle,
+    Syncing,
+    Connected,
+    Reconnecting,
+    Error,
+    Disabled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecialUse {
+    Inbox,
+    Sent,
+    Drafts,
+    Archive,
+    Trash,
+    Junk,
+    All,
+    Flagged,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderInfo {
+    pub account_id: AccountId,
+    pub path: FolderPath,
+    pub display_name: String,
+    pub special_use: SpecialUse,
+    pub unread_count: u64,
+    pub total_count: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartFolder {
+    UnifiedInbox,
+    NeedsReply,
+    FollowUp,
+    Snoozed,
+    VerificationCodes,
+    Starred,
+    Scheduled,
+    Drafts,
+    Sent,
+    TempMail,
+    Archive,
+    Trash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentMeta {
+    pub part_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub content_id: Option<String>,
+    #[serde(default)]
+    pub is_inline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageSummary {
+    pub id: MessageId,
+    pub account_id: AccountId,
+    pub folder_path: FolderPath,
+    pub uid: MessageUid,
+    pub message_id_header: Option<String>,
+    pub thread_id: String,
+    pub subject: String,
+    pub from: EmailAddress,
+    pub to: Vec<EmailAddress>,
+    pub date_ts: i64,
+    pub snippet: String,
+    pub is_read: bool,
+    pub is_starred: bool,
+    pub is_draft: bool,
+    pub has_attachments: bool,
+    pub needs_reply: bool,
+    pub snooze_until_ts: Option<i64>,
+    pub follow_up_at_ts: Option<i64>,
+    pub otp_code: Option<String>,
+    pub otp_service: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageDetail {
+    pub summary: MessageSummary,
+    pub cc: Vec<EmailAddress>,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+    pub text_body: String,
+    pub html_body: Option<String>,
+    pub sanitized_html: Option<String>,
+    pub blocked_remote_count: usize,
+    pub remote_allowed: bool,
+    pub sender_trusted: bool,
+    pub attachments: Vec<AttachmentMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftRequest {
+    pub account_id: AccountId,
+    #[serde(default)]
+    pub replace_uid: Option<MessageUid>,
+    #[serde(default)]
+    pub to: Vec<EmailAddress>,
+    #[serde(default)]
+    pub cc: Vec<EmailAddress>,
+    #[serde(default)]
+    pub bcc: Vec<EmailAddress>,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub text_body: String,
+    #[serde(default)]
+    pub html_body: Option<String>,
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+    #[serde(default)]
+    pub references: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxAttachmentRef {
+    pub upload_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendRequest {
+    pub account_id: AccountId,
+    pub idempotency_key: String,
+    pub to: Vec<EmailAddress>,
+    #[serde(default)]
+    pub cc: Vec<EmailAddress>,
+    #[serde(default)]
+    pub bcc: Vec<EmailAddress>,
+    pub subject: String,
+    pub text_body: String,
+    #[serde(default)]
+    pub html_body: Option<String>,
+    #[serde(default)]
+    pub in_reply_to: Option<String>,
+    #[serde(default)]
+    pub references: Vec<String>,
+    #[serde(default)]
+    pub attachments: Vec<OutboxAttachmentRef>,
+    #[serde(default)]
+    pub undo_window_secs: Option<u64>,
+    #[serde(default)]
+    pub send_at_ts: Option<i64>,
+    #[serde(default)]
+    pub follow_up_after_secs: Option<u64>,
+    #[serde(default)]
+    pub draft_uid: Option<MessageUid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    UndoWindow,
+    Scheduled,
+    Queued,
+    Sending,
+    Sent,
+    ArchivedInSent,
+    Canceled,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxItem {
+    pub id: OutboxId,
+    pub idempotency_key: String,
+    pub account_id: AccountId,
+    pub subject: String,
+    pub to: Vec<EmailAddress>,
+    pub status: OutboxStatus,
+    pub undo_until_ts: Option<i64>,
+    pub send_at_ts: Option<i64>,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub created_at_ts: i64,
+    pub updated_at_ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OtpRecord {
+    pub message_id: MessageId,
+    pub account_id: AccountId,
+    pub code: String,
+    pub service: Option<String>,
+    pub from: EmailAddress,
+    pub subject: String,
+    pub date_ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TempAlias {
+    pub id: AliasId,
+    pub address: String,
+    pub domain: String,
+    pub note: Option<String>,
+    pub expires_at_ts: i64,
+    pub created_at_ts: i64,
+    pub message_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TempMessage {
+    pub id: String,
+    pub alias_id: AliasId,
+    pub from_addr: String,
+    pub subject: String,
+    pub text_body: String,
+    pub html_body: Option<String>,
+    pub otp_code: Option<String>,
+    pub received_at_ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConfig {
+    pub enabled: bool,
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key_vault_id: Option<String>,
+    #[serde(default = "default_target_lang")]
+    pub target_language: String,
+    #[serde(default)]
+    pub proxy: Option<String>,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base_url: "https://api.openai.com/v1".to_owned(),
+            model: "gpt-4o-mini".to_owned(),
+            api_key_vault_id: None,
+            target_language: default_target_lang(),
+            proxy: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub block_remote_images: bool,
+    #[serde(default = "default_undo_secs")]
+    pub default_undo_window_secs: u64,
+    #[serde(default)]
+    pub auto_copy_otp: bool,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default = "default_temp_domain")]
+    pub temp_mail_domain: String,
+    #[serde(default)]
+    pub ai: AiConfig,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            block_remote_images: true,
+            default_undo_window_secs: default_undo_secs(),
+            auto_copy_otp: false,
+            notifications_enabled: true,
+            temp_mail_domain: default_temp_domain(),
+            ai: AiConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderPreset {
+    pub id: String,
+    pub name: String,
+    pub domains: Vec<String>,
+    pub protocol: AccountProtocol,
+    pub imap_host: Option<String>,
+    pub imap_port: Option<u16>,
+    pub imap_tls: bool,
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
+    pub smtp_tls: bool,
+    pub smtp_starttls: bool,
+    pub supports_oauth2: bool,
+    pub oauth_provider: Option<String>,
+    pub auth_hint: String,
+    pub suggested_color: AccountColor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSummaryResult {
+    pub tldr: String,
+    pub bullet_points: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTodoItem {
+    pub task: String,
+    pub due_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartFolderCounts {
+    pub unified_inbox: u64,
+    pub needs_reply: u64,
+    pub follow_up: u64,
+    pub snoozed: u64,
+    pub verification_codes: u64,
+    pub starred: u64,
+    pub scheduled: u64,
+    pub drafts: u64,
+    pub temp_mail: u64,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_imap_port() -> u16 {
+    993
+}
+
+fn default_smtp_port() -> u16 {
+    465
+}
+
+fn default_undo_secs() -> u64 {
+    5
+}
+
+fn default_target_lang() -> String {
+    "zh-CN".to_owned()
+}
+
+fn default_temp_domain() -> String {
+    "temp.plume.local".to_owned()
+}

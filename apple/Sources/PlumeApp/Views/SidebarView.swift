@@ -33,7 +33,14 @@ struct SidebarView: View {
             Section {
                 ForEach(store.accounts) { acct in
                     let isExpanded = expandedAccountIds.contains(acct.id)
-                    let acctFolders = store.folders.filter { $0.accountId == acct.id }
+                    let acctFolders = store.folders
+                        .filter { $0.accountId == acct.id }
+                        .sorted { lhs, rhs in
+                            let lo = folderSortOrder(lhs.specialUse)
+                            let ro = folderSortOrder(rhs.specialUse)
+                            if lo != ro { return lo < ro }
+                            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+                        }
 
                     Button {
                         withAnimation(.easeOut(duration: 0.18)) {
@@ -73,16 +80,15 @@ struct SidebarView: View {
                                     .frame(width: 12)
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 3)
                         .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(Color.primary.opacity(hoveredAccountId == acct.id ? 0.06 : 0))
+                                .padding(.horizontal, -6)
                         )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2))
                     .onHover { hovering in
                         hoveredAccountId = hovering ? acct.id : (hoveredAccountId == acct.id ? nil : hoveredAccountId)
                     }
@@ -113,10 +119,6 @@ struct SidebarView: View {
                         ForEach(acctFolders) { folder in
                             let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? folder.displayName
                             HStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                    .fill(acct.color.swiftUIColor.opacity(0.45))
-                                    .frame(width: 2, height: 14)
-                                    .padding(.leading, 10)
                                 Image(systemName: folderIcon(folder.specialUse))
                                     .font(.system(size: 13))
                                     .foregroundStyle(.secondary)
@@ -129,6 +131,7 @@ struct SidebarView: View {
                                     SidebarBadge(count: folder.unreadCount)
                                 }
                             }
+                            .padding(.leading, 30)
                             .tag(SidebarSelection.folder(accountId: acct.id, path: folder.path, displayName: folder.displayName))
                         }
                     }
@@ -167,14 +170,14 @@ struct SidebarView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
-                    store.selectedSettingsTab = .accounts
+                    store.selectedSettingsTab = .general
                     openSettings()
                 } label: {
-                    Image(systemName: "plus.circle")
+                    Image(systemName: "gearshape")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(store.l("sidebar.settings_help"))
+                .help(store.l("palette.settings.title"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -231,6 +234,20 @@ struct SidebarView: View {
         case .sent: .green
         case .tempMail: .pink
         case .archive, .trash: .secondary
+        }
+    }
+
+    private func folderSortOrder(_ use: SpecialUse) -> Int {
+        switch use {
+        case .inbox: 0
+        case .flagged: 1
+        case .drafts: 2
+        case .sent: 3
+        case .archive: 4
+        case .junk: 5
+        case .trash: 6
+        case .all: 7
+        case .custom: 8
         }
     }
 

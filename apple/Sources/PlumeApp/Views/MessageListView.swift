@@ -6,65 +6,79 @@ struct MessageListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Search & Filter Bar
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
+            if case .smart(.scheduled) = store.selection {
+                HStack {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField(store.l("search.placeholder"), text: $store.searchText)
-                        .textFieldStyle(.plain)
-                        .onSubmit {
-                            Task { await store.loadMessages() }
+                    Text(store.lf("scheduled.count", Int64(store.outboxItems.count)))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            } else {
+                // Search & Filter Bar
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField(store.l("search.placeholder"), text: $store.searchText)
+                            .textFieldStyle(.plain)
+                            .onSubmit {
+                                Task { await store.loadMessages() }
+                            }
+                        if !store.searchText.isEmpty {
+                            Button {
+                                store.searchText = ""
+                                Task { await store.loadMessages() }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
                         }
-                    if !store.searchText.isEmpty {
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.primary.opacity(0.055))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    HStack(spacing: 8) {
                         Button {
-                            store.searchText = ""
+                            store.unreadOnly.toggle()
                             Task { await store.loadMessages() }
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                            Label(store.l("filter.unread"), systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                                .font(.caption.weight(.medium))
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.primary.opacity(0.055))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                HStack(spacing: 8) {
-                    Button {
-                        store.unreadOnly.toggle()
-                        Task { await store.loadMessages() }
-                    } label: {
-                        Label(store.l("filter.unread"), systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                            .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(store.unreadOnly ? .blue : .secondary)
-
-                    if !store.searchText.isEmpty {
-                        Picker("", selection: $store.remoteSearch) {
-                            Text(store.l("search.scope.local")).tag(false)
-                            Text(store.l("search.scope.remote")).tag(true)
-                        }
-                        .pickerStyle(.segmented)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .frame(maxWidth: 130)
-                        .onChange(of: store.remoteSearch) { _, _ in
-                            Task { await store.loadMessages() }
-                        }
-                    }
+                        .tint(store.unreadOnly ? .blue : .secondary)
 
-                    Spacer()
-                    Text(store.lf("list.item_count", Int64(visibleItemCount)))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        if !store.searchText.isEmpty {
+                            Picker("", selection: $store.remoteSearch) {
+                                Text(store.l("search.scope.local")).tag(false)
+                                Text(store.l("search.scope.remote")).tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .controlSize(.small)
+                            .frame(maxWidth: 130)
+                            .onChange(of: store.remoteSearch) { _, _ in
+                                Task { await store.loadMessages() }
+                            }
+                        }
+
+                        Spacer()
+                        Text(store.lf("list.item_count", Int64(visibleItemCount)))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
 
             Divider()
 
@@ -151,47 +165,55 @@ struct MessageListView: View {
     }
 
     private var scheduledOutboxList: some View {
-        List {
+        Group {
             if store.outboxItems.isEmpty {
                 ContentUnavailableView(store.l("scheduled.empty"), systemImage: "calendar.badge.clock")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ForEach(store.outboxItems) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                                .font(.headline)
-                            Spacer()
-                            Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.blue.opacity(0.15))
-                                .foregroundStyle(.blue)
-                                .clipShape(Capsule())
-                        }
-                        Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let sendAt = item.sendAtTs {
-                            let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
-                                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                            )
-                            Text(store.lf("scheduled.send_at", formatted))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                        if item.status == .scheduled || item.status == .undoWindow {
-                            Button(store.l("action.cancel_send"), role: .destructive) {
-                                Task { await store.undoSend(outboxId: item.id) }
+                List(selection: $store.selectedOutboxId) {
+                    ForEach(store.outboxItems) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
+                                    .font(.headline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.blue.opacity(0.15))
+                                    .foregroundStyle(.blue)
+                                    .clipShape(Capsule())
                             }
-                            .controlSize(.small)
+                            Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let sendAt = item.sendAtTs {
+                                let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
+                                    Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                                )
+                                Text(store.lf("scheduled.send_at", formatted))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if item.status == .scheduled || item.status == .undoWindow {
+                                Button(store.l("action.cancel_send"), role: .destructive) {
+                                    Task { await store.undoSend(outboxId: item.id) }
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.red)
+                                .controlSize(.small)
+                            }
                         }
+                        .padding(.vertical, 4)
+                        .tag(item.id)
                     }
-                    .padding(.vertical, 4)
                 }
+                .listStyle(.inset)
             }
         }
-        .listStyle(.inset)
     }
 
     private var headerTitle: String {

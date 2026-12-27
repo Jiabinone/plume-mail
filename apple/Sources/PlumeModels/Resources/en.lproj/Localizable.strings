@@ -54,7 +54,10 @@
 
 /* Toasts & Banners */
 "toast.copied_otp" = "Copied verification code";
+"toast.copied_alias" = "Copied temp address";
 "toast.sending_subject" = "Sending \"%@\"...";
+"offline.banner.retry" = "Reconnect";
+"offline.banner.settings" = "Connection Settings";
 
 /* Sidebar */
 "sidebar.section.smart_views" = "Smart Views";
@@ -69,6 +72,7 @@
 "status.offline" = "Offline";
 "status.connected" = "Connected";
 "status.disconnected" = "Disconnected";
+"status.pending_apply" = "Unsaved changes — click Apply & Reconnect";
 
 /* Smart Folders */
 "smart_folder.unified_inbox" = "Unified Inbox";
@@ -166,7 +170,10 @@
 "list.search_empty.title" = "No Matching Emails";
 "list.search_empty.description" = "Try another keyword or switch to Remote search.";
 "scheduled.empty" = "No Scheduled Mail";
+"scheduled.count" = "%lld scheduled";
 "scheduled.send_at" = "Scheduled for %@";
+"scheduled.empty_detail.title" = "Select a Scheduled Email";
+"scheduled.empty_detail.description" = "Choose an outgoing item to inspect recipients, body, or cancel sending.";
 "badge.needs_reply" = "Needs Reply";
 "badge.snoozed" = "Snoozed";
 
@@ -192,7 +199,7 @@
 /* AI Assistant */
 "ai.title" = "AI Assistant";
 "ai.summarize" = "Summarize";
-"ai.translate" = "Translate (%@)";
+"ai.translate" = "Translate";
 "ai.extract_todos" = "Extract Todos";
 "ai.draft_reply" = "Draft Reply";
 "ai.analyzing" = "Analyzing email...";
@@ -229,6 +236,7 @@
 "compose.subject_placeholder" = "Subject";
 "compose.draft_saved" = "Draft saved";
 "compose.followup_toggle" = "Follow-up if no reply in %lldd";
+"compose.followup_days" = "%lldd";
 "compose.confirm_schedule" = "Confirm Schedule";
 "compose.send_in_1h" = "Send in 1 Hour";
 "compose.tomorrow_9am" = "Tomorrow 9:00 AM";
@@ -304,6 +312,8 @@
 "onboarding.empty.title" = "No Mail Accounts Yet";
 "onboarding.empty.description" = "Connect Gmail, iCloud, QQ, 163, Outlook, or any IMAP mailbox in seconds.";
 "onboarding.empty.cta" = "Add First Account";
+"onboarding.error.empty_email" = "Please enter a valid email address (e.g. name@example.com).";
+"onboarding.error.empty_secret" = "Please enter your password or authorization code.";
 "onboarding.error.auth" = "Authentication failed. Please make sure you entered an App Password or Authorization Code instead of your web login password.";
 "onboarding.error.network_proxy" = "Could not reach the mail server. Check your network, or expand Advanced Options to configure a local proxy.";
 "onboarding.error.network" = "Could not reach the mail server. Please verify your internet connection and server settings.";
@@ -362,6 +372,9 @@
 "tempmail.copy_address" = "Copy Address";
 "tempmail.delete_alias" = "Delete Alias";
 "tempmail.from_prefix" = "From: %@";
+"tempmail.empty_detail.title" = "Select a Temp Alias";
+"tempmail.empty_detail.description" = "Generate a disposable alias or select one on the left to inspect incoming messages.";
+"tempmail.no_messages" = "No messages received for this alias yet.";
 
 /* Relative Time */
 "time.now" = "Now";

@@ -39,8 +39,12 @@ struct ComposeWindowView: View {
                     Text(store.l("compose.to"))
                         .foregroundStyle(.secondary)
                         .frame(width: 64, alignment: .trailing)
-                    TextField(store.l("compose.to_placeholder"), text: $store.composeState.to)
-                        .textFieldStyle(.plain)
+                    TextField(
+                        "",
+                        text: $store.composeState.to,
+                        prompt: Text(store.l("compose.to_placeholder")).foregroundStyle(.secondary.opacity(0.8))
+                    )
+                    .textFieldStyle(.plain)
                 }
 
                 Divider()
@@ -48,8 +52,12 @@ struct ComposeWindowView: View {
                     Text(store.l("compose.cc"))
                         .foregroundStyle(.secondary)
                         .frame(width: 64, alignment: .trailing)
-                    TextField(store.l("compose.cc_placeholder"), text: $store.composeState.cc)
-                        .textFieldStyle(.plain)
+                    TextField(
+                        "",
+                        text: $store.composeState.cc,
+                        prompt: Text(store.l("compose.cc_placeholder")).foregroundStyle(.secondary.opacity(0.8))
+                    )
+                    .textFieldStyle(.plain)
                 }
 
                 Divider()
@@ -57,9 +65,13 @@ struct ComposeWindowView: View {
                     Text(store.l("compose.subject"))
                         .foregroundStyle(.secondary)
                         .frame(width: 64, alignment: .trailing)
-                    TextField(store.l("compose.subject_placeholder"), text: $store.composeState.subject)
-                        .textFieldStyle(.plain)
-                        .font(.headline)
+                    TextField(
+                        "",
+                        text: $store.composeState.subject,
+                        prompt: Text(store.l("compose.subject_placeholder")).foregroundStyle(.secondary.opacity(0.8))
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.headline)
                 }
             }
             .padding(14)
@@ -68,8 +80,10 @@ struct ComposeWindowView: View {
 
             TextEditor(text: $store.composeState.body)
                 .font(.body)
-                .padding(12)
+                .scrollContentBackground(.hidden)
+                .padding(14)
                 .frame(minHeight: 260)
+                .background(Color(nsColor: .textBackgroundColor))
                 .onChange(of: store.composeState.body) { _, _ in
                     scheduleDraftAutosave()
                 }
@@ -77,12 +91,24 @@ struct ComposeWindowView: View {
             Divider()
 
             // Footer Action Bar
-            HStack(spacing: 12) {
-                Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
+                        .toggleStyle(.checkbox)
+                        .font(.caption)
+                    if followUpEnabled {
+                        Picker("", selection: $followUpDays) {
+                            ForEach([1, 3, 5, 7], id: \.self) { days in
+                                Text(store.lf("compose.followup_days", Int64(days))).tag(days)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: 68)
+                    }
+                }
 
-                Spacer()
+                Spacer(minLength: 12)
 
                 if showSchedulePicker {
                     DatePicker("", selection: $scheduleDate, in: Date()...)
@@ -98,7 +124,7 @@ struct ComposeWindowView: View {
                             }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
@@ -125,6 +151,8 @@ struct ComposeWindowView: View {
                 } label: {
                     Label(store.l("compose.schedule"), systemImage: "calendar.badge.clock")
                 }
+                .buttonStyle(.bordered)
+                .fixedSize()
                 .controlSize(.regular)
 
                 Button {
@@ -140,13 +168,16 @@ struct ComposeWindowView: View {
                     Label(store.l("compose.send"), systemImage: "paperplane.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(store.composeState.to.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background(.ultraThinMaterial)
         }
-        .frame(minWidth: 620, minHeight: 480)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 640, minHeight: 480)
     }
 
     private func scheduleDraftAutosave() {

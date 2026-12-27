@@ -4,54 +4,92 @@ import SwiftUI
 struct MainSplitView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            NavigationSplitView {
-                SidebarView(store: store)
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 244, max: 285)
-            } content: {
-                MessageListView(store: store)
-                    .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
-            } detail: {
-                MessageDetailView(store: store)
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        Task { await store.refreshAll() }
-                    } label: {
-                        Label(store.l("toolbar.sync"), systemImage: "arrow.clockwise")
-                    }
-                    .help(store.l("toolbar.sync_help"))
-
-                    Button {
-                        openWindow(id: "compose")
-                    } label: {
-                        Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
-                    }
-                    .help(store.l("toolbar.compose_help"))
-
-                    Button {
-                        withAnimation(PlumeMotion.snappy) {
-                            store.showCommandPalette.toggle()
+            VStack(spacing: 0) {
+                if !store.isConnected, let err = store.statusError {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi.slash")
+                            .foregroundStyle(.orange)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button(store.l("offline.banner.retry")) {
+                            Task { await store.refreshAll() }
                         }
-                    } label: {
-                        Label(store.l("toolbar.command_palette"), systemImage: "command")
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Button(store.l("offline.banner.settings")) {
+                            store.selectedSettingsTab = .connection
+                            openSettings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
                     }
-                    .help(store.l("toolbar.command_palette_help"))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.14))
+                    Divider()
+                }
+
+                NavigationSplitView {
+                    SidebarView(store: store)
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 244, max: 285)
+                } content: {
+                    if case .smart(.tempMail) = store.selection {
+                        TempMailAliasListView(store: store)
+                            .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
+                    } else {
+                        MessageListView(store: store)
+                            .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
+                    }
+                } detail: {
+                    MessageDetailView(store: store)
+                }
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button {
+                            Task { await store.refreshAll() }
+                        } label: {
+                            Label(store.l("toolbar.sync"), systemImage: "arrow.clockwise")
+                        }
+                        .help(store.l("toolbar.sync_help"))
+
+                        Button {
+                            openWindow(id: "compose")
+                        } label: {
+                            Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
+                        }
+                        .help(store.l("toolbar.compose_help"))
+
+                        Button {
+                            withAnimation(PlumeMotion.snappy) {
+                                store.showCommandPalette.toggle()
+                            }
+                        } label: {
+                            Label(store.l("toolbar.command_palette"), systemImage: "command")
+                        }
+                        .help(store.l("toolbar.command_palette_help"))
+                    }
                 }
             }
+            .disabled(store.showCommandPalette)
 
-            // Floating Copied OTP Pill
-            if let code = store.copiedOtpBanner {
+            // Floating Copied Toast Pill
+            if let label = store.copiedToastLabel, let value = store.copiedToastValue {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.teal)
-                    Text(store.l("toast.copied_otp"))
+                    Text(label)
                         .font(.callout)
-                    Text(code)
+                    Text(value)
                         .font(.callout.monospaced().weight(.bold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

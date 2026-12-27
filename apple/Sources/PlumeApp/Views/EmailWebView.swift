@@ -55,6 +55,9 @@ struct EmailWebView: NSViewRepresentable {
     }
 
     private func loadWrappedHTML(into webView: WKWebView) {
+        let blockedImageCSS = allowRemote
+            ? ""
+            : "img[data-plume-blocked-src] { display: none !important; }"
         let wrapped = """
         <!doctype html>
         <html>
@@ -78,14 +81,7 @@ struct EmailWebView: NSViewRepresentable {
             a { color: #4da3ff; }
           }
           img { max-width: 100%; height: auto; border-radius: 6px; }
-          img[data-plume-blocked-src] {
-            display: inline-block;
-            padding: 6px 10px;
-            border: 1px dashed rgba(128,128,128,0.45);
-            border-radius: 6px;
-            font-size: 12px;
-            color: gray;
-          }
+          \(blockedImageCSS)
           blockquote {
             border-left: 3px solid rgba(128,128,128,0.35);
             margin: 12px 0;

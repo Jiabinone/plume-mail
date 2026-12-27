@@ -51,9 +51,21 @@ final class AppStore {
     var localSocketPath: String
     var remoteBaseURL: String = "http://127.0.0.1:7878"
     var remoteToken: String = ""
+    var appliedConnectionMode: String = "local"
+    var appliedLocalSocketPath: String = ""
+    var appliedRemoteBaseURL: String = "http://127.0.0.1:7878"
+    var appliedRemoteToken: String = ""
     var isConnected: Bool = false
     var isDemoMode: Bool = false
     var statusError: String? = nil
+
+    var hasPendingConnectionChanges: Bool {
+        if connectionMode != appliedConnectionMode { return true }
+        if connectionMode == "local" {
+            return localSocketPath != appliedLocalSocketPath
+        }
+        return remoteBaseURL != appliedRemoteBaseURL || remoteToken != appliedRemoteToken
+    }
 
     var accounts: [AccountInfo] = []
     var folders: [FolderInfo] = []
@@ -69,6 +81,7 @@ final class AppStore {
     var selectedDetail: MessageDetail? = nil
     var threadMessages: [MessageSummary] = []
     var outboxItems: [OutboxItem] = []
+    var selectedOutboxId: String? = nil
     var otpRecords: [OtpRecord] = []
     var tempAliases: [TempAlias] = []
     var selectedTempAliasId: String? = nil
@@ -104,7 +117,8 @@ final class AppStore {
     var showCommandPalette: Bool = false
     var selectedSettingsTab: SettingsTab = .general
     var activeUndoToast: UndoToast? = nil
-    var copiedOtpBanner: String? = nil
+    var copiedToastLabel: String? = nil
+    var copiedToastValue: String? = nil
     var composeState: ComposeDraftState = ComposeDraftState()
     var quickLookURL: URL? = nil
 
@@ -152,6 +166,10 @@ final class AppStore {
         self.connectionMode = mode
         self.remoteBaseURL = baseURL
         self.remoteToken = token
+        self.appliedLocalSocketPath = sock
+        self.appliedConnectionMode = mode
+        self.appliedRemoteBaseURL = baseURL
+        self.appliedRemoteToken = token
         self.launchLanguageOverride = Self.parseLaunchLanguageOverride()
 
         let initialConfig: ConnectionConfig
@@ -221,6 +239,11 @@ final class AppStore {
         defaults.set(remoteBaseURL, forKey: "plume.remoteBaseURL")
         defaults.set(remoteToken, forKey: "plume.remoteToken")
 
+        appliedConnectionMode = connectionMode
+        appliedLocalSocketPath = localSocketPath
+        appliedRemoteBaseURL = remoteBaseURL
+        appliedRemoteToken = remoteToken
+
         if connectionMode == "remote", let url = URL(string: remoteBaseURL) {
             await client.updateConfig(.remoteHTTP(baseURL: url, token: remoteToken))
         } else {
@@ -286,6 +309,11 @@ final class AppStore {
                 case .smart(let sf):
                     if sf == .scheduled {
                         outboxItems = try await client.listOutbox(pendingOnly: true)
+                        if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
+                            selectedOutboxId = outboxItems.first?.id
+                        } else if selectedOutboxId == nil {
+                            selectedOutboxId = outboxItems.first?.id
+                        }
                         messages = []
                     } else if sf == .tempMail {
                         tempAliases = try await client.listTempAliases()
@@ -353,16 +381,26 @@ final class AppStore {
     }
 
     func copyOtp(_ code: String) {
+        copyWithToast(value: code, label: l("toast.copied_otp"))
+    }
+
+    func copyTempAlias(_ address: String) {
+        copyWithToast(value: address, label: l("toast.copied_alias"))
+    }
+
+    private func copyWithToast(value: String, label: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
+        NSPasteboard.general.setString(value, forType: .string)
         withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
-            copiedOtpBanner = code
+            copiedToastLabel = label
+            copiedToastValue = value
         }
         Task {
             try? await Task.sleep(nanoseconds: 2_200_000_000)
-            if copiedOtpBanner == code {
+            if copiedToastValue == value && copiedToastLabel == label {
                 withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
-                    copiedOtpBanner = nil
+                    copiedToastLabel = nil
+                    copiedToastValue = nil
                 }
             }
         }
@@ -485,6 +523,9 @@ final class AppStore {
                 }
             }
             outboxItems = (try? await client.listOutbox(pendingOnly: false)) ?? outboxItems
+            if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
+                selectedOutboxId = outboxItems.first?.id
+            }
             await refreshCounts()
         }
     }
@@ -703,8 +744,7 @@ final class AppStore {
             tempAliases.insert(alias, at: 0)
             selectedTempAliasId = alias.id
             tempMessages = []
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(alias.address, forType: .string)
+            copyTempAlias(alias.address)
             await refreshCounts()
         }
     }

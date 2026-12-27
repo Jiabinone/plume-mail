@@ -10,7 +10,17 @@ struct MessageDetailView: View {
     var body: some View {
         Group {
             if case .smart(.tempMail) = store.selection {
-                TempMailView(store: store)
+                TempMailMessagesDetailView(store: store)
+            } else if case .smart(.scheduled) = store.selection {
+                if let item = store.outboxItems.first(where: { $0.id == store.selectedOutboxId }) {
+                    scheduledDetailView(item)
+                } else {
+                    ContentUnavailableView(
+                        store.l("scheduled.empty_detail.title"),
+                        systemImage: "calendar.badge.clock",
+                        description: Text(store.l("scheduled.empty_detail.description"))
+                    )
+                }
             } else if let detail = store.selectedDetail {
                 VStack(spacing: 0) {
                     detailHeader(detail)
@@ -164,6 +174,64 @@ struct MessageDetailView: View {
         let box = SendableSessionBox(session: session)
         nonisolated(unsafe) let reqs = requests
         return try await box.session.translations(from: reqs)
+    }
+
+    private func scheduledDetailView(_ item: OutboxItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
+                        .font(.title3.weight(.semibold))
+                        .textSelection(.enabled)
+                    Spacer()
+                    Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.blue.opacity(0.15))
+                        .foregroundStyle(.blue)
+                        .clipShape(Capsule())
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if let sendAt = item.sendAtTs {
+                        let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
+                            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                        )
+                        Label(store.lf("scheduled.send_at", formatted), systemImage: "calendar.badge.clock")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                    }
+                    if let err = item.lastError, !err.isEmpty {
+                        Label(err, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                if item.status == .scheduled || item.status == .undoWindow {
+                    HStack {
+                        Button(role: .destructive) {
+                            Task { await store.undoSend(outboxId: item.id) }
+                        } label: {
+                            Label(store.l("action.cancel_send"), systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(24)
+
+            Divider()
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func detailHeader(_ detail: MessageDetail) -> some View {
@@ -577,7 +645,7 @@ struct MessageDetailView: View {
                     .foregroundStyle(.indigo)
                 Spacer()
                 Button(store.l("ai.summarize")) { Task { await store.runAiSummarize() } }
-                Button(store.lf("ai.translate", targetLang)) {
+                Button(store.l("ai.translate")) {
                     Task {
                         let mapped = TranslationTargetLanguage.from(code: targetLang)
                         await store.requestTranslation(for: detail, target: mapped, engine: .ai)

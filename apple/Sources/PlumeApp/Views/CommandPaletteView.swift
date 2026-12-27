@@ -131,6 +131,9 @@ struct CommandPaletteView: View {
         .onAppear {
             selectedIndex = 0
             searchFocused = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                searchFocused = true
+            }
         }
         .onChange(of: query) { _, _ in
             selectedIndex = 0

@@ -51,7 +51,7 @@ public enum AccountOnboardingHelper {
                 shortBadgeText: "365",
                 symbolName: nil,
                 emailPlaceholder: "name@outlook.com",
-                domainHint: "outlook.com / hotmail.com",
+                domainHint: "outlook.com",
                 secretLabelKey: "onboarding.secret.outlook",
                 helpURL: URL(string: "https://account.live.com/proofs/manage/additional"),
                 recommendsProxyHint: true
@@ -162,6 +162,19 @@ public enum AccountOnboardingHelper {
         let key = "preset.\(preset.id).short"
         let value = L10n.string(key, localeCode: localeCode)
         return value == key ? preset.localizedName(localeCode: localeCode) : value
+    }
+
+    public static func isValidEmail(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return false }
+        let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        let local = parts[0]
+        let domain = parts[1]
+        guard !local.isEmpty, !domain.isEmpty, domain.contains(".") else { return false }
+        let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.allSatisfy({ !$0.isEmpty }), let tld = labels.last, tld.count >= 2 else { return false }
+        return true
     }
 
     public static func detectPreset(forEmail email: String, in presets: [ProviderPreset]) -> ProviderPreset? {

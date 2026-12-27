@@ -54,7 +54,10 @@
 
 /* Toasts & Banners */
 "toast.copied_otp" = "已复制验证码";
+"toast.copied_alias" = "已复制临时邮箱地址";
 "toast.sending_subject" = "正在发送「%@」...";
+"offline.banner.retry" = "重连";
+"offline.banner.settings" = "连接设置";
 
 /* Sidebar */
 "sidebar.section.smart_views" = "智能视图";
@@ -69,6 +72,7 @@
 "status.offline" = "已离线";
 "status.connected" = "已连接";
 "status.disconnected" = "未连接";
+"status.pending_apply" = "有未应用更改，请点击「应用并重连」";
 
 /* Smart Folders */
 "smart_folder.unified_inbox" = "统一收件箱";
@@ -166,7 +170,10 @@
 "list.search_empty.title" = "未找到匹配邮件";
 "list.search_empty.description" = "请尝试更换关键词，或切换为云端搜索。";
 "scheduled.empty" = "暂无定时发送邮件";
+"scheduled.count" = "%lld 封定时发送";
 "scheduled.send_at" = "计划发送时间：%@";
+"scheduled.empty_detail.title" = "选择一封定时邮件";
+"scheduled.empty_detail.description" = "在左侧选择待发送项目以查看收件人、正文或取消发送。";
 "badge.needs_reply" = "待回复";
 "badge.snoozed" = "已推迟";
 
@@ -192,7 +199,7 @@
 /* AI Assistant */
 "ai.title" = "AI 助手";
 "ai.summarize" = "生成摘要";
-"ai.translate" = "翻译 (%@)";
+"ai.translate" = "翻译";
 "ai.extract_todos" = "提取待办";
 "ai.draft_reply" = "起草回复";
 "ai.analyzing" = "正在分析邮件...";
@@ -229,6 +236,7 @@
 "compose.subject_placeholder" = "请输入主题";
 "compose.draft_saved" = "草稿已保存";
 "compose.followup_toggle" = "%lld 天内无回复则提醒跟进";
+"compose.followup_days" = "%lld 天";
 "compose.confirm_schedule" = "确认定时发送";
 "compose.send_in_1h" = "1 小时后发送";
 "compose.tomorrow_9am" = "明天上午 9:00";
@@ -304,6 +312,8 @@
 "onboarding.empty.title" = "尚未添加邮箱账户";
 "onboarding.empty.description" = "支持向导一键接入 Gmail、iCloud、QQ、163、Outlook 或任意 IMAP 邮箱。";
 "onboarding.empty.cta" = "添加第一个邮箱";
+"onboarding.error.empty_email" = "请输入有效的邮箱地址（如 name@example.com）。";
+"onboarding.error.empty_secret" = "请输入邮箱密码或授权码。";
 "onboarding.error.auth" = "认证失败：请确认填写的是「应用专用密码 / 授权码」，而不是邮箱网页登录密码。";
 "onboarding.error.network_proxy" = "无法连接邮件服务器：请检查网络，或展开「高级选项」配置本地代理（如 socks5h://127.0.0.1:7890）。";
 "onboarding.error.network" = "无法连接邮件服务器：请检查网络连接或服务器地址与端口。";
@@ -362,6 +372,9 @@
 "tempmail.copy_address" = "复制地址";
 "tempmail.delete_alias" = "删除别名";
 "tempmail.from_prefix" = "发件人：%@";
+"tempmail.empty_detail.title" = "选择一个临时邮箱别名";
+"tempmail.empty_detail.description" = "在左侧生成新的临时邮箱，或选择一个别名查看收到的邮件。";
+"tempmail.no_messages" = "该临时邮箱暂未收到任何邮件。";
 
 /* Relative Time */
 "time.now" = "刚刚";

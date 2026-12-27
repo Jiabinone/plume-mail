@@ -215,6 +215,14 @@ import PlumeClient
     let tlsErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "TLS handshake error", presetId: "custom", localeCode: "en")
     #expect(tlsErr.contains("TLS"))
 
+    #expect(AccountOnboardingHelper.isValidEmail("user@linux.do"))
+    #expect(AccountOnboardingHelper.isValidEmail("alice.smith+tag@company.co.uk"))
+    #expect(!AccountOnboardingHelper.isValidEmail(""))
+    #expect(!AccountOnboardingHelper.isValidEmail("invalid"))
+    #expect(!AccountOnboardingHelper.isValidEmail("foo@"))
+    #expect(!AccountOnboardingHelper.isValidEmail("foo@bar"))
+    #expect(!AccountOnboardingHelper.isValidEmail("foo bar@example.com"))
+
     for pid in ["gmail", "outlook", "icloud", "qq", "exmail", "linuxdo", "netease163", "netease126", "alimail", "fastmail", "custom"] {
         let p = AccountOnboardingHelper.profile(for: pid)
         #expect(p.shortBadgeText != nil || p.symbolName != nil)

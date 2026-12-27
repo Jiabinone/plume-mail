@@ -772,35 +772,93 @@ async fn handle_ai_rpc(
     }
 
     if state.config.demo_mode {
+        let is_cjk = detail
+            .summary
+            .subject
+            .chars()
+            .chain(detail.text_body.chars())
+            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
         let val = match method {
-            "ai.summarize" => serde_json::to_value(plume_core::AiSummaryResult {
-                tldr: format!("Summary of \"{}\": {}", detail.summary.subject, detail.summary.snippet),
-                bullet_points: vec![
-                    format!("Sender: {}", detail.summary.from.display_label()),
-                    "Configure your OpenAI-compatible API endpoint in Settings -> AI Assistant for live LLM analysis.".to_owned(),
-                ],
-            })
-            .unwrap(),
-            "ai.translate" => serde_json::to_value(AiTranslateResult {
-                target_language: p.target_language.unwrap_or(settings.ai.target_language),
-                translated_subject: format!("[Translated] {}", detail.summary.subject),
-                translated_body: detail.text_body.clone(),
-            })
-            .unwrap(),
-            "ai.extract_todos" => serde_json::to_value(vec![plume_core::AiTodoItem {
-                task: format!("Review & respond to \"{}\"", detail.summary.subject),
-                due_hint: Some("Today 16:00".to_owned()),
-            }])
-            .unwrap(),
-            _ => serde_json::to_value(AiDraftReplyResult {
-                subject: format!("Re: {}", detail.summary.subject),
-                body: format!(
-                    "Hi {},\n\nThanks for reaching out regarding \"{}\". Everything looks good on my end—let's proceed as planned.\n\nBest,",
-                    detail.summary.from.display_label(),
-                    detail.summary.subject
-                ),
-            })
-            .unwrap(),
+            "ai.summarize" => {
+                if is_cjk {
+                    serde_json::to_value(plume_core::AiSummaryResult {
+                        tldr: format!(
+                            "摘要：《{}》：{}",
+                            detail.summary.subject, detail.summary.snippet
+                        ),
+                        bullet_points: vec![
+                            format!("发件人：{}", detail.summary.from.display_label()),
+                            "在「设置 → AI 助手」配置 OpenAI 兼容接口即可启用实时大模型分析。"
+                                .to_owned(),
+                        ],
+                    })
+                    .unwrap()
+                } else {
+                    serde_json::to_value(plume_core::AiSummaryResult {
+                        tldr: format!(
+                            "Summary of \"{}\": {}",
+                            detail.summary.subject, detail.summary.snippet
+                        ),
+                        bullet_points: vec![
+                            format!("Sender: {}", detail.summary.from.display_label()),
+                            "Configure your OpenAI-compatible API endpoint in Settings -> AI Assistant for live LLM analysis.".to_owned(),
+                        ],
+                    })
+                    .unwrap()
+                }
+            }
+            "ai.translate" => {
+                let target_lang = p.target_language.unwrap_or(settings.ai.target_language);
+                let prefix = if target_lang.to_lowercase().starts_with("zh") {
+                    "[译文]"
+                } else {
+                    "[Translated]"
+                };
+                serde_json::to_value(AiTranslateResult {
+                    target_language: target_lang,
+                    translated_subject: format!("{} {}", prefix, detail.summary.subject),
+                    translated_body: detail.text_body.clone(),
+                })
+                .unwrap()
+            }
+            "ai.extract_todos" => {
+                if is_cjk {
+                    serde_json::to_value(vec![plume_core::AiTodoItem {
+                        task: format!("审阅并回复《{}》", detail.summary.subject),
+                        due_hint: Some("今天 16:00".to_owned()),
+                    }])
+                    .unwrap()
+                } else {
+                    serde_json::to_value(vec![plume_core::AiTodoItem {
+                        task: format!("Review & respond to \"{}\"", detail.summary.subject),
+                        due_hint: Some("Today 16:00".to_owned()),
+                    }])
+                    .unwrap()
+                }
+            }
+            _ => {
+                if is_cjk {
+                    serde_json::to_value(AiDraftReplyResult {
+                        subject: format!("Re: {}", detail.summary.subject),
+                        body: format!(
+                            "你好，{}：\n\n感谢来信沟通《{}》。我这边已确认没有问题，按计划推进即可。\n\n祝好，",
+                            detail.summary.from.display_label(),
+                            detail.summary.subject
+                        ),
+                    })
+                    .unwrap()
+                } else {
+                    serde_json::to_value(AiDraftReplyResult {
+                        subject: format!("Re: {}", detail.summary.subject),
+                        body: format!(
+                            "Hi {},\n\nThanks for reaching out regarding \"{}\". Everything looks good on my end—let's proceed as planned.\n\nBest,",
+                            detail.summary.from.display_label(),
+                            detail.summary.subject
+                        ),
+                    })
+                    .unwrap()
+                }
+            }
         };
         return RpcResponse::ok(id, val);
     }

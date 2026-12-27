@@ -143,7 +143,7 @@ private struct AccountsSettingsTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(store.l("settings.accounts.title"))
+                Text(showWizard ? store.l("onboarding.step1.title") : store.l("settings.accounts.title"))
                     .font(.headline)
                 Spacer()
                 Button {
@@ -243,9 +243,12 @@ private struct ConnectionSettingsTab: View {
 
                 if store.connectionMode == "local" {
                     TextField(store.l("settings.connection.socket_path"), text: $store.localSocketPath)
+                        .textFieldStyle(.roundedBorder)
                 } else {
                     TextField(store.l("settings.connection.remote_url"), text: $store.remoteBaseURL)
+                        .textFieldStyle(.roundedBorder)
                     SecureField(store.l("settings.connection.token"), text: $store.remoteToken)
+                        .textFieldStyle(.roundedBorder)
                 }
             }
             .formStyle(.grouped)
@@ -253,12 +256,21 @@ private struct ConnectionSettingsTab: View {
             Divider()
 
             HStack {
-                Circle()
-                    .fill(store.isConnected ? Color.green : Color.red)
-                    .frame(width: 8, height: 8)
-                Text(store.isConnected ? store.l("status.connected") : (store.statusError ?? store.l("status.disconnected")))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if store.hasPendingConnectionChanges {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(store.l("status.pending_apply"))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Circle()
+                        .fill(store.isConnected ? Color.green : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(store.isConnected ? store.l("status.connected") : (store.statusError ?? store.l("status.disconnected")))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(store.l("settings.connection.apply")) {
                     Task { await store.applyConnectionSettings() }
@@ -324,6 +336,13 @@ private struct AiSettingsTab: View {
         )
     }
 
+    private var targetLanguageBinding: Binding<TranslationTargetLanguage> {
+        Binding(
+            get: { TranslationTargetLanguage.from(code: store.settings.ai.targetLanguage) },
+            set: { store.settings.ai.targetLanguage = $0.aiLanguageCode }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
@@ -340,10 +359,18 @@ private struct AiSettingsTab: View {
 
                 Section(store.l("settings.tab.ai")) {
                     Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
-                    TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
-                    TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
-                    SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
-                    TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
+                    Group {
+                        TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
+                        TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
+                        SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
+                        Picker(store.l("settings.ai.target_language"), selection: targetLanguageBinding) {
+                            ForEach(TranslationTargetLanguage.allCases) { lang in
+                                Text(lang.nativeName).tag(lang)
+                            }
+                        }
+                    }
+                    .disabled(!store.settings.ai.enabled)
+                    .opacity(store.settings.ai.enabled ? 1.0 : 0.45)
                 }
             }
             .formStyle(.grouped)

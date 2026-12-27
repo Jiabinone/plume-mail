@@ -559,7 +559,7 @@ struct AddAccountWizardView: View {
 
     private func advanceFromQuickEmail() {
         let trimmed = quickEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.contains("@") else { return }
+        guard AccountOnboardingHelper.isValidEmail(trimmed) else { return }
         if let matched = AccountOnboardingHelper.detectPreset(forEmail: trimmed, in: store.presets) {
             selectPreset(matched, prefillEmail: trimmed)
         } else if let custom = store.presets.first(where: { $0.id == "custom" }) ?? store.presets.last {
@@ -624,6 +624,17 @@ struct AddAccountWizardView: View {
     }
 
     private func verifyAndAdd(preset: ProviderPreset) async {
+        let trimmedEmail = emailAddr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard AccountOnboardingHelper.isValidEmail(trimmedEmail) else {
+            errorMessage = store.l("onboarding.error.empty_email")
+            canSaveAnyway = false
+            return
+        }
+        guard !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorMessage = store.l("onboarding.error.empty_secret")
+            canSaveAnyway = false
+            return
+        }
         isConnecting = true
         errorMessage = nil
         canSaveAnyway = false

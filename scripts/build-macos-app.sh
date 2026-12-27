@@ -8,13 +8,48 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "[1/4] Building Rust plume release binary..."
+INSTALL_ENABLED="${PLUME_INSTALL:-1}"
+INSTALL_DIR="${PLUME_INSTALL_DIR:-/Applications}"
+AUTO_OPEN="${PLUME_OPEN:-0}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-install)
+      INSTALL_ENABLED=0
+      shift
+      ;;
+    --install)
+      INSTALL_ENABLED=1
+      shift
+      ;;
+    --install-dir)
+      INSTALL_DIR="${2:?--install-dir requires a path}"
+      shift 2
+      ;;
+    --open|--launch)
+      AUTO_OPEN=1
+      shift
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      echo "Usage: $0 [--install|--no-install] [--install-dir <path>] [--open]" >&2
+      exit 1
+      ;;
+  esac
+done
+
+TOTAL_STEPS=4
+if [ "$INSTALL_ENABLED" = "1" ]; then
+  TOTAL_STEPS=5
+fi
+
+echo "[1/${TOTAL_STEPS}] Building Rust plume release binary..."
 cargo build --release --bin plume --manifest-path "$ROOT_DIR/Cargo.toml"
 
-echo "[2/4] Building macOS SwiftUI PlumeApp release binary..."
+echo "[2/${TOTAL_STEPS}] Building macOS SwiftUI PlumeApp release binary..."
 swift build -c release --package-path "$ROOT_DIR/apple"
 
-echo "[3/4] Assembling Plume.app bundle..."
+echo "[3/${TOTAL_STEPS}] Assembling Plume.app bundle..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin"
 
@@ -156,10 +191,10 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
-  echo "[4/4] Ad-hoc signing Plume.app..."
+  echo "[4/${TOTAL_STEPS}] Ad-hoc signing Plume.app..."
   codesign --force --deep --sign - "$APP_DIR"
 else
-  echo "[4/4] Signing Plume.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
+  echo "[4/${TOTAL_STEPS}] Signing Plume.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
   codesign --force --sign "$SIGN_IDENTITY" --identifier "com.plume.mail.daemon" "$RESOURCES_DIR/bin/plume"
   if [ -d "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle" ]; then
     codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle"
@@ -169,3 +204,50 @@ fi
 
 codesign --verify --deep --strict "$APP_DIR"
 echo "Built successfully: $APP_DIR"
+
+if [ "$INSTALL_ENABLED" = "1" ]; then
+  INSTALL_DIR="${INSTALL_DIR%/}"
+  INSTALL_APP="$INSTALL_DIR/Plume.app"
+  echo "[5/${TOTAL_STEPS}] Installing Plume.app to ${INSTALL_APP}..."
+
+  if [ ! -d "$INSTALL_DIR" ]; then
+    mkdir -p "$INSTALL_DIR"
+  fi
+  if [ ! -w "$INSTALL_DIR" ]; then
+    echo "Error: ${INSTALL_DIR} is not writable. Re-run with --install-dir ~/Applications or check permissions." >&2
+    exit 1
+  fi
+
+  # Quit an existing running instance from the target install location before replacing
+  if pgrep -f "$INSTALL_APP/Contents/MacOS/PlumeApp" >/dev/null 2>&1; then
+    echo "Stopping running ${INSTALL_APP}..."
+    pkill -f "$INSTALL_APP/Contents/MacOS/PlumeApp" || true
+    for _ in $(seq 1 20); do
+      if ! pgrep -f "$INSTALL_APP/Contents/MacOS/PlumeApp" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+
+  STAGING_APP="${INSTALL_APP}.staging.$$"
+  trap 'rm -rf "$STAGING_APP"' EXIT
+  rm -rf "$STAGING_APP"
+  ditto "$APP_DIR" "$STAGING_APP"
+  rm -rf "$INSTALL_APP"
+  mv "$STAGING_APP" "$INSTALL_APP"
+  trap - EXIT
+
+  codesign --verify --deep --strict "$INSTALL_APP"
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [ -x "$LSREGISTER" ]; then
+    "$LSREGISTER" -f "$INSTALL_APP" >/dev/null 2>&1 || true
+  fi
+  echo "Installed successfully: $INSTALL_APP"
+
+  if [ "$AUTO_OPEN" = "1" ]; then
+    open "$INSTALL_APP"
+  fi
+elif [ "$AUTO_OPEN" = "1" ]; then
+  open "$APP_DIR"
+fi

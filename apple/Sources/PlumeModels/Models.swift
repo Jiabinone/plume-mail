@@ -449,6 +449,40 @@ public struct ProviderPreset: Codable, Sendable, Identifiable, Hashable {
         case suggestedColor = "suggested_color"
     }
 
+    public init(
+        id: String,
+        name: String,
+        domains: [String],
+        protocolType: AccountProtocol,
+        imapHost: String?,
+        imapPort: UInt16?,
+        imapTls: Bool,
+        smtpHost: String?,
+        smtpPort: UInt16?,
+        smtpTls: Bool,
+        smtpStarttls: Bool,
+        supportsOauth2: Bool,
+        oauthProvider: String?,
+        authHint: String,
+        suggestedColor: AccountColor
+    ) {
+        self.id = id
+        self.name = name
+        self.domains = domains
+        self.protocolType = protocolType
+        self.imapHost = imapHost
+        self.imapPort = imapPort
+        self.imapTls = imapTls
+        self.smtpHost = smtpHost
+        self.smtpPort = smtpPort
+        self.smtpTls = smtpTls
+        self.smtpStarttls = smtpStarttls
+        self.supportsOauth2 = supportsOauth2
+        self.oauthProvider = oauthProvider
+        self.authHint = authHint
+        self.suggestedColor = suggestedColor
+    }
+
     public func localizedName(localeCode: String) -> String {
         let key = "preset.\(id).name"
         let value = L10n.string(key, localeCode: localeCode)

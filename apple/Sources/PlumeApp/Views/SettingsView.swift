@@ -26,7 +26,7 @@ struct SettingsView: View {
                 .tabItem { Label(store.l("settings.tab.ai"), systemImage: "sparkles") }
                 .tag(SettingsTab.ai)
         }
-        .frame(width: 640, height: 500)
+        .frame(width: 660, height: 540)
         .padding(.top, 8)
     }
 }
@@ -139,18 +139,6 @@ private struct GeneralSettingsTab: View {
 private struct AccountsSettingsTab: View {
     @Bindable var store: AppStore
     @State private var showWizard = false
-    @State private var selectedPresetId = "gmail"
-    @State private var accountId = ""
-    @State private var displayName = ""
-    @State private var emailAddr = ""
-    @State private var secret = ""
-    @State private var proxy = ""
-    @State private var imapHost = "imap.gmail.com"
-    @State private var imapPort = "993"
-    @State private var smtpHost = "smtp.gmail.com"
-    @State private var smtpPort = "465"
-    @State private var color: AccountColor = .blue
-    @State private var testStatus: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -175,82 +163,34 @@ private struct AccountsSettingsTab: View {
             Divider()
 
             if showWizard {
-                Form {
-                    Picker(store.l("settings.accounts.preset"), selection: $selectedPresetId) {
-                        ForEach(store.presets) { p in
-                            Text(p.localizedName(localeCode: store.effectiveLocaleCode)).tag(p.id)
-                        }
-                    }
-                    .onChange(of: selectedPresetId) { _, newId in
-                        if let p = store.presets.first(where: { $0.id == newId }) {
-                            imapHost = p.imapHost ?? ""
-                            imapPort = p.imapPort.map(String.init) ?? "993"
-                            smtpHost = p.smtpHost ?? ""
-                            smtpPort = p.smtpPort.map(String.init) ?? "465"
-                            color = p.suggestedColor
-                        }
-                    }
-
-                    if let preset = store.presets.first(where: { $0.id == selectedPresetId }) {
-                        Text(preset.localizedAuthHint(localeCode: store.effectiveLocaleCode))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    TextField(store.l("settings.accounts.account_id"), text: $accountId)
-                    TextField(store.l("settings.accounts.display_name"), text: $displayName)
-                    TextField(store.l("settings.accounts.email"), text: $emailAddr)
-                    SecureField(store.l("settings.accounts.secret"), text: $secret)
-                    TextField(store.l("settings.accounts.proxy"), text: $proxy)
-
-                    HStack {
-                        TextField(store.l("settings.accounts.imap_host"), text: $imapHost)
-                        TextField(store.l("settings.accounts.port"), text: $imapPort).frame(width: 64)
-                    }
-                    HStack {
-                        TextField(store.l("settings.accounts.smtp_host"), text: $smtpHost)
-                        TextField(store.l("settings.accounts.port"), text: $smtpPort).frame(width: 64)
-                    }
-
-                    Picker(store.l("settings.accounts.color"), selection: $color) {
-                        ForEach(AccountColor.allCases) { c in
-                            Text(c.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(c)
-                        }
-                    }
-                }
-                .formStyle(.grouped)
-
-                Divider()
-
-                HStack(spacing: 10) {
-                    if !testStatus.isEmpty {
-                        Text(testStatus)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                AddAccountWizardView(
+                    store: store,
+                    onCancel: { showWizard = false },
+                    onAdded: { showWizard = false }
+                )
+            } else if store.accounts.isEmpty {
+                VStack(spacing: 14) {
                     Spacer()
-                    Button(store.l("settings.accounts.test")) {
-                        Task {
-                            let cfg = buildAccountConfig()
-                            if let res = try? await store.client.testAccount(cfg, secretPlaintext: secret) {
-                                testStatus = res.message
-                            }
-                        }
-                    }
-                    Button(store.l("settings.accounts.save")) {
-                        Task {
-                            let cfg = buildAccountConfig()
-                            try? await store.client.upsertAccount(cfg, secretPlaintext: secret)
-                            showWizard = false
-                            await store.refreshAll()
-                        }
+                    Image(systemName: "envelope.badge.person.crop")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.blue)
+                    Text(store.l("onboarding.empty.title"))
+                        .font(.headline)
+                    Text(store.l("onboarding.empty.description"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                    Button {
+                        showWizard = true
+                    } label: {
+                        Label(store.l("onboarding.empty.cta"), systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(emailAddr.isEmpty)
+                    Spacer()
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
             } else {
                 List {
                     ForEach(store.accounts) { acct in
@@ -286,22 +226,6 @@ private struct AccountsSettingsTab: View {
                 .listStyle(.inset)
             }
         }
-    }
-
-    private func buildAccountConfig() -> AccountConfig {
-        let id = accountId.isEmpty ? (emailAddr.split(separator: "@").first.map(String.init) ?? UUID().uuidString) : accountId
-        return AccountConfig(
-            id: id,
-            displayName: displayName.isEmpty ? emailAddr : displayName,
-            email: EmailAddress(name: displayName.isEmpty ? nil : displayName, address: emailAddr),
-            color: color,
-            protocolType: .imapSmtp,
-            enabled: true,
-            proxy: proxy.isEmpty ? nil : proxy,
-            syncOnStart: true,
-            imap: ImapConfig(host: imapHost, port: UInt16(imapPort) ?? 993, tls: true),
-            smtp: SmtpConfig(host: smtpHost, port: UInt16(smtpPort) ?? 465, tls: true)
-        )
     }
 }
 

@@ -175,3 +175,43 @@ import PlumeClient
     #expect(pairedCollapsed[0].original.contains("Line one") && pairedCollapsed[0].original.contains("Line two"))
     #expect(pairedCollapsed[0].translated == "第一行和第二行")
 }
+
+@Test func accountOnboardingHelpersWorkCleanly() {
+    let presets = [
+        ProviderPreset(
+            id: "gmail", name: "Gmail", domains: ["gmail.com", "googlemail.com"],
+            protocolType: .imapSmtp, imapHost: "imap.gmail.com", imapPort: 993, imapTls: true,
+            smtpHost: "smtp.gmail.com", smtpPort: 465, smtpTls: true, smtpStarttls: false,
+            supportsOauth2: true, oauthProvider: "google", authHint: "", suggestedColor: .blue
+        ),
+        ProviderPreset(
+            id: "qq", name: "QQ Mail", domains: ["qq.com", "foxmail.com"],
+            protocolType: .imapSmtp, imapHost: "imap.qq.com", imapPort: 993, imapTls: true,
+            smtpHost: "smtp.qq.com", smtpPort: 465, smtpTls: true, smtpStarttls: false,
+            supportsOauth2: false, oauthProvider: nil, authHint: "", suggestedColor: .green
+        ),
+    ]
+
+    #expect(AccountOnboardingHelper.detectPreset(forEmail: "Alice@Foxmail.com", in: presets)?.id == "qq")
+    #expect(AccountOnboardingHelper.detectPreset(forEmail: "dev@gmail.com", in: presets)?.id == "gmail")
+    #expect(AccountOnboardingHelper.detectPreset(forEmail: "hello@custom.org", in: presets) == nil)
+
+    let id1 = AccountOnboardingHelper.generateAccountId(email: "jiabin@qq.com", existingIds: [])
+    #expect(id1 == "jiabin-qq")
+    let id2 = AccountOnboardingHelper.generateAccountId(email: "jiabin@qq.com", existingIds: ["jiabin-qq"])
+    #expect(id2 == "jiabin-qq-2")
+
+    let authErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "535 Authentication failed", presetId: "qq", localeCode: "zh-Hans")
+    #expect(authErr.contains("授权码"))
+    let proxyErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "Connection timed out", presetId: "gmail", localeCode: "zh-Hans")
+    #expect(proxyErr.contains("代理"))
+    let tlsErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "TLS handshake error", presetId: "custom", localeCode: "en")
+    #expect(tlsErr.contains("TLS"))
+
+    for pid in ["gmail", "outlook", "icloud", "qq", "netease163", "netease126", "alimail", "fastmail", "custom"] {
+        let p = AccountOnboardingHelper.profile(for: pid)
+        #expect(p.shortBadgeText != nil || p.symbolName != nil)
+        #expect(!L10n.string(p.secretLabelKey, localeCode: "zh-Hans").hasPrefix("onboarding."))
+        #expect(!L10n.string(p.secretLabelKey, localeCode: "en").hasPrefix("onboarding."))
+    }
+}

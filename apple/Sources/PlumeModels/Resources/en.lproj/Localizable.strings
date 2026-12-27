@@ -139,6 +139,15 @@
 "preset.fastmail.hint" = "Supports JMAP API Token or IMAP App Password.";
 "preset.custom.name" = "Custom IMAP / SMTP / JMAP";
 "preset.custom.hint" = "Enter your custom mail server host and port.";
+"preset.gmail.short" = "Gmail";
+"preset.outlook.short" = "Outlook";
+"preset.icloud.short" = "iCloud";
+"preset.qq.short" = "QQ Mail";
+"preset.netease163.short" = "NetEase 163";
+"preset.netease126.short" = "NetEase 126";
+"preset.alimail.short" = "Alibaba Mail";
+"preset.fastmail.short" = "Fastmail";
+"preset.custom.short" = "Custom IMAP";
 
 /* Search & Message List */
 "search.placeholder" = "Search mail...";
@@ -258,6 +267,40 @@
 "settings.accounts.test" = "Test Connection";
 "settings.accounts.save" = "Save Account";
 "settings.accounts.proxy_prefix" = "Proxy: %@";
+
+/* Account Onboarding Wizard */
+"onboarding.step1.title" = "Add a Mail Account";
+"onboarding.step1.subtitle" = "Enter your email to auto-detect settings, or choose your provider below.";
+"onboarding.quick_email.placeholder" = "Enter email address (e.g. name@qq.com)...";
+"onboarding.quick_email.continue" = "Continue";
+"onboarding.detected_badge" = "Detected: %@";
+"onboarding.change_provider" = "Change Provider";
+"onboarding.email.label" = "Email Address";
+"onboarding.secret.gmail" = "Google App Password";
+"onboarding.secret.outlook" = "App Password / OAuth Token";
+"onboarding.secret.icloud" = "Apple App-Specific Password";
+"onboarding.secret.qq" = "QQ Mail Authorization Code";
+"onboarding.secret.netease" = "Client Authorization Code";
+"onboarding.secret.alimail" = "Enterprise Mail Password";
+"onboarding.secret.fastmail" = "App Password / API Token";
+"onboarding.secret.custom" = "Password / Auth Code";
+"onboarding.secret.placeholder" = "Enter or paste password / auth code";
+"onboarding.open_guide" = "Get Auth Code";
+"onboarding.advanced.title" = "Advanced Options (Server, Proxy & Appearance)";
+"onboarding.advanced.proxy_hint" = "Optional. If Gmail or Outlook is unreachable directly, enter a local proxy such as socks5h://127.0.0.1:7890.";
+"onboarding.display_name.placeholder" = "Auto-filled from email if blank";
+"onboarding.verify_and_add" = "Verify & Add";
+"onboarding.verifying" = "Connecting to server...";
+"onboarding.save_anyway" = "Save Anyway";
+"onboarding.back" = "Back";
+"onboarding.empty.title" = "No Mail Accounts Yet";
+"onboarding.empty.description" = "Connect Gmail, iCloud, QQ, 163, Outlook, or any IMAP mailbox in seconds.";
+"onboarding.empty.cta" = "Add First Account";
+"onboarding.error.auth" = "Authentication failed. Please make sure you entered an App Password or Authorization Code instead of your web login password.";
+"onboarding.error.network_proxy" = "Could not reach the mail server. Check your network, or expand Advanced Options to configure a local proxy.";
+"onboarding.error.network" = "Could not reach the mail server. Please verify your internet connection and server settings.";
+"onboarding.error.tls" = "TLS handshake failed. Please check the server host and port in Advanced Options.";
+"onboarding.error.generic" = "Connection failed: %@";
 
 /* Settings: Connection */
 "settings.connection.mode" = "Engine Mode";

@@ -139,6 +139,15 @@
 "preset.fastmail.hint" = "支持 JMAP API Token 或 IMAP 应用密码。";
 "preset.custom.name" = "自定义 IMAP / SMTP / JMAP";
 "preset.custom.hint" = "填写自定义邮件服务器主机与端口。";
+"preset.gmail.short" = "Gmail";
+"preset.outlook.short" = "Outlook";
+"preset.icloud.short" = "iCloud 邮箱";
+"preset.qq.short" = "QQ 邮箱";
+"preset.netease163.short" = "网易 163";
+"preset.netease126.short" = "网易 126";
+"preset.alimail.short" = "阿里企业邮箱";
+"preset.fastmail.short" = "Fastmail";
+"preset.custom.short" = "自定义邮箱";
 
 /* Search & Message List */
 "search.placeholder" = "搜索邮件...";
@@ -258,6 +267,40 @@
 "settings.accounts.test" = "测试连接";
 "settings.accounts.save" = "保存账户";
 "settings.accounts.proxy_prefix" = "代理：%@";
+
+/* Account Onboarding Wizard */
+"onboarding.step1.title" = "添加邮箱账户";
+"onboarding.step1.subtitle" = "输入邮箱自动匹配配置，或直接选择下方服务商。";
+"onboarding.quick_email.placeholder" = "输入邮箱地址（如 name@qq.com）...";
+"onboarding.quick_email.continue" = "下一步";
+"onboarding.detected_badge" = "已识别：%@";
+"onboarding.change_provider" = "更换服务商";
+"onboarding.email.label" = "邮箱地址";
+"onboarding.secret.gmail" = "Google 应用专用密码";
+"onboarding.secret.outlook" = "应用密码 / 授权令牌";
+"onboarding.secret.icloud" = "Apple App 专用密码";
+"onboarding.secret.qq" = "QQ 邮箱 16 位授权码";
+"onboarding.secret.netease" = "客户端授权密码";
+"onboarding.secret.alimail" = "企业邮箱安全密码";
+"onboarding.secret.fastmail" = "应用密码 / API Token";
+"onboarding.secret.custom" = "邮箱密码 / 授权码";
+"onboarding.secret.placeholder" = "请输入或粘贴密码 / 授权码";
+"onboarding.open_guide" = "前往获取";
+"onboarding.advanced.title" = "高级选项（服务器、代理与标识）";
+"onboarding.advanced.proxy_hint" = "选填。若直连 Gmail / Outlook 超时，可填写本地代理，如 socks5h://127.0.0.1:7890。";
+"onboarding.display_name.placeholder" = "留空则自动使用邮箱前缀";
+"onboarding.verify_and_add" = "验证并添加";
+"onboarding.verifying" = "正在验证服务器连接...";
+"onboarding.save_anyway" = "跳过验证直接保存";
+"onboarding.back" = "上一步";
+"onboarding.empty.title" = "尚未添加邮箱账户";
+"onboarding.empty.description" = "支持向导一键接入 Gmail、iCloud、QQ、163、Outlook 或任意 IMAP 邮箱。";
+"onboarding.empty.cta" = "添加第一个邮箱";
+"onboarding.error.auth" = "认证失败：请确认填写的是「应用专用密码 / 授权码」，而不是邮箱网页登录密码。";
+"onboarding.error.network_proxy" = "无法连接邮件服务器：请检查网络，或展开「高级选项」配置本地代理（如 socks5h://127.0.0.1:7890）。";
+"onboarding.error.network" = "无法连接邮件服务器：请检查网络连接或服务器地址与端口。";
+"onboarding.error.tls" = "TLS 安全握手失败：请在「高级选项」中检查服务器地址与端口。";
+"onboarding.error.generic" = "连接失败：%@";
 
 /* Settings: Connection */
 "settings.connection.mode" = "引擎运行模式";

@@ -1,0 +1,238 @@
+import Foundation
+
+public struct ProviderUIProfile: Sendable {
+    public let id: String
+    public let shortBadgeText: String?
+    public let symbolName: String?
+    public let emailPlaceholder: String
+    public let domainHint: String
+    public let secretLabelKey: String
+    public let helpURL: URL?
+    public let recommendsProxyHint: Bool
+
+    public init(
+        id: String,
+        shortBadgeText: String?,
+        symbolName: String?,
+        emailPlaceholder: String,
+        domainHint: String,
+        secretLabelKey: String,
+        helpURL: URL?,
+        recommendsProxyHint: Bool
+    ) {
+        self.id = id
+        self.shortBadgeText = shortBadgeText
+        self.symbolName = symbolName
+        self.emailPlaceholder = emailPlaceholder
+        self.domainHint = domainHint
+        self.secretLabelKey = secretLabelKey
+        self.helpURL = helpURL
+        self.recommendsProxyHint = recommendsProxyHint
+    }
+}
+
+public enum AccountOnboardingHelper {
+    public static func profile(for presetId: String) -> ProviderUIProfile {
+        switch presetId {
+        case "gmail":
+            return ProviderUIProfile(
+                id: "gmail",
+                shortBadgeText: "G",
+                symbolName: nil,
+                emailPlaceholder: "name@gmail.com",
+                domainHint: "gmail.com",
+                secretLabelKey: "onboarding.secret.gmail",
+                helpURL: URL(string: "https://myaccount.google.com/apppasswords"),
+                recommendsProxyHint: true
+            )
+        case "outlook":
+            return ProviderUIProfile(
+                id: "outlook",
+                shortBadgeText: "365",
+                symbolName: nil,
+                emailPlaceholder: "name@outlook.com",
+                domainHint: "outlook.com / hotmail.com",
+                secretLabelKey: "onboarding.secret.outlook",
+                helpURL: URL(string: "https://account.live.com/proofs/manage/additional"),
+                recommendsProxyHint: true
+            )
+        case "icloud":
+            return ProviderUIProfile(
+                id: "icloud",
+                shortBadgeText: nil,
+                symbolName: "icloud.fill",
+                emailPlaceholder: "name@icloud.com",
+                domainHint: "icloud.com / me.com",
+                secretLabelKey: "onboarding.secret.icloud",
+                helpURL: URL(string: "https://account.apple.com/account/manage"),
+                recommendsProxyHint: false
+            )
+        case "qq":
+            return ProviderUIProfile(
+                id: "qq",
+                shortBadgeText: "QQ",
+                symbolName: nil,
+                emailPlaceholder: "123456@qq.com",
+                domainHint: "qq.com / foxmail.com",
+                secretLabelKey: "onboarding.secret.qq",
+                helpURL: URL(string: "https://mail.qq.com"),
+                recommendsProxyHint: false
+            )
+        case "netease163":
+            return ProviderUIProfile(
+                id: "netease163",
+                shortBadgeText: "163",
+                symbolName: nil,
+                emailPlaceholder: "name@163.com",
+                domainHint: "163.com",
+                secretLabelKey: "onboarding.secret.netease",
+                helpURL: URL(string: "https://mail.163.com"),
+                recommendsProxyHint: false
+            )
+        case "netease126":
+            return ProviderUIProfile(
+                id: "netease126",
+                shortBadgeText: "126",
+                symbolName: nil,
+                emailPlaceholder: "name@126.com",
+                domainHint: "126.com",
+                secretLabelKey: "onboarding.secret.netease",
+                helpURL: URL(string: "https://mail.126.com"),
+                recommendsProxyHint: false
+            )
+        case "alimail":
+            return ProviderUIProfile(
+                id: "alimail",
+                shortBadgeText: "Ali",
+                symbolName: nil,
+                emailPlaceholder: "name@company.com",
+                domainHint: "qiye.aliyun.com",
+                secretLabelKey: "onboarding.secret.alimail",
+                helpURL: URL(string: "https://qiye.aliyun.com"),
+                recommendsProxyHint: false
+            )
+        case "fastmail":
+            return ProviderUIProfile(
+                id: "fastmail",
+                shortBadgeText: "FM",
+                symbolName: nil,
+                emailPlaceholder: "name@fastmail.com",
+                domainHint: "fastmail.com",
+                secretLabelKey: "onboarding.secret.fastmail",
+                helpURL: URL(string: "https://app.fastmail.com/settings/security/tokens"),
+                recommendsProxyHint: false
+            )
+        default:
+            return ProviderUIProfile(
+                id: "custom",
+                shortBadgeText: nil,
+                symbolName: "server.rack",
+                emailPlaceholder: "name@example.com",
+                domainHint: "IMAP / SMTP",
+                secretLabelKey: "onboarding.secret.custom",
+                helpURL: nil,
+                recommendsProxyHint: false
+            )
+        }
+    }
+
+    public static func shortTitle(for preset: ProviderPreset, localeCode: String) -> String {
+        let key = "preset.\(preset.id).short"
+        let value = L10n.string(key, localeCode: localeCode)
+        return value == key ? preset.localizedName(localeCode: localeCode) : value
+    }
+
+    public static func detectPreset(forEmail email: String, in presets: [ProviderPreset]) -> ProviderPreset? {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let atIdx = trimmed.lastIndex(of: "@") else { return nil }
+        let domain = String(trimmed[trimmed.index(after: atIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !domain.isEmpty else { return nil }
+        return presets.first { preset in
+            preset.domains.contains { $0.lowercased() == domain }
+        }
+    }
+
+    public static func generateAccountId(email: String, existingIds: Set<String>) -> String {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = trimmed.split(separator: "@", maxSplits: 1)
+        let localRaw = parts.first.map(String.init) ?? "mail"
+        let domainRaw = parts.count > 1 ? String(parts[1].split(separator: ".").first ?? "") : ""
+
+        func slugify(_ s: String) -> String {
+            let allowed = CharacterSet.alphanumerics
+            let scalars = s.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+            return String(scalars)
+                .split(separator: "-")
+                .filter { !$0.isEmpty }
+                .joined(separator: "-")
+        }
+
+        let localSlug = slugify(localRaw)
+        let domainSlug = slugify(domainRaw)
+        let base: String
+        if !localSlug.isEmpty && !domainSlug.isEmpty {
+            base = "\(localSlug)-\(domainSlug)"
+        } else if !localSlug.isEmpty {
+            base = localSlug
+        } else {
+            base = "mail"
+        }
+
+        if !existingIds.contains(base) {
+            return base
+        }
+        var suffix = 2
+        while existingIds.contains("\(base)-\(suffix)") {
+            suffix += 1
+        }
+        return "\(base)-\(suffix)"
+    }
+
+    public static func defaultDisplayName(forEmail email: String, preset: ProviderPreset, localeCode: String) -> String {
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let atIdx = trimmed.firstIndex(of: "@") {
+            let prefix = String(trimmed[..<atIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty {
+                return prefix
+            }
+        }
+        return shortTitle(for: preset, localeCode: localeCode)
+    }
+
+    public static func friendlyErrorMessage(rawError: String, presetId: String, localeCode: String) -> String {
+        let lower = rawError.lowercased()
+        if lower.contains("auth")
+            || lower.contains("login")
+            || lower.contains("credential")
+            || lower.contains("password")
+            || lower.contains("535")
+            || lower.contains("unauthorized")
+            || lower.contains("invalid")
+        {
+            return L10n.string("onboarding.error.auth", localeCode: localeCode)
+        }
+        if lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("cert")
+            || lower.contains("handshake")
+        {
+            return L10n.string("onboarding.error.tls", localeCode: localeCode)
+        }
+        if lower.contains("timed out")
+            || lower.contains("timeout")
+            || lower.contains("refused")
+            || lower.contains("dns")
+            || lower.contains("lookup")
+            || lower.contains("network")
+            || lower.contains("eof")
+            || lower.contains("reset")
+            || lower.contains("unreachable")
+        {
+            if profile(for: presetId).recommendsProxyHint {
+                return L10n.string("onboarding.error.network_proxy", localeCode: localeCode)
+            }
+            return L10n.string("onboarding.error.network", localeCode: localeCode)
+        }
+        return L10n.format("onboarding.error.generic", localeCode: localeCode, rawError)
+    }
+}

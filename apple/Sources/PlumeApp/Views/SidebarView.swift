@@ -4,6 +4,8 @@ import SwiftUI
 struct SidebarView: View {
     @Bindable var store: AppStore
     @Environment(\.openSettings) private var openSettings
+    @State private var expandedAccountIds: Set<String> = []
+    @State private var hoveredAccountId: String? = nil
 
     private let primarySmartFolders: [SmartFolder] = [
         .unifiedInbox, .needsReply, .followUp, .verificationCodes, .snoozed, .starred, .scheduled, .drafts, .sent, .tempMail
@@ -16,67 +18,135 @@ struct SidebarView: View {
                     HStack(spacing: 8) {
                         Image(systemName: sf.systemImage)
                             .foregroundStyle(smartColor(sf))
-                            .frame(width: 18)
+                            .frame(width: 22)
                         Text(sf.localizedTitle(localeCode: store.effectiveLocaleCode))
                             .lineLimit(1)
                         Spacer()
                         if let badge = count(for: sf), badge > 0 {
-                            Text("\(badge)")
-                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(sf == .verificationCodes ? Color.blue.opacity(0.18) : Color.secondary.opacity(0.15))
-                                .foregroundStyle(sf == .verificationCodes ? .blue : .secondary)
-                                .clipShape(Capsule())
+                            SidebarBadge(count: badge, highlighted: sf == .verificationCodes)
                         }
                     }
                     .tag(SidebarSelection.smart(sf))
                 }
             }
 
-            Section(store.l("sidebar.section.accounts")) {
+            Section {
                 ForEach(store.accounts) { acct in
-                    DisclosureGroup {
-                        let acctFolders = store.folders.filter { $0.accountId == acct.id }
-                        ForEach(acctFolders) { folder in
-                            let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? folder.displayName
-                            HStack(spacing: 8) {
-                                Image(systemName: folderIcon(folder.specialUse))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 16)
-                                Text(folderLabel)
-                                    .lineLimit(1)
-                                Spacer()
-                                if folder.unreadCount > 0 {
-                                    Text("\(folder.unreadCount)")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
+                    let isExpanded = expandedAccountIds.contains(acct.id)
+                    let acctFolders = store.folders.filter { $0.accountId == acct.id }
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            if isExpanded {
+                                expandedAccountIds.remove(acct.id)
+                            } else {
+                                expandedAccountIds.insert(acct.id)
                             }
-                            .tag(SidebarSelection.folder(accountId: acct.id, path: folder.path, displayName: folder.displayName))
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            Circle()
-                                .fill(acct.color.swiftUIColor)
-                                .frame(width: 9, height: 9)
-                            VStack(alignment: .leading, spacing: 1) {
+                            accountMonogramBadge(for: acct)
+
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(acct.displayName)
                                     .font(.callout.weight(.medium))
+                                    .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text(acct.email.address)
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                            Spacer()
-                            if acct.unreadCount > 0 {
-                                Text("\(acct.unreadCount)")
-                                    .font(.caption2.monospacedDigit().weight(.medium))
+
+                            Spacer(minLength: 4)
+
+                            HStack(spacing: 6) {
+                                if acct.unreadCount > 0 {
+                                    SidebarBadge(count: acct.unreadCount)
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(.secondary)
+                                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                    .animation(.easeOut(duration: 0.18), value: isExpanded)
+                                    .frame(width: 12)
                             }
                         }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(hoveredAccountId == acct.id ? 0.06 : 0))
+                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 2, bottom: 1, trailing: 2))
+                    .onHover { hovering in
+                        hoveredAccountId = hovering ? acct.id : (hoveredAccountId == acct.id ? nil : hoveredAccountId)
+                    }
+                    .contextMenu {
+                        Button {
+                            if let inbox = acctFolders.first(where: { $0.specialUse == .inbox }) ?? acctFolders.first {
+                                expandedAccountIds.insert(acct.id)
+                                store.selection = .folder(accountId: acct.id, path: inbox.path, displayName: inbox.displayName)
+                            }
+                        } label: {
+                            Label(store.l("sidebar.account.open_inbox"), systemImage: "tray")
+                        }
+                        Button {
+                            Task { await store.syncAccount(acct.id) }
+                        } label: {
+                            Label(store.l("sidebar.account.sync_now"), systemImage: "arrow.clockwise")
+                        }
+                        Divider()
+                        Button {
+                            store.selectedSettingsTab = .accounts
+                            openSettings()
+                        } label: {
+                            Label(store.l("sidebar.account.manage"), systemImage: "gearshape")
+                        }
+                    }
+
+                    if isExpanded {
+                        ForEach(acctFolders) { folder in
+                            let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? folder.displayName
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                                    .fill(acct.color.swiftUIColor.opacity(0.45))
+                                    .frame(width: 2, height: 14)
+                                    .padding(.leading, 10)
+                                Image(systemName: folderIcon(folder.specialUse))
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 16)
+                                Text(folderLabel)
+                                    .font(.callout)
+                                    .lineLimit(1)
+                                Spacer()
+                                if folder.unreadCount > 0 {
+                                    SidebarBadge(count: folder.unreadCount)
+                                }
+                            }
+                            .tag(SidebarSelection.folder(accountId: acct.id, path: folder.path, displayName: folder.displayName))
+                        }
+                    }
+                }
+            } header: {
+                HStack {
+                    Text(store.l("sidebar.section.accounts"))
+                    Spacer()
+                    Button {
+                        store.selectedSettingsTab = .accounts
+                        openSettings()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.l("settings.accounts.add"))
                 }
             }
         }
@@ -113,6 +183,24 @@ struct SidebarView: View {
         .onChange(of: store.selection) { _, _ in
             Task { await store.loadMessages() }
         }
+    }
+
+    private func accountMonogramBadge(for acct: AccountInfo) -> some View {
+        let initial = acct.displayName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .first
+            .map { String($0).uppercased() } ?? "@"
+        let tint = acct.color.swiftUIColor
+        return ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(tint.opacity(0.18))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(tint.opacity(0.45), lineWidth: 0.75)
+            Text(initial)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+        }
+        .frame(width: 22, height: 22)
     }
 
     private func count(for sf: SmartFolder) -> UInt64? {
@@ -158,5 +246,20 @@ struct SidebarView: View {
         case .flagged: "star"
         case .custom: "folder"
         }
+    }
+}
+
+private struct SidebarBadge: View {
+    let count: UInt64
+    var highlighted: Bool = false
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.monospacedDigit().weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(highlighted ? Color.blue.opacity(0.18) : Color.secondary.opacity(0.16))
+            .foregroundStyle(highlighted ? .blue : .secondary)
+            .clipShape(Capsule())
     }
 }

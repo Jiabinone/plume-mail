@@ -59,6 +59,9 @@
 "sidebar.section.smart_views" = "Smart Views";
 "sidebar.section.accounts" = "Accounts";
 "sidebar.settings_help" = "Add Account or Settings (⌘,)";
+"sidebar.account.open_inbox" = "Open Inbox";
+"sidebar.account.sync_now" = "Sync Now";
+"sidebar.account.manage" = "Manage Accounts...";
 "status.demo_engine" = "Demo Engine";
 "status.remote_node" = "Remote Node";
 "status.local_daemon" = "Local Daemon";

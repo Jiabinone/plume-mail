@@ -9,7 +9,7 @@ struct MainSplitView: View {
         ZStack(alignment: .bottom) {
             NavigationSplitView {
                 SidebarView(store: store)
-                    .navigationSplitViewColumnWidth(min: 205, ideal: 228, max: 270)
+                    .navigationSplitViewColumnWidth(min: 220, ideal: 244, max: 285)
             } content: {
                 MessageListView(store: store)
                     .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)

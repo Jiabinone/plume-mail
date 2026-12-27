@@ -174,6 +174,11 @@ final class AppStore {
         }
     }
 
+    func syncAccount(_ id: String) async {
+        try? await client.syncAccount(id: id)
+        await refreshAll()
+    }
+
     func bootstrap() async {
         NotificationService.shared.configure(localeCode: effectiveLocaleCode)
         let demoRequested = CommandLine.arguments.contains("--demo")

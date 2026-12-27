@@ -59,6 +59,9 @@
 "sidebar.section.smart_views" = "智能视图";
 "sidebar.section.accounts" = "邮箱账户";
 "sidebar.settings_help" = "添加账户或打开设置 (⌘,)";
+"sidebar.account.open_inbox" = "打开收件箱";
+"sidebar.account.sync_now" = "立即同步";
+"sidebar.account.manage" = "管理账户...";
 "status.demo_engine" = "演示引擎";
 "status.remote_node" = "远程节点";
 "status.local_daemon" = "本机引擎";

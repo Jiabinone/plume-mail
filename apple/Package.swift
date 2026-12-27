@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "PlumeApple",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v15)
     ],
@@ -14,7 +15,10 @@ let package = Package(
     targets: [
         .target(
             name: "PlumeModels",
-            path: "Sources/PlumeModels"
+            path: "Sources/PlumeModels",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .target(
             name: "PlumeClient",

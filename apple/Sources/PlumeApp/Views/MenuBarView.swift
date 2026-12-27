@@ -9,11 +9,11 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Plume Mail", systemImage: "paperplane.circle.fill")
+                Label(store.l("menubar.title"), systemImage: "paperplane.circle.fill")
                     .font(.headline)
                 Spacer()
                 if store.totalUnread > 0 {
-                    Text("\(store.totalUnread) unread")
+                    Text(store.lf("menubar.unread_count", Int64(store.totalUnread)))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.blue)
                 }
@@ -21,7 +21,7 @@ struct MenuBarView: View {
 
             if !store.otpRecords.isEmpty {
                 Divider()
-                Text("Recent Verification Codes")
+                Text(store.l("menubar.recent_otps"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 ForEach(store.otpRecords.prefix(3)) { rec in
@@ -35,7 +35,7 @@ struct MenuBarView: View {
                                 .foregroundStyle(.teal)
                         }
                         Spacer()
-                        Button("Copy") {
+                        Button(store.l("action.copy")) {
                             store.copyOtp(rec.code)
                         }
                         .buttonStyle(.bordered)
@@ -47,16 +47,16 @@ struct MenuBarView: View {
             Divider()
 
             HStack {
-                Button("Open Plume") {
+                Button(store.l("menubar.open")) {
                     NSApplication.shared.activate(ignoringOtherApps: true)
                     openWindow(id: "main")
                 }
-                Button("Compose") {
+                Button(store.l("toolbar.compose")) {
                     NSApplication.shared.activate(ignoringOtherApps: true)
                     openWindow(id: "compose")
                 }
                 Spacer()
-                Button("Quit") {
+                Button(store.l("menubar.quit")) {
                     store.launcher.terminateIfOwned()
                     NSApplication.shared.terminate(nil)
                 }

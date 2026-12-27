@@ -8,26 +8,27 @@ struct PlumeMailApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("Plume", id: "main") {
+        WindowGroup(store.l("app.name"), id: "main") {
             MainSplitView(store: store)
+                .environment(\.locale, store.effectiveLocale)
         }
         .defaultSize(width: 1240, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Message") {
+                Button(store.l("menu.new_message")) {
                     openWindow(id: "compose")
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
-            CommandMenu("Mail") {
-                Button("Command Palette") {
+            CommandMenu(store.l("menu.mail")) {
+                Button(store.l("menu.command_palette")) {
                     withAnimation(PlumeMotion.snappy) {
                         store.showCommandPalette.toggle()
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
-                Button("Reply") {
+                Button(store.l("menu.reply")) {
                     if let detail = store.selectedDetail {
                         store.prepareReply(detail: detail, replyAll: false)
                         openWindow(id: "compose")
@@ -37,24 +38,24 @@ struct PlumeMailApp: App {
 
                 Divider()
 
-                Button("Next Message") {
+                Button(store.l("menu.next_message")) {
                     store.selectNextMessage(delta: 1)
                 }
                 .keyboardShortcut("j", modifiers: [])
 
-                Button("Previous Message") {
+                Button(store.l("menu.previous_message")) {
                     store.selectNextMessage(delta: -1)
                 }
                 .keyboardShortcut("k", modifiers: [])
 
-                Button("Archive") {
+                Button(store.l("menu.archive")) {
                     if let detail = store.selectedDetail {
                         Task { await store.archiveMessage(detail.summary) }
                     }
                 }
                 .keyboardShortcut("e", modifiers: .command)
 
-                Button("Toggle Read") {
+                Button(store.l("menu.toggle_read")) {
                     if let detail = store.selectedDetail {
                         Task { await store.toggleRead(detail.summary) }
                     }
@@ -63,17 +64,20 @@ struct PlumeMailApp: App {
             }
         }
 
-        Window("New Message", id: "compose") {
+        Window(store.l("window.compose"), id: "compose") {
             ComposeWindowView(store: store)
+                .environment(\.locale, store.effectiveLocale)
         }
         .defaultSize(width: 660, height: 520)
 
         Settings {
             SettingsView(store: store)
+                .environment(\.locale, store.effectiveLocale)
         }
 
         MenuBarExtra {
             MenuBarView(store: store)
+                .environment(\.locale, store.effectiveLocale)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: store.totalUnread > 0 ? "envelope.badge.fill" : "envelope.fill")

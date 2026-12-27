@@ -5,7 +5,7 @@ struct ComposeWindowView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var draftSavedIndicator: String = ""
+    @State private var draftSaved: Bool = false
     @State private var followUpEnabled: Bool = false
     @State private var followUpDays: Int = 3
     @State private var showSchedulePicker: Bool = false
@@ -17,9 +17,9 @@ struct ComposeWindowView: View {
             // Header fields
             VStack(spacing: 8) {
                 HStack {
-                    Text("From:")
+                    Text(store.l("compose.from"))
                         .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
+                        .frame(width: 64, alignment: .trailing)
                     Picker("", selection: $store.composeState.accountId) {
                         ForEach(store.accounts) { acct in
                             Text("\(acct.displayName) <\(acct.email.address)>").tag(acct.id)
@@ -27,8 +27,8 @@ struct ComposeWindowView: View {
                     }
                     .labelsHidden()
                     Spacer()
-                    if !draftSavedIndicator.isEmpty {
-                        Text(draftSavedIndicator)
+                    if draftSaved {
+                        Text(store.l("compose.draft_saved"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -36,28 +36,28 @@ struct ComposeWindowView: View {
 
                 Divider()
                 HStack {
-                    Text("To:")
+                    Text(store.l("compose.to"))
                         .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
-                    TextField("recipient@example.com, ...", text: $store.composeState.to)
+                        .frame(width: 64, alignment: .trailing)
+                    TextField(store.l("compose.to_placeholder"), text: $store.composeState.to)
                         .textFieldStyle(.plain)
                 }
 
                 Divider()
                 HStack {
-                    Text("Cc:")
+                    Text(store.l("compose.cc"))
                         .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
-                    TextField("optional", text: $store.composeState.cc)
+                        .frame(width: 64, alignment: .trailing)
+                    TextField(store.l("compose.cc_placeholder"), text: $store.composeState.cc)
                         .textFieldStyle(.plain)
                 }
 
                 Divider()
                 HStack {
-                    Text("Subject:")
+                    Text(store.l("compose.subject"))
                         .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
-                    TextField("Subject", text: $store.composeState.subject)
+                        .frame(width: 64, alignment: .trailing)
+                    TextField(store.l("compose.subject_placeholder"), text: $store.composeState.subject)
                         .textFieldStyle(.plain)
                         .font(.headline)
                 }
@@ -78,7 +78,7 @@ struct ComposeWindowView: View {
 
             // Footer Action Bar
             HStack(spacing: 12) {
-                Toggle("Follow-up if no reply in \(followUpDays)d", isOn: $followUpEnabled)
+                Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
                     .toggleStyle(.checkbox)
                     .font(.caption)
 
@@ -88,7 +88,7 @@ struct ComposeWindowView: View {
                     DatePicker("", selection: $scheduleDate, in: Date()...)
                         .labelsHidden()
                         .controlSize(.small)
-                    Button("Confirm Schedule") {
+                    Button(store.l("compose.confirm_schedule")) {
                         Task {
                             if await store.sendComposedEmail(
                                 sendAt: scheduleDate,
@@ -103,14 +103,14 @@ struct ComposeWindowView: View {
                 }
 
                 Menu {
-                    Button("Send in 1 Hour") {
+                    Button(store.l("compose.send_in_1h")) {
                         Task {
                             if await store.sendComposedEmail(sendAt: Date().addingTimeInterval(3600)) {
                                 dismiss()
                             }
                         }
                     }
-                    Button("Tomorrow 9:00 AM") {
+                    Button(store.l("compose.tomorrow_9am")) {
                         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
                         let nineAm = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
                         Task {
@@ -119,11 +119,11 @@ struct ComposeWindowView: View {
                             }
                         }
                     }
-                    Button("Pick Custom Time...") {
+                    Button(store.l("compose.pick_custom_time")) {
                         showSchedulePicker.toggle()
                     }
                 } label: {
-                    Label("Schedule", systemImage: "calendar.badge.clock")
+                    Label(store.l("compose.schedule"), systemImage: "calendar.badge.clock")
                 }
                 .controlSize(.regular)
 
@@ -137,7 +137,7 @@ struct ComposeWindowView: View {
                         }
                     }
                 } label: {
-                    Label("Send", systemImage: "paperplane.fill")
+                    Label(store.l("compose.send"), systemImage: "paperplane.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
@@ -167,7 +167,7 @@ struct ComposeWindowView: View {
                 textBody: store.composeState.body
             ) {
                 store.composeState.draftUid = res.uid
-                draftSavedIndicator = "Draft saved"
+                draftSaved = true
             }
         }
     }

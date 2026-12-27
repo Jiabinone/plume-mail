@@ -21,25 +21,25 @@ struct MainSplitView: View {
                     Button {
                         Task { await store.refreshAll() }
                     } label: {
-                        Label("Sync", systemImage: "arrow.clockwise")
+                        Label(store.l("toolbar.sync"), systemImage: "arrow.clockwise")
                     }
-                    .help("Refresh & Sync")
+                    .help(store.l("toolbar.sync_help"))
 
                     Button {
                         openWindow(id: "compose")
                     } label: {
-                        Label("Compose", systemImage: "square.and.pencil")
+                        Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
                     }
-                    .help("New Message (⌘N)")
+                    .help(store.l("toolbar.compose_help"))
 
                     Button {
                         withAnimation(PlumeMotion.snappy) {
                             store.showCommandPalette.toggle()
                         }
                     } label: {
-                        Label("Command Palette", systemImage: "command")
+                        Label(store.l("toolbar.command_palette"), systemImage: "command")
                     }
-                    .help("Quick Switcher (⌘K)")
+                    .help(store.l("toolbar.command_palette_help"))
                 }
             }
 
@@ -48,7 +48,7 @@ struct MainSplitView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(.teal)
-                    Text("Copied verification code")
+                    Text(store.l("toast.copied_otp"))
                         .font(.callout)
                     Text(code)
                         .font(.callout.monospaced().weight(.bold))
@@ -67,10 +67,10 @@ struct MainSplitView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "paperplane.fill")
                         .foregroundStyle(.blue)
-                    Text("Sending \"\(toast.subject.isEmpty ? "(No Subject)" : toast.subject)\"...")
+                    Text(store.lf("toast.sending_subject", toast.subject.isEmpty ? store.l("common.no_subject") : toast.subject))
                         .font(.callout)
                         .lineLimit(1)
-                    Button("Undo") {
+                    Button(store.l("action.undo")) {
                         Task { await store.undoSend(outboxId: toast.id) }
                     }
                     .buttonStyle(.borderedProminent)

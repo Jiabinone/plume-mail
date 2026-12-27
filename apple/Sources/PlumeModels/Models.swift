@@ -3,6 +3,10 @@ import Foundation
 public enum AccountColor: String, Codable, Sendable, CaseIterable, Identifiable {
     case blue, indigo, purple, pink, orange, amber, green, teal
     public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("color.\(rawValue)", localeCode: localeCode)
+    }
 }
 
 public enum AccountProtocol: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -11,6 +15,10 @@ public enum AccountProtocol: String, Codable, Sendable, CaseIterable, Identifiab
     case microsoftGraph = "microsoft_graph"
     case jmap = "jmap"
     public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("protocol.\(rawValue)", localeCode: localeCode)
+    }
 }
 
 public enum AccountSyncState: String, Codable, Sendable {
@@ -19,6 +27,11 @@ public enum AccountSyncState: String, Codable, Sendable {
 
 public enum SpecialUse: String, Codable, Sendable {
     case inbox, sent, drafts, archive, trash, junk, all, flagged, custom
+
+    public func localizedTitle(localeCode: String) -> String? {
+        guard self != .custom else { return nil }
+        return L10n.string("folder.special.\(rawValue)", localeCode: localeCode)
+    }
 }
 
 public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
@@ -38,20 +51,11 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
     public var id: String { rawValue }
 
     public var title: String {
-        switch self {
-        case .unifiedInbox: "Unified Inbox"
-        case .needsReply: "Needs Reply"
-        case .followUp: "Follow-ups"
-        case .snoozed: "Snoozed"
-        case .verificationCodes: "Verification Codes"
-        case .starred: "Starred"
-        case .scheduled: "Scheduled"
-        case .drafts: "Drafts"
-        case .sent: "Sent"
-        case .tempMail: "Temp Mail"
-        case .archive: "Archive"
-        case .trash: "Trash"
-        }
+        localizedTitle(localeCode: "en")
+    }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("smart_folder.\(rawValue)", localeCode: localeCode)
     }
 
     public var systemImage: String {
@@ -315,7 +319,7 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
     }
 }
 
-public enum OutboxStatus: String, Codable, Sendable {
+public enum OutboxStatus: String, Codable, Sendable, CaseIterable {
     case undoWindow = "undo_window"
     case scheduled
     case queued
@@ -324,6 +328,10 @@ public enum OutboxStatus: String, Codable, Sendable {
     case archivedInSent = "archived_in_sent"
     case canceled
     case failed
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("outbox.status.\(rawValue)", localeCode: localeCode)
+    }
 }
 
 public struct OutboxItem: Codable, Sendable, Identifiable, Hashable {
@@ -440,6 +448,18 @@ public struct ProviderPreset: Codable, Sendable, Identifiable, Hashable {
         case authHint = "auth_hint"
         case suggestedColor = "suggested_color"
     }
+
+    public func localizedName(localeCode: String) -> String {
+        let key = "preset.\(id).name"
+        let value = L10n.string(key, localeCode: localeCode)
+        return value == key ? name : value
+    }
+
+    public func localizedAuthHint(localeCode: String) -> String {
+        let key = "preset.\(id).hint"
+        let value = L10n.string(key, localeCode: localeCode)
+        return value == key ? authHint : value
+    }
 }
 
 public struct AiConfig: Codable, Sendable, Equatable {
@@ -475,6 +495,7 @@ public struct AiConfig: Codable, Sendable, Equatable {
 }
 
 public struct AppSettings: Codable, Sendable, Equatable {
+    public var language: String
     public var blockRemoteImages: Bool
     public var defaultUndoWindowSecs: UInt64
     public var autoCopyOtp: Bool
@@ -483,7 +504,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var ai: AiConfig
 
     enum CodingKeys: String, CodingKey {
-        case ai
+        case language, ai
         case blockRemoteImages = "block_remote_images"
         case defaultUndoWindowSecs = "default_undo_window_secs"
         case autoCopyOtp = "auto_copy_otp"
@@ -492,6 +513,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public init(
+        language: String = "system",
         blockRemoteImages: Bool = true,
         defaultUndoWindowSecs: UInt64 = 5,
         autoCopyOtp: Bool = false,
@@ -499,12 +521,24 @@ public struct AppSettings: Codable, Sendable, Equatable {
         tempMailDomain: String = "temp.plume.local",
         ai: AiConfig = AiConfig()
     ) {
+        self.language = language
         self.blockRemoteImages = blockRemoteImages
         self.defaultUndoWindowSecs = defaultUndoWindowSecs
         self.autoCopyOtp = autoCopyOtp
         self.notificationsEnabled = notificationsEnabled
         self.tempMailDomain = tempMailDomain
         self.ai = ai
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
+        self.blockRemoteImages = try c.decodeIfPresent(Bool.self, forKey: .blockRemoteImages) ?? true
+        self.defaultUndoWindowSecs = try c.decodeIfPresent(UInt64.self, forKey: .defaultUndoWindowSecs) ?? 5
+        self.autoCopyOtp = try c.decodeIfPresent(Bool.self, forKey: .autoCopyOtp) ?? false
+        self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
+        self.tempMailDomain = try c.decodeIfPresent(String.self, forKey: .tempMailDomain) ?? "temp.plume.local"
+        self.ai = try c.decodeIfPresent(AiConfig.self, forKey: .ai) ?? AiConfig()
     }
 }
 

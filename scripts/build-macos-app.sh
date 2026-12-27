@@ -22,6 +22,16 @@ cp "$ROOT_DIR/apple/.build/release/PlumeApp" "$MACOS_DIR/PlumeApp"
 cp "$ROOT_DIR/target/release/plume" "$RESOURCES_DIR/bin/plume"
 chmod +x "$MACOS_DIR/PlumeApp" "$RESOURCES_DIR/bin/plume"
 
+# Copy localization .lproj directories directly into Contents/Resources so macOS system menus & Bundle.main resolve them natively
+for lproj in "$ROOT_DIR"/apple/Sources/PlumeModels/Resources/*.lproj; do
+  if [ -d "$lproj" ]; then
+    cp -R "$lproj" "$RESOURCES_DIR/"
+  fi
+done
+if [ -d "$ROOT_DIR/apple/.build/release/PlumeApple_PlumeModels.bundle" ]; then
+  cp -R "$ROOT_DIR/apple/.build/release/PlumeApple_PlumeModels.bundle" "$RESOURCES_DIR/"
+fi
+
 # Generate crisp programmatic macOS AppIcon.icns if not already present
 ICON_SRC="$ROOT_DIR/apple/AppIcon.icns"
 if [ ! -f "$ICON_SRC" ]; then
@@ -104,6 +114,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>Plume</string>
     <key>CFBundleExecutable</key>

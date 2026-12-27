@@ -21,18 +21,19 @@ enum PlumeMotion {
     static let snappy = Animation.spring(response: 0.24, dampingFraction: 0.94)
 }
 
-func relativeTimeString(for date: Date) -> String {
+func relativeTimeString(for date: Date, localeCode: String) -> String {
     let now = Date()
     let diff = now.timeIntervalSince(date)
-    if diff < 60 { return "Now" }
-    if diff < 3600 { return "\(Int(diff / 60))m" }
+    if diff < 60 { return L10n.string("time.now", localeCode: localeCode) }
+    if diff < 3600 { return L10n.format("time.minutes_ago", localeCode: localeCode, Int64(diff / 60)) }
+    let locale = Locale(identifier: localeCode)
     if Calendar.current.isDateInToday(date) {
-        return date.formatted(date: .omitted, time: .shortened)
+        return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale))
     }
     if Calendar.current.isDateInYesterday(date) {
-        return "Yesterday"
+        return L10n.string("time.yesterday", localeCode: localeCode)
     }
-    return date.formatted(.dateTime.month(.abbreviated).day())
+    return date.formatted(Date.FormatStyle(locale: locale).month(.abbreviated).day())
 }
 
 func deterministicAvatarColor(for seed: String) -> Color {

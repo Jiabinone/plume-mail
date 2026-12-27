@@ -20,11 +20,16 @@ public enum PlumeClientError: Error, LocalizedError, Sendable {
     case unauthorized
 
     public var errorDescription: String? {
+        let locale = AppLanguage.system.resolveLocaleCode()
         switch self {
-        case .connectionFailed(let m): "Connection failed: \(m)"
-        case .invalidResponse(let m): "Invalid response: \(m)"
-        case .rpc(let e): e.message
-        case .unauthorized: "Unauthorized (check Bearer token)"
+        case .connectionFailed(let m):
+            return L10n.format("error.connection_failed", localeCode: locale, m)
+        case .invalidResponse(let m):
+            return L10n.format("error.invalid_response", localeCode: locale, m)
+        case .rpc(let e):
+            return e.message
+        case .unauthorized:
+            return L10n.string("error.unauthorized", localeCode: locale)
         }
     }
 }

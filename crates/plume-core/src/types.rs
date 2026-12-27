@@ -455,6 +455,8 @@ impl Default for AiConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default = "default_true")]
     pub block_remote_images: bool,
     #[serde(default = "default_undo_secs")]
@@ -472,6 +474,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: default_language(),
             block_remote_images: true,
             default_undo_window_secs: default_undo_secs(),
             auto_copy_otp: false,
@@ -548,4 +551,32 @@ fn default_target_lang() -> String {
 
 fn default_temp_domain() -> String {
     "temp.plume.local".to_owned()
+}
+
+fn default_language() -> String {
+    "system".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_settings_defaults_to_system_language() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.language, "system");
+    }
+
+    #[test]
+    fn app_settings_legacy_json_defaults_language_to_system() {
+        let legacy_json = r#"{
+            "block_remote_images": true,
+            "default_undo_window_secs": 5,
+            "auto_copy_otp": false,
+            "notifications_enabled": true,
+            "temp_mail_domain": "temp.plume.local"
+        }"#;
+        let decoded: AppSettings = serde_json::from_str(legacy_json).expect("decode legacy json");
+        assert_eq!(decoded.language, "system");
+    }
 }

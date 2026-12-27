@@ -6,23 +6,91 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
+            GeneralSettingsTab(store: store)
+                .tabItem { Label(store.l("settings.tab.general"), systemImage: "gearshape") }
+
             AccountsSettingsTab(store: store)
-                .tabItem { Label("Accounts", systemImage: "at") }
+                .tabItem { Label(store.l("settings.tab.accounts"), systemImage: "at") }
 
             ConnectionSettingsTab(store: store)
-                .tabItem { Label("Connection", systemImage: "network") }
+                .tabItem { Label(store.l("settings.tab.connection"), systemImage: "network") }
 
             PrivacySettingsTab(store: store)
-                .tabItem { Label("Privacy", systemImage: "shield.lefthalf.filled") }
-
-            NotificationsOtpSettingsTab(store: store)
-                .tabItem { Label("OTP & Send", systemImage: "key.fill") }
+                .tabItem { Label(store.l("settings.tab.privacy"), systemImage: "shield.lefthalf.filled") }
 
             AiSettingsTab(store: store)
-                .tabItem { Label("AI Assistant", systemImage: "sparkles") }
+                .tabItem { Label(store.l("settings.tab.ai"), systemImage: "sparkles") }
         }
-        .frame(width: 620, height: 470)
+        .frame(width: 640, height: 500)
         .padding(16)
+    }
+}
+
+private struct GeneralSettingsTab: View {
+    @Bindable var store: AppStore
+    @State private var saved = false
+
+    private var languageBinding: Binding<AppLanguage> {
+        Binding(
+            get: { store.selectedLanguage },
+            set: { newLang in
+                Task { await store.setLanguage(newLang) }
+            }
+        )
+    }
+
+    var body: some View {
+        Form {
+            Section(store.l("language.section")) {
+                Picker(store.l("language.picker"), selection: languageBinding) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
+                            .tag(lang)
+                    }
+                }
+                Text(store.lf("language.hint", AppLanguage.nativeDisplayName(forLocaleCode: store.effectiveLocaleCode)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(store.l("settings.otp.section")) {
+                Toggle(store.l("settings.otp.notifications"), isOn: $store.settings.notificationsEnabled)
+                Toggle(store.l("settings.otp.auto_copy"), isOn: $store.settings.autoCopyOtp)
+            }
+
+            Section(store.l("settings.undo.section")) {
+                Picker(store.l("settings.undo.delay"), selection: $store.settings.defaultUndoWindowSecs) {
+                    Text(store.l("settings.undo.disabled")).tag(UInt64(0))
+                    Text(store.lf("settings.undo.seconds", Int64(5))).tag(UInt64(5))
+                    Text(store.lf("settings.undo.seconds", Int64(10))).tag(UInt64(10))
+                    Text(store.lf("settings.undo.seconds", Int64(20))).tag(UInt64(20))
+                    Text(store.lf("settings.undo.seconds", Int64(30))).tag(UInt64(30))
+                }
+            }
+
+            Section(store.l("settings.tempmail.section")) {
+                TextField(store.l("settings.tempmail.domain"), text: $store.settings.tempMailDomain)
+            }
+
+            HStack {
+                if saved {
+                    Text(store.l("common.saved"))
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+                Spacer()
+                Button(store.l("settings.save_preferences")) {
+                    Task {
+                        if let updated = try? await store.client.updateSettings(store.settings) {
+                            store.settings = updated
+                            saved = true
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 
@@ -45,13 +113,16 @@ private struct AccountsSettingsTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Connected Mail Accounts")
+                Text(store.l("settings.accounts.title"))
                     .font(.headline)
                 Spacer()
                 Button {
                     showWizard.toggle()
                 } label: {
-                    Label(showWizard ? "Back to List" : "Add Account", systemImage: showWizard ? "chevron.left" : "plus")
+                    Label(
+                        showWizard ? store.l("settings.accounts.back") : store.l("settings.accounts.add"),
+                        systemImage: showWizard ? "chevron.left" : "plus"
+                    )
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -59,9 +130,9 @@ private struct AccountsSettingsTab: View {
 
             if showWizard {
                 Form {
-                    Picker("Provider Preset", selection: $selectedPresetId) {
+                    Picker(store.l("settings.accounts.preset"), selection: $selectedPresetId) {
                         ForEach(store.presets) { p in
-                            Text(p.name).tag(p.id)
+                            Text(p.localizedName(localeCode: store.effectiveLocaleCode)).tag(p.id)
                         }
                     }
                     .onChange(of: selectedPresetId) { _, newId in
@@ -74,29 +145,35 @@ private struct AccountsSettingsTab: View {
                         }
                     }
 
-                    TextField("Account ID (e.g. work)", text: $accountId)
-                    TextField("Display Name", text: $displayName)
-                    TextField("Email Address", text: $emailAddr)
-                    SecureField("App Password / Auth Code / Token", text: $secret)
-                    TextField("Per-Account Proxy (optional, e.g. socks5h://127.0.0.1:7890)", text: $proxy)
-
-                    HStack {
-                        TextField("IMAP Host", text: $imapHost)
-                        TextField("Port", text: $imapPort).frame(width: 64)
-                    }
-                    HStack {
-                        TextField("SMTP Host", text: $smtpHost)
-                        TextField("Port", text: $smtpPort).frame(width: 64)
+                    if let preset = store.presets.first(where: { $0.id == selectedPresetId }) {
+                        Text(preset.localizedAuthHint(localeCode: store.effectiveLocaleCode))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
 
-                    Picker("Color Accent", selection: $color) {
+                    TextField(store.l("settings.accounts.account_id"), text: $accountId)
+                    TextField(store.l("settings.accounts.display_name"), text: $displayName)
+                    TextField(store.l("settings.accounts.email"), text: $emailAddr)
+                    SecureField(store.l("settings.accounts.secret"), text: $secret)
+                    TextField(store.l("settings.accounts.proxy"), text: $proxy)
+
+                    HStack {
+                        TextField(store.l("settings.accounts.imap_host"), text: $imapHost)
+                        TextField(store.l("settings.accounts.port"), text: $imapPort).frame(width: 64)
+                    }
+                    HStack {
+                        TextField(store.l("settings.accounts.smtp_host"), text: $smtpHost)
+                        TextField(store.l("settings.accounts.port"), text: $smtpPort).frame(width: 64)
+                    }
+
+                    Picker(store.l("settings.accounts.color"), selection: $color) {
                         ForEach(AccountColor.allCases) { c in
-                            Text(c.rawValue.capitalized).tag(c)
+                            Text(c.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(c)
                         }
                     }
 
                     HStack {
-                        Button("Test Connection") {
+                        Button(store.l("settings.accounts.test")) {
                             Task {
                                 let cfg = buildAccountConfig()
                                 if let res = try? await store.client.testAccount(cfg, secretPlaintext: secret) {
@@ -104,7 +181,7 @@ private struct AccountsSettingsTab: View {
                                 }
                             }
                         }
-                        Button("Save Account") {
+                        Button(store.l("settings.accounts.save")) {
                             Task {
                                 let cfg = buildAccountConfig()
                                 try? await store.client.upsertAccount(cfg, secretPlaintext: secret)
@@ -129,11 +206,13 @@ private struct AccountsSettingsTab: View {
                                 .frame(width: 10, height: 10)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(acct.displayName).font(.subheadline.weight(.semibold))
-                                Text("\(acct.email.address) · \(acct.protocolType.rawValue)")
+                                Text("\(acct.email.address) · \(acct.protocolType.localizedTitle(localeCode: store.effectiveLocaleCode))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 if let p = acct.proxy, !p.isEmpty {
-                                    Text("Proxy: \(p)").font(.caption2).foregroundStyle(.tertiary)
+                                    Text(store.lf("settings.accounts.proxy_prefix", p))
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
                             Spacer()
@@ -176,28 +255,28 @@ private struct ConnectionSettingsTab: View {
 
     var body: some View {
         Form {
-            Picker("Engine Mode", selection: $store.connectionMode) {
-                Text("Local Daemon (Unix Socket)").tag("local")
-                Text("Remote Self-Hosted Node (HTTP + SSE)").tag("remote")
+            Picker(store.l("settings.connection.mode"), selection: $store.connectionMode) {
+                Text(store.l("settings.connection.local")).tag("local")
+                Text(store.l("settings.connection.remote")).tag("remote")
             }
             .pickerStyle(.radioGroup)
 
             if store.connectionMode == "local" {
-                TextField("Unix Socket Path", text: $store.localSocketPath)
+                TextField(store.l("settings.connection.socket_path"), text: $store.localSocketPath)
             } else {
-                TextField("Remote Base URL (e.g. https://mail.example.com)", text: $store.remoteBaseURL)
-                SecureField("API Bearer Token", text: $store.remoteToken)
+                TextField(store.l("settings.connection.remote_url"), text: $store.remoteBaseURL)
+                SecureField(store.l("settings.connection.token"), text: $store.remoteToken)
             }
 
             HStack {
                 Circle()
                     .fill(store.isConnected ? Color.green : Color.red)
                     .frame(width: 8, height: 8)
-                Text(store.isConnected ? "Connected" : (store.statusError ?? "Disconnected"))
+                Text(store.isConnected ? store.l("status.connected") : (store.statusError ?? store.l("status.disconnected")))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Apply & Reconnect") {
+                Button(store.l("settings.connection.apply")) {
                     Task { await store.applyConnectionSettings() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -212,15 +291,15 @@ private struct PrivacySettingsTab: View {
 
     var body: some View {
         Form {
-            Section("Remote Content & Tracker Protection") {
-                Toggle("Block remote images & tracking pixels by default", isOn: $store.settings.blockRemoteImages)
+            Section(store.l("settings.privacy.section")) {
+                Toggle(store.l("settings.privacy.block_remote"), isOn: $store.settings.blockRemoteImages)
                     .onChange(of: store.settings.blockRemoteImages) { _, _ in
                         Task { _ = try? await store.client.updateSettings(store.settings) }
                     }
             }
-            Section("Trusted Senders (\(store.trustedSenders.count))") {
+            Section(store.lf("settings.privacy.trusted_section", Int64(store.trustedSenders.count))) {
                 if store.trustedSenders.isEmpty {
-                    Text("No trusted senders yet. Remote images remain blocked for all senders.")
+                    Text(store.l("settings.privacy.trusted_empty"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -228,7 +307,7 @@ private struct PrivacySettingsTab: View {
                         HStack {
                             Text(sender).font(.callout)
                             Spacer()
-                            Button("Remove", role: .destructive) {
+                            Button(store.l("action.remove"), role: .destructive) {
                                 Task { await store.untrustSender(sender) }
                             }
                             .controlSize(.small)
@@ -241,58 +320,25 @@ private struct PrivacySettingsTab: View {
     }
 }
 
-private struct NotificationsOtpSettingsTab: View {
-    @Bindable var store: AppStore
-
-    var body: some View {
-        Form {
-            Section("Verification Codes (OTP)") {
-                Toggle("Enable macOS notifications", isOn: $store.settings.notificationsEnabled)
-                Toggle("Automatically copy incoming verification codes to clipboard", isOn: $store.settings.autoCopyOtp)
-            }
-            Section("Undo Send Window") {
-                Picker("Delay before sending", selection: $store.settings.defaultUndoWindowSecs) {
-                    Text("Disabled (0s)").tag(UInt64(0))
-                    Text("5 seconds").tag(UInt64(5))
-                    Text("10 seconds").tag(UInt64(10))
-                    Text("20 seconds").tag(UInt64(20))
-                    Text("30 seconds").tag(UInt64(30))
-                }
-            }
-            Section("Temp Mail") {
-                TextField("Default Temp Mail Domain", text: $store.settings.tempMailDomain)
-            }
-            HStack {
-                Spacer()
-                Button("Save Preferences") {
-                    Task { _ = try? await store.client.updateSettings(store.settings) }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
 private struct AiSettingsTab: View {
     @Bindable var store: AppStore
     @State private var apiKeyInput: String = ""
-    @State private var savedHint: String = ""
+    @State private var saved: Bool = false
 
     var body: some View {
         Form {
-            Toggle("Enable AI Assistant (OpenAI-compatible API)", isOn: $store.settings.ai.enabled)
-            TextField("Base URL", text: $store.settings.ai.baseUrl)
-            TextField("Model", text: $store.settings.ai.model)
-            SecureField("API Key (stored encrypted in daemon vault)", text: $apiKeyInput)
-            TextField("Default Translation Language", text: $store.settings.ai.targetLanguage)
+            Toggle(store.l("settings.ai.enable"), isOn: $store.settings.ai.enabled)
+            TextField(store.l("settings.ai.base_url"), text: $store.settings.ai.baseUrl)
+            TextField(store.l("settings.ai.model"), text: $store.settings.ai.model)
+            SecureField(store.l("settings.ai.api_key"), text: $apiKeyInput)
+            TextField(store.l("settings.ai.target_language"), text: $store.settings.ai.targetLanguage)
 
             HStack {
-                if !savedHint.isEmpty {
-                    Text(savedHint).font(.caption).foregroundStyle(.green)
+                if saved {
+                    Text(store.l("common.saved")).font(.caption).foregroundStyle(.green)
                 }
                 Spacer()
-                Button("Save AI Settings") {
+                Button(store.l("settings.ai.save")) {
                     Task {
                         if let updated = try? await store.client.updateSettings(
                             store.settings,
@@ -300,7 +346,7 @@ private struct AiSettingsTab: View {
                         ) {
                             store.settings = updated
                             apiKeyInput = ""
-                            savedHint = "Saved"
+                            saved = true
                         }
                     }
                 }

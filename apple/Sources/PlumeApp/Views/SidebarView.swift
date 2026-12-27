@@ -11,13 +11,13 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: $store.selection) {
-            Section("Smart Views") {
+            Section(store.l("sidebar.section.smart_views")) {
                 ForEach(primarySmartFolders) { sf in
                     HStack(spacing: 8) {
                         Image(systemName: sf.systemImage)
                             .foregroundStyle(smartColor(sf))
                             .frame(width: 18)
-                        Text(sf.title)
+                        Text(sf.localizedTitle(localeCode: store.effectiveLocaleCode))
                             .lineLimit(1)
                         Spacer()
                         if let badge = count(for: sf), badge > 0 {
@@ -34,16 +34,17 @@ struct SidebarView: View {
                 }
             }
 
-            Section("Accounts") {
+            Section(store.l("sidebar.section.accounts")) {
                 ForEach(store.accounts) { acct in
                     DisclosureGroup {
                         let acctFolders = store.folders.filter { $0.accountId == acct.id }
                         ForEach(acctFolders) { folder in
+                            let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? folder.displayName
                             HStack(spacing: 8) {
                                 Image(systemName: folderIcon(folder.specialUse))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 16)
-                                Text(folder.displayName)
+                                Text(folderLabel)
                                     .lineLimit(1)
                                 Spacer()
                                 if folder.unreadCount > 0 {
@@ -85,7 +86,13 @@ struct SidebarView: View {
                 Circle()
                     .fill(store.isConnected ? Color.green : Color.orange)
                     .frame(width: 8, height: 8)
-                Text(store.isConnected ? (store.isDemoMode ? "Demo Engine" : (store.connectionMode == "remote" ? "Remote Node" : "Local Daemon")) : "Offline")
+                Text(
+                    store.isConnected
+                        ? (store.isDemoMode
+                            ? store.l("status.demo_engine")
+                            : (store.connectionMode == "remote" ? store.l("status.remote_node") : store.l("status.local_daemon")))
+                        : store.l("status.offline")
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -96,7 +103,7 @@ struct SidebarView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Add Account or Settings (⌘,)")
+                .help(store.l("sidebar.settings_help"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

@@ -39,3 +39,99 @@ import PlumeClient
     #expect(summary.from.displayLabel == "GitHub")
     #expect(summary.isStarred == true)
 }
+
+@Test func appSettingsDecodesWithAndWithoutLanguage() throws {
+    let legacyJson = """
+    {
+      "block_remote_images": true,
+      "default_undo_window_secs": 10,
+      "auto_copy_otp": true,
+      "notifications_enabled": true,
+      "temp_mail_domain": "temp.plume.local"
+    }
+    """.data(using: .utf8)!
+    let legacy = try JSONDecoder().decode(AppSettings.self, from: legacyJson)
+    #expect(legacy.language == "system")
+    #expect(legacy.defaultUndoWindowSecs == 10)
+
+    let explicitJson = """
+    {
+      "language": "zh-Hans",
+      "block_remote_images": false,
+      "default_undo_window_secs": 5,
+      "auto_copy_otp": false,
+      "notifications_enabled": true,
+      "temp_mail_domain": "temp.plume.local"
+    }
+    """.data(using: .utf8)!
+    let explicit = try JSONDecoder().decode(AppSettings.self, from: explicitJson)
+    #expect(explicit.language == "zh-Hans")
+    #expect(explicit.blockRemoteImages == false)
+}
+
+@Test func appLanguageResolution() {
+    #expect(AppLanguage.from(code: "system") == .system)
+    #expect(AppLanguage.from(code: "zh-CN") == .zhHans)
+    #expect(AppLanguage.from(code: "zh_Hans_CN") == .zhHans)
+    #expect(AppLanguage.from(code: "en-US") == .en)
+
+    #expect(AppLanguage.system.resolveLocaleCode(preferredLanguages: ["zh-Hans-CN", "en-US"]) == "zh-Hans")
+    #expect(AppLanguage.system.resolveLocaleCode(preferredLanguages: ["zh-CN"]) == "zh-Hans")
+    #expect(AppLanguage.system.resolveLocaleCode(preferredLanguages: ["zh"]) == "zh-Hans")
+    #expect(AppLanguage.system.resolveLocaleCode(preferredLanguages: ["en-US", "zh-Hans-CN"]) == "en")
+    #expect(AppLanguage.system.resolveLocaleCode(preferredLanguages: ["fr-FR"]) == "en")
+
+    #expect(AppLanguage.zhHans.resolveLocaleCode(preferredLanguages: ["en-US"]) == "zh-Hans")
+    #expect(AppLanguage.en.resolveLocaleCode(preferredLanguages: ["zh-Hans-CN"]) == "en")
+}
+
+@Test func localizationKeyParityAndFormatSpecifiers() throws {
+    let en = try #require(L10n.allStrings(for: "en"))
+    let zh = try #require(L10n.allStrings(for: "zh-Hans"))
+
+    #expect(en.count > 100)
+    #expect(zh.count == en.count)
+
+    let enKeys = Set(en.keys)
+    let zhKeys = Set(zh.keys)
+    let missingInZh = enKeys.subtracting(zhKeys).sorted()
+    let extraInZh = zhKeys.subtracting(enKeys).sorted()
+    #expect(missingInZh.isEmpty, "Missing in zh-Hans: \(missingInZh)")
+    #expect(extraInZh.isEmpty, "Extra in zh-Hans: \(extraInZh)")
+
+    let placeholderRegex = try NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:lld|ld|d|@|f)")
+    for key in enKeys.sorted() {
+        let enVal = en[key] ?? ""
+        let zhVal = zh[key] ?? ""
+        #expect(!enVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty en value for \(key)")
+        #expect(!zhVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty zh-Hans value for \(key)")
+
+        let enMatches = placeholderRegex.numberOfMatches(in: enVal, range: NSRange(enVal.startIndex..., in: enVal))
+        let zhMatches = placeholderRegex.numberOfMatches(in: zhVal, range: NSRange(zhVal.startIndex..., in: zhVal))
+        #expect(enMatches == zhMatches, "Placeholder count mismatch for \(key): en=\(enMatches), zh=\(zhMatches)")
+    }
+
+    for locale in AppLanguage.supportedLocaleCodes {
+        for sf in SmartFolder.allCases {
+            let title = sf.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("smart_folder."), "Unresolved smart folder \(sf) for \(locale)")
+        }
+        for color in AccountColor.allCases {
+            let title = color.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("color."), "Unresolved color \(color) for \(locale)")
+        }
+        for proto in AccountProtocol.allCases {
+            let title = proto.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("protocol."), "Unresolved protocol \(proto) for \(locale)")
+        }
+        for status in OutboxStatus.allCases {
+            let title = status.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("outbox.status."), "Unresolved status \(status) for \(locale)")
+        }
+        for special: SpecialUse in [.inbox, .sent, .drafts, .archive, .trash, .junk, .all, .flagged] {
+            let title = try #require(special.localizedTitle(localeCode: locale))
+            #expect(!title.hasPrefix("folder.special."), "Unresolved special use \(special) for \(locale)")
+        }
+        #expect(SpecialUse.custom.localizedTitle(localeCode: locale) == nil)
+    }
+}

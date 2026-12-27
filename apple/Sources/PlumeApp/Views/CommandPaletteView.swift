@@ -11,6 +11,7 @@ struct CommandPaletteView: View {
         let id: String
         let title: String
         let subtitle: String
+        let searchKeywords: String
         let icon: String
         let action: @MainActor () -> Void
     }
@@ -20,7 +21,7 @@ struct CommandPaletteView: View {
             HStack(spacing: 10) {
                 Image(systemName: "command")
                     .foregroundStyle(.secondary)
-                TextField("Jump to view, account, or action...", text: $query)
+                TextField(store.l("palette.placeholder"), text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                 Button {
@@ -75,19 +76,45 @@ struct CommandPaletteView: View {
 
     private var filteredItems: [PaletteItem] {
         var all: [PaletteItem] = [
-            PaletteItem(id: "compose", title: "Compose New Message", subtitle: "Shortcut ⌘N", icon: "square.and.pencil") {
+            PaletteItem(
+                id: "compose",
+                title: store.l("palette.compose.title"),
+                subtitle: store.l("palette.compose.subtitle"),
+                searchKeywords: "compose new message write 写邮件 新建",
+                icon: "square.and.pencil"
+            ) {
                 openWindow(id: "compose")
             },
-            PaletteItem(id: "sync", title: "Refresh & Sync All", subtitle: "Reload daemon state", icon: "arrow.clockwise") {
+            PaletteItem(
+                id: "sync",
+                title: store.l("palette.sync.title"),
+                subtitle: store.l("palette.sync.subtitle"),
+                searchKeywords: "refresh sync reload 刷新 同步",
+                icon: "arrow.clockwise"
+            ) {
                 Task { await store.refreshAll() }
             },
-            PaletteItem(id: "settings", title: "Open Settings", subtitle: "Accounts, Connection, Privacy & AI", icon: "gearshape") {
+            PaletteItem(
+                id: "settings",
+                title: store.l("palette.settings.title"),
+                subtitle: store.l("palette.settings.subtitle"),
+                searchKeywords: "settings preferences language account 设置 语言 账户",
+                icon: "gearshape"
+            ) {
                 openSettings()
             },
         ]
         for sf in SmartFolder.allCases {
+            let localized = sf.localizedTitle(localeCode: store.effectiveLocaleCode)
+            let en = sf.localizedTitle(localeCode: "en")
             all.append(
-                PaletteItem(id: "sf-\(sf.id)", title: sf.title, subtitle: "Smart View", icon: sf.systemImage) {
+                PaletteItem(
+                    id: "sf-\(sf.id)",
+                    title: localized,
+                    subtitle: store.l("palette.smart_view"),
+                    searchKeywords: "\(localized) \(en) \(sf.rawValue)",
+                    icon: sf.systemImage
+                ) {
                     store.selection = .smart(sf)
                 }
             )
@@ -96,6 +123,10 @@ struct CommandPaletteView: View {
             return all
         }
         let q = query.lowercased()
-        return all.filter { $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) }
+        return all.filter {
+            $0.title.lowercased().contains(q)
+                || $0.subtitle.lowercased().contains(q)
+                || $0.searchKeywords.lowercased().contains(q)
+        }
     }
 }

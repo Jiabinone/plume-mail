@@ -13,16 +13,16 @@ struct TempMailView: View {
             HStack(spacing: 10) {
                 Image(systemName: "theatermask.and.paintbrush.fill")
                     .foregroundStyle(.pink)
-                TextField("Alias note (e.g. Trial signup)...", text: $note)
+                TextField(store.l("tempmail.note_placeholder"), text: $note)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 240)
-                Picker("Expires", selection: $ttlSecs) {
-                    Text("15 min").tag(UInt64(900))
-                    Text("1 hour").tag(UInt64(3600))
-                    Text("24 hours").tag(UInt64(86400))
+                Picker(store.l("tempmail.expires"), selection: $ttlSecs) {
+                    Text(store.l("tempmail.ttl_15m")).tag(UInt64(900))
+                    Text(store.l("tempmail.ttl_1h")).tag(UInt64(3600))
+                    Text(store.l("tempmail.ttl_24h")).tag(UInt64(86400))
                 }
-                .frame(width: 110)
-                Button("Generate Alias") {
+                .frame(width: 120)
+                Button(store.l("tempmail.generate")) {
                     Task {
                         await store.createTempAlias(note: note, ttlSecs: ttlSecs)
                         note = ""
@@ -60,7 +60,7 @@ struct TempMailView: View {
                                     Text(n).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text("\(alias.messageCount) msgs")
+                                Text(store.lf("tempmail.msg_count", Int64(alias.messageCount)))
                                     .font(.caption2)
                                     .foregroundStyle(.tertiary)
                             }
@@ -68,11 +68,11 @@ struct TempMailView: View {
                         .padding(.vertical, 4)
                         .tag(alias.id)
                         .contextMenu {
-                            Button("Copy Address") {
+                            Button(store.l("tempmail.copy_address")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(alias.address, forType: .string)
                             }
-                            Button("Delete Alias", role: .destructive) {
+                            Button(store.l("tempmail.delete_alias"), role: .destructive) {
                                 Task { await store.deleteTempAlias(alias.id) }
                             }
                         }
@@ -106,7 +106,7 @@ struct TempMailView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        Text("From: \(msg.fromAddr)")
+                        Text(store.lf("tempmail.from_prefix", msg.fromAddr))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(msg.textBody)

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PlumeModels
 import UserNotifications
 
 @MainActor
@@ -10,14 +11,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
-    func configure() {
+    func configure(localeCode: String = AppLanguage.system.resolveLocaleCode()) {
         guard isAppBundle else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 
         let copyOtp = UNNotificationAction(
             identifier: "COPY_OTP",
-            title: "Copy Code",
+            title: L10n.string("action.copy_code", localeCode: localeCode),
             options: []
         )
         let otpCategory = UNNotificationCategory(
@@ -29,10 +30,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    func notifyOtp(code: String, service: String?, subject: String) {
+    func notifyOtp(code: String, service: String?, subject: String, localeCode: String = AppLanguage.system.resolveLocaleCode()) {
         guard isAppBundle else { return }
         let content = UNMutableNotificationContent()
-        content.title = service.map { "\($0) Verification Code" } ?? "Verification Code"
+        content.title = service.map { L10n.format("otp.banner_service", localeCode: localeCode, $0) }
+            ?? L10n.string("otp.title", localeCode: localeCode)
         content.subtitle = code
         content.body = subject
         content.sound = .default

@@ -41,7 +41,7 @@ struct MessageDetailView: View {
                         Image(systemName: "bubble.left.and.bubble.right")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text("Conversation · \(store.threadMessages.count) messages")
+                        Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -70,9 +70,9 @@ struct MessageDetailView: View {
             }
         } else {
             ContentUnavailableView(
-                "Select a Message",
+                store.l("detail.empty.title"),
                 systemImage: "envelope.open",
-                description: Text("Choose an email from the list or press ⌘N to compose.")
+                description: Text(store.l("detail.empty.description"))
             )
         }
     }
@@ -91,7 +91,7 @@ struct MessageDetailView: View {
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left")
                     }
-                    .help("Reply (⌘R)")
+                    .help(store.l("action.reply_help"))
 
                     Button {
                         store.prepareReply(detail: detail, replyAll: true)
@@ -99,19 +99,19 @@ struct MessageDetailView: View {
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left.2")
                     }
-                    .help("Reply All")
+                    .help(store.l("action.reply_all"))
 
                     Menu {
-                        Button("In 1 Hour") { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
-                        Button("Later Today (4h)") { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
-                        Button("Tomorrow 9:00 AM") { Task { await store.snoozeMessage(detail.summary, hours: 18) } }
-                        Button("Next Week") { Task { await store.snoozeMessage(detail.summary, hours: 168) } }
+                        Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
+                        Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
+                        Button(store.l("snooze.tomorrow_9am")) { Task { await store.snoozeMessage(detail.summary, hours: 18) } }
+                        Button(store.l("snooze.next_week_short")) { Task { await store.snoozeMessage(detail.summary, hours: 168) } }
                     } label: {
                         Image(systemName: "clock")
                     }
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Snooze")
+                    .help(store.l("action.snooze"))
 
                     Button {
                         Task { await store.toggleStar(detail.summary) }
@@ -119,14 +119,14 @@ struct MessageDetailView: View {
                         Image(systemName: detail.summary.isStarred ? "star.fill" : "star")
                             .foregroundStyle(detail.summary.isStarred ? .yellow : .primary)
                     }
-                    .help("Star")
+                    .help(store.l("action.star"))
 
                     Button {
                         Task { await store.archiveMessage(detail.summary) }
                     } label: {
                         Image(systemName: "archivebox")
                     }
-                    .help("Archive (E)")
+                    .help(store.l("action.archive_help"))
 
                     Button {
                         withAnimation(PlumeMotion.standard) {
@@ -136,7 +136,7 @@ struct MessageDetailView: View {
                         Image(systemName: "sparkles")
                             .foregroundStyle(store.showAiPanel ? .indigo : .primary)
                     }
-                    .help("AI Assistant")
+                    .help(store.l("ai.title"))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -161,14 +161,14 @@ struct MessageDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     let toStr = detail.summary.to.map(\.displayLabel).joined(separator: ", ")
-                    Text("To: \(toStr.isEmpty ? "Me" : toStr)")
+                    Text(store.lf("common.to_prefix", toStr.isEmpty ? store.l("common.me") : toStr))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
-                Text(detail.summary.date.formatted(date: .abbreviated, time: .shortened))
+                Text(detail.summary.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -182,7 +182,7 @@ struct MessageDetailView: View {
             Image(systemName: "key.fill")
                 .foregroundStyle(.teal)
             VStack(alignment: .leading, spacing: 1) {
-                Text(service.map { "\($0) Verification Code" } ?? "Verification Code Detected")
+                Text(service.map { store.lf("otp.banner_service", $0) } ?? store.l("otp.banner_detected"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Text(code)
@@ -193,7 +193,7 @@ struct MessageDetailView: View {
             Button {
                 store.copyOtp(code)
             } label: {
-                Label("Copy Code", systemImage: "doc.on.doc")
+                Label(store.l("action.copy_code"), systemImage: "doc.on.doc")
             }
             .buttonStyle(.borderedProminent)
             .tint(.teal)
@@ -208,16 +208,16 @@ struct MessageDetailView: View {
         HStack(spacing: 10) {
             Image(systemName: "shield.lefthalf.filled")
                 .foregroundStyle(.orange)
-            Text("Blocked \(detail.blockedRemoteCount) remote images/tracking pixels to protect your privacy.")
+            Text(store.lf("privacy.blocked_banner", Int64(detail.blockedRemoteCount)))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button("Load Once") {
+            Button(store.l("privacy.load_once")) {
                 Task { await store.loadMessageDetail(id: detail.summary.id, allowRemote: true) }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            Button("Always Trust Sender") {
+            Button(store.l("privacy.trust_sender")) {
                 Task { await store.trustSenderAndReload(detail.summary.from.address) }
             }
             .buttonStyle(.bordered)
@@ -260,16 +260,17 @@ struct MessageDetailView: View {
     }
 
     private func aiDrawer(_ detail: MessageDetail) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let targetLang = store.preferredAiTargetLanguage
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label("AI Assistant", systemImage: "sparkles")
+                Label(store.l("ai.title"), systemImage: "sparkles")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.indigo)
                 Spacer()
-                Button("Summarize") { Task { await store.runAiSummarize() } }
-                Button("Translate (ZH)") { Task { await store.runAiTranslate(lang: "zh-CN") } }
-                Button("Extract Todos") { Task { await store.runAiTodos() } }
-                Button("Draft Reply") {
+                Button(store.l("ai.summarize")) { Task { await store.runAiSummarize() } }
+                Button(store.lf("ai.translate", targetLang)) { Task { await store.runAiTranslate(lang: targetLang) } }
+                Button(store.l("ai.extract_todos")) { Task { await store.runAiTodos() } }
+                Button(store.l("ai.draft_reply")) {
                     Task {
                         if let draft = await store.runAiDraftReply() {
                             store.composeState = ComposeDraftState(
@@ -288,7 +289,7 @@ struct MessageDetailView: View {
             .controlSize(.small)
 
             if store.aiLoading {
-                ProgressView("Analyzing email...")
+                ProgressView(store.l("ai.analyzing"))
                     .controlSize(.small)
             }
             if let err = store.aiError {
@@ -304,7 +305,7 @@ struct MessageDetailView: View {
             }
             if let tr = store.aiTranslation {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Translation (\(tr.targetLanguage)): \(tr.translatedSubject)")
+                    Text(store.lf("ai.translation_header", tr.targetLanguage, tr.translatedSubject))
                         .font(.caption.weight(.semibold))
                     Text(tr.translatedBody)
                         .font(.caption)
@@ -314,7 +315,7 @@ struct MessageDetailView: View {
             }
             if !store.aiTodos.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Action Items").font(.caption.weight(.semibold))
+                    Text(store.l("ai.action_items")).font(.caption.weight(.semibold))
                     ForEach(store.aiTodos) { todo in
                         HStack {
                             Image(systemName: "checklist")

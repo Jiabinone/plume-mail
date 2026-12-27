@@ -16,6 +16,7 @@ Plume 融合了轻量常驻引擎（Actor-per-Account、SQLite WAL + FTS5 中文
   - **效率内核**：双阶段幂等 Outbox（Undo Send 撤回窗口 + Scheduled Send）、Snooze 定时唤醒、Follow-up 跟进提醒、高精度中英文 OTP 验证码提取、AES-256-GCM 凭据 Vault、OpenAI-compatible AI 插件、Cloudflare Email Worker 临时邮箱 Webhook
 - **macOS 原生 SwiftUI 客户端 (`apple/`)**
   - 纯 Apple SDK（零第三方 Swift 依赖），macOS 15+ 原生三栏 `NavigationSplitView`、沙箱 `WKWebView` + `WKContentRuleList` 硬件级外链拦截、独立写信窗口、2.5 秒自动保存草稿、`⌘K` 命令面板、`MenuBarExtra` 菜单栏常驻与验证码快捷复制、Dock 未读红点、本地/远程双模无缝切换
+  - **多国语言国际化（i18n）**：采用标准 Apple `.lproj/Localizable.strings` 架构，默认跟随 macOS 系统语言，首批内置 **简体中文** 与 **English**，支持在 **设置 → 通用（Settings → General）** 中免重启即时切换并与引擎配置同步，后续扩展其他语言只需新增对应 `.lproj` 目录
 
 ---
 

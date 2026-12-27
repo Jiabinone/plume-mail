@@ -80,6 +80,35 @@ final class AppStore {
     var quickLookURL: URL? = nil
 
     private var eventTask: Task<Void, Never>?
+    private var launchLanguageOverride: AppLanguage?
+
+    var selectedLanguage: AppLanguage {
+        AppLanguage.from(code: settings.language)
+    }
+
+    var effectiveLocaleCode: String {
+        (launchLanguageOverride ?? selectedLanguage).resolveLocaleCode()
+    }
+
+    var effectiveLocale: Locale {
+        Locale(identifier: effectiveLocaleCode)
+    }
+
+    var preferredAiTargetLanguage: String {
+        let configured = settings.ai.targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configured.isEmpty && configured.lowercased() != "auto" {
+            return configured
+        }
+        return effectiveLocaleCode == "zh-Hans" ? "zh-CN" : "en"
+    }
+
+    func l(_ key: String) -> String {
+        L10n.string(key, localeCode: effectiveLocaleCode)
+    }
+
+    func lf(_ key: String, _ args: CVarArg...) -> String {
+        L10n.format(key, localeCode: effectiveLocaleCode, arguments: args)
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -94,6 +123,7 @@ final class AppStore {
         self.connectionMode = mode
         self.remoteBaseURL = baseURL
         self.remoteToken = token
+        self.launchLanguageOverride = Self.parseLaunchLanguageOverride()
 
         let initialConfig: ConnectionConfig
         if mode == "remote", let url = URL(string: baseURL) {
@@ -102,10 +132,34 @@ final class AppStore {
             initialConfig = .localSocket(path: sock)
         }
         self.client = PlumeAPIClient(config: initialConfig)
+        self.settings.language = defaults.string(forKey: "plume.language") ?? "system"
+    }
+
+    private static func parseLaunchLanguageOverride() -> AppLanguage? {
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--lang"), idx + 1 < args.count {
+            let val = args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !val.isEmpty {
+                return AppLanguage.from(code: val)
+            }
+        }
+        if let envLang = ProcessInfo.processInfo.environment["PLUME_LANG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envLang.isEmpty {
+            return AppLanguage.from(code: envLang)
+        }
+        return nil
+    }
+
+    func setLanguage(_ language: AppLanguage) async {
+        launchLanguageOverride = nil
+        settings.language = language.rawValue
+        UserDefaults.standard.set(language.rawValue, forKey: "plume.language")
+        NotificationService.shared.configure(localeCode: effectiveLocaleCode)
+        _ = try? await client.updateSettings(settings)
     }
 
     func bootstrap() async {
-        NotificationService.shared.configure()
+        NotificationService.shared.configure(localeCode: effectiveLocaleCode)
         let demoRequested = CommandLine.arguments.contains("--demo")
             || ProcessInfo.processInfo.environment["PLUME_DEMO"] == "1"
         if connectionMode == "local" {
@@ -154,6 +208,8 @@ final class AppStore {
             folders = try await flds
             presets = try await pr
             settings = try await set
+            UserDefaults.standard.set(settings.language, forKey: "plume.language")
+            NotificationService.shared.configure(localeCode: effectiveLocaleCode)
             otpRecords = try await otps
             trustedSenders = try await trusted
             tempAliases = try await aliases
@@ -387,12 +443,16 @@ final class AppStore {
         let subj = detail.summary.subject.lowercased().hasPrefix("re:")
             ? detail.summary.subject
             : "Re: \(detail.summary.subject)"
+        let formattedDate = detail.summary.date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: effectiveLocale)
+        )
+        let quoteHeader = lf("compose.reply_quote_header", formattedDate, detail.summary.from.displayLabel)
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,
             to: Array(Set(toList)).joined(separator: ", "),
             cc: replyAll ? detail.cc.map(\.address).joined(separator: ", ") : "",
             subject: subj,
-            body: "\n\n--- On \(detail.summary.date.formatted()) \(detail.summary.from.displayLabel) wrote ---\n\(detail.textBody)",
+            body: "\n\n\(quoteHeader)\n\(detail.textBody)",
             inReplyTo: detail.summary.messageIdHeader
         )
     }
@@ -547,7 +607,12 @@ final class AppStore {
                 copyOtp(record.code)
             }
             if settings.notificationsEnabled {
-                NotificationService.shared.notifyOtp(code: record.code, service: record.service, subject: record.subject)
+                NotificationService.shared.notifyOtp(
+                    code: record.code,
+                    service: record.service,
+                    subject: record.subject,
+                    localeCode: effectiveLocaleCode
+                )
             }
         case .newMessage(let msg):
             if settings.notificationsEnabled {

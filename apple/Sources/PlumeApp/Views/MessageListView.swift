@@ -11,7 +11,7 @@ struct MessageListView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Search mail (FTS5 / Chinese)...", text: $store.searchText)
+                    TextField(store.l("search.placeholder"), text: $store.searchText)
                         .textFieldStyle(.plain)
                         .onSubmit {
                             Task { await store.loadMessages() }
@@ -37,7 +37,7 @@ struct MessageListView: View {
                         store.unreadOnly.toggle()
                         Task { await store.loadMessages() }
                     } label: {
-                        Label("Unread", systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        Label(store.l("filter.unread"), systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                             .font(.caption.weight(.medium))
                     }
                     .buttonStyle(.bordered)
@@ -46,8 +46,8 @@ struct MessageListView: View {
 
                     if !store.searchText.isEmpty {
                         Picker("", selection: $store.remoteSearch) {
-                            Text("Local").tag(false)
-                            Text("Remote").tag(true)
+                            Text(store.l("search.scope.local")).tag(false)
+                            Text(store.l("search.scope.remote")).tag(true)
                         }
                         .pickerStyle(.segmented)
                         .controlSize(.small)
@@ -58,7 +58,7 @@ struct MessageListView: View {
                     }
 
                     Spacer()
-                    Text("\(store.messages.count) items")
+                    Text(store.lf("list.item_count", Int64(visibleItemCount)))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -72,9 +72,9 @@ struct MessageListView: View {
                 scheduledOutboxList
             } else if store.messages.isEmpty && !store.isLoadingMessages {
                 ContentUnavailableView(
-                    store.searchText.isEmpty ? "All Caught Up" : "No Matching Emails",
+                    store.searchText.isEmpty ? store.l("list.empty.title") : store.l("list.search_empty.title"),
                     systemImage: store.searchText.isEmpty ? "checkmark.circle" : "magnifyingglass",
-                    description: Text(store.searchText.isEmpty ? "Nothing waiting in this view." : "Try another keyword or switch to Remote search.")
+                    description: Text(store.searchText.isEmpty ? store.l("list.empty.description") : store.l("list.search_empty.description"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -83,6 +83,7 @@ struct MessageListView: View {
                         MessageRowView(
                             message: msg,
                             accountColor: accountColor(for: msg.accountId),
+                            localeCode: store.effectiveLocaleCode,
                             onCopyOtp: { code in store.copyOtp(code) }
                         )
                         .tag(msg.id)
@@ -90,43 +91,43 @@ struct MessageListView: View {
                             Button {
                                 Task { await store.archiveMessage(msg) }
                             } label: {
-                                Label("Archive", systemImage: "archivebox")
+                                Label(store.l("action.archive"), systemImage: "archivebox")
                             }
                             .tint(.indigo)
 
                             Button(role: .destructive) {
                                 Task { await store.deleteMessage(msg) }
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label(store.l("action.delete"), systemImage: "trash")
                             }
                         }
                         .swipeActions(edge: .leading) {
                             Button {
                                 Task { await store.toggleRead(msg) }
                             } label: {
-                                Label(msg.isRead ? "Unread" : "Read", systemImage: msg.isRead ? "envelope.badge" : "envelope.open")
+                                Label(msg.isRead ? store.l("action.unread") : store.l("action.read"), systemImage: msg.isRead ? "envelope.badge" : "envelope.open")
                             }
                             .tint(.blue)
                         }
                         .contextMenu {
                             Button { Task { await store.toggleRead(msg) } } label: {
-                                Label(msg.isRead ? "Mark as Unread" : "Mark as Read", systemImage: "envelope")
+                                Label(msg.isRead ? store.l("action.mark_unread") : store.l("action.mark_read"), systemImage: "envelope")
                             }
                             Button { Task { await store.toggleStar(msg) } } label: {
-                                Label(msg.isStarred ? "Remove Star" : "Star", systemImage: "star")
+                                Label(msg.isStarred ? store.l("action.remove_star") : store.l("action.star"), systemImage: "star")
                             }
-                            Menu("Snooze") {
-                                Button("In 1 Hour") { Task { await store.snoozeMessage(msg, hours: 1) } }
-                                Button("Later Today (4h)") { Task { await store.snoozeMessage(msg, hours: 4) } }
-                                Button("Tomorrow Morning (18h)") { Task { await store.snoozeMessage(msg, hours: 18) } }
-                                Button("Next Week (7d)") { Task { await store.snoozeMessage(msg, hours: 168) } }
+                            Menu(store.l("action.snooze")) {
+                                Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
+                                Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
+                                Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, hours: 18) } }
+                                Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
                             }
                             Divider()
                             Button { Task { await store.archiveMessage(msg) } } label: {
-                                Label("Archive", systemImage: "archivebox")
+                                Label(store.l("action.archive"), systemImage: "archivebox")
                             }
                             Button(role: .destructive) { Task { await store.deleteMessage(msg) } } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label(store.l("action.delete"), systemImage: "trash")
                             }
                         }
                     }
@@ -142,18 +143,25 @@ struct MessageListView: View {
         .navigationTitle(headerTitle)
     }
 
+    private var visibleItemCount: Int {
+        if case .smart(.scheduled) = store.selection {
+            return store.outboxItems.count
+        }
+        return store.messages.count
+    }
+
     private var scheduledOutboxList: some View {
         List {
             if store.outboxItems.isEmpty {
-                ContentUnavailableView("No Scheduled Mail", systemImage: "calendar.badge.clock")
+                ContentUnavailableView(store.l("scheduled.empty"), systemImage: "calendar.badge.clock")
             } else {
                 ForEach(store.outboxItems) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(item.subject.isEmpty ? "(No Subject)" : item.subject)
+                            Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
                                 .font(.headline)
                             Spacer()
-                            Text(item.status.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+                            Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
@@ -161,16 +169,19 @@ struct MessageListView: View {
                                 .foregroundStyle(.blue)
                                 .clipShape(Capsule())
                         }
-                        Text("To: \(item.to.map(\.address).joined(separator: ", "))")
+                        Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         if let sendAt = item.sendAtTs {
-                            Text("Scheduled for \(Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted())")
+                            let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
+                                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                            )
+                            Text(store.lf("scheduled.send_at", formatted))
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
                         if item.status == .scheduled || item.status == .undoWindow {
-                            Button("Cancel Send", role: .destructive) {
+                            Button(store.l("action.cancel_send"), role: .destructive) {
                                 Task { await store.undoSend(outboxId: item.id) }
                             }
                             .controlSize(.small)
@@ -185,8 +196,14 @@ struct MessageListView: View {
 
     private var headerTitle: String {
         switch store.selection {
-        case .smart(let sf): sf.title
-        case .folder(_, _, let name): name
+        case .smart(let sf):
+            return sf.localizedTitle(localeCode: store.effectiveLocaleCode)
+        case .folder(let accountId, let path, let name):
+            if let folder = store.folders.first(where: { $0.accountId == accountId && $0.path == path }),
+               let localized = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) {
+                return localized
+            }
+            return name
         }
     }
 
@@ -198,6 +215,7 @@ struct MessageListView: View {
 private struct MessageRowView: View {
     let message: MessageSummary
     let accountColor: Color
+    let localeCode: String
     let onCopyOtp: (String) -> Void
 
     var body: some View {
@@ -228,7 +246,7 @@ private struct MessageRowView: View {
                             .font(.caption2)
                             .foregroundStyle(.yellow)
                     }
-                    Text(relativeTimeString(for: message.date))
+                    Text(relativeTimeString(for: message.date, localeCode: localeCode))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -253,7 +271,7 @@ private struct MessageRowView: View {
                                     .font(.caption2)
                                 Text(code)
                                     .font(.caption.monospaced().weight(.semibold))
-                                Text("Copy")
+                                Text(L10n.string("action.copy", localeCode: localeCode))
                                     .font(.caption2)
                                     .opacity(0.8)
                             }
@@ -267,7 +285,7 @@ private struct MessageRowView: View {
                     }
 
                     if message.needsReply {
-                        Text("Needs Reply")
+                        Text(L10n.string("badge.needs_reply", localeCode: localeCode))
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -277,7 +295,7 @@ private struct MessageRowView: View {
                     }
 
                     if message.snoozeUntilTs != nil {
-                        Label("Snoozed", systemImage: "clock")
+                        Label(L10n.string("badge.snoozed", localeCode: localeCode), systemImage: "clock")
                             .font(.caption2)
                             .foregroundStyle(.purple)
                     }

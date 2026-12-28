@@ -11,13 +11,18 @@
 /* Menu Commands */
 "menu.new_message" = "New Message";
 "menu.mail" = "Mail";
+"menu.go" = "Go";
 "menu.command_palette" = "Command Palette";
 "menu.reply" = "Reply";
+"menu.reply_all" = "Reply All";
 "menu.next_message" = "Next Message";
 "menu.previous_message" = "Previous Message";
 "menu.archive" = "Archive";
+"menu.delete" = "Delete Message";
 "menu.toggle_read" = "Toggle Read";
+"menu.toggle_star" = "Toggle Star";
 "menu.translate" = "Translate Message";
+"menu.sync_all" = "Sync All Accounts";
 
 /* Toolbar */
 "toolbar.sync" = "Sync";
@@ -61,6 +66,9 @@
 
 /* Sidebar */
 "sidebar.section.smart_views" = "Smart Views";
+"sidebar.section.focus" = "Focus";
+"sidebar.section.tools" = "Smart Tools";
+"sidebar.section.mailboxes" = "Mailboxes";
 "sidebar.section.accounts" = "Accounts";
 "sidebar.settings_help" = "Add Account or Settings (⌘,)";
 "sidebar.account.open_inbox" = "Open Inbox";
@@ -345,6 +353,9 @@
 
 /* Command Palette */
 "palette.placeholder" = "Jump to view, account, or action...";
+"palette.section.actions" = "Quick Actions";
+"palette.section.views" = "Views";
+"palette.empty" = "No matching commands";
 "palette.compose.title" = "Compose New Message";
 "palette.compose.subtitle" = "Shortcut ⌘N";
 "palette.sync.title" = "Refresh & Sync All";
@@ -358,6 +369,11 @@
 "menubar.title" = "Plume Mail";
 "menubar.unread_count" = "%lld unread";
 "menubar.recent_otps" = "Recent Verification Codes";
+"menubar.recent_unread" = "Recent Unread";
+"menubar.all_caught_up" = "All caught up";
+"menubar.copied" = "Copied";
+"menubar.sync" = "Sync Now";
+"menubar.settings" = "Settings...";
 "menubar.open" = "Open Plume";
 "menubar.quit" = "Quit";
 

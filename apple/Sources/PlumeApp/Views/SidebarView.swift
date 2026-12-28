@@ -4,29 +4,41 @@ import SwiftUI
 struct SidebarView: View {
     @Bindable var store: AppStore
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.appearsActive) private var appearsActive
     @State private var expandedAccountIds: Set<String> = []
     @State private var hoveredAccountId: String? = nil
+    @State private var hoveringAddAccount: Bool = false
+    @State private var hoveringSettings: Bool = false
 
-    private let primarySmartFolders: [SmartFolder] = [
-        .unifiedInbox, .needsReply, .followUp, .verificationCodes, .snoozed, .starred, .scheduled, .drafts, .sent, .tempMail
+    private let focusFolders: [SmartFolder] = [
+        .unifiedInbox, .needsReply, .followUp, .snoozed, .starred
+    ]
+
+    private let toolFolders: [SmartFolder] = [
+        .verificationCodes, .tempMail
+    ]
+
+    private let mailboxFolders: [SmartFolder] = [
+        .drafts, .scheduled, .sent
     ]
 
     var body: some View {
         List(selection: $store.selection) {
-            Section(store.l("sidebar.section.smart_views")) {
-                ForEach(primarySmartFolders) { sf in
-                    HStack(spacing: 8) {
-                        Image(systemName: sf.systemImage)
-                            .foregroundStyle(smartColor(sf))
-                            .frame(width: 22)
-                        Text(sf.localizedTitle(localeCode: store.effectiveLocaleCode))
-                            .lineLimit(1)
-                        Spacer()
-                        if let badge = count(for: sf), badge > 0 {
-                            SidebarBadge(count: badge, highlighted: sf == .verificationCodes)
-                        }
-                    }
-                    .tag(SidebarSelection.smart(sf))
+            Section(store.l("sidebar.section.focus")) {
+                ForEach(focusFolders) { sf in
+                    smartFolderRow(sf)
+                }
+            }
+
+            Section(store.l("sidebar.section.tools")) {
+                ForEach(toolFolders) { sf in
+                    smartFolderRow(sf)
+                }
+            }
+
+            Section(store.l("sidebar.section.mailboxes")) {
+                ForEach(mailboxFolders) { sf in
+                    smartFolderRow(sf)
                 }
             }
 
@@ -63,14 +75,14 @@ struct SidebarView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
-                                    .truncationMode(.middle)
+                                    .truncationMode(.tail)
                             }
 
                             Spacer(minLength: 4)
 
                             HStack(spacing: 6) {
                                 if acct.unreadCount > 0 {
-                                    SidebarBadge(count: acct.unreadCount)
+                                    SidebarBadge(count: acct.unreadCount, style: .plain)
                                 }
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 10, weight: .semibold))
@@ -89,6 +101,7 @@ struct SidebarView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(acct.email.address)
                     .onHover { hovering in
                         hoveredAccountId = hovering ? acct.id : (hoveredAccountId == acct.id ? nil : hoveredAccountId)
                     }
@@ -118,21 +131,23 @@ struct SidebarView: View {
                     if isExpanded {
                         ForEach(acctFolders) { folder in
                             let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? folder.displayName
+                            let folderSelection = SidebarSelection.folder(accountId: acct.id, path: folder.path, displayName: folder.displayName)
+                            let onAccent = store.selection == folderSelection && appearsActive
                             HStack(spacing: 8) {
                                 Image(systemName: folderIcon(folder.specialUse))
                                     .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(onAccent ? Color.white : .secondary)
                                     .frame(width: 16)
                                 Text(folderLabel)
                                     .font(.callout)
                                     .lineLimit(1)
                                 Spacer()
                                 if folder.unreadCount > 0 {
-                                    SidebarBadge(count: folder.unreadCount)
+                                    SidebarBadge(count: folder.unreadCount, style: .plain, onAccent: onAccent)
                                 }
                             }
                             .padding(.leading, 30)
-                            .tag(SidebarSelection.folder(accountId: acct.id, path: folder.path, displayName: folder.displayName))
+                            .tag(folderSelection)
                         }
                     }
                 }
@@ -146,45 +161,96 @@ struct SidebarView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(hoveringAddAccount ? .primary : .secondary)
+                            .frame(width: 20, height: 20)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Color.primary.opacity(hoveringAddAccount ? 0.08 : 0))
+                            )
                     }
                     .buttonStyle(.plain)
+                    .padding(.trailing, 4)
+                    .onHover { hoveringAddAccount = $0 }
                     .help(store.l("settings.accounts.add"))
                 }
             }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(store.isConnected ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-                Text(
-                    store.isConnected
-                        ? (store.isDemoMode
-                            ? store.l("status.demo_engine")
-                            : (store.connectionMode == "remote" ? store.l("status.remote_node") : store.l("status.local_daemon")))
-                        : store.l("status.offline")
-                )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    store.selectedSettingsTab = .general
-                    openSettings()
-                } label: {
-                    Image(systemName: "gearshape")
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(store.isConnected ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(
+                        store.isConnected
+                            ? (store.isDemoMode
+                                ? store.l("status.demo_engine")
+                                : (store.connectionMode == "remote" ? store.l("status.remote_node") : store.l("status.local_daemon")))
+                            : store.l("status.offline")
+                    )
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        store.selectedSettingsTab = .general
+                        openSettings()
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 13))
+                            .foregroundStyle(hoveringSettings ? .primary : .secondary)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(hoveringSettings ? 0.08 : 0))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringSettings = $0 }
+                    .help(store.l("palette.settings.title"))
                 }
-                .buttonStyle(.plain)
-                .help(store.l("palette.settings.title"))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
         }
         .onChange(of: store.selection) { _, _ in
             Task { await store.loadMessages() }
+        }
+    }
+
+    @ViewBuilder
+    private func smartFolderRow(_ sf: SmartFolder) -> some View {
+        let isSelected = store.selection == .smart(sf)
+        let onAccent = isSelected && appearsActive
+        HStack(spacing: 8) {
+            Image(systemName: sf.systemImage)
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(onAccent ? Color.white : smartColor(sf))
+                .frame(width: 22)
+            Text(sf.localizedTitle(localeCode: store.effectiveLocaleCode))
+                .lineLimit(1)
+            Spacer()
+            if let badge = count(for: sf), badge > 0 {
+                SidebarBadge(
+                    count: badge,
+                    style: badgeStyle(for: sf),
+                    onAccent: onAccent
+                )
+            }
+        }
+        .tag(SidebarSelection.smart(sf))
+    }
+
+    private func badgeStyle(for sf: SmartFolder) -> SidebarBadge.Style {
+        switch sf {
+        case .verificationCodes:
+            return .accentPill
+        case .unifiedInbox, .needsReply:
+            return .pill
+        default:
+            return .plain
         }
     }
 
@@ -225,15 +291,10 @@ struct SidebarView: View {
         switch sf {
         case .unifiedInbox: .blue
         case .needsReply: .indigo
-        case .followUp: .orange
         case .verificationCodes: .teal
-        case .snoozed: .purple
-        case .starred: .yellow
-        case .scheduled: .mint
-        case .drafts: .secondary
-        case .sent: .green
-        case .tempMail: .pink
-        case .archive, .trash: .secondary
+        case .starred: .orange
+        case .followUp, .snoozed, .scheduled, .drafts, .sent, .tempMail, .archive, .trash:
+            .secondary
         }
     }
 
@@ -267,16 +328,39 @@ struct SidebarView: View {
 }
 
 private struct SidebarBadge: View {
+    enum Style {
+        case pill
+        case accentPill
+        case plain
+    }
+
     let count: UInt64
-    var highlighted: Bool = false
+    var style: Style = .plain
+    var onAccent: Bool = false
 
     var body: some View {
-        Text("\(count)")
-            .font(.caption2.monospacedDigit().weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(highlighted ? Color.blue.opacity(0.18) : Color.secondary.opacity(0.16))
-            .foregroundStyle(highlighted ? .blue : .secondary)
-            .clipShape(Capsule())
+        switch style {
+        case .plain:
+            Text("\(count)")
+                .font(.caption.monospacedDigit().weight(.medium))
+                .foregroundStyle(onAccent ? Color.white.opacity(0.88) : .secondary)
+                .padding(.trailing, 2)
+        case .pill:
+            Text("\(count)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(onAccent ? Color.white.opacity(0.22) : Color.primary.opacity(0.08))
+                .foregroundStyle(onAccent ? Color.white : Color.primary.opacity(0.8))
+                .clipShape(Capsule())
+        case .accentPill:
+            Text("\(count)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(onAccent ? Color.white.opacity(0.22) : Color.teal.opacity(0.16))
+                .foregroundStyle(onAccent ? Color.white : Color.teal)
+                .clipShape(Capsule())
+        }
     }
 }

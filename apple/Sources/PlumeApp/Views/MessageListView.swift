@@ -130,11 +130,13 @@ struct MessageListView: View {
                             Button { Task { await store.toggleStar(msg) } } label: {
                                 Label(msg.isStarred ? store.l("action.remove_star") : store.l("action.star"), systemImage: "star")
                             }
-                            Menu(store.l("action.snooze")) {
+                            Menu {
                                 Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
                                 Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
                                 Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, hours: 18) } }
                                 Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
+                            } label: {
+                                Label(store.l("action.snooze"), systemImage: "clock")
                             }
                             Divider()
                             Button { Task { await store.archiveMessage(msg) } } label: {

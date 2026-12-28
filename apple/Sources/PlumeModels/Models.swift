@@ -60,18 +60,18 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
 
     public var systemImage: String {
         switch self {
-        case .unifiedInbox: "tray.full.fill"
-        case .needsReply: "arrowshape.turn.up.left.fill"
-        case .followUp: "bell.badge.fill"
-        case .snoozed: "clock.fill"
-        case .verificationCodes: "key.fill"
-        case .starred: "star.fill"
+        case .unifiedInbox: "tray.full"
+        case .needsReply: "arrowshape.turn.up.left"
+        case .followUp: "bell.badge"
+        case .snoozed: "clock"
+        case .verificationCodes: "key"
+        case .starred: "star"
         case .scheduled: "calendar.badge.clock"
-        case .drafts: "doc.text.fill"
-        case .sent: "paperplane.fill"
-        case .tempMail: "theatermask.and.paintbrush.fill"
-        case .archive: "archivebox.fill"
-        case .trash: "trash.fill"
+        case .drafts: "doc.text"
+        case .sent: "paperplane"
+        case .tempMail: "envelope.badge.shield.half.filled"
+        case .archive: "archivebox"
+        case .trash: "trash"
         }
     }
 }

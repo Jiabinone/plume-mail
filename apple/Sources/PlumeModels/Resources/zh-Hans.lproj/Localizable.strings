@@ -11,13 +11,18 @@
 /* Menu Commands */
 "menu.new_message" = "新建邮件";
 "menu.mail" = "邮件";
+"menu.go" = "前往";
 "menu.command_palette" = "命令面板";
 "menu.reply" = "回复";
+"menu.reply_all" = "回复全部";
 "menu.next_message" = "下一封邮件";
 "menu.previous_message" = "上一封邮件";
 "menu.archive" = "归档";
+"menu.delete" = "删除邮件";
 "menu.toggle_read" = "切换已读状态";
+"menu.toggle_star" = "切换星标";
 "menu.translate" = "翻译邮件";
+"menu.sync_all" = "同步全部账户";
 
 /* Toolbar */
 "toolbar.sync" = "同步";
@@ -61,6 +66,9 @@
 
 /* Sidebar */
 "sidebar.section.smart_views" = "智能视图";
+"sidebar.section.focus" = "聚焦";
+"sidebar.section.tools" = "智能工具";
+"sidebar.section.mailboxes" = "发件与常规";
 "sidebar.section.accounts" = "邮箱账户";
 "sidebar.settings_help" = "添加账户或打开设置 (⌘,)";
 "sidebar.account.open_inbox" = "打开收件箱";
@@ -345,6 +353,9 @@
 
 /* Command Palette */
 "palette.placeholder" = "跳转视图、账户或执行操作...";
+"palette.section.actions" = "快捷操作";
+"palette.section.views" = "视图";
+"palette.empty" = "未找到匹配项";
 "palette.compose.title" = "新建邮件";
 "palette.compose.subtitle" = "快捷键 ⌘N";
 "palette.sync.title" = "刷新并同步全部";
@@ -358,6 +369,11 @@
 "menubar.title" = "Plume 邮件";
 "menubar.unread_count" = "%lld 封未读";
 "menubar.recent_otps" = "最近验证码";
+"menubar.recent_unread" = "最近未读";
+"menubar.all_caught_up" = "暂无未读邮件";
+"menubar.copied" = "已复制";
+"menubar.sync" = "立即同步";
+"menubar.settings" = "设置...";
 "menubar.open" = "打开 Plume";
 "menubar.quit" = "退出";
 

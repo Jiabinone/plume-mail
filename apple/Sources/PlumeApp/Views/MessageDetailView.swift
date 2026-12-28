@@ -241,7 +241,8 @@ struct MessageDetailView: View {
                     .font(.title3.weight(.semibold))
                     .textSelection(.enabled)
                 Spacer()
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    // Reply cluster
                     Button {
                         store.prepareReply(detail: detail, replyAll: false)
                         openWindow(id: "compose")
@@ -258,6 +259,11 @@ struct MessageDetailView: View {
                     }
                     .help(store.l("action.reply_all"))
 
+                    Divider()
+                        .frame(height: 14)
+                        .padding(.horizontal, 2)
+
+                    // Triage cluster
                     Menu {
                         Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
                         Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
@@ -274,7 +280,7 @@ struct MessageDetailView: View {
                         Task { await store.toggleStar(detail.summary) }
                     } label: {
                         Image(systemName: detail.summary.isStarred ? "star.fill" : "star")
-                            .foregroundStyle(detail.summary.isStarred ? .yellow : .primary)
+                            .foregroundStyle(detail.summary.isStarred ? .orange : .primary)
                     }
                     .help(store.l("action.star"))
 
@@ -285,6 +291,11 @@ struct MessageDetailView: View {
                     }
                     .help(store.l("action.archive_help"))
 
+                    Divider()
+                        .frame(height: 14)
+                        .padding(.horizontal, 2)
+
+                    // Intelligence cluster
                     Button {
                         if store.showTranslationBar {
                             store.dismissTranslation()
@@ -295,6 +306,7 @@ struct MessageDetailView: View {
                         Image(systemName: "translate")
                             .foregroundStyle(store.showTranslationBar ? .blue : .primary)
                     }
+                    .tint(store.showTranslationBar ? .blue : nil)
                     .help(store.l("translation.button_help"))
 
                     Button {
@@ -305,6 +317,7 @@ struct MessageDetailView: View {
                         Image(systemName: "sparkles")
                             .foregroundStyle(store.showAiPanel ? .indigo : .primary)
                     }
+                    .tint(store.showAiPanel ? .indigo : nil)
                     .help(store.l("ai.title"))
                 }
                 .buttonStyle(.bordered)

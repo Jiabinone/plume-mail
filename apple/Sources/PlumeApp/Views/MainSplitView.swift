@@ -60,13 +60,6 @@ struct MainSplitView: View {
                         .help(store.l("toolbar.sync_help"))
 
                         Button {
-                            openWindow(id: "compose")
-                        } label: {
-                            Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
-                        }
-                        .help(store.l("toolbar.compose_help"))
-
-                        Button {
                             withAnimation(PlumeMotion.snappy) {
                                 store.showCommandPalette.toggle()
                             }
@@ -74,6 +67,15 @@ struct MainSplitView: View {
                             Label(store.l("toolbar.command_palette"), systemImage: "command")
                         }
                         .help(store.l("toolbar.command_palette_help"))
+                    }
+
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            openWindow(id: "compose")
+                        } label: {
+                            Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
+                        }
+                        .help(store.l("toolbar.compose_help"))
                     }
                 }
             }

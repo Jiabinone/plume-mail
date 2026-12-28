@@ -20,6 +20,11 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "Lightweight native Rust email daemon, CLI, and macOS SwiftUI email client with multi-protocol sync, OTP extraction, per-account proxy, and AI Agent support"
+repository = "https://github.com/Jiabinone/plume-mail"
+readme = "README.md"
+keywords = ["email", "imap", "smtp", "jmap", "cli"]
+categories = ["email", "command-line-utilities"]
 
 [workspace.dependencies]
 aes-gcm = "0.10"

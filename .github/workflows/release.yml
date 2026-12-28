@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS App & CLI (arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Plume.app & Rust CLI
+        run: bash scripts/build-macos-app.sh --no-install
+      - name: Package macOS release archives
+        run: |
+          mkdir -p release-artifacts
+          ditto -c -k --sequesterRsrc --keepParent dist/Plume.app release-artifacts/Plume-macos-arm64.zip
+          tar -czf release-artifacts/plume-cli-macos-arm64.tar.gz -C target/release plume
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: release-artifacts/*
+
+  build-linux:
+    name: Build Linux Daemon & CLI (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Rust release binary
+        run: cargo build --release --bin plume
+      - name: Package Linux archive
+        run: |
+          mkdir -p release-artifacts
+          tar -czf release-artifacts/plume-linux-x86_64.tar.gz -C target/release plume
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: release-artifacts/*
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-macos, build-linux]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

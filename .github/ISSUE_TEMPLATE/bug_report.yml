@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a bug in Plume.app, plume-daemon, or plume CLI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Plume.app or run `plume ...`
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - macOS SwiftUI App (Plume.app)
+        - Rust Mail Daemon (plume-daemon)
+        - CLI / AI Agent Skill (plume-cli)
+        - Docker / Remote HTTP+SSE Mode
+        - Protocol Sync (IMAP / SMTP / Gmail / Graph / JMAP)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g., macOS 15.3 (arm64), Rust 1.85, Plume v0.1.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Please redact any personal email addresses, tokens, or passwords before attaching.

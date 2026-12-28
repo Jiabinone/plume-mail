@@ -1,0 +1,23 @@
+name: Email Provider Preset
+description: Request or submit a built-in preset for an email provider
+title: "[Preset]: "
+labels: ["provider-preset"]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider Name & Domains
+      placeholder: "e.g., Proton Bridge / Fastmail / Hey (domain.com)"
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Protocol & Server Settings
+      placeholder: |
+        - Protocol: IMAP+SMTP / JMAP / OAuth2
+        - IMAP: host:993 (TLS)
+        - SMTP: host:465 (TLS) or host:587 (STARTTLS)
+        - Auth notes: App password / OAuth2 / auth code
+    validations:
+      required: true

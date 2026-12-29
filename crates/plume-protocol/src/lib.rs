@@ -221,6 +221,26 @@ pub struct MessageIdParams {
     pub message_id: MessageId,
 }
 
+/// Parameters for the `attachments.list` RPC method.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AttachmentsListParams {
+    /// Optional category filter (`"all"`, `"pdf_invoice"`, `"images"`, `"documents"`, `"archives"`, `"other"`).
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Optional account scope filter.
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
+    /// Optional case-insensitive search query across filename, sender, and subject.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Maximum number of attachments to return (defaults to 50, clamped to 1..=200 by the daemon).
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+    /// Number of attachments to skip for pagination.
+    #[serde(default)]
+    pub offset: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentDownloadParams {
     pub message_id: MessageId,
@@ -634,12 +654,13 @@ pub use plume_core::{
     AccountColor as ProtoAccountColor, AccountConfig as ProtoAccountConfig,
     AccountInfo as ProtoAccountInfo, AiParseSearchResult,
     AiParseSearchResult as ProtoAiParseSearchResult, AiSummaryResult as ProtoAiSummaryResult,
-    AiTodoItem as ProtoAiTodoItem, DraftRequest as ProtoDraftRequest,
-    EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo,
-    MailCategory as ProtoMailCategory, MailRule as ProtoMailRule,
-    MessageDetail as ProtoMessageDetail, ProviderPreset as ProtoProviderPreset,
-    RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
-    SendRequest as ProtoSendRequest, StructuredSearchQuery,
+    AiTodoItem as ProtoAiTodoItem, AttachmentCategory,
+    AttachmentCategory as ProtoAttachmentCategory, DraftRequest as ProtoDraftRequest,
+    EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, IndexedAttachmentItem,
+    IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
+    MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
+    ProviderPreset as ProtoProviderPreset, RulePreviewResult as ProtoRulePreviewResult,
+    RuleRunResult as ProtoRuleRunResult, SendRequest as ProtoSendRequest, StructuredSearchQuery,
     StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
@@ -1116,5 +1137,53 @@ mod tests {
         assert_eq!(val["parsed"]["is_read"], false);
         let back: AiParseSearchResult = serde_json::from_value(val).unwrap();
         assert_eq!(back, res);
+    }
+
+    #[test]
+    fn attachments_list_params_and_indexed_item_roundtrip() {
+        let min: AttachmentsListParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(min.category.is_none());
+        assert!(min.account_id.is_none());
+        assert!(min.query.is_none());
+        assert_eq!(min.limit, 50);
+        assert_eq!(min.offset, 0);
+
+        let full: AttachmentsListParams = serde_json::from_value(serde_json::json!({
+            "category": "pdf_invoice",
+            "account_id": "gmail",
+            "query": "Stripe",
+            "limit": 25,
+            "offset": 10
+        }))
+        .unwrap();
+        assert_eq!(full.category.as_deref(), Some("pdf_invoice"));
+        assert_eq!(
+            full.account_id.as_ref().map(AccountId::as_str),
+            Some("gmail")
+        );
+        assert_eq!(full.query.as_deref(), Some("Stripe"));
+        assert_eq!(full.limit, 25);
+        assert_eq!(full.offset, 10);
+
+        let item = IndexedAttachmentItem {
+            message_id: MessageId::new("gmail:INBOX:110"),
+            account_id: AccountId::new("gmail"),
+            part_id: "stripe-receipt-pdf".to_owned(),
+            filename: "Stripe-Receipt-2026-12.pdf".to_owned(),
+            content_type: "application/pdf".to_owned(),
+            size_bytes: 1024,
+            category: AttachmentCategory::PdfInvoice,
+            is_inline: false,
+            sender_name: Some("Stripe Billing".to_owned()),
+            sender_addr: "billing@stripe.com".to_owned(),
+            subject: "Your Stripe receipt for December 2026".to_owned(),
+            message_date_ts: 1_767_000_000,
+        };
+        let val = serde_json::to_value(&item).unwrap();
+        assert_eq!(val["category"], "pdf_invoice");
+        assert_eq!(val["part_id"], "stripe-receipt-pdf");
+        let back: IndexedAttachmentItem = serde_json::from_value(val).unwrap();
+        assert_eq!(back, item);
     }
 }

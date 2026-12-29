@@ -27,7 +27,7 @@ struct SidebarView: View {
     ]
 
     private let toolFolders: [SmartFolder] = [
-        .verificationCodes, .subscriptions, .tempMail
+        .verificationCodes, .subscriptions, .attachments, .tempMail
     ]
 
     private let mailboxFolders: [SmartFolder] = [
@@ -621,6 +621,7 @@ struct SidebarView: View {
         case .scheduled: store.smartCounts.scheduled
         case .drafts: store.smartCounts.drafts
         case .subscriptions: UInt64(max(0, store.smartCounts.subscriptions))
+        case .attachments: store.smartCounts.attachments
         case .tempMail: store.smartCounts.tempMail
         default: nil
         }
@@ -632,7 +633,7 @@ struct SidebarView: View {
         case .needsReply: palette.accentAi
         case .verificationCodes: palette.accentOtp
         case .starred: palette.accentStar
-        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .tempMail, .archive, .trash:
+        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .attachments, .tempMail, .archive, .trash:
             palette.inkSecondary
         }
     }
@@ -643,7 +644,7 @@ struct SidebarView: View {
         case .needsReply: palette.accentAi
         case .verificationCodes: palette.accentOtp
         case .starred: palette.accentStar
-        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .tempMail, .archive, .trash:
+        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .attachments, .tempMail, .archive, .trash:
             palette.accentPrimary
         }
     }

@@ -2,11 +2,12 @@ pub mod ops;
 pub mod schema;
 
 use plume_core::{
-    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    FolderInfo, FolderPath, MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
-    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SendRequest, SenderPreference,
-    SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
+    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
+    AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
+    MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RuleApplyMessageResult,
+    RulePreviewResult, RuleRunResult, SendRequest, SenderPreference, SmartFolder,
+    SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -78,6 +79,21 @@ pub struct ListMessagesQuery {
     pub offset: usize,
 }
 
+/// Query filters and pagination parameters for [`Store::list_attachments`].
+#[derive(Debug, Clone, Default)]
+pub struct ListAttachmentsQuery {
+    /// Optional category filter (`None` or `Some(AttachmentCategory::All)` returns all categories).
+    pub category: Option<AttachmentCategory>,
+    /// Optional account scope filter.
+    pub account_id: Option<AccountId>,
+    /// Optional case-insensitive substring query across filename, sender, and subject.
+    pub query: Option<String>,
+    /// Maximum number of indexed attachments to return.
+    pub limit: usize,
+    /// Number of indexed attachments to skip for pagination.
+    pub offset: usize,
+}
+
 type BoxJob = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
 
 /// Thread-safe async handle to the dedicated SQLite WAL + FTS5 OS thread.
@@ -115,6 +131,7 @@ impl Store {
         schema::initialize_schema(&conn)?;
         if run_backfill {
             ops::backfill_mail_categories_if_needed(&mut conn)?;
+            ops::backfill_message_attachments_if_needed(&mut conn)?;
         }
         let (tx, mut rx) = mpsc::unbounded_channel::<BoxJob>();
         std::thread::Builder::new()
@@ -334,6 +351,26 @@ impl Store {
 
     pub async fn backfill_mail_categories_if_needed(&self) -> StoreResult<usize> {
         self.exec(ops::backfill_mail_categories_if_needed).await
+    }
+
+    /// Lists indexed non-inline attachments matching the given filters.
+    pub async fn list_attachments(
+        &self,
+        query: ListAttachmentsQuery,
+    ) -> StoreResult<Vec<IndexedAttachmentItem>> {
+        self.exec(move |conn| ops::list_attachments(conn, &query))
+            .await
+    }
+
+    /// Backfills `message_attachments` for any message with `has_attachments = 1`
+    /// that does not yet have indexed rows.
+    pub async fn backfill_message_attachments(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_message_attachments).await
+    }
+
+    /// Idempotently backfills missing `message_attachments` rows (fast no-op once populated).
+    pub async fn backfill_message_attachments_if_needed(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_message_attachments_if_needed).await
     }
 
     pub async fn get_message_summary(&self, message_id: MessageId) -> StoreResult<MessageSummary> {

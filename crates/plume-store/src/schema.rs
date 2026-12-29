@@ -86,6 +86,31 @@ CREATE TABLE IF NOT EXISTS message_bodies (
     PRIMARY KEY (account_id, message_id_key)
 );
 
+CREATE TABLE IF NOT EXISTS message_attachments (
+    message_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    part_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'other',
+    is_inline INTEGER NOT NULL DEFAULT 0,
+    sender_name TEXT,
+    sender_addr TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    message_date_ts INTEGER NOT NULL,
+    PRIMARY KEY (message_id, part_id),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_attachments_inline_date
+    ON message_attachments(is_inline, message_date_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_message_attachments_category_inline_date
+    ON message_attachments(category, is_inline, message_date_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_message_attachments_account_inline_date
+    ON message_attachments(account_id, is_inline, message_date_ts DESC);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
     message_id UNINDEXED,
     account_id UNINDEXED,
@@ -293,6 +318,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (5)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (6)",
         [],
     )?;
     Ok(())

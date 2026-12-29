@@ -478,6 +478,34 @@ public actor PlumeAPIClient {
         try await callEmpty(method: "otp.list")
     }
 
+    public func listAttachments(
+        category: AttachmentCategory = .all,
+        accountId: String? = nil,
+        query: String? = nil,
+        limit: Int = 100,
+        offset: Int = 0
+    ) async throws -> [IndexedAttachmentItem] {
+        struct P: Encodable, Sendable {
+            let category: String?
+            let account_id: String?
+            let query: String?
+            let limit: Int
+            let offset: Int
+        }
+        let trimmedQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveQuery = (trimmedQuery?.isEmpty == false) ? trimmedQuery : nil
+        return try await call(
+            method: "attachments.list",
+            params: P(
+                category: category.rpcCategoryFilter,
+                account_id: accountId,
+                query: effectiveQuery,
+                limit: limit,
+                offset: offset
+            )
+        )
+    }
+
     public func downloadAttachment(messageId: String, partId: String) async throws -> AttachmentDownloadResult {
         struct P: Encodable, Sendable { let message_id: String; let part_id: String }
         return try await call(method: "attachments.download", params: P(message_id: messageId, part_id: partId))

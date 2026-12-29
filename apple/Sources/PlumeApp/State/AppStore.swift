@@ -3,7 +3,133 @@ import Foundation
 import Observation
 import PlumeClient
 import PlumeModels
+import QuickLookUI
 import SwiftUI
+
+@MainActor
+final class QuickLookResponderView: NSView {
+    weak var controller: AttachmentQuickLookController?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            guard let panel else { return }
+            controller?.attachPreviewPanel(panel)
+        }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            guard let panel else { return }
+            controller?.detachPreviewPanel(panel)
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            controller?.teardownPanelControlIfOwned()
+        }
+    }
+}
+
+struct QuickLookResponderBridge: NSViewRepresentable {
+    let controller: AttachmentQuickLookController
+
+    func makeNSView(context: Context) -> QuickLookResponderView {
+        let view = QuickLookResponderView(frame: .zero)
+        view.controller = controller
+        controller.attach(responderView: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: QuickLookResponderView, context: Context) {
+        nsView.controller = controller
+        controller.attach(responderView: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: QuickLookResponderView, coordinator: ()) {
+        nsView.controller?.detach(responderView: nsView)
+        nsView.controller = nil
+    }
+}
+
+@MainActor
+final class AttachmentQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    private var previewURLs: [URL] = []
+    private weak var responderView: QuickLookResponderView?
+
+    func attach(responderView: QuickLookResponderView) {
+        self.responderView = responderView
+    }
+
+    func detach(responderView: QuickLookResponderView) {
+        if self.responderView === responderView {
+            self.responderView = nil
+        }
+        teardownPanelControlIfOwned()
+    }
+
+    func attachPreviewPanel(_ panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    func detachPreviewPanel(_ panel: QLPreviewPanel) {
+        if (panel.dataSource as AnyObject?) === self {
+            panel.dataSource = nil
+        }
+        if (panel.delegate as AnyObject?) === self {
+            panel.delegate = nil
+        }
+    }
+
+    func teardownPanelControlIfOwned() {
+        guard QLPreviewPanel.sharedPreviewPanelExists(),
+              let panel = QLPreviewPanel.shared() else {
+            return
+        }
+        detachPreviewPanel(panel)
+    }
+
+    func preview(url: URL) {
+        previewURLs = [url]
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if let view = responderView, let window = view.window {
+            window.makeFirstResponder(view)
+        }
+        panel.updateController()
+        if panel.dataSource == nil {
+            panel.dataSource = self
+        }
+        if panel.delegate == nil {
+            panel.delegate = self
+        }
+        panel.reloadData()
+        panel.currentPreviewItemIndex = 0
+        panel.refreshCurrentPreviewItem()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated {
+            previewURLs.count
+        }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        let url: URL? = MainActor.assumeIsolated {
+            guard previewURLs.indices.contains(index) else { return nil }
+            return previewURLs[index]
+        }
+        return url as NSURL?
+    }
+}
 
 public enum SidebarSelection: Hashable, Sendable {
     case smart(SmartFolder)
@@ -246,6 +372,18 @@ final class AppStore {
     var subscriptionDigest: AiDigestSubscriptionsResult? = nil
     var isLoadingSubscriptionDigest: Bool = false
     var subscriptionDigestError: String? = nil
+
+    // Attachments & Receipts Hub
+    var indexedAttachments: [IndexedAttachmentItem] = []
+    var selectedAttachmentId: String? = nil
+    var attachmentCategoryFilter: AttachmentCategory = .all
+    var attachmentAccountFilter: String? = nil
+    var attachmentSearchQuery: String = ""
+    var isLoadingAttachments: Bool = false
+    var busyAttachmentIds: Set<String> = []
+    private var attachmentLoadGeneration: Int = 0
+    private var cachedAttachmentURLs: [String: (accountId: String, url: URL)] = [:]
+    let quickLookController = AttachmentQuickLookController()
 
     // Smart Mail Rules
     var mailRules: [MailRule] = []
@@ -573,7 +711,7 @@ final class AppStore {
         switch selection {
         case .smart(let sf):
             switch sf {
-            case .drafts, .sent, .trash, .archive, .scheduled, .subscriptions, .tempMail:
+            case .drafts, .sent, .trash, .archive, .scheduled, .subscriptions, .attachments, .tempMail:
                 return true
             default:
                 return false
@@ -729,6 +867,129 @@ final class AppStore {
         }
     }
 
+    // MARK: - Attachments & Receipts Hub
+
+    @discardableResult
+    func beginAttachmentsLoadCycle() -> Int {
+        attachmentLoadGeneration += 1
+        return attachmentLoadGeneration
+    }
+
+    func loadAttachments(expectedGeneration: Int? = nil) async {
+        let generation: Int
+        if let expectedGeneration {
+            guard !Task.isCancelled, expectedGeneration == attachmentLoadGeneration else { return }
+            generation = expectedGeneration
+        } else {
+            generation = beginAttachmentsLoadCycle()
+        }
+        let category = attachmentCategoryFilter
+        let accountId = attachmentAccountFilter
+        let query = attachmentSearchQuery
+
+        isLoadingAttachments = true
+        defer {
+            if generation == attachmentLoadGeneration {
+                isLoadingAttachments = false
+            }
+        }
+        do {
+            let fetched = try await client.listAttachments(
+                category: category,
+                accountId: accountId,
+                query: query,
+                limit: 200,
+                offset: 0
+            )
+            guard !Task.isCancelled, generation == attachmentLoadGeneration else { return }
+            indexedAttachments = fetched
+            if let sel = selectedAttachmentId,
+               !indexedAttachments.contains(where: { $0.id == sel }) {
+                selectedAttachmentId = indexedAttachments.first?.id
+            } else if selectedAttachmentId == nil {
+                selectedAttachmentId = indexedAttachments.first?.id
+            }
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return
+            }
+            if generation == attachmentLoadGeneration {
+                showError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func ensureDownloadedAttachmentURL(for item: IndexedAttachmentItem) async throws -> URL {
+        if let cached = cachedAttachmentURLs[item.id],
+           FileManager.default.fileExists(atPath: cached.url.path) {
+            return cached.url
+        }
+        let res = try await client.downloadAttachment(messageId: item.messageId, partId: item.partId)
+        guard let data = Data(base64Encoded: res.dataBase64, options: .ignoreUnknownCharacters) else {
+            throw PlumeClientError.invalidResponse("Invalid attachment encoding")
+        }
+        let safeMsgDir = AttachmentCachePathSanitizer.safeDirectorySegment(messageId: item.messageId, partId: item.partId)
+        let rawName = res.filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? item.filename : res.filename
+        let safeFileName = AttachmentCachePathSanitizer.safeFilename(rawName, fallbackPartId: item.partId)
+        let dirURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("plume-attachments", isDirectory: true)
+            .appendingPathComponent(safeMsgDir, isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let fileURL = dirURL.appendingPathComponent(safeFileName)
+        try data.write(to: fileURL, options: .atomic)
+        cachedAttachmentURLs[item.id] = (accountId: item.accountId, url: fileURL)
+        return fileURL
+    }
+
+    func quickLookAttachment(_ item: IndexedAttachmentItem) async {
+        guard !busyAttachmentIds.contains(item.id) else { return }
+        busyAttachmentIds.insert(item.id)
+        defer { busyAttachmentIds.remove(item.id) }
+        do {
+            let fileURL = try await ensureDownloadedAttachmentURL(for: item)
+            quickLookController.preview(url: fileURL)
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func revealAttachmentInFinder(_ item: IndexedAttachmentItem) async {
+        guard !busyAttachmentIds.contains(item.id) else { return }
+        busyAttachmentIds.insert(item.id)
+        defer { busyAttachmentIds.remove(item.id) }
+        do {
+            let fileURL = try await ensureDownloadedAttachmentURL(for: item)
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func saveAttachmentCopy(_ item: IndexedAttachmentItem) async {
+        guard !busyAttachmentIds.contains(item.id) else { return }
+        busyAttachmentIds.insert(item.id)
+        defer { busyAttachmentIds.remove(item.id) }
+        do {
+            let cachedURL = try await ensureDownloadedAttachmentURL(for: item)
+            let panel = NSSavePanel()
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = AttachmentCachePathSanitizer.safeFilename(item.filename, fallbackPartId: item.partId)
+            let response = panel.runModal()
+            guard response == .OK, let destURL = panel.url else { return }
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: cachedURL, to: destURL)
+            showActionToast(lf("attachments.toast.saved", destURL.lastPathComponent))
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func openSourceMessage(for item: IndexedAttachmentItem) async {
+        await openMessageById(item.messageId)
+    }
+
     private var suppressNextSelectionReload = false
 
     func consumeSuppressedSelectionReload() -> Bool {
@@ -740,27 +1001,14 @@ final class AppStore {
     func openMessageById(_ messageId: String) async {
         let detail = try? await client.readMessage(id: messageId, allowRemote: false)
         let targetSelection: SidebarSelection
-        if let summary = detail?.summary {
-            let folderLower = summary.folderPath.lowercased()
-            let folderMeta = folders.first(where: {
-                $0.accountId == summary.accountId && $0.path == summary.folderPath
-            })
-            if summary.isDraft || folderMeta?.specialUse == .drafts || folderLower.contains("draft") || summary.folderPath.contains("草稿") {
-                targetSelection = .smart(.drafts)
-            } else if folderMeta?.specialUse == .archive || folderMeta?.specialUse == .all
-                || folderLower.contains("archive") || folderLower.contains("all mail")
-                || summary.folderPath.contains("归档")
-            {
-                targetSelection = .smart(.archive)
-            } else if folderMeta?.specialUse == .sent || folderLower.contains("sent") || summary.folderPath.contains("已发送") {
-                targetSelection = .smart(.sent)
-            } else {
+        switch MessageSidebarRouter.destination(for: detail?.summary, folders: folders) {
+        case .smart(let sf):
+            if sf == .unifiedInbox {
                 inboxTriageFilter = .all
-                targetSelection = .smart(.unifiedInbox)
             }
-        } else {
-            inboxTriageFilter = .all
-            targetSelection = .smart(.unifiedInbox)
+            targetSelection = .smart(sf)
+        case .folder(let accountId, let path, let displayName):
+            targetSelection = .folder(accountId: accountId, path: path, displayName: displayName)
         }
 
         unreadOnly = false
@@ -805,6 +1053,11 @@ final class AppStore {
             if case .folder(let aid, _, _) = selection, aid == id {
                 selection = .smart(.unifiedInbox)
             }
+            let resetAttachmentFilter = (attachmentAccountFilter == id)
+            if resetAttachmentFilter {
+                attachmentAccountFilter = nil
+            }
+            cachedAttachmentURLs = cachedAttachmentURLs.filter { $0.value.accountId != id }
             async let accts = client.listAccounts()
             async let flds = client.listFolders()
             accounts = (try? await accts) ?? accounts.filter { $0.id != id }
@@ -813,7 +1066,13 @@ final class AppStore {
                 composeState.accountId = accounts.first?.id ?? ""
             }
             await refreshCounts()
-            await loadMessages()
+            if selection == .smart(.attachments) {
+                if !resetAttachmentFilter {
+                    await loadAttachments()
+                }
+            } else {
+                await loadMessages()
+            }
             showActionToast(l("toast.account_deleted"))
             return true
         } catch {
@@ -1438,6 +1697,12 @@ final class AppStore {
                         } else if selectedSubscriptionSender == nil {
                             selectedSubscriptionSender = subscriptions.first?.senderAddr
                         }
+                        return
+                    } else if sf == .attachments {
+                        selectedMessageId = nil
+                        selectedMessageIds = []
+                        selectedDetail = nil
+                        threadMessages = []
                         return
                     } else if sf == .tempMail {
                         let aliases = try await client.listTempAliases()

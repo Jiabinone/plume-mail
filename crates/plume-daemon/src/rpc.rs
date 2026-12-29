@@ -2,12 +2,12 @@ use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
-    AccountConfig, AccountId, AccountProtocol, AiBackend, AiParseSearchResult, DraftRequest,
-    FolderInfo, FolderPath, MailBackend, MailCategory, MailRule, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, RuleAction, RuleActionKind, RuleAffectedMessage, RuleCondition,
-    RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue, SendRequest,
-    SpecialUse, StructuredSearchQuery, parse_search_query, parse_utc_date, provider_presets,
-    validate_rule,
+    AccountConfig, AccountId, AccountProtocol, AiBackend, AiParseSearchResult, AttachmentCategory,
+    DraftRequest, FolderInfo, FolderPath, MailBackend, MailCategory, MailRule, MessageFlagsUpdate,
+    MessageId, MessageSummary, MessageUid, RuleAction, RuleActionKind, RuleAffectedMessage,
+    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue,
+    SendRequest, SpecialUse, StructuredSearchQuery, parse_search_query, parse_utc_date,
+    provider_presets, validate_rule,
 };
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
@@ -22,7 +22,8 @@ use plume_protocol::{
     AiPolishTextStreamResult,
     AiSubscriptionDigestItem, AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult,
     AttachmentDeleteParams, AttachmentDeleteResult, AttachmentDownloadParams,
-    AttachmentDownloadResult, AttachmentUploadParams, DaemonEvent, DaemonStatus, DraftSavedResult,
+    AttachmentDownloadResult, AttachmentUploadParams, AttachmentsListParams, DaemonEvent,
+    DaemonStatus, DraftSavedResult,
     ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams,
     FoldersListParams, FollowUpSetParams, MessageFlagsParams, MessageIdParams, MessageMoveParams,
     MessageReadParams, MessageSearchParams, MessageSetCategoryParams, MessagesListParams,
@@ -33,7 +34,7 @@ use plume_protocol::{
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
 };
-use plume_store::{ListMessagesQuery, StoreError, UpsertMessageInput};
+use plume_store::{ListAttachmentsQuery, ListMessagesQuery, StoreError, UpsertMessageInput};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -176,6 +177,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     drafts: 0,
                     temp_mail: 0,
                     subscriptions: 0,
+                    attachments: 0,
                     inbox_promotions: 0,
                     inbox_newsletters: 0,
                 },
@@ -1344,6 +1346,37 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         .unwrap_or(Value::Null),
                 ),
                 Err(e) => RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            }
+        }
+        "attachments.list" => {
+            let p: AttachmentsListParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let category = match p.category.as_deref() {
+                None => None,
+                Some(raw) => match AttachmentCategory::parse_loose(raw) {
+                    Some(AttachmentCategory::All) => None,
+                    Some(cat) => Some(cat),
+                    None => {
+                        return RpcResponse::err(
+                            id,
+                            ERR_INVALID_PARAMS,
+                            format!("invalid attachment category: {raw}"),
+                        );
+                    }
+                },
+            };
+            let query = ListAttachmentsQuery {
+                category,
+                account_id: p.account_id,
+                query: p.query,
+                limit: p.limit.clamp(1, 200),
+                offset: p.offset,
+            };
+            match state.store.list_attachments(query).await {
+                Ok(items) => RpcResponse::ok(id, serde_json::to_value(items).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
             }
         }
         "attachments.download" => {

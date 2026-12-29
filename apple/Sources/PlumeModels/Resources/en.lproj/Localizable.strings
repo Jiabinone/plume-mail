@@ -989,3 +989,32 @@
 "security.link_guard.mismatch_message" = "This link displays \"%@\" (%@), but actually opens \"%@\". Do you want to open it anyway?";
 "security.link_guard.punycode_message" = "This link points to a Punycode domain \"%@\" (%@), which is often used in lookalike phishing attacks. Do you want to open it anyway?";
 "security.link_guard.open_anyway" = "Open Anyway";
+
+/* Attachments & Receipts Hub */
+"smart_folder.attachments" = "Attachments";
+"attachments.category.all" = "All";
+"attachments.category.pdf_invoice" = "PDF & Receipts";
+"attachments.category.images" = "Images";
+"attachments.category.documents" = "Documents";
+"attachments.category.archives" = "Archives";
+"attachments.category.other" = "Other";
+"attachments.header.count" = "%lld files";
+"attachments.search.placeholder" = "Search filename, sender, subject...";
+"attachments.filter.all_accounts" = "All Accounts";
+"attachments.empty_list.title" = "No Attachments Yet";
+"attachments.empty_list.subtitle" = "PDF receipts, images, documents, and archives from your emails will appear here.";
+"attachments.empty_filter.title" = "No Matching Attachments";
+"attachments.empty_filter.subtitle" = "Try a different category, account, or search keyword.";
+"attachments.empty_detail.title" = "Select an Attachment";
+"attachments.empty_detail.subtitle" = "Preview with QuickLook, save a copy, reveal in Finder, or jump to the source email.";
+"attachments.stat.size" = "Size";
+"attachments.stat.type" = "MIME Type";
+"attachments.stat.category" = "Category";
+"attachments.action.quicklook" = "QuickLook";
+"attachments.action.preparing" = "Loading...";
+"attachments.action.save_copy" = "Save Copy";
+"attachments.action.reveal_finder" = "Reveal in Finder";
+"attachments.action.open_source" = "Open Source Email";
+"attachments.source_email.section" = "Source Email";
+"attachments.source_email.open" = "Open email";
+"attachments.toast.saved" = "Saved \"%@\"";

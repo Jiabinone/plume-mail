@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod error;
 pub mod needs_reply;
 pub mod otp;
@@ -13,6 +14,7 @@ pub mod triage;
 pub mod types;
 pub mod unsubscribe;
 
+pub use attachments::{AttachmentCategory, IndexedAttachmentItem, classify_attachment};
 pub use error::{CoreError, Result};
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
 pub use otp::{ExtractedOtp, extract_verification_code};

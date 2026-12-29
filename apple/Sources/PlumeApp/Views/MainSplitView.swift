@@ -26,6 +26,8 @@ struct MainSplitView: View {
                             TempMailAliasListView(store: store)
                         } else if case .smart(.subscriptions) = store.selection {
                             SubscriptionHubListView(store: store)
+                        } else if case .smart(.attachments) = store.selection {
+                            AttachmentsHubListView(store: store)
                         } else {
                             MessageListView(store: store)
                         }
@@ -37,6 +39,8 @@ struct MainSplitView: View {
                     Group {
                         if case .smart(.subscriptions) = store.selection {
                             SubscriptionHubDetailView(store: store)
+                        } else if case .smart(.attachments) = store.selection {
+                            AttachmentsHubDetailView(store: store)
                         } else {
                             MessageDetailView(store: store)
                         }
@@ -180,6 +184,7 @@ struct MainSplitView: View {
             }
             if case .smart(.tempMail) = appStore.selection { return event }
             if case .smart(.subscriptions) = appStore.selection { return event }
+            if case .smart(.attachments) = appStore.selection { return event }
             if case .smart(.scheduled) = appStore.selection { return event }
             if isNavKey {
                 appStore.selectNextMessage(delta: keyChar == "j" ? 1 : -1)

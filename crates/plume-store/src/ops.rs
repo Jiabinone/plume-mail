@@ -1,14 +1,15 @@
-use crate::{ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
+use crate::{ListAttachmentsQuery, ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
 use plume_core::{
-    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    AuthCheckStatus, EmailAddress, EmailAuthResults, FolderInfo, FolderPath, MailCategory,
-    MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord,
-    OutboxId, OutboxItem, OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage,
-    RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult,
-    RuleRunResult, SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder,
-    SmartFolderCounts, SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
-    analyze_message_security, classify_message, evaluate_rule, parse_authentication_results,
-    parse_search_query, sanitize_email_html, validate_rule,
+    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
+    AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress, EmailAuthResults,
+    FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailRule, MessageDetail,
+    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
+    OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
+    RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult,
+    SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder, SmartFolderCounts,
+    SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
+    analyze_message_security, classify_attachment, classify_message, evaluate_rule,
+    parse_authentication_results, parse_search_query, sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -31,6 +32,10 @@ pub fn upsert_account(conn: &mut Connection, config: &AccountConfig) -> StoreRes
 pub fn delete_account(conn: &mut Connection, account_id: &AccountId) -> StoreResult<()> {
     conn.execute(
         "DELETE FROM messages_fts WHERE account_id = ?1",
+        params![account_id.as_str()],
+    )?;
+    conn.execute(
+        "DELETE FROM message_attachments WHERE account_id = ?1",
         params![account_id.as_str()],
     )?;
     conn.execute(
@@ -389,7 +394,7 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             is_read = excluded.is_read,
             is_starred = excluded.is_starred,
             is_draft = excluded.is_draft,
-            has_attachments = excluded.has_attachments,
+            has_attachments = MAX(messages.has_attachments, excluded.has_attachments),
             otp_code = COALESCE(excluded.otp_code, messages.otp_code),
             otp_service = COALESCE(excluded.otp_service, messages.otp_service),
             is_automated = MAX(messages.is_automated, excluded.is_automated),
@@ -454,14 +459,14 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
     )?;
 
     let body_key = body_cache_key(input.message_id_header.as_deref(), &input.id);
-    if !input.text_body.is_empty() || input.html_body.is_some() {
+    if !input.text_body.is_empty() || input.html_body.is_some() || !input.attachments.is_empty() {
         tx.execute(
             "INSERT INTO message_bodies (account_id, message_id_key, text_body, html_body, attachments_json, cached_at_ts)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(account_id, message_id_key) DO UPDATE SET
-                 text_body = excluded.text_body,
+                 text_body = CASE WHEN excluded.text_body = '' AND message_bodies.text_body != '' THEN message_bodies.text_body ELSE excluded.text_body END,
                  html_body = COALESCE(excluded.html_body, message_bodies.html_body),
-                 attachments_json = excluded.attachments_json,
+                 attachments_json = CASE WHEN excluded.attachments_json = '[]' AND message_bodies.attachments_json != '[]' THEN message_bodies.attachments_json ELSE excluded.attachments_json END,
                  cached_at_ts = excluded.cached_at_ts",
             params![
                 input.account_id.as_str(),
@@ -472,6 +477,49 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
                 now_unix()
             ],
         )?;
+    }
+
+    if !input.attachments.is_empty() {
+        let effective_message_id: String = tx
+            .query_row(
+                "SELECT id FROM messages WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3",
+                params![
+                    input.account_id.as_str(),
+                    input.folder_path.as_str(),
+                    input.uid.0
+                ],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| input.id.0.clone());
+
+        tx.execute(
+            "DELETE FROM message_attachments WHERE message_id = ?1",
+            params![&effective_message_id],
+        )?;
+        for att in &input.attachments {
+            let category = classify_attachment(&att.filename, &att.content_type, &input.subject);
+            tx.execute(
+                "INSERT OR REPLACE INTO message_attachments (
+                    message_id, account_id, part_id, filename, content_type, size_bytes,
+                    category, is_inline, sender_name, sender_addr, subject, message_date_ts
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    &effective_message_id,
+                    input.account_id.as_str(),
+                    &att.part_id,
+                    &att.filename,
+                    &att.content_type,
+                    att.size_bytes as i64,
+                    category.as_str(),
+                    i32::from(att.is_inline),
+                    input.from_name.as_deref(),
+                    &input.from_addr,
+                    &input.subject,
+                    input.date_ts,
+                ],
+            )?;
+        }
     }
 
     // Keep FTS5 index synchronized
@@ -589,8 +637,8 @@ pub fn list_messages(
                         .to_owned(),
                 );
             }
-            SmartFolder::Scheduled | SmartFolder::TempMail => {
-                // Handled via dedicated endpoints (outbox.list / tempmail.list)
+            SmartFolder::Scheduled | SmartFolder::TempMail | SmartFolder::Attachments => {
+                // Handled via dedicated endpoints (outbox.list / tempmail.list / attachments.list)
                 return Ok(Vec::new());
             }
         }
@@ -1640,6 +1688,226 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
     Ok(updates.len())
 }
 
+const VISIBLE_ATTACHMENT_WHERE: &str = "\
+    a.is_inline = 0 \
+    AND m.is_draft = 0 \
+    AND lower(m.folder_path) NOT LIKE '%trash%' \
+    AND lower(m.folder_path) NOT LIKE '%deleted%' \
+    AND lower(m.folder_path) != 'bin' \
+    AND lower(m.folder_path) NOT LIKE '%/bin' \
+    AND lower(m.folder_path) NOT LIKE '%.bin' \
+    AND lower(m.folder_path) NOT LIKE '%draft%' \
+    AND m.folder_path NOT LIKE '%已删除%' \
+    AND m.folder_path NOT LIKE '%废纸篓%' \
+    AND m.folder_path NOT LIKE '%草稿%' \
+    AND NOT EXISTS ( \
+        SELECT 1 FROM folders f \
+        WHERE f.account_id = m.account_id \
+          AND f.path = m.folder_path \
+          AND f.special_use IN ('trash', 'drafts') \
+    ) \
+    AND NOT EXISTS ( \
+        SELECT 1 FROM messages tm \
+        WHERE tm.account_id = m.account_id \
+          AND NULLIF(trim(m.message_id_header), '') IS NOT NULL \
+          AND NULLIF(trim(tm.message_id_header), '') = NULLIF(trim(m.message_id_header), '') \
+          AND ( \
+              lower(tm.folder_path) LIKE '%trash%' \
+              OR lower(tm.folder_path) LIKE '%deleted%' \
+              OR lower(tm.folder_path) = 'bin' \
+              OR lower(tm.folder_path) LIKE '%/bin' \
+              OR lower(tm.folder_path) LIKE '%.bin' \
+              OR tm.folder_path LIKE '%已删除%' \
+              OR tm.folder_path LIKE '%废纸篓%' \
+              OR EXISTS ( \
+                  SELECT 1 FROM folders tf \
+                  WHERE tf.account_id = tm.account_id \
+                    AND tf.path = tm.folder_path \
+                    AND tf.special_use = 'trash' \
+              ) \
+          ) \
+    )";
+
+fn deduped_visible_attachments_cte() -> String {
+    format!(
+        "WITH deduped AS ( \
+            SELECT \
+                a.message_id, a.account_id, a.part_id, a.filename, a.content_type, a.size_bytes, \
+                a.category, a.is_inline, a.sender_name, a.sender_addr, a.subject, a.message_date_ts, \
+                ROW_NUMBER() OVER ( \
+                    PARTITION BY a.account_id, COALESCE(NULLIF(trim(m.message_id_header), ''), m.id), a.part_id \
+                    ORDER BY \
+                        CASE WHEN m.id = (m.account_id || ':' || m.folder_path || ':' || m.uid) THEN 0 ELSE 1 END, \
+                        CASE WHEN lower(m.folder_path) = 'inbox' THEN 0 ELSE 1 END, \
+                        a.message_date_ts DESC, \
+                        m.id ASC \
+                ) AS rn \
+            FROM message_attachments a \
+            JOIN messages m ON m.id = a.message_id \
+            WHERE {VISIBLE_ATTACHMENT_WHERE} \
+        )"
+    )
+}
+
+/// Idempotently backfills `message_attachments` for messages with `has_attachments = 1`
+/// that have no indexed attachment rows yet (fast no-op once populated).
+pub fn backfill_message_attachments_if_needed(conn: &mut Connection) -> StoreResult<usize> {
+    backfill_message_attachments(conn)
+}
+
+/// Backfills `message_attachments` from `messages JOIN message_bodies` using `body_cache_key`.
+pub fn backfill_message_attachments(conn: &mut Connection) -> StoreResult<usize> {
+    struct BackfillCandidate {
+        message_id: String,
+        account_id: String,
+        from_name: Option<String>,
+        from_addr: String,
+        subject: String,
+        date_ts: i64,
+        attachments_json: String,
+    }
+
+    let candidates: Vec<BackfillCandidate> = {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.account_id, m.from_name, m.from_addr, m.subject, m.date_ts, b.attachments_json
+             FROM messages m
+             JOIN message_bodies b
+               ON b.account_id = m.account_id
+              AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id)
+             WHERE m.has_attachments = 1
+               AND b.attachments_json != '[]'
+               AND NOT EXISTS (
+                   SELECT 1 FROM message_attachments a WHERE a.message_id = m.id
+               )",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(BackfillCandidate {
+                message_id: r.get(0)?,
+                account_id: r.get(1)?,
+                from_name: r.get(2)?,
+                from_addr: r.get(3)?,
+                subject: r.get(4)?,
+                date_ts: r.get(5)?,
+                attachments_json: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    let tx = conn.transaction()?;
+    let mut inserted = 0usize;
+    for c in candidates {
+        let attachments: Vec<AttachmentMeta> =
+            serde_json::from_str(&c.attachments_json).unwrap_or_default();
+        for att in attachments {
+            let category = classify_attachment(&att.filename, &att.content_type, &c.subject);
+            tx.execute(
+                "INSERT OR IGNORE INTO message_attachments (
+                    message_id, account_id, part_id, filename, content_type, size_bytes,
+                    category, is_inline, sender_name, sender_addr, subject, message_date_ts
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    &c.message_id,
+                    &c.account_id,
+                    &att.part_id,
+                    &att.filename,
+                    &att.content_type,
+                    att.size_bytes as i64,
+                    category.as_str(),
+                    i32::from(att.is_inline),
+                    c.from_name.as_deref(),
+                    &c.from_addr,
+                    &c.subject,
+                    c.date_ts,
+                ],
+            )?;
+            inserted += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(inserted)
+}
+
+/// Lists indexed non-inline attachments across accounts, excluding drafts and trashed messages.
+pub fn list_attachments(
+    conn: &mut Connection,
+    query: &ListAttachmentsQuery,
+) -> StoreResult<Vec<IndexedAttachmentItem>> {
+    let mut clauses = vec!["rn = 1".to_owned()];
+    let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+
+    if let Some(cat) = query.category
+        && cat != AttachmentCategory::All
+    {
+        bind_vals.push(rusqlite::types::Value::Text(cat.as_str().to_owned()));
+        clauses.push(format!("category = ?{}", bind_vals.len()));
+    }
+
+    if let Some(aid) = &query.account_id {
+        bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
+        clauses.push(format!("account_id = ?{}", bind_vals.len()));
+    }
+
+    if let Some(raw_q) = query.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let pat = format!("%{}%", escape_like(&raw_q.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        clauses.push(format!(
+            "(lower(filename) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(COALESCE(sender_name, '')) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(sender_addr) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(subject) LIKE ?{idx} ESCAPE '\\')"
+        ));
+    }
+
+    let effective_limit = if query.limit == 0 { 100 } else { query.limit };
+    bind_vals.push(rusqlite::types::Value::Integer(effective_limit as i64));
+    let limit_idx = bind_vals.len();
+    bind_vals.push(rusqlite::types::Value::Integer(query.offset as i64));
+    let offset_idx = bind_vals.len();
+
+    let sql = format!(
+        "{}
+         SELECT message_id, account_id, part_id, filename, content_type, size_bytes,
+                category, is_inline, sender_name, sender_addr, subject, message_date_ts
+         FROM deduped
+         WHERE {}
+         ORDER BY message_date_ts DESC, filename ASC, part_id ASC
+         LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
+        deduped_visible_attachments_cte(),
+        clauses.join(" AND ")
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), |r| {
+        let cat_str: String = r.get(6)?;
+        Ok(IndexedAttachmentItem {
+            message_id: MessageId::new(r.get::<_, String>(0)?),
+            account_id: AccountId::new(r.get::<_, String>(1)?),
+            part_id: r.get(2)?,
+            filename: r.get(3)?,
+            content_type: r.get(4)?,
+            size_bytes: r.get::<_, i64>(5)?.max(0) as u64,
+            category: AttachmentCategory::parse_loose(&cat_str).unwrap_or(AttachmentCategory::Other),
+            is_inline: r.get::<_, i32>(7)? != 0,
+            sender_name: r.get(8)?,
+            sender_addr: r.get(9)?,
+            subject: r.get(10)?,
+            message_date_ts: r.get(11)?,
+        })
+    })?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
 pub fn move_message(
     conn: &mut Connection,
     message_id: &MessageId,
@@ -2382,6 +2650,11 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
            )
            AND sp.unsubscribed_at_ts IS NULL",
     )?;
+    let attachments_sql = format!(
+        "{} SELECT COUNT(*) FROM deduped WHERE rn = 1",
+        deduped_visible_attachments_cte()
+    );
+    let attachments = q(&attachments_sql)?;
     let inbox_promotions = q(
         "SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
@@ -2410,6 +2683,7 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
             drafts,
             temp_mail,
             subscriptions,
+            attachments,
             inbox_promotions,
             inbox_newsletters,
         },
@@ -7729,5 +8003,619 @@ mod tests {
             level_after, "high",
             "header-only re-sync with caution risk must not downgrade existing high risk"
         );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_attachment_msg(
+        id: &str,
+        account_id: &str,
+        folder_path: &str,
+        uid: u32,
+        subject: &str,
+        from_name: Option<&str>,
+        from_addr: &str,
+        date_ts: i64,
+        is_draft: bool,
+        attachments: Vec<AttachmentMeta>,
+    ) -> UpsertMessageInput {
+        UpsertMessageInput {
+            id: MessageId::new(id),
+            account_id: AccountId::new(account_id),
+            folder_path: FolderPath::new(folder_path),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<{id}@example.com>")),
+            thread_id: format!("thread-{id}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: from_name.map(ToOwned::to_owned),
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts,
+            snippet: "snippet".to_owned(),
+            text_body: "body text".to_owned(),
+            html_body: None,
+            attachments,
+            is_read: true,
+            is_starred: false,
+            is_draft,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
+            raw_size: 1024,
+        }
+    }
+
+    #[tokio::test]
+    async fn attachments_index_filters_exclusions_pagination_and_resync_preservation() {
+        let store = Store::open_in_memory().unwrap();
+        let work = sample_account();
+        let personal = AccountConfig {
+            id: AccountId::new("personal"),
+            display_name: "Personal".to_owned(),
+            email: EmailAddress::new(Some("Alice P".to_owned()), "alice@personal.example"),
+            ..work.clone()
+        };
+        store.upsert_account(work).await.unwrap();
+        store.upsert_account(personal).await.unwrap();
+
+        // Register folders including a localized trash folder with special_use = Trash
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("已删除"),
+                        display_name: "Trash".to_owned(),
+                        special_use: SpecialUse::Trash,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        // Work INBOX msg with PDF + inline logo + escaped-LIKE filename
+        store
+            .upsert_message(make_attachment_msg(
+                "work:INBOX:1",
+                "work",
+                "INBOX",
+                1,
+                "Stripe March Invoice",
+                Some("Stripe Billing"),
+                "billing@stripe.com",
+                1_740_000_300,
+                false,
+                vec![
+                    AttachmentMeta {
+                        part_id: "1.2".to_owned(),
+                        filename: "invoice_100%_march.pdf".to_owned(),
+                        content_type: "application/pdf".to_owned(),
+                        size_bytes: 42_000,
+                        content_id: None,
+                        is_inline: false,
+                    },
+                    AttachmentMeta {
+                        part_id: "1.3".to_owned(),
+                        filename: "cid_logo.png".to_owned(),
+                        content_type: "image/png".to_owned(),
+                        size_bytes: 1_200,
+                        content_id: Some("logo@stripe".to_owned()),
+                        is_inline: true,
+                    },
+                ],
+            ))
+            .await
+            .unwrap();
+
+        // Personal INBOX msg with image + archive
+        store
+            .upsert_message(make_attachment_msg(
+                "personal:INBOX:1",
+                "personal",
+                "INBOX",
+                1,
+                "Design Handoff",
+                Some("Bob Designer"),
+                "bob@studio.io",
+                1_740_000_200,
+                false,
+                vec![
+                    AttachmentMeta {
+                        part_id: "2.1".to_owned(),
+                        filename: "mockup.png".to_owned(),
+                        content_type: "image/png".to_owned(),
+                        size_bytes: 90_000,
+                        content_id: None,
+                        is_inline: false,
+                    },
+                    AttachmentMeta {
+                        part_id: "2.2".to_owned(),
+                        filename: "assets.zip".to_owned(),
+                        content_type: "application/zip".to_owned(),
+                        size_bytes: 250_000,
+                        content_id: None,
+                        is_inline: false,
+                    },
+                ],
+            ))
+            .await
+            .unwrap();
+
+        // Draft message with attachment -> MUST be excluded
+        store
+            .upsert_message(make_attachment_msg(
+                "work:Drafts:1",
+                "work",
+                "Drafts",
+                1,
+                "Draft proposal",
+                Some("Alice"),
+                "alice@example.com",
+                1_740_000_400,
+                true,
+                vec![AttachmentMeta {
+                    part_id: "3.1".to_owned(),
+                    filename: "draft.docx".to_owned(),
+                    content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_owned(),
+                    size_bytes: 12_000,
+                    content_id: None,
+                    is_inline: false,
+                }],
+            ))
+            .await
+            .unwrap();
+
+        // Trashed message (via folder special_use = 'trash') -> MUST be excluded
+        store
+            .upsert_message(make_attachment_msg(
+                "work:已删除:1",
+                "work",
+                "已删除",
+                1,
+                "Old report",
+                Some("Carol"),
+                "carol@example.com",
+                1_740_000_500,
+                false,
+                vec![AttachmentMeta {
+                    part_id: "4.1".to_owned(),
+                    filename: "old_report.pdf".to_owned(),
+                    content_type: "application/pdf".to_owned(),
+                    size_bytes: 10_000,
+                    content_id: None,
+                    is_inline: false,
+                }],
+            ))
+            .await
+            .unwrap();
+
+        // Metadata-only re-sync (empty attachments vec) MUST NOT wipe existing indexed attachments
+        store
+            .upsert_message(make_attachment_msg(
+                "work:INBOX:1",
+                "work",
+                "INBOX",
+                1,
+                "Stripe March Invoice",
+                Some("Stripe Billing"),
+                "billing@stripe.com",
+                1_740_000_300,
+                false,
+                vec![],
+            ))
+            .await
+            .unwrap();
+
+        let (_, counts) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts.attachments, 3);
+
+        // All visible non-inline attachments ordered by date DESC, filename ASC, part_id ASC
+        let all = store
+            .list_attachments(ListAttachmentsQuery {
+                category: Some(AttachmentCategory::All),
+                account_id: None,
+                query: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        let names: Vec<&str> = all.iter().map(|a| a.filename.as_str()).collect();
+        assert_eq!(names, vec!["invoice_100%_march.pdf", "assets.zip", "mockup.png"]);
+
+        // Category filter
+        let pdfs = store
+            .list_attachments(ListAttachmentsQuery {
+                category: Some(AttachmentCategory::PdfInvoice),
+                account_id: None,
+                query: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(pdfs.len(), 1);
+        assert_eq!(pdfs[0].filename, "invoice_100%_march.pdf");
+        assert_eq!(pdfs[0].category, AttachmentCategory::PdfInvoice);
+
+        // Account filter
+        let personal_only = store
+            .list_attachments(ListAttachmentsQuery {
+                category: None,
+                account_id: Some(AccountId::new("personal")),
+                query: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(personal_only.len(), 2);
+
+        // Escaped LIKE query (`100%` must match literal `%`, not act as wildcard)
+        let literal_pct = store
+            .list_attachments(ListAttachmentsQuery {
+                category: None,
+                account_id: None,
+                query: Some("100%".to_owned()),
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(literal_pct.len(), 1);
+        assert_eq!(literal_pct[0].filename, "invoice_100%_march.pdf");
+
+        let no_wildcard_match = store
+            .list_attachments(ListAttachmentsQuery {
+                category: None,
+                account_id: None,
+                query: Some("mockup%png".to_owned()),
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert!(no_wildcard_match.is_empty());
+
+        // Pagination
+        let page2 = store
+            .list_attachments(ListAttachmentsQuery {
+                category: None,
+                account_id: None,
+                query: None,
+                limit: 1,
+                offset: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page2.len(), 1);
+        assert_eq!(page2[0].filename, "assets.zip");
+
+        // Deleting message cascades out of message_attachments
+        store
+            .delete_message(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        let (_, counts_after_del) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts_after_del.attachments, 2);
+
+        // Deleting account cleans up its attachments
+        store
+            .delete_account(AccountId::new("personal"))
+            .await
+            .unwrap();
+        let (_, counts_after_acct) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts_after_acct.attachments, 0);
+    }
+
+    #[test]
+    fn backfill_message_attachments_is_idempotent_and_uses_body_cache_key() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        // Simulate a legacy v5 database row: messages.has_attachments = 1 + message_bodies.attachments_json,
+        // with NO rows in message_attachments yet.
+        let att_json = serde_json::to_string(&vec![
+            AttachmentMeta {
+                part_id: "1.2".to_owned(),
+                filename: "receipt.pdf".to_owned(),
+                content_type: "application/pdf".to_owned(),
+                size_bytes: 8_192,
+                content_id: None,
+                is_inline: false,
+            },
+            AttachmentMeta {
+                part_id: "1.3".to_owned(),
+                filename: "sig.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                size_bytes: 512,
+                content_id: Some("cid-sig".to_owned()),
+                is_inline: true,
+            },
+        ])
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO messages (
+                id, account_id, folder_path, uid, message_id_header, thread_id,
+                subject, from_name, from_addr, date_ts, has_attachments
+             ) VALUES (
+                'work:INBOX:99', 'work', 'INBOX', 99, '<legacy-99@example.com>', 't-99',
+                'Legacy Invoice', 'Vendor', 'billing@vendor.com', 1740000999, 1
+             )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_bodies (
+                account_id, message_id_key, text_body, html_body, attachments_json, cached_at_ts
+             ) VALUES (
+                'work', '<legacy-99@example.com>', 'body', NULL, ?1, 1740000999
+             )",
+            params![att_json],
+        )
+        .unwrap();
+
+        let inserted_first = backfill_message_attachments_if_needed(&mut conn).unwrap();
+        assert_eq!(inserted_first, 2);
+
+        // Second call is an idempotent no-op
+        let inserted_second = backfill_message_attachments_if_needed(&mut conn).unwrap();
+        assert_eq!(inserted_second, 0);
+
+        let items = list_attachments(
+            &mut conn,
+            &ListAttachmentsQuery {
+                category: None,
+                account_id: None,
+                query: None,
+                limit: 20,
+                offset: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].filename, "receipt.pdf");
+        assert_eq!(items[0].category, AttachmentCategory::PdfInvoice);
+        assert_eq!(items[0].message_id, MessageId::new("work:INBOX:99"));
+    }
+
+    #[tokio::test]
+    async fn upsert_message_persists_attachment_only_body_and_preserves_attachments_json_on_conflict() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let mut msg = make_attachment_msg(
+            "work:INBOX:501",
+            "work",
+            "INBOX",
+            501,
+            "Scan attached",
+            Some("Scanner"),
+            "scanner@office.example",
+            1_740_100_000,
+            false,
+            vec![AttachmentMeta {
+                part_id: "1.1".to_owned(),
+                filename: "scan.pdf".to_owned(),
+                content_type: "application/pdf".to_owned(),
+                size_bytes: 16_384,
+                content_id: None,
+                is_inline: false,
+            }],
+        );
+        msg.text_body = String::new();
+        msg.html_body = None;
+
+        store.upsert_message(msg.clone()).await.unwrap();
+
+        // Attachment-only email must have its attachments persisted in message_bodies
+        let detail = store
+            .get_message_detail(MessageId::new("work:INBOX:501"), false, true)
+            .await
+            .unwrap();
+        assert_eq!(detail.attachments.len(), 1);
+        assert_eq!(detail.attachments[0].filename, "scan.pdf");
+
+        // Subsequent body/header update with empty attachments vec must NOT wipe message_bodies.attachments_json
+        let mut resync = msg;
+        resync.text_body = "Added plain text".to_owned();
+        resync.attachments = vec![];
+        store.upsert_message(resync).await.unwrap();
+
+        let detail_after = store
+            .get_message_detail(MessageId::new("work:INBOX:501"), false, true)
+            .await
+            .unwrap();
+        assert_eq!(detail_after.text_body, "Added plain text");
+        assert_eq!(detail_after.attachments.len(), 1);
+        assert_eq!(detail_after.attachments[0].filename, "scan.pdf");
+    }
+
+    #[tokio::test]
+    async fn attachments_dedup_multi_folder_exclude_trashed_siblings_and_localized_folders() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let pdf_att = |part_id: &str, name: &str| AttachmentMeta {
+            part_id: part_id.to_owned(),
+            filename: name.to_owned(),
+            content_type: "application/pdf".to_owned(),
+            size_bytes: 20_480,
+            content_id: None,
+            is_inline: false,
+        };
+
+        // (a) Multi-folder Gmail duplicate: same message_id_header in [Gmail]/All Mail, INBOX (canonical), and non-canonical synthetic ID
+        let mut all_mail_copy = make_attachment_msg(
+            "work:[Gmail]/All Mail:700",
+            "work",
+            "[Gmail]/All Mail",
+            700,
+            "Quarterly Invoice",
+            Some("Acme"),
+            "billing@acme.io",
+            1_740_200_100,
+            false,
+            vec![pdf_att("1.2", "q1_invoice.pdf")],
+        );
+        all_mail_copy.message_id_header = Some("<dup-invoice@acme.io>".to_owned());
+
+        let mut inbox_canonical = make_attachment_msg(
+            "work:INBOX:701",
+            "work",
+            "INBOX",
+            701,
+            "Quarterly Invoice",
+            Some("Acme"),
+            "billing@acme.io",
+            1_740_200_100,
+            false,
+            vec![pdf_att("1.2", "q1_invoice.pdf")],
+        );
+        inbox_canonical.message_id_header = Some("<dup-invoice@acme.io>".to_owned());
+
+        let mut synthetic_copy = make_attachment_msg(
+            "synthetic-dup-id",
+            "work",
+            "INBOX",
+            702,
+            "Quarterly Invoice",
+            Some("Acme"),
+            "billing@acme.io",
+            1_740_200_200,
+            false,
+            vec![pdf_att("1.2", "q1_invoice.pdf")],
+        );
+        synthetic_copy.message_id_header = Some("<dup-invoice@acme.io>".to_owned());
+
+        store.upsert_message(all_mail_copy).await.unwrap();
+        store.upsert_message(inbox_canonical).await.unwrap();
+        store.upsert_message(synthetic_copy).await.unwrap();
+
+        // (b) Trashed sibling exclusion: message in [Gmail]/All Mail whose sibling is in [Gmail]/Trash
+        let mut all_mail_trashed = make_attachment_msg(
+            "work:[Gmail]/All Mail:800",
+            "work",
+            "[Gmail]/All Mail",
+            800,
+            "Deleted Receipt",
+            Some("Shop"),
+            "shop@example.com",
+            1_740_200_300,
+            false,
+            vec![pdf_att("2.1", "trashed_sibling.pdf")],
+        );
+        all_mail_trashed.message_id_header = Some("  <trashed-sib@example.com>  ".to_owned());
+
+        let mut trash_sibling = make_attachment_msg(
+            "work:[Gmail]/Trash:801",
+            "work",
+            "[Gmail]/Trash",
+            801,
+            "Deleted Receipt",
+            Some("Shop"),
+            "shop@example.com",
+            1_740_200_300,
+            false,
+            vec![pdf_att("2.1", "trashed_sibling.pdf")],
+        );
+        trash_sibling.message_id_header = Some("<trashed-sib@example.com>".to_owned());
+
+        store.upsert_message(all_mail_trashed).await.unwrap();
+        store.upsert_message(trash_sibling).await.unwrap();
+
+        // (c) Localized Trash / Bin / Drafts folders WITHOUT `folders` table special_use entries -> MUST be excluded
+        for (idx, (folder, fname)) in [
+            ("废纸篓", "feizhilou.pdf"),
+            ("[Gmail]/Bin", "gmail_bin.pdf"),
+            ("Bin", "root_bin.pdf"),
+            ("INBOX.Bin", "dot_bin.pdf"),
+            ("草稿箱", "caogao.pdf"),
+            ("已删除邮件", "yishanchu.pdf"),
+            ("Deleted Items", "deleted_items.pdf"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let uid = 900 + idx as u32;
+            let id = format!("work:{folder}:{uid}");
+            store
+                .upsert_message(make_attachment_msg(
+                    &id,
+                    "work",
+                    folder,
+                    uid,
+                    "Hidden folder doc",
+                    Some("User"),
+                    "u@example.com",
+                    1_740_200_400 + idx as i64,
+                    false,
+                    vec![pdf_att("3.1", fname)],
+                ))
+                .await
+                .unwrap();
+        }
+
+        // Control: custom folder containing "bin" substring (`Archive/Binary`) MUST NOT be excluded
+        store
+            .upsert_message(make_attachment_msg(
+                "work:Archive/Binary:950",
+                "work",
+                "Archive/Binary",
+                950,
+                "Release artifact",
+                Some("CI"),
+                "ci@example.com",
+                1_740_200_050,
+                false,
+                vec![pdf_att("4.1", "release_notes.pdf")],
+            ))
+            .await
+            .unwrap();
+
+        let (_, counts) = store.smart_folder_counts().await.unwrap();
+        let listed = store
+            .list_attachments(ListAttachmentsQuery {
+                category: Some(AttachmentCategory::All),
+                account_id: None,
+                query: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(counts.attachments, 2);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].filename, "q1_invoice.pdf");
+        assert_eq!(
+            listed[0].message_id,
+            MessageId::new("work:INBOX:701"),
+            "dedup must prefer canonical server UID in INBOX over All Mail and synthetic IDs"
+        );
+        assert_eq!(listed[1].filename, "release_notes.pdf");
     }
 }

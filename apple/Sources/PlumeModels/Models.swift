@@ -102,6 +102,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             case "otp", "codes": return .verificationCodes
             case "tempmail", "temp": return .tempMail
             case "subs", "subscription": return .subscriptions
+            case "attachment", "receipts": return .attachments
             case "followup", "followups": return .followUp
             case "needsreply", "reply": return .needsReply
             default: return nil
@@ -191,6 +192,7 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
     case drafts = "drafts"
     case sent = "sent"
     case subscriptions = "subscriptions"
+    case attachments = "attachments"
     case tempMail = "temp_mail"
     case archive = "archive"
     case trash = "trash"
@@ -217,6 +219,7 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
         case .drafts: "doc.text"
         case .sent: "paperplane"
         case .subscriptions: "newspaper"
+        case .attachments: "paperclip"
         case .tempMail: "envelope.badge.shield.half.filled"
         case .archive: "archivebox"
         case .trash: "trash"
@@ -1303,6 +1306,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     public var drafts: UInt64
     public var tempMail: UInt64
     public var subscriptions: Int
+    public var attachments: UInt64
     public var inboxPromotions: Int
     public var inboxNewsletters: Int
 
@@ -1311,7 +1315,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case snoozed, starred, scheduled, drafts, subscriptions
+        case snoozed, starred, scheduled, drafts, subscriptions, attachments
         case unifiedInbox = "unified_inbox"
         case needsReply = "needs_reply"
         case followUp = "follow_up"
@@ -1332,6 +1336,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         drafts: UInt64,
         tempMail: UInt64,
         subscriptions: Int = 0,
+        attachments: UInt64 = 0,
         inboxPromotions: Int = 0,
         inboxNewsletters: Int = 0
     ) {
@@ -1345,6 +1350,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         self.drafts = drafts
         self.tempMail = tempMail
         self.subscriptions = subscriptions
+        self.attachments = attachments
         self.inboxPromotions = inboxPromotions
         self.inboxNewsletters = inboxNewsletters
     }
@@ -1361,6 +1367,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         self.drafts = try c.decode(UInt64.self, forKey: .drafts)
         self.tempMail = try c.decode(UInt64.self, forKey: .tempMail)
         self.subscriptions = try c.decodeIfPresent(Int.self, forKey: .subscriptions) ?? 0
+        self.attachments = try c.decodeIfPresent(UInt64.self, forKey: .attachments) ?? 0
         self.inboxPromotions = try c.decodeIfPresent(Int.self, forKey: .inboxPromotions) ?? 0
         self.inboxNewsletters = try c.decodeIfPresent(Int.self, forKey: .inboxNewsletters) ?? 0
     }
@@ -1368,7 +1375,7 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     public static let zero = SmartFolderCounts(
         unifiedInbox: 0, needsReply: 0, followUp: 0, snoozed: 0,
         verificationCodes: 0, starred: 0, scheduled: 0, drafts: 0, tempMail: 0,
-        subscriptions: 0, inboxPromotions: 0, inboxNewsletters: 0
+        subscriptions: 0, attachments: 0, inboxPromotions: 0, inboxNewsletters: 0
     )
 }
 

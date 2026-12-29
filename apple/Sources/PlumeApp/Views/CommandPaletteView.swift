@@ -420,13 +420,16 @@ struct CommandPaletteView: View {
         for sf in SmartFolder.allCases {
             let localized = sf.localizedTitle(localeCode: store.effectiveLocaleCode)
             let en = sf.localizedTitle(localeCode: "en")
+            let extraKeywords: String = sf == .attachments
+                ? " receipts pdf invoice files quicklook 附件 票据 发票 文件"
+                : ""
             all.append(
                 PaletteItem(
                     id: "sf-\(sf.id)",
                     group: .view,
                     title: localized,
                     subtitle: store.l("palette.smart_view"),
-                    searchKeywords: "\(localized) \(en) \(sf.rawValue)",
+                    searchKeywords: "\(localized) \(en) \(sf.rawValue)\(extraKeywords)",
                     icon: sf.systemImage,
                     shortcut: shortcutForSmartFolder(sf)
                 ) {

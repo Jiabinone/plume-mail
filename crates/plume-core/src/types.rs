@@ -253,6 +253,7 @@ pub enum SmartFolder {
     Drafts,
     Sent,
     Subscriptions,
+    Attachments,
     TempMail,
     Archive,
     Trash,
@@ -809,6 +810,8 @@ pub struct SmartFolderCounts {
     #[serde(default)]
     pub subscriptions: u64,
     #[serde(default)]
+    pub attachments: u64,
+    #[serde(default)]
     pub inbox_promotions: u64,
     #[serde(default)]
     pub inbox_newsletters: u64,
@@ -964,11 +967,16 @@ mod tests {
         }"#;
         let decoded: SmartFolderCounts = serde_json::from_str(legacy_json).expect("decode legacy counts");
         assert_eq!(decoded.subscriptions, 0);
+        assert_eq!(decoded.attachments, 0);
         assert_eq!(decoded.inbox_promotions, 0);
         assert_eq!(decoded.inbox_newsletters, 0);
         assert_eq!(
             serde_json::to_string(&SmartFolder::Subscriptions).unwrap(),
             "\"subscriptions\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SmartFolder::Attachments).unwrap(),
+            "\"attachments\""
         );
     }
 

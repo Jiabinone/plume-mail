@@ -139,7 +139,7 @@ struct MainSplitView: View {
             let isEscape = event.keyCode == 53
             let keyChar = event.charactersIgnoringModifiers?.lowercased()
             let isNavKey = keyChar == "j" || keyChar == "k"
-            let isReadingKey = keyChar == "t" || keyChar == "s"
+            let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
             guard isNavKey || isReadingKey || isEscape else {
                 return event
             }
@@ -175,6 +175,10 @@ struct MainSplitView: View {
             }
             if keyChar == "s" {
                 appStore.triggerAiSummarizeShortcut()
+                return nil
+            }
+            if keyChar == "h" {
+                appStore.triggerSnoozeShortcut()
                 return nil
             }
             return event

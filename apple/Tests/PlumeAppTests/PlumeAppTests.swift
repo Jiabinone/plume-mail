@@ -1705,3 +1705,134 @@ import PlumeClient
     let cancelParams = box.requests[3]["params"] as? [String: Any]
     #expect(cancelParams?["stream_id"] as? String == "sid-draft")
 }
+
+@Test func reminderTimeFormatterAndSnoozeExpiredSubjectDecodeWorkCleanly() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    // Monday, 2026-06-15 10:00 UTC
+    let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 10, minute: 0))!
+    let todayEvening = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 18, minute: 30))!
+    let tomorrowMorning = calendar.date(from: DateComponents(year: 2026, month: 6, day: 16, hour: 9, minute: 0))!
+    let nextWeek = calendar.date(from: DateComponents(year: 2026, month: 6, day: 22, hour: 14, minute: 15))!
+
+    #expect(ReminderTimeFormatter.compactLabel(until: todayEvening, now: now, localeCode: "zh-Hans", calendar: calendar) == "今天 18:30")
+    #expect(ReminderTimeFormatter.compactLabel(until: tomorrowMorning, now: now, localeCode: "zh-Hans", calendar: calendar) == "明天 09:00")
+    #expect(ReminderTimeFormatter.compactLabel(until: nextWeek, now: now, localeCode: "zh-Hans", calendar: calendar) == "6月22日 14:15")
+
+    #expect(ReminderTimeFormatter.compactLabel(until: todayEvening, now: now, localeCode: "en", calendar: calendar) == "Today 18:30")
+    #expect(ReminderTimeFormatter.compactLabel(until: tomorrowMorning, now: now, localeCode: "en", calendar: calendar) == "Tomorrow 09:00")
+    #expect(ReminderTimeFormatter.compactLabel(until: nextWeek, now: now, localeCode: "en", calendar: calendar) == "Jun 22 14:15")
+
+    // SnoozeExpired decodes both legacy (without subject) and enriched (with subject)
+    let enrichedJson = #"{"type":"snooze_expired","message_id":"acc:INBOX:1","account_id":"acc","subject":"Q4 Review"}"#.data(using: .utf8)!
+    if case let .snoozeExpired(mid, aid, subject) = DaemonEvent.decode(from: enrichedJson) {
+        #expect(mid == "acc:INBOX:1")
+        #expect(aid == "acc")
+        #expect(subject == "Q4 Review")
+    } else {
+        Issue.record("Expected enriched snoozeExpired event")
+    }
+
+    let legacyJson = #"{"type":"snooze_expired","message_id":"acc:INBOX:2","account_id":"acc"}"#.data(using: .utf8)!
+    if case let .snoozeExpired(mid, aid, subject) = DaemonEvent.decode(from: legacyJson) {
+        #expect(mid == "acc:INBOX:2")
+        #expect(aid == "acc")
+        #expect(subject == nil)
+    } else {
+        Issue.record("Expected legacy snoozeExpired event")
+    }
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsFollowUpAndSnoozeContract() async throws {
+    let sockPath = "/tmp/plume-followup-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var requests: [[String: Any]] = []
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<2 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String,
+                  let params = reqObj["params"] as? [String: Any] else {
+                continue
+            }
+            box.requests.append(reqObj)
+
+            let followUpTs: Any = (method == "followup.set") ? (params["remind_at_ts"] ?? NSNull()) : NSNull()
+            let summaryObj: [String: Any] = [
+                "id": "acc:Sent:9",
+                "account_id": "acc",
+                "folder_path": "Sent",
+                "uid": 9,
+                "thread_id": "t-9",
+                "subject": "Proposal",
+                "from": ["address": "me@company.com"],
+                "to": [["address": "partner@client.com"]],
+                "date_ts": 1_735_276_800,
+                "snippet": "Hello",
+                "is_read": true,
+                "is_starred": false,
+                "is_draft": false,
+                "has_attachments": false,
+                "needs_reply": false,
+                "follow_up_at_ts": followUpTs,
+            ]
+            let respObj: [String: Any] = ["id": id, "result": summaryObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let setRes = try await client.setFollowUp(messageId: "acc:Sent:9", remindAtTs: 1_735_536_000)
+    #expect(setRes.followUpAtTs == 1_735_536_000)
+
+    let dismissed = try await client.dismissFollowUp(messageId: "acc:Sent:9")
+    #expect(dismissed.followUpAtTs == nil)
+
+    await serverTask.value
+    #expect(box.requests.map { $0["method"] as? String } == ["followup.set", "followup.dismiss"])
+    let setParams = box.requests[0]["params"] as? [String: Any]
+    #expect(setParams?["message_id"] as? String == "acc:Sent:9")
+    #expect(setParams?["remind_at_ts"] as? Int == 1_735_536_000)
+}

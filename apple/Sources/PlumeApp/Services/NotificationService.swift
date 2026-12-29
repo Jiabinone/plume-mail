@@ -130,6 +130,44 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(req)
     }
 
+    func notifySnoozeExpired(
+        messageId: String,
+        subject: String?,
+        localeCode: String = AppLanguage.system.resolveLocaleCode()
+    ) {
+        guard isAppBundle else { return }
+        let content = UNMutableNotificationContent()
+        content.title = L10n.string("notification.snooze_expired.title", localeCode: localeCode)
+        let resolvedSubject = (subject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? subject!
+            : L10n.string("common.no_subject", localeCode: localeCode)
+        content.body = resolvedSubject
+        content.sound = .default
+        content.threadIdentifier = "plume-reminders"
+        content.userInfo = ["message_id": messageId]
+        let req = UNNotificationRequest(identifier: "snooze-\(messageId)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    func notifyFollowUpDue(
+        messageId: String,
+        subject: String,
+        localeCode: String = AppLanguage.system.resolveLocaleCode()
+    ) {
+        guard isAppBundle else { return }
+        let content = UNMutableNotificationContent()
+        content.title = L10n.string("notification.follow_up_due.title", localeCode: localeCode)
+        let resolvedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? L10n.string("common.no_subject", localeCode: localeCode)
+            : subject
+        content.body = L10n.format("notification.follow_up_due.body", localeCode: localeCode, resolvedSubject)
+        content.sound = .default
+        content.threadIdentifier = "plume-reminders"
+        content.userInfo = ["message_id": messageId]
+        let req = UNNotificationRequest(identifier: "followup-\(messageId)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,

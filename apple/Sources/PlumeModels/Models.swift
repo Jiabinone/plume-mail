@@ -1304,7 +1304,7 @@ public enum DaemonEvent: Sendable {
     case verificationCodeDetected(OtpRecord)
     case messageUpdated(messageId: String, accountId: String)
     case outboxUpdated(OutboxItem)
-    case snoozeExpired(messageId: String, accountId: String)
+    case snoozeExpired(messageId: String, accountId: String, subject: String?)
     case followUpDue(messageId: String, accountId: String, subject: String)
     case tempMailReceived(aliasId: String, message: TempMessage)
     case countsUpdated(totalUnread: UInt64, smartCounts: SmartFolderCounts)
@@ -1368,9 +1368,9 @@ public enum DaemonEvent: Sendable {
             struct P: Decodable { let item: OutboxItem }
             if let p = try? decoder.decode(P.self, from: data) { return .outboxUpdated(p.item) }
         case "snooze_expired":
-            struct P: Decodable { let message_id: String; let account_id: String }
+            struct P: Decodable { let message_id: String; let account_id: String; let subject: String? }
             if let p = try? decoder.decode(P.self, from: data) {
-                return .snoozeExpired(messageId: p.message_id, accountId: p.account_id)
+                return .snoozeExpired(messageId: p.message_id, accountId: p.account_id, subject: p.subject)
             }
         case "follow_up_due":
             struct P: Decodable { let message_id: String; let account_id: String; let subject: String }

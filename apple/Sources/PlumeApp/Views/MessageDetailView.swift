@@ -23,6 +23,12 @@ struct MessageDetailView: View {
     @State private var showDraftReplyPopover: Bool = false
     @State private var draftReplyInstruction: String = ""
     @FocusState private var draftReplyFieldFocused: Bool
+    @State private var showSnoozePopover: Bool = false
+    @State private var showCustomSnoozePicker: Bool = false
+    @State private var customSnoozeDate: Date = Date().addingTimeInterval(3600 * 24)
+    @State private var showFollowUpPopover: Bool = false
+    @State private var showCustomFollowUpPicker: Bool = false
+    @State private var customFollowUpDate: Date = Date().addingTimeInterval(3600 * 24 * 3)
 
     var body: some View {
         Group {
@@ -48,10 +54,21 @@ struct MessageDetailView: View {
             expandedTopCapsule = nil
             showDraftReplyPopover = false
             draftReplyInstruction = ""
+            showSnoozePopover = false
+            showCustomSnoozePicker = false
+            showFollowUpPopover = false
+            showCustomFollowUpPicker = false
             copiedOtpResetTask?.cancel()
             copiedOtpResetTask = nil
             copiedOtpCode = nil
             manualLightPaperOverride = nil
+        }
+        .onChange(of: store.snoozePopoverTriggerNonce) { _, _ in
+            guard let detail = store.selectedDetail, !isDraftDetail(detail) else { return }
+            showFollowUpPopover = false
+            showCustomSnoozePicker = false
+            customSnoozeDate = detail.summary.snoozeUntilTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? tomorrowNineAm()
+            showSnoozePopover = true
         }
         .onChange(of: store.showTranslationBar) { _, isShown in
             if isShown {
@@ -182,9 +199,11 @@ struct MessageDetailView: View {
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
 
-            // 3. Cohesive Atelier Cards Stack (OTP, Privacy, Translation, AI, Attachments)
+            // 3. Cohesive Atelier Cards Stack (OTP, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
             let showAiCard = shouldShowAiResultCard
             let hasCards = detail.summary.otpCode != nil
+                || detail.summary.snoozeUntilTs != nil
+                || detail.summary.followUpAtTs != nil
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                 || (store.showTranslationBar && store.translationError != nil)
                 || showAiCard
@@ -194,6 +213,16 @@ struct MessageDetailView: View {
                 VStack(spacing: PlumeMetrics.space2 + 2) {
                     if let code = detail.summary.otpCode {
                         otpBanner(code: code, service: detail.summary.otpService)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if let snoozeTs = detail.summary.snoozeUntilTs {
+                        snoozeStatusBanner(detail, untilTs: snoozeTs)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if let followUpTs = detail.summary.followUpAtTs {
+                        followUpStatusBanner(detail, remindAtTs: followUpTs)
                             .padding(.horizontal, PlumeMetrics.space6)
                     }
 
@@ -351,11 +380,36 @@ struct MessageDetailView: View {
 
             // Cluster 2: Triage
             if !isDraftDetail(detail) {
-                ActionBarSnoozeMenu(helpText: store.l("action.snooze")) {
-                    Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
-                    Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
-                    Button(store.l("snooze.tomorrow_9am")) { Task { await store.snoozeMessage(detail.summary, until: tomorrowNineAm()) } }
-                    Button(store.l("snooze.next_week_short")) { Task { await store.snoozeMessage(detail.summary, hours: 168) } }
+                PlumeIconButton(
+                    systemImage: detail.summary.snoozeUntilTs != nil ? "clock.fill" : "clock",
+                    isActive: detail.summary.snoozeUntilTs != nil,
+                    activeTint: palette.accentAi,
+                    helpText: store.l("action.snooze_help"),
+                    accessibilityLabelText: store.l("action.snooze")
+                ) {
+                    showFollowUpPopover = false
+                    showCustomSnoozePicker = false
+                    customSnoozeDate = detail.summary.snoozeUntilTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? tomorrowNineAm()
+                    showSnoozePopover.toggle()
+                }
+                .popover(isPresented: $showSnoozePopover, arrowEdge: .bottom) {
+                    snoozePickerPopover(detail)
+                }
+
+                PlumeIconButton(
+                    systemImage: detail.summary.followUpAtTs != nil ? "bell.badge.fill" : "bell",
+                    isActive: detail.summary.followUpAtTs != nil,
+                    activeTint: palette.accentWarning,
+                    helpText: store.l("action.follow_up"),
+                    accessibilityLabelText: store.l("action.follow_up")
+                ) {
+                    showSnoozePopover = false
+                    showCustomFollowUpPicker = false
+                    customFollowUpDate = detail.summary.followUpAtTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date().addingTimeInterval(3600 * 24 * 3)
+                    showFollowUpPopover.toggle()
+                }
+                .popover(isPresented: $showFollowUpPopover, arrowEdge: .bottom) {
+                    followUpPickerPopover(detail)
                 }
             }
 
@@ -664,6 +718,320 @@ struct MessageDetailView: View {
     }
 
     // MARK: - Cohesive Atelier Cards
+
+    private func snoozeStatusBanner(_ detail: MessageDetail, untilTs: Int64) -> some View {
+        let formatted = ReminderTimeFormatter.compactLabel(
+            until: Date(timeIntervalSince1970: TimeInterval(untilTs)),
+            localeCode: store.effectiveLocaleCode
+        )
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+            elevation: .flat,
+            accentBarColor: palette.accentAi,
+            tint: palette.accentAi
+        ) {
+            HStack(spacing: PlumeMetrics.space3 - 2) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+
+                Text(store.lf("snooze.banner_until", formatted))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                HStack(spacing: 6) {
+                    PlumeSubtlePillButton(title: store.l("action.reschedule")) {
+                        showCustomSnoozePicker = true
+                        customSnoozeDate = Date(timeIntervalSince1970: TimeInterval(untilTs))
+                        showSnoozePopover = true
+                    }
+                    PlumeSubtlePillButton(
+                        title: store.l("action.unsnooze"),
+                        prominentTint: palette.accentAi
+                    ) {
+                        Task { await store.unsnoozeMessage(detail.summary) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func followUpStatusBanner(_ detail: MessageDetail, remindAtTs: Int64) -> some View {
+        let formatted = ReminderTimeFormatter.compactLabel(
+            until: Date(timeIntervalSince1970: TimeInterval(remindAtTs)),
+            localeCode: store.effectiveLocaleCode
+        )
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+            elevation: .flat,
+            accentBarColor: palette.accentWarning,
+            tint: palette.accentWarning
+        ) {
+            HStack(spacing: PlumeMetrics.space3 - 2) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accentWarning)
+
+                Text(store.lf("followup.banner_until", formatted))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                HStack(spacing: 6) {
+                    PlumeSubtlePillButton(title: store.l("action.reschedule")) {
+                        showCustomFollowUpPicker = true
+                        customFollowUpDate = Date(timeIntervalSince1970: TimeInterval(remindAtTs))
+                        showFollowUpPopover = true
+                    }
+                    PlumeSubtlePillButton(title: store.l("action.cancel_follow_up")) {
+                        Task { await store.dismissFollowUp(detail.summary) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func snoozePickerPopover(_ detail: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+                Text(store.l("action.snooze"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                PlumeKeycapBadge(text: "H")
+            }
+
+            VStack(spacing: 4) {
+                reminderPresetRow(icon: "hourglass", title: store.l("snooze.1h"), accent: palette.accentAi) {
+                    showSnoozePopover = false
+                    Task { await store.snoozeMessage(detail.summary, hours: 1) }
+                }
+                reminderPresetRow(icon: "sun.max", title: store.l("snooze.4h"), accent: palette.accentAi) {
+                    showSnoozePopover = false
+                    Task { await store.snoozeMessage(detail.summary, hours: 4) }
+                }
+                reminderPresetRow(icon: "sunrise", title: store.l("snooze.tomorrow_9am"), accent: palette.accentAi) {
+                    showSnoozePopover = false
+                    Task { await store.snoozeMessage(detail.summary, until: tomorrowNineAm()) }
+                }
+                reminderPresetRow(icon: "calendar", title: store.l("snooze.next_week_short"), accent: palette.accentAi) {
+                    showSnoozePopover = false
+                    Task { await store.snoozeMessage(detail.summary, hours: 168) }
+                }
+            }
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
+            Button {
+                showCustomSnoozePicker.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.accentAi)
+                    Text(store.l("snooze.custom_time"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    Image(systemName: showCustomSnoozePicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.inkTertiary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showCustomSnoozePicker {
+                VStack(alignment: .trailing, spacing: PlumeMetrics.space2) {
+                    DatePicker(
+                        "",
+                        selection: $customSnoozeDate,
+                        in: Date().addingTimeInterval(300)...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    PlumeSubtlePillButton(
+                        title: store.l("snooze.confirm_custom"),
+                        prominentTint: palette.accentAi
+                    ) {
+                        showSnoozePopover = false
+                        Task { await store.snoozeMessage(detail.summary, until: customSnoozeDate) }
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+
+            if detail.summary.snoozeUntilTs != nil {
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
+                reminderPresetRow(
+                    icon: "bell.slash",
+                    title: store.l("action.unsnooze"),
+                    accent: palette.accentDanger
+                ) {
+                    showSnoozePopover = false
+                    Task { await store.unsnoozeMessage(detail.summary) }
+                }
+            }
+        }
+        .padding(PlumeMetrics.space3 + 2)
+        .frame(width: 268)
+        .presentationBackground(palette.surfaceCard)
+    }
+
+    private func followUpPickerPopover(_ detail: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.accentWarning)
+                Text(store.l("action.follow_up"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+            }
+
+            VStack(spacing: 4) {
+                reminderPresetRow(icon: "1.circle", title: store.l("followup.1d"), accent: palette.accentWarning) {
+                    showFollowUpPopover = false
+                    Task { await store.setFollowUp(detail.summary, days: 1) }
+                }
+                reminderPresetRow(icon: "3.circle", title: store.l("followup.3d"), accent: palette.accentWarning) {
+                    showFollowUpPopover = false
+                    Task { await store.setFollowUp(detail.summary, days: 3) }
+                }
+                reminderPresetRow(icon: "7.circle", title: store.l("followup.7d"), accent: palette.accentWarning) {
+                    showFollowUpPopover = false
+                    Task { await store.setFollowUp(detail.summary, days: 7) }
+                }
+            }
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
+            Button {
+                showCustomFollowUpPicker.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.accentWarning)
+                    Text(store.l("followup.custom_time"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    Image(systemName: showCustomFollowUpPicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.inkTertiary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showCustomFollowUpPicker {
+                VStack(alignment: .trailing, spacing: PlumeMetrics.space2) {
+                    DatePicker(
+                        "",
+                        selection: $customFollowUpDate,
+                        in: Date().addingTimeInterval(300)...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    PlumeSubtlePillButton(
+                        title: store.l("followup.confirm_custom"),
+                        prominentTint: palette.accentWarning
+                    ) {
+                        showFollowUpPopover = false
+                        Task { await store.setFollowUp(detail.summary, until: customFollowUpDate) }
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+
+            if detail.summary.followUpAtTs != nil {
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
+                reminderPresetRow(
+                    icon: "bell.slash",
+                    title: store.l("action.cancel_follow_up"),
+                    accent: palette.accentDanger
+                ) {
+                    showFollowUpPopover = false
+                    Task { await store.dismissFollowUp(detail.summary) }
+                }
+            }
+        }
+        .padding(PlumeMetrics.space3 + 2)
+        .frame(width: 268)
+        .presentationBackground(palette.surfaceCard)
+    }
+
+    private func reminderPresetRow(
+        icon: String,
+        title: String,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 14)
+                Text(title)
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.surfaceSubtle)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .strokeBorder(palette.borderSubtle, lineWidth: 1)
+            )
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
+    }
 
     private func otpBanner(code: String, service: String?) -> some View {
         let isCopied = copiedOtpCode == code
@@ -1676,6 +2044,7 @@ struct MessageDetailView: View {
                     VStack(spacing: PlumeMetrics.space2) {
                         emptyShortcutRow(label: store.l("toolbar.command_palette"), keycap: "⌘K")
                         emptyShortcutRow(label: store.l("toolbar.compose"), keycap: "⌘N")
+                        emptyShortcutRow(label: store.l("action.snooze"), keycap: "H")
                         emptyShortcutRow(label: store.l("menu.translate"), keycap: "T")
                         emptyShortcutRow(label: store.l("menu.ai_summarize"), keycap: "S")
                         emptyShortcutRow(label: store.l("toolbar.sync"), keycap: "⇧⌘N")
@@ -1953,45 +2322,6 @@ struct MessageDetailView: View {
 }
 
 // MARK: - Private Atelier Controls
-
-private struct ActionBarSnoozeMenu<MenuContent: View>: View {
-    let helpText: String
-    @ViewBuilder let menuContent: () -> MenuContent
-
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovering: Bool = false
-
-    var body: some View {
-        Menu {
-            menuContent()
-        } label: {
-            Image(systemName: "clock")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isHovering ? palette.inkPrimary : palette.inkSecondary)
-                .frame(width: PlumeMetrics.iconButtonSize, height: PlumeMetrics.iconButtonSize)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(isHovering ? palette.surfaceHover : .clear)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .strokeBorder(
-                            palette.increasedContrast && isHovering ? palette.borderStrong : .clear,
-                            lineWidth: 1
-                        )
-                )
-                .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
-                .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .onHover { isHovering = $0 }
-        .help(helpText)
-        .accessibilityLabel(helpText)
-    }
-}
 
 struct PlumeSubtlePillButton: View {
     let title: String

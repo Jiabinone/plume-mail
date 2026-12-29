@@ -26,6 +26,7 @@
 "menu.next_message" = "下一封邮件";
 "menu.previous_message" = "上一封邮件";
 "menu.archive" = "归档";
+"menu.snooze" = "稍后提醒";
 "menu.delete" = "删除邮件";
 "menu.toggle_read" = "切换已读状态";
 "menu.toggle_star" = "切换星标";
@@ -75,6 +76,11 @@
 "action.remove_star" = "取消星标";
 "action.star" = "加星标";
 "action.snooze" = "稍后提醒";
+"action.snooze_help" = "稍后提醒 (H / ⇧⌘H)";
+"action.unsnooze" = "立即唤醒";
+"action.reschedule" = "修改时间";
+"action.follow_up" = "跟进提醒";
+"action.cancel_follow_up" = "取消跟进";
 "action.cancel_send" = "取消发送";
 "action.reply_help" = "回复 (⌘R)";
 "action.reply_all" = "回复全部";
@@ -108,6 +114,12 @@
 "toast.send_failed" = "发送失败：%@";
 "toast.send_failed_generic" = "邮件发送失败";
 "toast.snoozed" = "已设稍后提醒";
+"toast.unsnoozed" = "已唤醒并移回收件箱";
+"toast.follow_up_set" = "已设跟进提醒";
+"toast.follow_up_canceled" = "已取消跟进提醒";
+"notification.snooze_expired.title" = "稍后提醒已到期";
+"notification.follow_up_due.title" = "跟进提醒到期";
+"notification.follow_up_due.body" = "《%@》暂未收到对方回复，请及时跟进";
 "toast.send_canceled" = "已撤销发送，已恢复到写信窗口";
 "toast.sender_trusted" = "已信任该发件人";
 "toast.alias_deleted" = "已删除临时邮箱";
@@ -232,6 +244,11 @@
 "scheduled.empty_detail.description" = "在左侧选择待发送项目以查看收件人、正文或取消发送。";
 "badge.needs_reply" = "待回复";
 "badge.snoozed" = "已推迟";
+"badge.follow_up" = "跟进提醒";
+"snoozed.empty.title" = "暂无稍后提醒的邮件";
+"snoozed.empty.description" = "在任意邮件中按 H、点击顶栏时钟按钮，或点击 AI 待办右侧时钟，即可设定时段推迟处理。";
+"followup.empty.title" = "暂无待跟进邮件";
+"followup.empty.description" = "写信时勾选左下角「无回复提醒跟进」，或在已发送邮件中点击顶栏铃铛按钮，即可在对方未回复时自动提醒。";
 
 /* Snooze Presets */
 "snooze.1h" = "1 小时后";
@@ -240,6 +257,15 @@
 "snooze.tomorrow_9am" = "明天上午 9:00";
 "snooze.next_week" = "下周（7 天）";
 "snooze.next_week_short" = "下周";
+"snooze.custom_time" = "自定义日期与时间…";
+"snooze.confirm_custom" = "确认提醒时间";
+"snooze.banner_until" = "已推迟，将于 %@ 唤醒至收件箱";
+"followup.1d" = "1 天后跟进";
+"followup.3d" = "3 天后跟进";
+"followup.7d" = "7 天后跟进";
+"followup.custom_time" = "自定义跟进时间…";
+"followup.confirm_custom" = "确认跟进时间";
+"followup.banner_until" = "若对方未回复，将于 %@ 提醒跟进";
 
 /* Message Detail */
 "detail.empty.title" = "选择一封邮件";

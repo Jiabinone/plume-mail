@@ -269,15 +269,47 @@ struct MessageListView: View {
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if store.messages.isEmpty {
-            PlumeListEmptyState(
-                systemImage: store.searchText.isEmpty ? "tray" : "magnifyingglass",
-                title: store.searchText.isEmpty ? store.l("list.empty.title") : store.l("list.search_empty.title"),
-                subtitle: store.searchText.isEmpty ? store.l("list.empty.description") : store.l("list.search_empty.description"),
-                actionTitle: store.searchText.isEmpty ? nil : store.l("list.search.clear"),
-                action: store.searchText.isEmpty ? nil : { store.searchText = "" }
-            )
+            contextualEmptyStateView
         } else {
             messageList
+        }
+    }
+
+    private var contextualEmptyStateView: some View {
+        if !store.searchText.isEmpty {
+            return PlumeListEmptyState(
+                systemImage: "magnifyingglass",
+                title: store.l("list.search_empty.title"),
+                subtitle: store.l("list.search_empty.description"),
+                actionTitle: store.l("list.search.clear"),
+                action: { store.searchText = "" }
+            )
+        }
+        switch store.selection {
+        case .smart(.snoozed):
+            return PlumeListEmptyState(
+                systemImage: "clock",
+                title: store.l("snoozed.empty.title"),
+                subtitle: store.l("snoozed.empty.description"),
+                actionTitle: nil,
+                action: nil
+            )
+        case .smart(.followUp):
+            return PlumeListEmptyState(
+                systemImage: "bell.badge",
+                title: store.l("followup.empty.title"),
+                subtitle: store.l("followup.empty.description"),
+                actionTitle: nil,
+                action: nil
+            )
+        default:
+            return PlumeListEmptyState(
+                systemImage: "tray",
+                title: store.l("list.empty.title"),
+                subtitle: store.l("list.empty.description"),
+                actionTitle: nil,
+                action: nil
+            )
         }
     }
 
@@ -434,6 +466,13 @@ struct MessageListView: View {
                             )
                         }
                         if contextTargets.count == 1 {
+                            if msg.snoozeUntilTs != nil {
+                                Button {
+                                    Task { await store.unsnoozeMessage(msg) }
+                                } label: {
+                                    Label(store.l("action.unsnooze"), systemImage: "bell.slash")
+                                }
+                            }
                             Menu {
                                 Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
                                 Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
@@ -441,6 +480,21 @@ struct MessageListView: View {
                                 Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
                             } label: {
                                 Label(store.l("action.snooze"), systemImage: "clock")
+                            }
+                            if !msg.isDraft {
+                                Menu {
+                                    Button(store.l("followup.1d")) { Task { await store.setFollowUp(msg, days: 1) } }
+                                    Button(store.l("followup.3d")) { Task { await store.setFollowUp(msg, days: 3) } }
+                                    Button(store.l("followup.7d")) { Task { await store.setFollowUp(msg, days: 7) } }
+                                    if msg.followUpAtTs != nil {
+                                        Divider()
+                                        Button(store.l("action.cancel_follow_up")) {
+                                            Task { await store.dismissFollowUp(msg) }
+                                        }
+                                    }
+                                } label: {
+                                    Label(store.l("action.follow_up"), systemImage: "bell.badge")
+                                }
                             }
                         }
                         Divider()
@@ -782,7 +836,10 @@ private struct MessageRowView: View {
     }
 
     private var hasBadges: Bool {
-        message.otpCode != nil || message.needsReply || message.snoozeUntilTs != nil
+        message.otpCode != nil
+            || message.needsReply
+            || message.snoozeUntilTs != nil
+            || message.followUpAtTs != nil
     }
 
     private var hasSnippet: Bool {
@@ -864,11 +921,15 @@ private struct MessageRowView: View {
                                 .lineLimit(1)
                         }
 
-                        if message.snoozeUntilTs != nil {
+                        if let snoozeTs = message.snoozeUntilTs {
+                            let label = ReminderTimeFormatter.compactLabel(
+                                until: Date(timeIntervalSince1970: TimeInterval(snoozeTs)),
+                                localeCode: localeCode
+                            )
                             HStack(spacing: 3) {
                                 Image(systemName: "clock")
                                     .font(.system(size: 9.5, weight: .medium))
-                                Text(L10n.string("badge.snoozed", localeCode: localeCode))
+                                Text(label)
                                     .plumeFont(PlumeTypography.caption)
                                     .fontWeight(.medium)
                             }
@@ -877,6 +938,27 @@ private struct MessageRowView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(palette.accentAiSoft))
                             .lineLimit(1)
+                            .help(L10n.string("badge.snoozed", localeCode: localeCode))
+                        }
+
+                        if let followUpTs = message.followUpAtTs {
+                            let label = ReminderTimeFormatter.compactLabel(
+                                until: Date(timeIntervalSince1970: TimeInterval(followUpTs)),
+                                localeCode: localeCode
+                            )
+                            HStack(spacing: 3) {
+                                Image(systemName: "bell.badge")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                Text(label)
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                            }
+                            .foregroundStyle(palette.accentWarning)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(palette.accentWarningSoft))
+                            .lineLimit(1)
+                            .help(L10n.string("badge.follow_up", localeCode: localeCode))
                         }
                     }
                     .padding(.top, density == .compact ? 1 : 2.5)

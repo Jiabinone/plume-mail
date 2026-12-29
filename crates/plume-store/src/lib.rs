@@ -262,6 +262,32 @@ impl Store {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn clear_follow_up_on_incoming_reply(
+        &self,
+        account_id: AccountId,
+        thread_id: String,
+        in_reply_to: Option<String>,
+        references: Vec<String>,
+        from_addr: String,
+        own_account_addr: Option<String>,
+        incoming_date_ts: i64,
+    ) -> StoreResult<Vec<MessageId>> {
+        self.exec(move |conn| {
+            ops::clear_follow_up_on_incoming_reply(
+                conn,
+                &account_id,
+                &thread_id,
+                in_reply_to.as_deref(),
+                &references,
+                &from_addr,
+                own_account_addr.as_deref(),
+                incoming_date_ts,
+            )
+        })
+        .await
+    }
+
     pub async fn reclassify_historical_needs_reply(&self) -> StoreResult<usize> {
         self.exec(ops::reclassify_historical_needs_reply).await
     }
@@ -297,7 +323,7 @@ impl Store {
     pub async fn wake_expired_snoozes(
         &self,
         now_ts: i64,
-    ) -> StoreResult<Vec<(MessageId, AccountId)>> {
+    ) -> StoreResult<Vec<(MessageId, AccountId, String)>> {
         self.exec(move |conn| ops::wake_expired_snoozes(conn, now_ts))
             .await
     }

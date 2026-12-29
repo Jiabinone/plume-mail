@@ -223,16 +223,19 @@ async fn process_maintenance_tick(state: &Arc<DaemonState>) {
     if let Ok(woke) = state.store.wake_expired_snoozes(now).await
         && !woke.is_empty()
     {
-        for (message_id, account_id) in woke {
+        for (message_id, account_id, subject) in woke {
             let _ = state.events_tx.send(DaemonEvent::SnoozeExpired {
                 message_id,
                 account_id,
+                subject: Some(subject),
             });
         }
         rpc::emit_counts(state).await;
     }
 
-    if let Ok(due) = state.store.pop_due_follow_ups(now).await {
+    if let Ok(due) = state.store.pop_due_follow_ups(now).await
+        && !due.is_empty()
+    {
         for (message_id, account_id, subject) in due {
             let _ = state.events_tx.send(DaemonEvent::FollowUpDue {
                 message_id,
@@ -240,6 +243,7 @@ async fn process_maintenance_tick(state: &Arc<DaemonState>) {
                 subject,
             });
         }
+        rpc::emit_counts(state).await;
     }
 
     if let Ok(purged) = state.store.purge_expired_temp_aliases(now).await

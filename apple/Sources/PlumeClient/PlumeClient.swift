@@ -344,6 +344,16 @@ public actor PlumeAPIClient {
         return try await call(method: "snooze.cancel", params: P(message_id: messageId))
     }
 
+    public func setFollowUp(messageId: String, remindAtTs: Int64) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String; let remind_at_ts: Int64 }
+        return try await call(method: "followup.set", params: P(message_id: messageId, remind_at_ts: remindAtTs))
+    }
+
+    public func dismissFollowUp(messageId: String) async throws -> MessageSummary {
+        struct P: Encodable, Sendable { let message_id: String }
+        return try await call(method: "followup.dismiss", params: P(message_id: messageId))
+    }
+
     public func saveDraft(accountId: String, replaceUid: UInt32?, to: [EmailAddress], subject: String, textBody: String) async throws -> DraftSavedResult {
         struct P: Encodable, Sendable {
             let account_id: String

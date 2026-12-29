@@ -110,6 +110,13 @@ struct PlumeMailApp: App {
                         || store.selectedMessages.allSatisfy { store.isMessageInTrash($0) || store.isMessageInArchive($0) }
                 )
 
+                Button(store.l("menu.snooze")) {
+                    guard !isEditingTextInput else { return }
+                    store.triggerSnoozeShortcut()
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil || store.selectedDetail?.summary.isDraft == true)
+
                 Button(store.l("menu.delete")) {
                     if isEditingTextInput {
                         if let tv = NSApp.keyWindow?.firstResponder as? NSTextView {

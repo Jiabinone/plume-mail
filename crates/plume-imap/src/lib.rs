@@ -804,6 +804,9 @@ impl MailBackend for ImapBackend {
     }
 
     async fn save_draft(&self, draft: &DraftRequest) -> Result<MessageUid> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static DRAFT_SEQ: AtomicU64 = AtomicU64::new(1);
+
         let mut session = self.connect_session().await?;
         let drafts_folder = find_special_mailbox(&mut session, SpecialUse::Drafts, "Drafts").await;
         let to_header = draft
@@ -812,9 +815,12 @@ impl MailBackend for ImapBackend {
             .map(|a| a.address.as_str())
             .collect::<Vec<_>>()
             .join(", ");
+        let nanos = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+        let seq = DRAFT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let draft_msg_id = format!("<plume-draft-{nanos}-{seq}@plume.local>");
         let rfc822 = format!(
-            "From: {}\r\nTo: {}\r\nSubject: {}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{}",
-            self.account.email.address, to_header, draft.subject, draft.text_body
+            "From: {}\r\nTo: {}\r\nSubject: {}\r\nMessage-ID: {}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{}",
+            self.account.email.address, to_header, draft.subject, draft_msg_id, draft.text_body
         );
         session
             .append(
@@ -825,8 +831,35 @@ impl MailBackend for ImapBackend {
             )
             .await
             .map_err(|e| CoreError::Protocol(format!("imap append draft: {e}")))?;
-        if let Some(old_uid) = draft.replace_uid {
-            let _ = session.select(&drafts_folder).await;
+
+        // Resolve the real server-assigned IMAP UID so subsequent updates and deletes target the exact message.
+        let mailbox_opt = session.select(&drafts_folder).await.ok();
+        let mut resolved_uid: Option<u32> = None;
+        if let Ok(found) = session
+            .uid_search(format!("HEADER Message-ID \"{draft_msg_id}\""))
+            .await
+        {
+            resolved_uid = found.into_iter().max();
+        }
+        if resolved_uid.is_none()
+            && let Ok(all_uids) = session.uid_search("ALL").await
+        {
+            resolved_uid = all_uids.into_iter().max();
+        }
+        if resolved_uid.is_none()
+            && let Some(ref mb) = mailbox_opt
+            && let Some(uid_next) = mb.uid_next
+            && uid_next > 1
+        {
+            resolved_uid = Some(uid_next - 1);
+        }
+
+        let final_uid =
+            resolved_uid.unwrap_or_else(|| time::OffsetDateTime::now_utc().unix_timestamp() as u32);
+
+        if let Some(old_uid) = draft.replace_uid
+            && old_uid.0 != final_uid
+        {
             if let Ok(stream) = session
                 .uid_store(old_uid.0.to_string(), "+FLAGS (\\Deleted)")
                 .await
@@ -838,9 +871,7 @@ impl MailBackend for ImapBackend {
             }
         }
         let _ = session.logout().await;
-        Ok(MessageUid(
-            time::OffsetDateTime::now_utc().unix_timestamp() as u32
-        ))
+        Ok(MessageUid(final_uid))
     }
 
     async fn append_sent(&self, raw_rfc822: &[u8]) -> Result<()> {

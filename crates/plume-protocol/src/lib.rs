@@ -413,6 +413,8 @@ pub enum DaemonEvent {
     SnoozeExpired {
         message_id: MessageId,
         account_id: AccountId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<String>,
     },
     FollowUpDue {
         message_id: MessageId,

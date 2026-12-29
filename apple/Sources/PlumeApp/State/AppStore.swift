@@ -262,6 +262,7 @@ final class AppStore {
     var listDensity: ListDensity = .comfortable
     var showCommandPalette: Bool = false
     var showEmptyTrashConfirm: Bool = false
+    var snoozePopoverTriggerNonce: Int = 0
     var selectedSettingsTab: SettingsTab = .general
     var pendingOpenSettingsOnLaunch: Bool = false
     var launchOpenCompose: Bool = false
@@ -1740,13 +1741,13 @@ final class AppStore {
 
     func deleteMessages(_ targets: [MessageSummary]) async {
         guard !targets.isEmpty else { return }
-        let allInTrash = targets.allSatisfy { isMessageInTrash($0) }
+        let allPermanent = targets.allSatisfy { isMessageInTrash($0) || $0.isDraft }
         let ids = Set(targets.map(\.id))
         let removed = optimisticallyRemove(ids: ids)
         if targets.count == 1 {
-            showActionToast(l(allInTrash ? "toast.deleted_permanently" : "toast.moved_to_trash"))
+            showActionToast(l(allPermanent ? "toast.deleted_permanently" : "toast.moved_to_trash"))
         } else {
-            showActionToast(lf(allInTrash ? "toast.batch_deleted_permanently" : "toast.batch_deleted", Int64(targets.count)))
+            showActionToast(lf(allPermanent ? "toast.batch_deleted_permanently" : "toast.batch_deleted", Int64(targets.count)))
         }
 
         do {
@@ -1810,14 +1811,114 @@ final class AppStore {
 
     func snoozeMessage(_ msg: MessageSummary, until: Date) async {
         let untilTs = Int64(until.timeIntervalSince1970)
-        let removed = optimisticallyRemove(ids: [msg.id])
+        let viewingSnoozed = (selection == .smart(.snoozed))
+        let snapshot = msg
+        var removed: [(index: Int, message: MessageSummary)] = []
+        if viewingSnoozed {
+            var updated = msg
+            updated.snoozeUntilTs = untilTs
+            replaceMessage(updated)
+        } else {
+            removed = optimisticallyRemove(ids: [msg.id])
+        }
         showActionToast(l("toast.snoozed"))
         do {
-            _ = try await client.snoozeMessage(messageId: msg.id, untilTs: untilTs)
+            let serverSummary = try await client.snoozeMessage(messageId: msg.id, untilTs: untilTs)
+            if viewingSnoozed {
+                replaceMessage(serverSummary)
+            }
             await refreshCounts()
         } catch {
-            rollbackRemoved(removed)
+            if viewingSnoozed {
+                replaceMessage(snapshot)
+            } else {
+                rollbackRemoved(removed)
+            }
             showError(error.localizedDescription)
+        }
+    }
+
+    func unsnoozeMessage(_ msg: MessageSummary) async {
+        let viewingSnoozed = (selection == .smart(.snoozed))
+        let snapshot = msg
+        var removed: [(index: Int, message: MessageSummary)] = []
+        if viewingSnoozed {
+            removed = optimisticallyRemove(ids: [msg.id])
+        } else {
+            var updated = msg
+            updated.snoozeUntilTs = nil
+            replaceMessage(updated)
+        }
+        showActionToast(l("toast.unsnoozed"))
+        do {
+            let serverSummary = try await client.cancelSnooze(messageId: msg.id)
+            if !viewingSnoozed {
+                replaceMessage(serverSummary)
+            }
+            await refreshCounts()
+        } catch {
+            if viewingSnoozed {
+                rollbackRemoved(removed)
+            } else {
+                replaceMessage(snapshot)
+            }
+            showError(error.localizedDescription)
+        }
+    }
+
+    func setFollowUp(_ msg: MessageSummary, days: Int) async {
+        await setFollowUp(msg, until: Date().addingTimeInterval(TimeInterval(max(1, days) * 86400)))
+    }
+
+    func setFollowUp(_ msg: MessageSummary, until: Date) async {
+        let remindAtTs = Int64(until.timeIntervalSince1970)
+        let snapshot = msg
+        var updated = msg
+        updated.followUpAtTs = remindAtTs
+        replaceMessage(updated)
+        showActionToast(l("toast.follow_up_set"))
+        do {
+            let serverSummary = try await client.setFollowUp(messageId: msg.id, remindAtTs: remindAtTs)
+            replaceMessage(serverSummary)
+            await refreshCounts()
+        } catch {
+            replaceMessage(snapshot)
+            showError(error.localizedDescription)
+        }
+    }
+
+    func dismissFollowUp(_ msg: MessageSummary) async {
+        let viewingFollowUp = (selection == .smart(.followUp))
+        let snapshot = msg
+        var removed: [(index: Int, message: MessageSummary)] = []
+        if viewingFollowUp {
+            removed = optimisticallyRemove(ids: [msg.id])
+        } else {
+            var updated = msg
+            updated.followUpAtTs = nil
+            replaceMessage(updated)
+        }
+        showActionToast(l("toast.follow_up_canceled"))
+        do {
+            let serverSummary = try await client.dismissFollowUp(messageId: msg.id)
+            if !viewingFollowUp {
+                replaceMessage(serverSummary)
+            }
+            await refreshCounts()
+        } catch {
+            if viewingFollowUp {
+                rollbackRemoved(removed)
+            } else {
+                replaceMessage(snapshot)
+            }
+            showError(error.localizedDescription)
+        }
+    }
+
+    func triggerSnoozeShortcut() {
+        guard let detail = selectedDetail, !detail.summary.isDraft else { return }
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            snoozePopoverTriggerNonce += 1
         }
     }
 
@@ -2984,10 +3085,26 @@ final class AppStore {
                     newMessagesCount: max(sameAccount ? (syncActivity?.newMessagesCount ?? 0) : 0, synced)
                 )
             }
-        case .snoozeExpired:
+        case .snoozeExpired(let messageId, _, let subject):
+            let resolvedSubject = subject ?? messages.first(where: { $0.id == messageId })?.subject
+            NotificationService.shared.notifySnoozeExpired(
+                messageId: messageId,
+                subject: resolvedSubject,
+                localeCode: effectiveLocaleCode
+            )
             Task {
                 await refreshCounts()
-                await loadMessages()
+                await loadMessages(preservingMessageId: selectedMessageId)
+            }
+        case .followUpDue(let messageId, _, let subject):
+            NotificationService.shared.notifyFollowUpDue(
+                messageId: messageId,
+                subject: subject,
+                localeCode: effectiveLocaleCode
+            )
+            Task {
+                await refreshCounts()
+                await loadMessages(preservingMessageId: selectedMessageId)
             }
         case .messageUpdated:
             Task {

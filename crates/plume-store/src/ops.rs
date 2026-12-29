@@ -428,6 +428,15 @@ pub fn list_messages(
                       OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts'))"
                         .to_owned(),
                 );
+                clauses.push(
+                    "lower(folder_path) NOT LIKE '%trash%' \
+                     AND lower(folder_path) NOT LIKE '%deleted%' \
+                     AND lower(folder_path) NOT LIKE '%bin%' \
+                     AND folder_path NOT LIKE '%已删除%' \
+                     AND folder_path NOT LIKE '%废纸篓%' \
+                     AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')"
+                        .to_owned(),
+                );
             }
             SmartFolder::Sent => {
                 clauses.push(
@@ -872,6 +881,87 @@ pub fn clear_needs_reply_for_reply(
     Ok(cleared_ids)
 }
 
+/// Clears `follow_up_at_ts` on previously sent/tracked messages in the same account when
+/// an incoming reply from another sender arrives in the same thread or references the message.
+#[allow(clippy::too_many_arguments)]
+pub fn clear_follow_up_on_incoming_reply(
+    conn: &mut Connection,
+    account_id: &AccountId,
+    thread_id: &str,
+    in_reply_to: Option<&str>,
+    references: &[String],
+    from_addr: &str,
+    own_account_addr: Option<&str>,
+    incoming_date_ts: i64,
+) -> StoreResult<Vec<MessageId>> {
+    let norm_from = from_addr.trim().to_ascii_lowercase();
+    if norm_from.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(own) = own_account_addr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && norm_from == own.to_ascii_lowercase()
+    {
+        return Ok(Vec::new());
+    }
+
+    let mut keys: Vec<String> = Vec::new();
+    let tid = thread_id.trim();
+    if !tid.is_empty() {
+        keys.push(tid.to_owned());
+    }
+    if let Some(irt) = in_reply_to.map(str::trim).filter(|s| !s.is_empty())
+        && !keys.iter().any(|k| k == irt)
+    {
+        keys.push(irt.to_owned());
+    }
+    for r in references {
+        let trimmed = r.trim();
+        if !trimmed.is_empty() && !keys.iter().any(|k| k == trimmed) {
+            keys.push(trimmed.to_owned());
+        }
+    }
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut cleared_ids: Vec<MessageId> = Vec::new();
+    for key in &keys {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM messages
+             WHERE account_id = ?1
+               AND follow_up_at_ts IS NOT NULL
+               AND date_ts <= ?2
+               AND (message_id_header = ?3 OR thread_id = ?3)",
+        )?;
+        let ids: Vec<String> = stmt
+            .query_map(params![account_id.as_str(), incoming_date_ts, key], |r| {
+                r.get(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !ids.is_empty() {
+            conn.execute(
+                "UPDATE messages SET follow_up_at_ts = NULL
+                 WHERE account_id = ?1
+                   AND follow_up_at_ts IS NOT NULL
+                   AND date_ts <= ?2
+                   AND (message_id_header = ?3 OR thread_id = ?3)",
+                params![account_id.as_str(), incoming_date_ts, key],
+            )?;
+            for id in ids {
+                let mid = MessageId::new(id);
+                if !cleared_ids.contains(&mid) {
+                    cleared_ids.push(mid);
+                }
+            }
+        }
+    }
+    Ok(cleared_ids)
+}
+
 /// Re-evaluates historical `needs_reply = 1` rows against the precision classifier and
 /// sent-folder reply history, clearing promotional/automated/already-replied false positives.
 pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<usize> {
@@ -1022,14 +1112,21 @@ pub fn move_message(
     message_id: &MessageId,
     to_folder: &FolderPath,
 ) -> StoreResult<MessageSummary> {
-    let changed = if to_folder.as_str().eq_ignore_ascii_case("inbox") {
+    let target_lower = to_folder.as_str().to_ascii_lowercase();
+    let is_draft_target = target_lower.contains("draft") || to_folder.as_str().contains("草稿");
+    let changed = if target_lower == "inbox" {
         conn.execute(
-            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL WHERE id = ?1",
+            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL, is_draft = 0 WHERE id = ?1",
+            params![message_id.as_str(), to_folder.as_str()],
+        )?
+    } else if is_draft_target {
+        conn.execute(
+            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0 WHERE id = ?1",
             params![message_id.as_str(), to_folder.as_str()],
         )?
     } else {
         conn.execute(
-            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0 WHERE id = ?1",
+            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0, is_draft = 0 WHERE id = ?1",
             params![message_id.as_str(), to_folder.as_str()],
         )?
     };
@@ -1073,19 +1170,20 @@ pub fn set_snooze(
 pub fn wake_expired_snoozes(
     conn: &mut Connection,
     now_ts: i64,
-) -> StoreResult<Vec<(MessageId, AccountId)>> {
+) -> StoreResult<Vec<(MessageId, AccountId, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, account_id FROM messages WHERE snooze_until_ts IS NOT NULL AND snooze_until_ts <= ?1",
+        "SELECT id, account_id, subject FROM messages WHERE snooze_until_ts IS NOT NULL AND snooze_until_ts <= ?1",
     )?;
-    let expired: Vec<(MessageId, AccountId)> = stmt
+    let expired: Vec<(MessageId, AccountId, String)> = stmt
         .query_map(params![now_ts], |r| {
             Ok((
                 MessageId::new(r.get::<_, String>(0)?),
                 AccountId::new(r.get::<_, String>(1)?),
+                r.get::<_, String>(2)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (mid, _) in &expired {
+    for (mid, _, _) in &expired {
         conn.execute(
             "UPDATE messages SET snooze_until_ts = NULL, is_read = 0 WHERE id = ?1",
             params![mid.as_str()],
@@ -1685,9 +1783,15 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
     )?;
     let scheduled = q("SELECT COUNT(*) FROM outbox WHERE status IN ('scheduled', 'undo_window')")?;
     let drafts = q(
-        "SELECT COUNT(*) FROM messages WHERE is_draft = 1 \
+        "SELECT COUNT(*) FROM messages WHERE (is_draft = 1 \
          OR lower(folder_path) LIKE '%draft%' \
-         OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts')",
+         OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts')) \
+         AND lower(folder_path) NOT LIKE '%trash%' \
+         AND lower(folder_path) NOT LIKE '%deleted%' \
+         AND lower(folder_path) NOT LIKE '%bin%' \
+         AND folder_path NOT LIKE '%已删除%' \
+         AND folder_path NOT LIKE '%废纸篓%' \
+         AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
     )?;
     let temp_mail = q("SELECT COUNT(*) FROM temp_aliases")?;
 

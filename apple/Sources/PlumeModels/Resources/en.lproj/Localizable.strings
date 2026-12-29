@@ -26,6 +26,7 @@
 "menu.next_message" = "Next Message";
 "menu.previous_message" = "Previous Message";
 "menu.archive" = "Archive";
+"menu.snooze" = "Snooze Message";
 "menu.delete" = "Delete Message";
 "menu.toggle_read" = "Toggle Read";
 "menu.toggle_star" = "Toggle Star";
@@ -75,6 +76,11 @@
 "action.remove_star" = "Remove Star";
 "action.star" = "Star";
 "action.snooze" = "Snooze";
+"action.snooze_help" = "Snooze (H / ⇧⌘H)";
+"action.unsnooze" = "Wake Now";
+"action.reschedule" = "Change Time";
+"action.follow_up" = "Follow-up Reminder";
+"action.cancel_follow_up" = "Cancel Follow-up";
 "action.cancel_send" = "Cancel Send";
 "action.reply_help" = "Reply (⌘R)";
 "action.reply_all" = "Reply All";
@@ -108,6 +114,12 @@
 "toast.send_failed" = "Failed to send: %@";
 "toast.send_failed_generic" = "Failed to send message";
 "toast.snoozed" = "Snoozed";
+"toast.unsnoozed" = "Returned to Inbox";
+"toast.follow_up_set" = "Follow-up reminder set";
+"toast.follow_up_canceled" = "Follow-up reminder canceled";
+"notification.snooze_expired.title" = "Snoozed Email Returned";
+"notification.follow_up_due.title" = "Follow-up Reminder";
+"notification.follow_up_due.body" = "No reply yet on \"%@\"";
 "toast.send_canceled" = "Send canceled — restored to Compose";
 "toast.sender_trusted" = "Sender added to trusted list";
 "toast.alias_deleted" = "Temporary address deleted";
@@ -232,6 +244,11 @@
 "scheduled.empty_detail.description" = "Choose an outgoing item to inspect recipients, body, or cancel sending.";
 "badge.needs_reply" = "Needs Reply";
 "badge.snoozed" = "Snoozed";
+"badge.follow_up" = "Follow-up";
+"snoozed.empty.title" = "No Snoozed Emails";
+"snoozed.empty.description" = "Press H, click the clock icon on any email, or click the clock next to an AI todo to snooze it until later.";
+"followup.empty.title" = "No Pending Follow-ups";
+"followup.empty.description" = "Check \"Follow-up if no reply\" when composing, or click the bell icon on any sent email to get reminded if they don't reply.";
 
 /* Snooze Presets */
 "snooze.1h" = "In 1 Hour";
@@ -240,6 +257,15 @@
 "snooze.tomorrow_9am" = "Tomorrow 9:00 AM";
 "snooze.next_week" = "Next Week (7d)";
 "snooze.next_week_short" = "Next Week";
+"snooze.custom_time" = "Pick Custom Date & Time…";
+"snooze.confirm_custom" = "Set Snooze";
+"snooze.banner_until" = "Snoozed until %@";
+"followup.1d" = "In 1 Day";
+"followup.3d" = "In 3 Days";
+"followup.7d" = "In 7 Days";
+"followup.custom_time" = "Pick Custom Date & Time…";
+"followup.confirm_custom" = "Set Follow-up";
+"followup.banner_until" = "Follow-up reminder set for %@ if no reply";
 
 /* Message Detail */
 "detail.empty.title" = "Select a Message";

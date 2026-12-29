@@ -592,3 +592,42 @@ public enum AiDraftIntentPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+/// Compact, locale-aware formatter for snooze wake times and follow-up due dates.
+public enum ReminderTimeFormatter {
+    private static let englishMonths = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+
+    public static func compactLabel(
+        until date: Date,
+        now: Date = Date(),
+        localeCode: String = "en",
+        calendar: Calendar = .current
+    ) -> String {
+        let isZh = localeCode.lowercased().hasPrefix("zh")
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let hour = comps.hour ?? 9
+        let minute = comps.minute ?? 0
+        let clock = String(format: "%02d:%02d", hour, minute)
+
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfTarget = calendar.startOfDay(for: date)
+        let dayDiff = calendar.dateComponents([.day], from: startOfToday, to: startOfTarget).day ?? 0
+
+        if dayDiff == 0 {
+            return isZh ? "今天 \(clock)" : "Today \(clock)"
+        }
+        if dayDiff == 1 {
+            return isZh ? "明天 \(clock)" : "Tomorrow \(clock)"
+        }
+        let month = comps.month ?? 1
+        let day = comps.day ?? 1
+        if isZh {
+            return "\(month)月\(day)日 \(clock)"
+        }
+        let monthName = (1...12).contains(month) ? englishMonths[month - 1] : "\(month)"
+        return "\(monthName) \(day) \(clock)"
+    }
+}

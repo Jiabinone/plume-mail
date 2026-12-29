@@ -56,6 +56,17 @@ fn is_trash_folder(folders: &[FolderInfo], folder_path: &FolderPath) -> bool {
         || folder_path.as_str().contains("废纸篓")
 }
 
+fn is_drafts_folder(folders: &[FolderInfo], folder_path: &FolderPath) -> bool {
+    if folders
+        .iter()
+        .any(|f| f.path == *folder_path && f.special_use == SpecialUse::Drafts)
+    {
+        return true;
+    }
+    let lower = folder_path.as_str().to_ascii_lowercase();
+    lower.contains("draft") || folder_path.as_str().contains("草稿")
+}
+
 pub(crate) fn resolve_special_folder(folders: &[FolderInfo], target: SpecialUse) -> FolderPath {
     match target {
         SpecialUse::Archive => {
@@ -844,8 +855,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .await
                 .unwrap_or_default();
             let already_in_trash = is_trash_folder(&folders, &current.folder_path);
+            let is_permanent_target = already_in_trash
+                || current.is_draft
+                || is_drafts_folder(&folders, &current.folder_path);
 
-            if !already_in_trash {
+            if !is_permanent_target {
                 let trash_folder = resolve_special_folder(&folders, SpecialUse::Trash);
                 if !state.config.demo_mode
                     && let Ok(cfg) = state
@@ -934,51 +948,60 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     .list_folders(Some(acct_id.clone()))
                     .await
                     .unwrap_or_default();
-                let already_in_trash = is_trash_folder(&folders, &folder_path);
-                let uids: Vec<plume_core::MessageUid> = msgs.iter().map(|m| m.uid).collect();
+                let folder_is_permanent = is_trash_folder(&folders, &folder_path)
+                    || is_drafts_folder(&folders, &folder_path);
+                let (perm_msgs, trash_msgs): (Vec<_>, Vec<_>) = msgs
+                    .into_iter()
+                    .partition(|m| folder_is_permanent || m.is_draft);
 
-                if !state.config.demo_mode
+                let backend_opt = if !state.config.demo_mode
                     && let Ok(cfg) = state.store.get_account_config(acct_id.clone()).await
                     && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                    && let Ok(backend) = build_backend(&cfg, secret)
                 {
-                    if already_in_trash {
-                        if let Err(err) = backend.delete_messages_batch(&folder_path, &uids).await {
-                            tracing::warn!(
-                                account_id = %acct_id,
-                                folder = %folder_path,
-                                count = uids.len(),
-                                error = %err,
-                                "remote batch permanent delete failed; deleting locally"
-                            );
-                        }
-                    } else {
-                        let trash_folder = resolve_special_folder(&folders, SpecialUse::Trash);
-                        if let Err(err) = backend
-                            .move_messages_batch(&folder_path, &trash_folder, &uids)
-                            .await
-                        {
-                            tracing::warn!(
-                                account_id = %acct_id,
-                                from = %folder_path,
-                                to = %trash_folder,
-                                count = uids.len(),
-                                error = %err,
-                                "remote batch move-to-trash failed; applying local move"
-                            );
-                        }
-                    }
-                }
+                    build_backend(&cfg, secret).ok()
+                } else {
+                    None
+                };
 
-                if already_in_trash {
-                    for msg in msgs {
+                if !perm_msgs.is_empty() {
+                    let uids: Vec<plume_core::MessageUid> = perm_msgs.iter().map(|m| m.uid).collect();
+                    if let Some(ref backend) = backend_opt
+                        && let Err(err) = backend.delete_messages_batch(&folder_path, &uids).await
+                    {
+                        tracing::warn!(
+                            account_id = %acct_id,
+                            folder = %folder_path,
+                            count = uids.len(),
+                            error = %err,
+                            "remote batch permanent delete failed; deleting locally"
+                        );
+                    }
+                    for msg in perm_msgs {
                         if state.store.delete_message(msg.id).await.is_ok() {
                             total_count += 1;
                         }
                     }
-                } else {
+                }
+
+                if !trash_msgs.is_empty() {
                     let trash_folder = resolve_special_folder(&folders, SpecialUse::Trash);
-                    for msg in msgs {
+                    let uids: Vec<plume_core::MessageUid> =
+                        trash_msgs.iter().map(|m| m.uid).collect();
+                    if let Some(ref backend) = backend_opt
+                        && let Err(err) = backend
+                            .move_messages_batch(&folder_path, &trash_folder, &uids)
+                            .await
+                    {
+                        tracing::warn!(
+                            account_id = %acct_id,
+                            from = %folder_path,
+                            to = %trash_folder,
+                            count = uids.len(),
+                            error = %err,
+                            "remote batch move-to-trash failed; applying local move"
+                        );
+                    }
+                    for msg in trash_msgs {
                         if state
                             .store
                             .move_message(msg.id, trash_folder.clone())
@@ -1292,6 +1315,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             }
 
             let msg_id = MessageId::new(format!("{}:{}:{}", draft.account_id, drafts_folder, uid.0));
+            if let Some(old_uid) = draft.replace_uid
+                && old_uid != uid
+            {
+                let old_msg_id = MessageId::new(format!(
+                    "{}:{}:{}",
+                    draft.account_id, drafts_folder, old_uid.0
+                ));
+                let _ = state.store.delete_message(old_msg_id).await;
+            }
             let acct = state
                 .store
                 .get_account_config(draft.account_id.clone())
@@ -2837,6 +2869,12 @@ async fn sync_folder_with_backend(
             });
         }
 
+        let thread_id_for_followup = thread_id.clone();
+        let in_reply_to_for_followup = m.in_reply_to.clone();
+        let references_for_followup = m.references.clone();
+        let from_addr_for_followup = m.from.address.clone();
+        let date_ts_for_followup = m.date_ts;
+
         let input = UpsertMessageInput {
             id: msg_id.clone(),
             account_id: account_id.clone(),
@@ -2867,6 +2905,28 @@ async fn sync_folder_with_backend(
             raw_size: m.raw_size,
         };
         let _ = state.store.upsert_message(input).await;
+
+        if is_inbox
+            && let Ok(cleared_followups) = state
+                .store
+                .clear_follow_up_on_incoming_reply(
+                    account_id.clone(),
+                    thread_id_for_followup,
+                    in_reply_to_for_followup,
+                    references_for_followup,
+                    from_addr_for_followup,
+                    own_account_addr.clone(),
+                    date_ts_for_followup,
+                )
+                .await
+        {
+            for cleared_id in cleared_followups {
+                let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                    message_id: cleared_id,
+                    account_id: account_id.clone(),
+                });
+            }
+        }
 
         if let Some(code) = otp_code {
             let _ = state.events_tx.send(DaemonEvent::VerificationCodeDetected {

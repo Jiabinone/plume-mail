@@ -54,6 +54,18 @@ struct MainSplitView: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         PlumeIconButton(
+                            systemImage: "sparkles.rectangle.stack",
+                            isActive: store.showBriefingSheet,
+                            activeTint: palette.accentAi,
+                            size: PlumeMetrics.iconButtonSize,
+                            iconSize: 13,
+                            helpText: store.l("toolbar.briefing_help"),
+                            accessibilityLabelText: store.l("toolbar.briefing")
+                        ) {
+                            store.openBriefingSheet(mode: .briefing)
+                        }
+
+                        PlumeIconButton(
                             systemImage: "command",
                             isActive: store.showCommandPalette,
                             size: PlumeMetrics.iconButtonSize,
@@ -98,6 +110,17 @@ struct MainSplitView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
+        .sheet(
+            isPresented: $store.showBriefingSheet,
+            onDismiss: {
+                if store.pendingOpenSettingsFromSheet {
+                    store.pendingOpenSettingsFromSheet = false
+                    openSettings()
+                }
+            }
+        ) {
+            InboxBriefingSheet(store: store)
+        }
         .task {
             store.onRestoreComposeWindow = {
                 openWindow(id: "compose")
@@ -134,6 +157,21 @@ struct MainSplitView: View {
                 }
                 openWindow(id: "compose")
             }
+            if store.launchOpenBriefing {
+                store.launchOpenBriefing = false
+                store.openBriefingSheet(mode: store.launchBriefingMode)
+                if store.isDemoMode,
+                   let demoAsk = store.launchDemoAskQuestion,
+                   !demoAsk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    store.briefingMode = .ask
+                    await store.submitAskInbox(question: demoAsk)
+                } else if store.launchBriefingMode == .briefing {
+                    await store.loadDailyBriefing(forceRefresh: false)
+                }
+                if store.isDemoMode {
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
             if store.isDemoMode, let snapshotPath = store.launchSnapshotOutPath {
                 try? await Task.sleep(for: .milliseconds(1600))
                 Self.captureDemoWindowSnapshot(to: snapshotPath)
@@ -163,7 +201,7 @@ struct MainSplitView: View {
             guard isNavKey || isReadingKey || isEscape else {
                 return event
             }
-            guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm else {
+            guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm, !appStore.showBriefingSheet else {
                 return event
             }
             guard let keyWindow = NSApp.keyWindow,

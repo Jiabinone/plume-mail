@@ -4,12 +4,13 @@ use plume_core::{
     AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress, EmailAuthResults,
     FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailRule, MessageDetail,
     MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
-    OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
-    RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult,
-    SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder, SmartFolderCounts,
-    SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
+    OutboxStatus, RagEmailCandidate, RuleAction, RuleActionKind, RuleAffectedMessage,
+    RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult,
+    RuleRunResult, SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder,
+    SmartFolderCounts, SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
     analyze_message_security, classify_attachment, classify_message, evaluate_rule,
-    parse_authentication_results, parse_search_query, sanitize_email_html, validate_rule,
+    extract_rag_keywords, parse_authentication_results, parse_search_query, sanitize_email_html,
+    validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -1089,6 +1090,654 @@ pub fn search_messages(
     for r in rows {
         out.push(r?);
     }
+    Ok(out)
+}
+
+const VISIBLE_RAG_MESSAGE_WHERE: &str = "\
+    m.is_draft = 0 \
+    AND lower(m.folder_path) NOT LIKE '%trash%' \
+    AND lower(m.folder_path) NOT LIKE '%deleted%' \
+    AND lower(m.folder_path) != 'bin' \
+    AND lower(m.folder_path) NOT LIKE '%/bin' \
+    AND lower(m.folder_path) NOT LIKE '%.bin' \
+    AND lower(m.folder_path) NOT LIKE '%draft%' \
+    AND lower(m.folder_path) NOT LIKE '%junk%' \
+    AND lower(m.folder_path) NOT LIKE '%spam%' \
+    AND m.folder_path NOT LIKE '%已删除%' \
+    AND m.folder_path NOT LIKE '%废纸篓%' \
+    AND m.folder_path NOT LIKE '%草稿%' \
+    AND m.folder_path NOT LIKE '%垃圾%' \
+    AND NOT EXISTS ( \
+        SELECT 1 FROM folders f \
+        WHERE f.account_id = m.account_id \
+          AND f.path = m.folder_path \
+          AND f.special_use IN ('trash', 'drafts', 'junk') \
+    ) \
+    AND NOT EXISTS ( \
+        SELECT 1 FROM messages tm \
+        WHERE tm.account_id = m.account_id \
+          AND NULLIF(trim(m.message_id_header), '') IS NOT NULL \
+          AND NULLIF(trim(tm.message_id_header), '') = NULLIF(trim(m.message_id_header), '') \
+          AND ( \
+              lower(tm.folder_path) LIKE '%trash%' \
+              OR lower(tm.folder_path) LIKE '%deleted%' \
+              OR lower(tm.folder_path) = 'bin' \
+              OR lower(tm.folder_path) LIKE '%/bin' \
+              OR lower(tm.folder_path) LIKE '%.bin' \
+              OR tm.folder_path LIKE '%已删除%' \
+              OR tm.folder_path LIKE '%废纸篓%' \
+              OR EXISTS ( \
+                  SELECT 1 FROM folders tf \
+                  WHERE tf.account_id = tm.account_id \
+                    AND tf.path = tm.folder_path \
+                    AND tf.special_use = 'trash' \
+              ) \
+          ) \
+    )";
+
+fn deduped_visible_rag_messages_cte(account_clause: &str) -> String {
+    format!(
+        "WITH deduped AS ( \
+            SELECT \
+                m.id, m.account_id, m.subject, m.from_name, m.from_addr, m.snippet, m.date_ts, \
+                m.is_read, m.is_starred, m.needs_reply, m.has_attachments, \
+                m.snooze_until_ts, m.follow_up_at_ts, m.mail_category, \
+                COALESCE(b.text_body, '') AS text_body, \
+                ROW_NUMBER() OVER ( \
+                    PARTITION BY m.account_id, COALESCE(NULLIF(trim(m.message_id_header), ''), m.id) \
+                    ORDER BY \
+                        CASE WHEN m.id = (m.account_id || ':' || m.folder_path || ':' || m.uid) THEN 0 ELSE 1 END, \
+                        CASE WHEN lower(m.folder_path) = 'inbox' THEN 0 ELSE 1 END, \
+                        m.date_ts DESC, \
+                        m.id ASC \
+                ) AS rn \
+            FROM messages m \
+            LEFT JOIN message_bodies b \
+              ON b.account_id = m.account_id \
+             AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id) \
+            WHERE {VISIBLE_RAG_MESSAGE_WHERE} {account_clause} \
+        )"
+    )
+}
+
+fn bound_rag_excerpt(text_body: &str, snippet: &str) -> String {
+    let source = if !text_body.trim().is_empty() {
+        text_body
+    } else {
+        snippet
+    };
+    let collapsed = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(500).collect()
+}
+
+fn map_rag_candidate(r: &Row<'_>) -> rusqlite::Result<RagEmailCandidate> {
+    let from_name: Option<String> = r.get(3)?;
+    let from_addr: String = r.get(4)?;
+    let sender_name = from_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(from_addr.as_str())
+        .to_owned();
+    let snippet: String = r.get(5)?;
+    let text_body: String = r.get(14)?;
+    let cat_str: String = r.get(13)?;
+
+    Ok(RagEmailCandidate {
+        message_id: MessageId::new(r.get::<_, String>(0)?),
+        account_id: AccountId::new(r.get::<_, String>(1)?),
+        sender_name,
+        sender_addr: from_addr,
+        subject: r.get(2)?,
+        excerpt: bound_rag_excerpt(&text_body, &snippet),
+        snippet,
+        date_ts: r.get(6)?,
+        is_read: r.get::<_, i32>(7)? != 0,
+        is_starred: r.get::<_, i32>(8)? != 0,
+        needs_reply: r.get::<_, i32>(9)? != 0,
+        has_attachments: r.get::<_, i32>(10)? != 0,
+        attachment_names: Vec::new(),
+        snooze_until_ts: r.get(11)?,
+        follow_up_at_ts: r.get(12)?,
+        category: MailCategory::parse_loose(&cat_str).unwrap_or(MailCategory::Primary),
+    })
+}
+
+fn attach_rag_attachment_names(
+    conn: &Connection,
+    candidates: &mut [RagEmailCandidate],
+) -> StoreResult<()> {
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let mut placeholders = Vec::with_capacity(candidates.len());
+    let mut bind_vals: Vec<rusqlite::types::Value> = Vec::with_capacity(candidates.len());
+    for c in candidates.iter() {
+        bind_vals.push(rusqlite::types::Value::Text(c.message_id.0.clone()));
+        placeholders.push(format!("?{}", bind_vals.len()));
+    }
+    let sql = format!(
+        "SELECT message_id, filename \
+         FROM message_attachments \
+         WHERE is_inline = 0 AND message_id IN ({}) \
+         ORDER BY filename ASC, part_id ASC",
+        placeholders.join(", ")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for row in rows {
+        let (mid, fname) = row?;
+        map.entry(mid).or_default().push(fname);
+    }
+    for c in candidates.iter_mut() {
+        if let Some(names) = map.remove(c.message_id.as_str()) {
+            c.attachment_names = names;
+        }
+    }
+    Ok(())
+}
+
+/// Collects deduplicated, Trash/Draft/Junk-free email candidates for Daily Inbox Briefing,
+/// ordered by urgency/actionability (`needs_reply`, due follow-ups/snoozes, unread, recency).
+pub fn collect_briefing_candidates(
+    conn: &mut Connection,
+    window_hours: u32,
+    now_ts: i64,
+    limit: usize,
+) -> StoreResult<Vec<RagEmailCandidate>> {
+    let clamped_hours = window_hours.clamp(1, 24 * 30) as i64;
+    let cutoff_ts = now_ts.saturating_sub(clamped_hours * 3600);
+    let effective_limit = limit.clamp(1, 50) as i64;
+
+    let sql = format!(
+        "{}
+         SELECT id, account_id, subject, from_name, from_addr, snippet, date_ts,
+                is_read, is_starred, needs_reply, has_attachments,
+                snooze_until_ts, follow_up_at_ts, mail_category, text_body
+         FROM deduped
+         WHERE rn = 1
+           AND (
+               needs_reply = 1
+               OR follow_up_at_ts IS NOT NULL
+               OR snooze_until_ts IS NOT NULL
+               OR date_ts >= ?1
+           )
+         ORDER BY
+             needs_reply DESC,
+             CASE
+                 WHEN (follow_up_at_ts IS NOT NULL AND follow_up_at_ts <= ?2)
+                   OR (snooze_until_ts IS NOT NULL AND snooze_until_ts <= ?2)
+                 THEN 1 ELSE 0
+             END DESC,
+             CASE
+                 WHEN follow_up_at_ts IS NOT NULL OR snooze_until_ts IS NOT NULL
+                 THEN 1 ELSE 0
+             END DESC,
+             is_read ASC,
+             date_ts DESC,
+             id ASC
+         LIMIT ?3",
+        deduped_visible_rag_messages_cte("")
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![cutoff_ts, now_ts, effective_limit], map_rag_candidate)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    attach_rag_attachment_names(conn, &mut out)?;
+    Ok(out)
+}
+
+fn has_billing_signal(cand: &RagEmailCandidate) -> bool {
+    let subj_lower = cand.subject.to_ascii_lowercase();
+    let snip_lower = cand.snippet.to_ascii_lowercase();
+    let sender_name_lower = cand.sender_name.to_ascii_lowercase();
+    let sender_addr_lower = cand.sender_addr.to_ascii_lowercase();
+    let text_has_bill = |raw: &str, lower: &str| {
+        raw.contains("发票")
+            || raw.contains("账单")
+            || raw.contains("收据")
+            || raw.contains("报价")
+            || raw.contains("付款")
+            || raw.contains("报销")
+            || lower.contains("invoice")
+            || lower.contains("receipt")
+            || lower.contains("bill")
+            || lower.contains("billing")
+            || lower.contains("quote")
+            || lower.contains("payment")
+            || lower.contains("renewal")
+            || lower.contains("statement")
+    };
+    let sender_has_bill = |raw: &str, lower: &str| {
+        raw.contains("账单")
+            || raw.contains("财务")
+            || lower.contains("billing")
+            || lower.contains("invoice")
+            || lower.contains("receipt")
+            || lower.contains("stripe")
+            || lower.contains("finance")
+    };
+    text_has_bill(&cand.subject, &subj_lower)
+        || text_has_bill(&cand.snippet, &snip_lower)
+        || sender_has_bill(&cand.sender_name, &sender_name_lower)
+        || sender_has_bill(&cand.sender_addr, &sender_addr_lower)
+        || cand.attachment_names.iter().any(|n| {
+            let nl = n.to_ascii_lowercase();
+            nl.contains("invoice")
+                || nl.contains("receipt")
+                || nl.contains("bill")
+                || n.contains("发票")
+                || n.contains("账单")
+                || n.contains("收据")
+        })
+}
+
+fn collect_fts_hits_for_keywords(
+    conn: &mut Connection,
+    keywords: &[String],
+    account_id: Option<&AccountId>,
+) -> StoreResult<std::collections::HashMap<String, i32>> {
+    let mut hits: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
+    let sql = if account_id.is_some() {
+        format!(
+            "SELECT f.message_id \
+             FROM messages_fts f \
+             JOIN messages m ON m.id = f.message_id \
+             WHERE messages_fts MATCH ?1 \
+               AND m.account_id = ?2 \
+               AND {VISIBLE_RAG_MESSAGE_WHERE} \
+             LIMIT 80"
+        )
+    } else {
+        format!(
+            "SELECT f.message_id \
+             FROM messages_fts f \
+             JOIN messages m ON m.id = f.message_id \
+             WHERE messages_fts MATCH ?1 \
+               AND {VISIBLE_RAG_MESSAGE_WHERE} \
+             LIMIT 80"
+        )
+    };
+    let mut stmt = conn.prepare(&sql)?;
+    for kw in keywords {
+        if kw.chars().count() < 3 {
+            continue;
+        }
+        let fts_term = format!("\"{}\"", kw.replace('"', "\"\""));
+        if let Some(aid) = account_id {
+            let rows = stmt.query_map(params![fts_term, aid.as_str()], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                let mid = r?;
+                *hits.entry(mid).or_insert(0) += 1;
+            }
+        } else {
+            let rows = stmt.query_map(params![fts_term], |r| r.get::<_, String>(0))?;
+            for r in rows {
+                let mid = r?;
+                *hits.entry(mid).or_insert(0) += 1;
+            }
+        }
+    }
+    Ok(hits)
+}
+
+fn append_keyword_or_clauses(
+    fts_hits: &std::collections::HashMap<String, i32>,
+    keywords: &[String],
+    bind_vals: &mut Vec<rusqlite::types::Value>,
+    or_clauses: &mut Vec<String>,
+) {
+    if !fts_hits.is_empty() {
+        let mut placeholders = Vec::with_capacity(fts_hits.len());
+        for mid in fts_hits.keys() {
+            bind_vals.push(rusqlite::types::Value::Text(mid.clone()));
+            placeholders.push(format!("?{}", bind_vals.len()));
+        }
+        or_clauses.push(format!("id IN ({})", placeholders.join(", ")));
+    }
+
+    for kw in keywords {
+        let pat = format!("%{}%", escape_like(&kw.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        or_clauses.push(format!(
+            "(lower(subject) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(COALESCE(from_name, '')) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(from_addr) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(snippet) LIKE ?{idx} ESCAPE '\\' \
+              OR lower(text_body) LIKE ?{idx} ESCAPE '\\' \
+              OR EXISTS ( \
+                  SELECT 1 FROM message_attachments a \
+                  WHERE a.message_id = deduped.id \
+                    AND a.is_inline = 0 \
+                    AND lower(a.filename) LIKE ?{idx} ESCAPE '\\' \
+              ))"
+        ));
+    }
+}
+
+fn query_rag_candidate_pool(
+    conn: &mut Connection,
+    account_clause: &str,
+    or_clauses: &[String],
+    bind_vals: Vec<rusqlite::types::Value>,
+) -> StoreResult<Vec<RagEmailCandidate>> {
+    if or_clauses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "{}
+         SELECT id, account_id, subject, from_name, from_addr, snippet, date_ts,
+                is_read, is_starred, needs_reply, has_attachments,
+                snooze_until_ts, follow_up_at_ts, mail_category, text_body
+         FROM deduped
+         WHERE rn = 1 AND ({})
+         ORDER BY date_ts DESC, id ASC
+         LIMIT 120",
+        deduped_visible_rag_messages_cte(account_clause),
+        or_clauses.join(" OR ")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), map_rag_candidate)?;
+    let mut pool = Vec::new();
+    for r in rows {
+        pool.push(r?);
+    }
+    attach_rag_attachment_names(conn, &mut pool)?;
+    Ok(pool)
+}
+
+struct LoweredRagFields {
+    subject: String,
+    sender_name: String,
+    sender_addr: String,
+    snippet: String,
+    excerpt: String,
+    attachments: Vec<String>,
+}
+
+impl LoweredRagFields {
+    fn from_candidate(cand: &RagEmailCandidate) -> Self {
+        Self {
+            subject: cand.subject.to_ascii_lowercase(),
+            sender_name: cand.sender_name.to_ascii_lowercase(),
+            sender_addr: cand.sender_addr.to_ascii_lowercase(),
+            snippet: cand.snippet.to_ascii_lowercase(),
+            excerpt: cand.excerpt.to_ascii_lowercase(),
+            attachments: cand
+                .attachment_names
+                .iter()
+                .map(|n| n.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+}
+
+fn score_keywords_for_candidate(
+    cand: &RagEmailCandidate,
+    fields: &LoweredRagFields,
+    fts_hits: &std::collections::HashMap<String, i32>,
+    keywords: &[String],
+) -> i32 {
+    let mut score = fts_hits.get(cand.message_id.as_str()).copied().unwrap_or(0) * 12;
+    for kw in keywords {
+        let kw_lower = kw.to_ascii_lowercase();
+        if fields.subject.contains(&kw_lower) {
+            score += 16;
+        }
+        if fields.sender_name.contains(&kw_lower) || fields.sender_addr.contains(&kw_lower) {
+            score += 15;
+        }
+        if fields.attachments.iter().any(|n| n.contains(&kw_lower)) {
+            score += 18;
+        }
+        if fields.snippet.contains(&kw_lower) || fields.excerpt.contains(&kw_lower) {
+            score += 8;
+        }
+    }
+    score
+}
+
+/// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram matching,
+/// escaped short-term `LIKE` across message fields and attachment filenames, and intent boosts.
+///
+/// When specific entity/topic keywords are present, intent boosts are applied ONLY to candidates
+/// that matched at least one entity keyword (`entity_kw_score > 0`), preventing unrelated
+/// attachment/billing/reply emails from polluting entity queries. Falls back to pure intent
+/// matching only when zero entity-matched candidates exist.
+pub fn retrieve_inbox_rag_context(
+    conn: &mut Connection,
+    question: &str,
+    account_id: Option<&AccountId>,
+    limit: usize,
+) -> StoreResult<Vec<RagEmailCandidate>> {
+    let effective_limit = limit.clamp(1, 20);
+    let keywords = extract_rag_keywords(question);
+    let (generic_keywords, entity_keywords): (Vec<String>, Vec<String>) = keywords
+        .into_iter()
+        .partition(|kw| plume_core::is_generic_rag_intent_token(kw));
+    let q_lower = question.to_ascii_lowercase();
+
+    let reply_intent = question.contains("回复")
+        || question.contains("紧急")
+        || q_lower.contains("reply")
+        || q_lower.contains("respond")
+        || q_lower.contains("urgent");
+    let attachment_intent = question.contains("附件")
+        || question.contains("报价单")
+        || question.contains("合同")
+        || q_lower.contains("attachment")
+        || q_lower.contains("file")
+        || q_lower.contains("pdf");
+    let billing_intent = question.contains("发票")
+        || question.contains("账单")
+        || question.contains("收据")
+        || question.contains("报价")
+        || question.contains("付款")
+        || question.contains("报销")
+        || q_lower.contains("invoice")
+        || q_lower.contains("receipt")
+        || q_lower.contains("bill")
+        || q_lower.contains("quote")
+        || q_lower.contains("payment")
+        || q_lower.contains("renewal")
+        || q_lower.contains("statement");
+    let followup_intent = question.contains("跟进")
+        || question.contains("稍后")
+        || question.contains("提醒")
+        || q_lower.contains("follow")
+        || q_lower.contains("snooze")
+        || q_lower.contains("remind");
+
+    let intent_boost = |cand: &RagEmailCandidate| -> i32 {
+        let mut boost = 0;
+        if reply_intent && cand.needs_reply {
+            boost += 14;
+        }
+        if attachment_intent && cand.has_attachments {
+            boost += 10;
+        }
+        if followup_intent && (cand.follow_up_at_ts.is_some() || cand.snooze_until_ts.is_some()) {
+            boost += 12;
+        }
+        if billing_intent && has_billing_signal(cand) {
+            boost += 12;
+        }
+        boost
+    };
+
+    // Step 1: Collect FTS5 trigram hits pre-filtered to visible non-trash/non-draft messages.
+    let entity_fts_hits = collect_fts_hits_for_keywords(conn, &entity_keywords, account_id)?;
+    let generic_fts_hits = collect_fts_hits_for_keywords(conn, &generic_keywords, account_id)?;
+
+    let mut scored: Vec<(i32, RagEmailCandidate)> = Vec::new();
+
+    // Step 2A: If specific entity/topic keywords exist, query and score entity matches first.
+    if !entity_keywords.is_empty() {
+        let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+        let account_clause = if let Some(aid) = account_id {
+            bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
+            format!("AND m.account_id = ?{}", bind_vals.len())
+        } else {
+            String::new()
+        };
+        let mut entity_or_clauses: Vec<String> = Vec::new();
+        append_keyword_or_clauses(
+            &entity_fts_hits,
+            &entity_keywords,
+            &mut bind_vals,
+            &mut entity_or_clauses,
+        );
+        let pool = query_rag_candidate_pool(conn, &account_clause, &entity_or_clauses, bind_vals)?;
+        for cand in pool {
+            let fields = LoweredRagFields::from_candidate(&cand);
+            let entity_kw_score =
+                score_keywords_for_candidate(&cand, &fields, &entity_fts_hits, &entity_keywords);
+            if entity_kw_score > 0 {
+                let generic_kw_score = score_keywords_for_candidate(
+                    &cand,
+                    &fields,
+                    &generic_fts_hits,
+                    &generic_keywords,
+                );
+                let total_score = entity_kw_score + generic_kw_score + intent_boost(&cand);
+                scored.push((total_score, cand));
+            }
+        }
+    }
+
+    // Step 2B: When no entity keywords exist (or zero entity-matched candidates were found),
+    // query using generic intent keywords and structured SQL intent predicates.
+    if scored.is_empty() {
+        let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+        let account_clause = if let Some(aid) = account_id {
+            bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
+            format!("AND m.account_id = ?{}", bind_vals.len())
+        } else {
+            String::new()
+        };
+        let mut match_or_clauses: Vec<String> = Vec::new();
+        append_keyword_or_clauses(
+            &generic_fts_hits,
+            &generic_keywords,
+            &mut bind_vals,
+            &mut match_or_clauses,
+        );
+
+        if reply_intent {
+            match_or_clauses.push("needs_reply = 1".to_owned());
+        }
+        if attachment_intent {
+            match_or_clauses.push("has_attachments = 1".to_owned());
+        }
+        if followup_intent {
+            match_or_clauses
+                .push("(follow_up_at_ts IS NOT NULL OR snooze_until_ts IS NOT NULL)".to_owned());
+        }
+        if billing_intent {
+            match_or_clauses.push(
+                "(lower(subject) LIKE '%invoice%' OR lower(subject) LIKE '%receipt%' \
+                  OR lower(subject) LIKE '%bill%' OR lower(subject) LIKE '%billing%' \
+                  OR lower(subject) LIKE '%quote%' OR lower(subject) LIKE '%payment%' \
+                  OR lower(subject) LIKE '%renewal%' OR lower(subject) LIKE '%statement%' \
+                  OR subject LIKE '%发票%' OR subject LIKE '%账单%' OR subject LIKE '%收据%' \
+                  OR subject LIKE '%报价%' OR subject LIKE '%付款%' OR subject LIKE '%报销%' \
+                  OR lower(snippet) LIKE '%invoice%' OR lower(snippet) LIKE '%receipt%' \
+                  OR lower(snippet) LIKE '%bill%' OR lower(snippet) LIKE '%billing%' \
+                  OR lower(snippet) LIKE '%quote%' OR lower(snippet) LIKE '%payment%' \
+                  OR lower(snippet) LIKE '%renewal%' OR lower(snippet) LIKE '%statement%' \
+                  OR snippet LIKE '%发票%' OR snippet LIKE '%账单%' OR snippet LIKE '%收据%' \
+                  OR snippet LIKE '%报价%' OR snippet LIKE '%付款%' OR snippet LIKE '%报销%' \
+                  OR lower(COALESCE(from_name, '')) LIKE '%billing%' \
+                  OR lower(COALESCE(from_name, '')) LIKE '%invoice%' \
+                  OR lower(COALESCE(from_name, '')) LIKE '%receipt%' \
+                  OR lower(COALESCE(from_name, '')) LIKE '%stripe%' \
+                  OR lower(COALESCE(from_name, '')) LIKE '%finance%' \
+                  OR COALESCE(from_name, '') LIKE '%账单%' \
+                  OR COALESCE(from_name, '') LIKE '%财务%' \
+                  OR lower(from_addr) LIKE '%billing%' OR lower(from_addr) LIKE '%invoice%' \
+                  OR lower(from_addr) LIKE '%receipt%' OR lower(from_addr) LIKE '%stripe%' \
+                  OR lower(from_addr) LIKE '%finance%' \
+                  OR EXISTS ( \
+                      SELECT 1 FROM message_attachments a \
+                      WHERE a.message_id = deduped.id \
+                        AND a.is_inline = 0 \
+                        AND (lower(a.filename) LIKE '%invoice%' \
+                             OR lower(a.filename) LIKE '%receipt%' \
+                             OR lower(a.filename) LIKE '%bill%' \
+                             OR a.filename LIKE '%发票%' \
+                             OR a.filename LIKE '%账单%' \
+                             OR a.filename LIKE '%收据%') \
+                  ))"
+                    .to_owned(),
+            );
+        }
+
+        let pool = query_rag_candidate_pool(conn, &account_clause, &match_or_clauses, bind_vals)?;
+        for cand in pool {
+            let fields = LoweredRagFields::from_candidate(&cand);
+            let score = score_keywords_for_candidate(
+                &cand,
+                &fields,
+                &generic_fts_hits,
+                &generic_keywords,
+            ) + intent_boost(&cand);
+
+            if score > 0 {
+                scored.push((score, cand));
+            }
+        }
+    }
+
+    if !scored.is_empty() {
+        scored.sort_by(|(sa, a), (sb, b)| {
+            sb.cmp(sa)
+                .then_with(|| b.date_ts.cmp(&a.date_ts))
+                .then_with(|| a.message_id.0.cmp(&b.message_id.0))
+        });
+        return Ok(scored
+            .into_iter()
+            .take(effective_limit)
+            .map(|(_, c)| c)
+            .collect());
+    }
+
+    // Fallback: return top min(limit, 8) recent visible non-trash/non-draft messages.
+    let fallback_limit = effective_limit.min(8) as i64;
+    let mut fb_vals: Vec<rusqlite::types::Value> = Vec::new();
+    let fb_account_clause = if let Some(aid) = account_id {
+        fb_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
+        format!("AND m.account_id = ?{}", fb_vals.len())
+    } else {
+        String::new()
+    };
+    fb_vals.push(rusqlite::types::Value::Integer(fallback_limit));
+    let limit_idx = fb_vals.len();
+
+    let fb_sql = format!(
+        "{}
+         SELECT id, account_id, subject, from_name, from_addr, snippet, date_ts,
+                is_read, is_starred, needs_reply, has_attachments,
+                snooze_until_ts, follow_up_at_ts, mail_category, text_body
+         FROM deduped
+         WHERE rn = 1
+         ORDER BY date_ts DESC, id ASC
+         LIMIT ?{limit_idx}",
+        deduped_visible_rag_messages_cte(&fb_account_clause)
+    );
+    let mut stmt = conn.prepare(&fb_sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(fb_vals), map_rag_candidate)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    attach_rag_attachment_names(conn, &mut out)?;
     Ok(out)
 }
 
@@ -8617,5 +9266,504 @@ mod tests {
             "dedup must prefer canonical server UID in INBOX over All Mail and synthetic IDs"
         );
         assert_eq!(listed[1].filename, "release_notes.pdf");
+    }
+
+    fn make_pdf_att(part_id: &str, filename: &str) -> AttachmentMeta {
+        AttachmentMeta {
+            part_id: part_id.to_owned(),
+            filename: filename.to_owned(),
+            content_type: "application/pdf".to_owned(),
+            size_bytes: 12_345,
+            is_inline: false,
+            content_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn briefing_and_rag_collect_candidates_excludes_trash_drafts_junk_dedups_and_orders() {
+        let store = Store::open_in_memory().unwrap();
+        let now_ts = 1_740_300_000i64;
+        let acct = sample_account();
+        let work = acct.id.clone();
+        store.upsert_account(acct).await.unwrap();
+        store
+            .upsert_folders(
+                work.clone(),
+                vec![
+                    FolderInfo {
+                        account_id: work.clone(),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: work.clone(),
+                        path: FolderPath::new("CustomJunk"),
+                        display_name: "Custom Junk".to_owned(),
+                        special_use: SpecialUse::Junk,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: work.clone(),
+                        path: FolderPath::new("[Gmail]/Trash"),
+                        display_name: "Trash".to_owned(),
+                        special_use: SpecialUse::Trash,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        // 1. Old needs_reply message (outside 24h window, still MUST be included & ranked first)
+        let mut urgent = make_attachment_msg(
+            "work:INBOX:1",
+            "work",
+            "INBOX",
+            1,
+            "Need Q2 sign-off",
+            Some("Alice"),
+            "alice@work.io",
+            now_ts - 72 * 3600,
+            false,
+            vec![make_pdf_att("1.1", "q2_plan.pdf")],
+        );
+        urgent.needs_reply = true;
+        urgent.text_body = "x".repeat(650); // verify excerpt is bounded <= 500 chars
+        store.upsert_message(urgent).await.unwrap();
+
+        // 2. Due follow-up message (outside 24h window, included & ranked after needs_reply)
+        let mut due_fu = make_attachment_msg(
+            "work:INBOX:2",
+            "work",
+            "INBOX",
+            2,
+            "Follow up with legal",
+            Some("Bob"),
+            "bob@work.io",
+            now_ts - 48 * 3600,
+            false,
+            vec![],
+        );
+        due_fu.follow_up_at_ts = Some(now_ts - 3600);
+        due_fu.is_read = true;
+        store.upsert_message(due_fu).await.unwrap();
+
+        // 3. Recent unread message with multi-folder duplicate in All Mail
+        let mut recent_inbox = make_attachment_msg(
+            "work:INBOX:3",
+            "work",
+            "INBOX",
+            3,
+            "Stripe Invoice #4092",
+            Some("Stripe"),
+            "billing@stripe.com",
+            now_ts - 3600,
+            false,
+            vec![make_pdf_att("3.1", "stripe_inv_4092.pdf")],
+        );
+        recent_inbox.message_id_header = Some("<dup-brief@stripe.com>".to_owned());
+        let mut recent_all = make_attachment_msg(
+            "work:[Gmail]/All Mail:30",
+            "work",
+            "[Gmail]/All Mail",
+            30,
+            "Stripe Invoice #4092",
+            Some("Stripe"),
+            "billing@stripe.com",
+            now_ts - 3600,
+            false,
+            vec![make_pdf_att("3.1", "stripe_inv_4092.pdf")],
+        );
+        recent_all.message_id_header = Some("<dup-brief@stripe.com>".to_owned());
+        store.upsert_message(recent_all).await.unwrap();
+        store.upsert_message(recent_inbox).await.unwrap();
+
+        // 4. Old read message with no flags -> outside 24h window -> MUST be excluded
+        let mut old_plain = make_attachment_msg(
+            "work:INBOX:4",
+            "work",
+            "INBOX",
+            4,
+            "Old newsletter",
+            Some("News"),
+            "news@example.com",
+            now_ts - 100 * 3600,
+            false,
+            vec![],
+        );
+        old_plain.is_read = true;
+        store.upsert_message(old_plain).await.unwrap();
+
+        // 5. Draft, Junk, localized Trash, and trashed sibling -> ALL MUST be excluded
+        let draft = make_attachment_msg(
+            "work:INBOX:5",
+            "work",
+            "INBOX",
+            5,
+            "Unfinished draft",
+            Some("Me"),
+            "me@work.io",
+            now_ts - 60,
+            true,
+            vec![],
+        );
+        let junk = make_attachment_msg(
+            "work:CustomJunk:6",
+            "work",
+            "CustomJunk",
+            6,
+            "Spam offer",
+            Some("Spammer"),
+            "spam@bad.example",
+            now_ts - 60,
+            false,
+            vec![],
+        );
+        let zh_junk = make_attachment_msg(
+            "work:垃圾邮件:7",
+            "work",
+            "垃圾邮件",
+            7,
+            "广告推广",
+            Some("Promo"),
+            "promo@bad.example",
+            now_ts - 60,
+            false,
+            vec![],
+        );
+        let mut trashed_all = make_attachment_msg(
+            "work:[Gmail]/All Mail:8",
+            "work",
+            "[Gmail]/All Mail",
+            8,
+            "Trashed copy",
+            Some("Shop"),
+            "shop@example.com",
+            now_ts - 60,
+            false,
+            vec![],
+        );
+        trashed_all.message_id_header = Some("<trashed-brief@example.com>".to_owned());
+        let mut trashed_bin = make_attachment_msg(
+            "work:[Gmail]/Trash:9",
+            "work",
+            "[Gmail]/Trash",
+            9,
+            "Trashed copy",
+            Some("Shop"),
+            "shop@example.com",
+            now_ts - 60,
+            false,
+            vec![],
+        );
+        trashed_bin.message_id_header = Some("<trashed-brief@example.com>".to_owned());
+
+        for msg in [draft, junk, zh_junk, trashed_all, trashed_bin] {
+            store.upsert_message(msg).await.unwrap();
+        }
+
+        let candidates = store
+            .collect_briefing_candidates(24, now_ts, 20)
+            .await
+            .unwrap();
+
+        assert_eq!(candidates.len(), 3, "got {candidates:?}");
+        assert_eq!(candidates[0].message_id, MessageId::new("work:INBOX:1"));
+        assert!(candidates[0].excerpt.chars().count() <= 500);
+        assert_eq!(candidates[0].attachment_names, vec!["q2_plan.pdf"]);
+        assert_eq!(candidates[1].message_id, MessageId::new("work:INBOX:2"));
+        assert_eq!(candidates[2].message_id, MessageId::new("work:INBOX:3"));
+        assert_eq!(candidates[2].attachment_names, vec!["stripe_inv_4092.pdf"]);
+    }
+
+    #[tokio::test]
+    async fn briefing_and_rag_retrieve_context_handles_fts5_cjk_attachments_intents_and_fallback() {
+        let store = Store::open_in_memory().unwrap();
+        let now_ts = 1_740_300_000i64;
+        store.upsert_account(sample_account()).await.unwrap();
+
+        // 1. Chinese sender + PDF attachment
+        let mut lin_msg = make_attachment_msg(
+            "work:INBOX:101",
+            "work",
+            "INBOX",
+            101,
+            "Q2 产品路线图更新",
+            Some("林知遥"),
+            "lin@studio.cn",
+            now_ts - 1800,
+            false,
+            vec![make_pdf_att("1.1", "Q2_产品报价单.pdf")],
+        );
+        lin_msg.text_body = "你好，附件是最新版本的季度产品报价单，请查收。".to_owned();
+        store.upsert_message(lin_msg).await.unwrap();
+
+        // 2. Billing / 2-char CJK invoice email
+        let mut inv_msg = make_attachment_msg(
+            "work:INBOX:102",
+            "work",
+            "INBOX",
+            102,
+            "二月云服务发票已开具",
+            Some("Cloud Billing"),
+            "billing@cloud.cn",
+            now_ts - 3600,
+            false,
+            vec![make_pdf_att("2.1", "feb_invoice_2026.pdf")],
+        );
+        inv_msg.text_body = "您的电子发票金额为 1280 元，请下载附件。".to_owned();
+        store.upsert_message(inv_msg).await.unwrap();
+
+        // 3. Needs-reply English email
+        let mut reply_msg = make_attachment_msg(
+            "work:INBOX:103",
+            "work",
+            "INBOX",
+            103,
+            "Can we confirm Friday's architecture review?",
+            Some("Marcus"),
+            "marcus@partner.io",
+            now_ts - 7200,
+            false,
+            vec![],
+        );
+        reply_msg.needs_reply = true;
+        reply_msg.text_body = "Let me know if 2pm works for you.".to_owned();
+        store.upsert_message(reply_msg).await.unwrap();
+
+        // 4. Trashed copy mentioning 林知遥 -> MUST NOT be returned
+        let trashed_lin = make_attachment_msg(
+            "work:已删除邮件:104",
+            "work",
+            "已删除邮件",
+            104,
+            "林知遥旧附件",
+            Some("林知遥"),
+            "lin@studio.cn",
+            now_ts - 60,
+            false,
+            vec![make_pdf_att("4.1", "old_deleted.pdf")],
+        );
+        store.upsert_message(trashed_lin).await.unwrap();
+
+        // Query A: Chinese entity + attachment intent
+        let res_lin = store
+            .retrieve_inbox_rag_context("林知遥发了什么附件？".to_owned(), None, 5)
+            .await
+            .unwrap();
+        assert!(!res_lin.is_empty());
+        assert_eq!(res_lin[0].message_id, MessageId::new("work:INBOX:101"));
+        assert!(
+            res_lin
+                .iter()
+                .all(|c| c.message_id != MessageId::new("work:已删除邮件:104"))
+        );
+
+        // Query B: 2-char CJK billing query ("发票")
+        let res_inv = store
+            .retrieve_inbox_rag_context("最近有哪些发票？".to_owned(), None, 5)
+            .await
+            .unwrap();
+        assert!(!res_inv.is_empty());
+        assert_eq!(res_inv[0].message_id, MessageId::new("work:INBOX:102"));
+
+        // Query C: Attachment filename match ("feb_invoice_2026")
+        let res_att = store
+            .retrieve_inbox_rag_context("Where is feb_invoice_2026?".to_owned(), None, 5)
+            .await
+            .unwrap();
+        assert!(!res_att.is_empty());
+        assert_eq!(res_att[0].message_id, MessageId::new("work:INBOX:102"));
+
+        // Query D: Reply intent boost
+        let res_reply = store
+            .retrieve_inbox_rag_context("What emails need a reply?".to_owned(), None, 5)
+            .await
+            .unwrap();
+        assert!(!res_reply.is_empty());
+        assert_eq!(res_reply[0].message_id, MessageId::new("work:INBOX:103"));
+
+        // Query E: Broad / zero-keyword-hit fallback returns recent non-trash emails (<= 8)
+        let res_fallback = store
+            .retrieve_inbox_rag_context("zzzznonexistenttoken999".to_owned(), None, 10)
+            .await
+            .unwrap();
+        assert_eq!(res_fallback.len(), 3);
+        assert_eq!(res_fallback[0].message_id, MessageId::new("work:INBOX:101"));
+
+        // Query F: Account filter isolates results to the requested account
+        store.upsert_account(personal_account()).await.unwrap();
+        let personal_msg = make_attachment_msg(
+            "personal:INBOX:201",
+            "personal",
+            "INBOX",
+            201,
+            "林知遥私人聚餐",
+            Some("林知遥"),
+            "lin@personal.cn",
+            now_ts - 300,
+            false,
+            vec![],
+        );
+        store.upsert_message(personal_msg).await.unwrap();
+
+        let res_personal = store
+            .retrieve_inbox_rag_context(
+                "林知遥".to_owned(),
+                Some(AccountId::new("personal")),
+                5,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_personal.len(), 1);
+        assert_eq!(
+            res_personal[0].message_id,
+            MessageId::new("personal:INBOX:201")
+        );
+    }
+
+    #[tokio::test]
+    async fn retrieve_inbox_rag_context_isolates_entity_queries_expands_billing_and_prefilters_fts() {
+        let store = Store::open_in_memory().unwrap();
+        let now_ts = 1_740_300_000i64;
+        store.upsert_account(sample_account()).await.unwrap();
+
+        // 1. 林知遥 emails (both with attachments)
+        let mut lin_1 = make_attachment_msg(
+            "work:INBOX:201",
+            "work",
+            "INBOX",
+            201,
+            "Re: Plume macOS 原生客户端视觉与交互定稿评审",
+            Some("林知遥"),
+            "zhiyao.lin@studio.example.com",
+            now_ts - 900,
+            false,
+            vec![make_pdf_att("1.1", "Plume-HIG-Checklist.txt")],
+        );
+        lin_1.needs_reply = true;
+        lin_1.text_body = "附件是更新后的图标规范与快捷键对照表。".to_owned();
+        store.upsert_message(lin_1).await.unwrap();
+
+        let mut lin_2 = make_attachment_msg(
+            "work:INBOX:200",
+            "work",
+            "INBOX",
+            200,
+            "Plume macOS 原生客户端视觉与交互定稿评审",
+            Some("林知遥"),
+            "zhiyao.lin@studio.example.com",
+            now_ts - 14_400,
+            false,
+            vec![make_pdf_att("1.2", "Plume-Icon-Preview.png")],
+        );
+        lin_2.is_read = true;
+        lin_2.text_body = "我整理了首版 macOS SwiftUI 界面走查清单。".to_owned();
+        store.upsert_message(lin_2).await.unwrap();
+
+        // 2. Unrelated Stripe receipt with PDF attachment
+        let mut stripe = make_attachment_msg(
+            "work:INBOX:110",
+            "work",
+            "INBOX",
+            110,
+            "Your Stripe receipt for December 2026",
+            Some("Stripe Billing"),
+            "billing@stripe.com",
+            now_ts - 3_900,
+            false,
+            vec![make_pdf_att("2.1", "Stripe-Receipt-2026-12.pdf")],
+        );
+        stripe.is_read = true;
+        stripe.text_body = "Thank you for your payment of $49.00.".to_owned();
+        store.upsert_message(stripe).await.unwrap();
+
+        // 3. Unrelated CloudOps renewal quote (no 'invoice'/'bill' in subject, only 'Renewal Quote' + billing sender + invoice PDF)
+        let mut cloudops = make_attachment_msg(
+            "work:INBOX:203",
+            "work",
+            "INBOX",
+            203,
+            "Q1 Cloud Infrastructure Renewal Quote",
+            Some("CloudOps Billing"),
+            "billing@cloudops.io",
+            now_ts - 86_400,
+            false,
+            vec![make_pdf_att("3.1", "CloudOps-Q1-Invoice-2026.pdf")],
+        );
+        cloudops.is_read = true;
+        cloudops.text_body = "Please review the attached Q1 renewal quote before Friday.".to_owned();
+        store.upsert_message(cloudops).await.unwrap();
+
+        // A. Entity + attachment intent MUST NOT be polluted by unrelated attachment emails
+        let res_lin = store
+            .retrieve_inbox_rag_context("林知遥发了什么附件？".to_owned(), None, 10)
+            .await
+            .unwrap();
+        let lin_ids: Vec<&str> = res_lin.iter().map(|c| c.message_id.as_str()).collect();
+        assert_eq!(
+            lin_ids,
+            vec!["work:INBOX:201", "work:INBOX:200"],
+            "entity query must NOT be diluted by Stripe/CloudOps attachment emails, got: {lin_ids:?}"
+        );
+
+        // B. Billing intent query ("最近有哪些发票或账单？") MUST find BOTH Stripe and CloudOps
+        let res_bills = store
+            .retrieve_inbox_rag_context("最近有哪些发票或账单？".to_owned(), None, 10)
+            .await
+            .unwrap();
+        let bill_ids: Vec<&str> = res_bills.iter().map(|c| c.message_id.as_str()).collect();
+        assert!(
+            bill_ids.contains(&"work:INBOX:110") && bill_ids.contains(&"work:INBOX:203"),
+            "expected both Stripe (110) and CloudOps (203) for billing query, got: {bill_ids:?}"
+        );
+        assert!(
+            !bill_ids.contains(&"work:INBOX:201") && !bill_ids.contains(&"work:INBOX:200"),
+            "non-billing emails must not appear in billing query, got: {bill_ids:?}"
+        );
+
+        // C. FTS5 pre-filter: 65 trashed messages matching a keyword must not crowd out a visible inbox match
+        for i in 0..65u32 {
+            let mut trash_msg = make_attachment_msg(
+                &format!("work:Trash:{}", 500 + i),
+                "work",
+                "Trash",
+                500 + i,
+                "ProjectOrion archived thread",
+                Some("Old Bot"),
+                "bot@example.com",
+                now_ts - 10 - i as i64,
+                false,
+                vec![],
+            );
+            trash_msg.text_body = "ProjectOrion noisy trashed copy".to_owned();
+            store.upsert_message(trash_msg).await.unwrap();
+        }
+        let mut live_orion = make_attachment_msg(
+            "work:INBOX:900",
+            "work",
+            "INBOX",
+            900,
+            "ProjectOrion final signoff",
+            Some("Alice"),
+            "alice@example.com",
+            now_ts - 500_000,
+            false,
+            vec![],
+        );
+        live_orion.text_body = "ProjectOrion live visible message".to_owned();
+        store.upsert_message(live_orion).await.unwrap();
+
+        let res_orion = store
+            .retrieve_inbox_rag_context("ProjectOrion".to_owned(), None, 5)
+            .await
+            .unwrap();
+        assert_eq!(res_orion.len(), 1);
+        assert_eq!(res_orion[0].message_id, MessageId::new("work:INBOX:900"));
     }
 }

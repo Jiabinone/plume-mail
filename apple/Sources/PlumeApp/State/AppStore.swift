@@ -473,9 +473,30 @@ final class AppStore {
     var snoozePopoverTriggerNonce: Int = 0
     var selectedSettingsTab: SettingsTab = .general
     var pendingOpenSettingsOnLaunch: Bool = false
+    var pendingOpenSettingsFromSheet: Bool = false
     var launchOpenCompose: Bool = false
+    var launchOpenBriefing: Bool = false
+    let launchBriefingMode: BriefingDrawerMode
+    let launchDemoAskQuestion: String?
     let launchDemoTriggerAiSearch: Bool
     let launchSnapshotOutPath: String?
+
+    // Daily Briefing & Ask My Inbox
+    var showBriefingSheet: Bool = false
+    var briefingMode: BriefingDrawerMode = .briefing
+    var briefingWindowHours: Int = 48
+    var dailyBriefing: AiDailyBriefingResult? = nil
+    var isLoadingBriefing: Bool = false
+    var briefingError: String? = nil
+    var briefingNeedsAiConfig: Bool = false
+    var askInboxQuestion: String = ""
+    var askInboxLastQuestion: String = ""
+    var askInboxResult: AiAskInboxResult? = nil
+    var isAskingInbox: Bool = false
+    var askInboxError: String? = nil
+    var askInboxNeedsAiConfig: Bool = false
+    private var briefingGeneration: Int = 0
+    private var askInboxGeneration: Int = 0
     var activeUndoToast: UndoToast? = nil
     var copiedToastLabel: String? = nil
     var copiedToastValue: String? = nil
@@ -602,6 +623,15 @@ final class AppStore {
             self.searchText = initialSearch
         }
         self.launchOpenCompose = launchOptions.openCompose
+        self.launchOpenBriefing = launchOptions.openBriefing
+        if let tabRaw = launchOptions.briefingTab, let parsedMode = BriefingDrawerMode.from(raw: tabRaw) {
+            self.launchBriefingMode = parsedMode
+        } else if launchOptions.demoAskQuestion != nil {
+            self.launchBriefingMode = .ask
+        } else {
+            self.launchBriefingMode = .briefing
+        }
+        self.launchDemoAskQuestion = launchOptions.demoAskQuestion
         self.launchDemoTriggerAiSearch = launchOptions.demoTriggerAiSearch
         self.launchSnapshotOutPath = launchOptions.snapshotOutPath
 
@@ -1086,11 +1116,15 @@ final class AppStore {
         settings.language = language.rawValue
         UserDefaults.standard.set(language.rawValue, forKey: "plume.language")
         NotificationService.shared.configure(localeCode: effectiveLocaleCode)
+        dailyBriefing = nil
         do {
             let updated = try await client.updateSettings(settings)
             settings = updated
         } catch {
             showError(error.localizedDescription)
+        }
+        if showBriefingSheet && briefingMode == .briefing && isConnected {
+            await loadDailyBriefing(forceRefresh: false)
         }
     }
 
@@ -1100,6 +1134,8 @@ final class AppStore {
         }
         do {
             settings = try await client.updateSettings(settings)
+            briefingNeedsAiConfig = false
+            askInboxNeedsAiConfig = false
         } catch {
             showError(error.localizedDescription)
         }
@@ -4520,6 +4556,102 @@ final class AppStore {
                 return
             }
             showError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Daily Briefing & Ask My Inbox
+
+    func openBriefingSheet(mode: BriefingDrawerMode = .briefing) {
+        briefingMode = mode
+        briefingNeedsAiConfig = false
+        askInboxNeedsAiConfig = false
+        showBriefingSheet = true
+    }
+
+    func loadDailyBriefing(forceRefresh: Bool = false) async {
+        guard isConnected else { return }
+        briefingGeneration &+= 1
+        let generation = briefingGeneration
+        isLoadingBriefing = true
+        briefingError = nil
+        briefingNeedsAiConfig = false
+        defer {
+            if generation == briefingGeneration {
+                isLoadingBriefing = false
+            }
+        }
+
+        do {
+            let result = try await client.aiDailyBriefing(
+                locale: effectiveLocaleCode,
+                windowHours: briefingWindowHours,
+                forceRefresh: forceRefresh
+            )
+            guard generation == briefingGeneration else { return }
+            dailyBriefing = result
+            briefingError = nil
+            briefingNeedsAiConfig = false
+        } catch {
+            guard generation == briefingGeneration else { return }
+            let message = error.localizedDescription
+            if AiBriefingHelper.isNotConfiguredError(message) {
+                briefingNeedsAiConfig = true
+                briefingError = nil
+            } else {
+                briefingError = message
+            }
+        }
+    }
+
+    func submitAskInbox(question: String? = nil) async {
+        guard isConnected else { return }
+        guard let trimmed = AiBriefingHelper.resolveAskQuestion(
+            explicit: question,
+            currentInput: askInboxQuestion,
+            lastQuestion: askInboxLastQuestion
+        ) else {
+            return
+        }
+
+        askInboxQuestion = trimmed
+        askInboxLastQuestion = trimmed
+        askInboxGeneration &+= 1
+        let generation = askInboxGeneration
+        isAskingInbox = true
+        askInboxError = nil
+        askInboxNeedsAiConfig = false
+        defer {
+            if generation == askInboxGeneration {
+                isAskingInbox = false
+            }
+        }
+
+        do {
+            let result = try await client.aiAskInbox(
+                question: trimmed,
+                accountId: nil,
+                locale: effectiveLocaleCode
+            )
+            guard generation == askInboxGeneration else { return }
+            askInboxResult = result
+            askInboxError = nil
+            askInboxNeedsAiConfig = false
+        } catch {
+            guard generation == askInboxGeneration else { return }
+            let message = error.localizedDescription
+            if AiBriefingHelper.isNotConfiguredError(message) {
+                askInboxNeedsAiConfig = true
+                askInboxError = nil
+            } else {
+                askInboxError = message
+            }
+        }
+    }
+
+    func openCitedMessage(id: String) {
+        showBriefingSheet = false
+        Task {
+            await openMessageById(id)
         }
     }
 }

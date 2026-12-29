@@ -334,6 +334,28 @@ struct CommandPaletteView: View {
                 Task { await store.loadMessages() }
             },
             PaletteItem(
+                id: "daily-briefing",
+                group: .action,
+                title: store.l("palette.briefing.title"),
+                subtitle: store.l("palette.briefing.subtitle"),
+                searchKeywords: "daily briefing inbox summary digest ai 每日 简报 收件箱 摘要 汇总",
+                icon: "sparkles.rectangle.stack",
+                shortcut: nil
+            ) {
+                store.openBriefingSheet(mode: .briefing)
+            },
+            PaletteItem(
+                id: "ask-inbox",
+                group: .action,
+                title: store.l("palette.ask_inbox.title"),
+                subtitle: store.l("palette.ask_inbox.subtitle"),
+                searchKeywords: "ask inbox question search rag citation ai 提问 问答 搜索 引用",
+                icon: "text.magnifyingglass",
+                shortcut: nil
+            ) {
+                store.openBriefingSheet(mode: .ask)
+            },
+            PaletteItem(
                 id: "toggle-ai",
                 group: .action,
                 title: store.l("command.toggle_ai"),

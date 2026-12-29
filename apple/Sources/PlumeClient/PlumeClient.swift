@@ -877,6 +877,40 @@ public actor PlumeAPIClient {
         )
     }
 
+    // MARK: - Daily Briefing & Ask My Inbox
+
+    public func aiDailyBriefing(
+        locale: String? = nil,
+        windowHours: Int? = nil,
+        forceRefresh: Bool = false
+    ) async throws -> AiDailyBriefingResult {
+        struct P: Encodable, Sendable {
+            let locale: String?
+            let window_hours: Int?
+            let force_refresh: Bool
+        }
+        return try await call(
+            method: "ai.daily_briefing",
+            params: P(locale: locale, window_hours: windowHours, force_refresh: forceRefresh)
+        )
+    }
+
+    public func aiAskInbox(
+        question: String,
+        accountId: String? = nil,
+        locale: String? = nil
+    ) async throws -> AiAskInboxResult {
+        struct P: Encodable, Sendable {
+            let question: String
+            let account_id: String?
+            let locale: String?
+        }
+        return try await call(
+            method: "ai.ask_inbox",
+            params: P(question: question, account_id: accountId, locale: locale)
+        )
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

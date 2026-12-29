@@ -36,6 +36,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var demoTriggerAiSearch: Bool
     public var snapshotOutPath: String?
     public var selectMessageId: String?
+    public var openBriefing: Bool
+    public var briefingTab: String?
+    public var demoAskQuestion: String?
 
     public init(
         language: AppLanguage? = nil,
@@ -52,7 +55,10 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         initialSearchQuery: String? = nil,
         demoTriggerAiSearch: Bool = false,
         snapshotOutPath: String? = nil,
-        selectMessageId: String? = nil
+        selectMessageId: String? = nil,
+        openBriefing: Bool = false,
+        briefingTab: String? = nil,
+        demoAskQuestion: String? = nil
     ) {
         self.language = language
         self.appearance = appearance
@@ -69,6 +75,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.demoTriggerAiSearch = demoTriggerAiSearch
         self.snapshotOutPath = snapshotOutPath
         self.selectMessageId = selectMessageId
+        self.openBriefing = openBriefing
+        self.briefingTab = briefingTab
+        self.demoAskQuestion = demoAskQuestion
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -126,6 +135,11 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let demoTriggerAiSearch = boolFlag("--demo-ai-search", envKey: "PLUME_DEMO_AI_SEARCH")
         let snapshotOutPath = value(flag: "--snapshot-out", envKey: "PLUME_SNAPSHOT_OUT")
         let selectMessageId = value(flag: "--select-message", envKey: "PLUME_SELECT_MESSAGE")
+        let openBriefing = boolFlag("--open-briefing", envKey: "PLUME_OPEN_BRIEFING")
+        let briefingTab: String? = value(flag: "--briefing-tab", envKey: "PLUME_BRIEFING_TAB").flatMap { raw in
+            BriefingDrawerMode.from(raw: raw)?.rawValue
+        }
+        let demoAskQuestion = value(flag: "--demo-ask", envKey: "PLUME_DEMO_ASK")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -142,7 +156,10 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             initialSearchQuery: initialSearchQuery,
             demoTriggerAiSearch: demoTriggerAiSearch,
             snapshotOutPath: snapshotOutPath,
-            selectMessageId: selectMessageId
+            selectMessageId: selectMessageId,
+            openBriefing: openBriefing,
+            briefingTab: briefingTab,
+            demoAskQuestion: demoAskQuestion
         )
     }
 }

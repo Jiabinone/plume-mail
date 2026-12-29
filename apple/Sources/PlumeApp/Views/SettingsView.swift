@@ -2814,6 +2814,8 @@ private struct AiSettingsTab: View {
                     aiApiKey: draftApiKey
                 )
                 store.settings = updated
+                store.briefingNeedsAiConfig = false
+                store.askInboxNeedsAiConfig = false
                 apiKeyInput = ""
                 hasUnsavedChanges = false
                 saved = true

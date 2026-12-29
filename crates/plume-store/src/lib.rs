@@ -5,9 +5,9 @@ use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
     AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
     MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RuleApplyMessageResult,
-    RulePreviewResult, RuleRunResult, SendRequest, SenderPreference, SmartFolder,
-    SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate,
+    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SendRequest, SenderPreference,
+    SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -278,6 +278,32 @@ impl Store {
     ) -> StoreResult<Vec<MessageSummary>> {
         self.exec(move |conn| ops::search_messages(conn, &query, account_id.as_ref(), limit))
             .await
+    }
+
+    /// Collects deduplicated, Trash/Draft/Junk-free email candidates for Daily Inbox Briefing,
+    /// ordered by urgency/actionability and recency.
+    pub async fn collect_briefing_candidates(
+        &self,
+        window_hours: u32,
+        now_ts: i64,
+        limit: usize,
+    ) -> StoreResult<Vec<RagEmailCandidate>> {
+        self.exec(move |conn| ops::collect_briefing_candidates(conn, window_hours, now_ts, limit))
+            .await
+    }
+
+    /// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram,
+    /// escaped short-term `LIKE`, attachment filename matching, and intent boosts.
+    pub async fn retrieve_inbox_rag_context(
+        &self,
+        question: String,
+        account_id: Option<AccountId>,
+        limit: usize,
+    ) -> StoreResult<Vec<RagEmailCandidate>> {
+        self.exec(move |conn| {
+            ops::retrieve_inbox_rag_context(conn, &question, account_id.as_ref(), limit)
+        })
+        .await
     }
 
     pub async fn set_message_flags(

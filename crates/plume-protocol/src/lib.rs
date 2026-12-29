@@ -465,6 +465,33 @@ pub struct AiParseSearchParams {
     pub today_date: Option<String>,
 }
 
+/// Parameters for the `ai.daily_briefing` RPC method.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiDailyBriefingParams {
+    /// Optional BCP-47 locale hint (e.g. `"zh-Hans"`, `"en"`) for briefing text.
+    #[serde(default)]
+    pub locale: Option<String>,
+    /// Optional lookback window in hours (defaults to 48, clamped to `1..=720` by the daemon).
+    #[serde(default)]
+    pub window_hours: Option<u32>,
+    /// When true, bypasses the cached briefing and regenerates from current local candidates.
+    #[serde(default)]
+    pub force_refresh: bool,
+}
+
+/// Parameters for the `ai.ask_inbox` RPC method.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAskInboxParams {
+    /// Natural-language question in Chinese or English to answer from local mailbox context.
+    pub question: String,
+    /// Optional account scope filter restricting local FTS5 retrieval to a single account.
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
+    /// Optional BCP-47 locale hint (e.g. `"zh-Hans"`, `"en"`) for the synthesized answer.
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSummarizeStreamParams {
     pub message_id: MessageId,
@@ -652,14 +679,20 @@ pub enum DaemonEvent {
 // Re-export key domain types for convenience.
 pub use plume_core::{
     AccountColor as ProtoAccountColor, AccountConfig as ProtoAccountConfig,
-    AccountInfo as ProtoAccountInfo, AiParseSearchResult,
-    AiParseSearchResult as ProtoAiParseSearchResult, AiSummaryResult as ProtoAiSummaryResult,
-    AiTodoItem as ProtoAiTodoItem, AttachmentCategory,
-    AttachmentCategory as ProtoAttachmentCategory, DraftRequest as ProtoDraftRequest,
-    EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, IndexedAttachmentItem,
+    AccountInfo as ProtoAccountInfo, AiAskInboxResult, AiAskInboxResult as ProtoAiAskInboxResult,
+    AiDailyBriefingResult, AiDailyBriefingResult as ProtoAiDailyBriefingResult,
+    AiParseSearchResult, AiParseSearchResult as ProtoAiParseSearchResult,
+    AiSummaryResult as ProtoAiSummaryResult, AiTodoItem as ProtoAiTodoItem, AttachmentCategory,
+    AttachmentCategory as ProtoAttachmentCategory, BriefingItem, BriefingItem as ProtoBriefingItem,
+    BriefingSection, BriefingSection as ProtoBriefingSection, BriefingSectionKind,
+    BriefingSectionKind as ProtoBriefingSectionKind, BriefingUrgency,
+    BriefingUrgency as ProtoBriefingUrgency, DraftRequest as ProtoDraftRequest,
+    EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, InboxCitation,
+    InboxCitation as ProtoInboxCitation, IndexedAttachmentItem,
     IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
     MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
-    ProviderPreset as ProtoProviderPreset, RulePreviewResult as ProtoRulePreviewResult,
+    ProviderPreset as ProtoProviderPreset, RagEmailCandidate,
+    RagEmailCandidate as ProtoRagEmailCandidate, RulePreviewResult as ProtoRulePreviewResult,
     RuleRunResult as ProtoRuleRunResult, SendRequest as ProtoSendRequest, StructuredSearchQuery,
     StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
@@ -1185,5 +1218,91 @@ mod tests {
         assert_eq!(val["part_id"], "stripe-receipt-pdf");
         let back: IndexedAttachmentItem = serde_json::from_value(val).unwrap();
         assert_eq!(back, item);
+    }
+
+    #[test]
+    fn ai_briefing_and_ask_inbox_params_and_results_roundtrip() {
+        // AiDailyBriefingParams defaults
+        let brief_min: AiDailyBriefingParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(brief_min.locale.is_none());
+        assert!(brief_min.window_hours.is_none());
+        assert!(!brief_min.force_refresh);
+
+        let brief_full: AiDailyBriefingParams = serde_json::from_value(serde_json::json!({
+            "locale": "zh-Hans",
+            "window_hours": 72,
+            "force_refresh": true
+        }))
+        .unwrap();
+        assert_eq!(brief_full.locale.as_deref(), Some("zh-Hans"));
+        assert_eq!(brief_full.window_hours, Some(72));
+        assert!(brief_full.force_refresh);
+
+        // AiDailyBriefingResult roundtrip via re-exported types
+        let briefing = AiDailyBriefingResult {
+            headline: "2 urgent replies and 1 receipt waiting".to_owned(),
+            generated_at_ts: 1_767_000_000,
+            window_hours: 48,
+            analyzed_count: 12,
+            sections: vec![BriefingSection {
+                kind: BriefingSectionKind::UrgentReplies,
+                title: "Urgent Replies".to_owned(),
+                items: vec![BriefingItem {
+                    message_id: MessageId::new("work:INBOX:201"),
+                    sender_name: "林知遥".to_owned(),
+                    subject: "Re: Plume macOS 原生客户端视觉与交互定稿评审".to_owned(),
+                    summary: "Needs confirmation on undo send and remote tracking pixel toggle."
+                        .to_owned(),
+                    urgency: BriefingUrgency::High,
+                    date_ts: 1_766_999_100,
+                }],
+            }],
+        };
+        let brief_val = serde_json::to_value(&briefing).unwrap();
+        assert_eq!(brief_val["sections"][0]["kind"], "urgent_replies");
+        assert_eq!(brief_val["sections"][0]["items"][0]["urgency"], "high");
+        let brief_back: AiDailyBriefingResult = serde_json::from_value(brief_val).unwrap();
+        assert_eq!(brief_back, briefing);
+
+        // AiAskInboxParams defaults & full
+        let ask_min: AiAskInboxParams = serde_json::from_value(serde_json::json!({
+            "question": "林知遥发了什么附件？"
+        }))
+        .unwrap();
+        assert_eq!(ask_min.question, "林知遥发了什么附件？");
+        assert!(ask_min.account_id.is_none());
+        assert!(ask_min.locale.is_none());
+
+        let ask_full: AiAskInboxParams = serde_json::from_value(serde_json::json!({
+            "question": "What bills arrived?",
+            "account_id": "gmail",
+            "locale": "en"
+        }))
+        .unwrap();
+        assert_eq!(ask_full.question, "What bills arrived?");
+        assert_eq!(
+            ask_full.account_id.as_ref().map(AccountId::as_str),
+            Some("gmail")
+        );
+        assert_eq!(ask_full.locale.as_deref(), Some("en"));
+
+        // AiAskInboxResult & InboxCitation roundtrip
+        let ask_res = AiAskInboxResult {
+            answer: "Stripe sent a receipt for $49.00.".to_owned(),
+            citations: vec![InboxCitation {
+                message_id: MessageId::new("gmail:INBOX:110"),
+                sender_name: "Stripe Billing".to_owned(),
+                subject: "Your Stripe receipt for December 2026".to_owned(),
+                snippet: "Thank you for your payment of $49.00.".to_owned(),
+                date_ts: 1_766_996_100,
+            }],
+            retrieved_count: 1,
+        };
+        let ask_val = serde_json::to_value(&ask_res).unwrap();
+        assert_eq!(ask_val["citations"][0]["message_id"], "gmail:INBOX:110");
+        assert_eq!(ask_val["retrieved_count"], 1);
+        let ask_back: AiAskInboxResult = serde_json::from_value(ask_val).unwrap();
+        assert_eq!(ask_back, ask_res);
     }
 }

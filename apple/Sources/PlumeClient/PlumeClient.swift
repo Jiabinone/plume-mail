@@ -18,6 +18,7 @@ public enum PlumeClientError: Error, LocalizedError, Sendable {
     case invalidResponse(String)
     case rpc(RpcError)
     case unauthorized
+    case attachmentTooLarge(maxBytes: Int)
 
     public var errorDescription: String? {
         let locale = AppLanguage.system.resolveLocaleCode()
@@ -30,6 +31,12 @@ public enum PlumeClientError: Error, LocalizedError, Sendable {
             return e.message
         case .unauthorized:
             return L10n.string("error.unauthorized", localeCode: locale)
+        case .attachmentTooLarge(let maxBytes):
+            return L10n.format(
+                "error.attachment_too_large",
+                localeCode: locale,
+                ComposeAttachment.formattedByteSize(maxBytes)
+            )
         }
     }
 }
@@ -379,17 +386,35 @@ public actor PlumeAPIClient {
         return try await call(method: "followup.dismiss", params: P(message_id: messageId))
     }
 
-    public func saveDraft(accountId: String, replaceUid: UInt32?, to: [EmailAddress], subject: String, textBody: String) async throws -> DraftSavedResult {
+    public func saveDraft(
+        accountId: String,
+        replaceUid: UInt32?,
+        to: [EmailAddress],
+        cc: [EmailAddress] = [],
+        bcc: [EmailAddress] = [],
+        subject: String,
+        textBody: String
+    ) async throws -> DraftSavedResult {
         struct P: Encodable, Sendable {
             let account_id: String
             let replace_uid: UInt32?
             let to: [EmailAddress]
+            let cc: [EmailAddress]
+            let bcc: [EmailAddress]
             let subject: String
             let text_body: String
         }
         return try await call(
             method: "drafts.save",
-            params: P(account_id: accountId, replace_uid: replaceUid, to: to, subject: subject, text_body: textBody)
+            params: P(
+                account_id: accountId,
+                replace_uid: replaceUid,
+                to: to,
+                cc: cc,
+                bcc: bcc,
+                subject: subject,
+                text_body: textBody
+            )
         )
     }
 
@@ -397,9 +422,11 @@ public actor PlumeAPIClient {
         accountId: String,
         to: [EmailAddress],
         cc: [EmailAddress] = [],
+        bcc: [EmailAddress] = [],
         subject: String,
         textBody: String,
         inReplyTo: String? = nil,
+        attachments: [OutboxAttachmentRef] = [],
         undoWindowSecs: UInt64? = nil,
         sendAtTs: Int64? = nil,
         followUpAfterSecs: UInt64? = nil
@@ -409,9 +436,11 @@ public actor PlumeAPIClient {
             let idempotency_key: String
             let to: [EmailAddress]
             let cc: [EmailAddress]
+            let bcc: [EmailAddress]
             let subject: String
             let text_body: String
             let in_reply_to: String?
+            let attachments: [OutboxAttachmentRef]
             let undo_window_secs: UInt64?
             let send_at_ts: Int64?
             let follow_up_after_secs: UInt64?
@@ -423,9 +452,11 @@ public actor PlumeAPIClient {
                 idempotency_key: UUID().uuidString,
                 to: to,
                 cc: cc,
+                bcc: bcc,
                 subject: subject,
                 text_body: textBody,
                 in_reply_to: inReplyTo,
+                attachments: attachments,
                 undo_window_secs: undoWindowSecs,
                 send_at_ts: sendAtTs,
                 follow_up_after_secs: followUpAfterSecs
@@ -450,6 +481,51 @@ public actor PlumeAPIClient {
     public func downloadAttachment(messageId: String, partId: String) async throws -> AttachmentDownloadResult {
         struct P: Encodable, Sendable { let message_id: String; let part_id: String }
         return try await call(method: "attachments.download", params: P(message_id: messageId, part_id: partId))
+    }
+
+    public func uploadAttachment(
+        filename: String,
+        contentType: String,
+        data: Data
+    ) async throws -> UploadAttachmentResult {
+        guard data.count <= ComposeAttachmentLimits.maxTotalBytes else {
+            throw PlumeClientError.attachmentTooLarge(maxBytes: ComposeAttachmentLimits.maxTotalBytes)
+        }
+        let resolvedContentType = contentType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ComposeAttachment.inferContentType(forFilename: filename)
+            : contentType
+
+        switch config {
+        case .localSocket:
+            struct P: Encodable, Sendable {
+                let filename: String
+                let content_type: String
+                let data_base64: String
+            }
+            return try await call(
+                method: "attachments.upload",
+                params: P(
+                    filename: filename,
+                    content_type: resolvedContentType,
+                    data_base64: data.base64EncodedString()
+                )
+            )
+        case .remoteHTTP(let baseURL, let token):
+            return try await uploadAttachmentOverHTTP(
+                baseURL: baseURL,
+                token: token,
+                filename: filename,
+                contentType: resolvedContentType,
+                data: data
+            )
+        }
+    }
+
+    public func deleteAttachment(uploadId: String) async throws -> Bool {
+        struct P: Encodable, Sendable { let upload_id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let res: Res = try await call(method: "attachments.delete", params: P(upload_id: uploadId))
+        return res.deleted
     }
 
     public func trustSender(_ address: String) async throws {
@@ -731,6 +807,52 @@ public actor PlumeAPIClient {
             }
         }
         return data
+    }
+
+    private func uploadAttachmentOverHTTP(
+        baseURL: URL,
+        token: String,
+        filename: String,
+        contentType: String,
+        data: Data
+    ) async throws -> UploadAttachmentResult {
+        var comps = URLComponents(
+            url: baseURL.appendingPathComponent("api/attachments/upload"),
+            resolvingAgainstBaseURL: false
+        )
+        comps?.queryItems = [
+            URLQueryItem(name: "filename", value: filename),
+            URLQueryItem(name: "content_type", value: contentType),
+        ]
+        // URLComponents leaves '+' unescaped in query items, but Axum/serde_urlencoded
+        // decodes '+' as a space in application/x-www-form-urlencoded queries.
+        if let encodedQuery = comps?.percentEncodedQuery {
+            comps?.percentEncodedQuery = encodedQuery.replacingOccurrences(of: "+", with: "%2B")
+        }
+        guard let url = comps?.url else {
+            throw PlumeClientError.invalidResponse("invalid upload URL")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = data
+
+        let (respData, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 {
+                throw PlumeClientError.unauthorized
+            }
+            if http.statusCode == 413 {
+                throw PlumeClientError.attachmentTooLarge(maxBytes: ComposeAttachmentLimits.maxTotalBytes)
+            }
+            if !(200...299).contains(http.statusCode) {
+                throw PlumeClientError.connectionFailed("HTTP \(http.statusCode)")
+            }
+        }
+        return try JSONDecoder().decode(UploadAttachmentResult.self, from: respData)
     }
 
     private func sendOverUnixSocket(path: String, payload: Data) async throws -> Data {

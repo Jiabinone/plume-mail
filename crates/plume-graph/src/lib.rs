@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_core::{
     AccountConfig, AttachmentMeta, CoreError, DraftRequest, EmailAddress, FetchedMessage,
     FolderInfo, FolderPath, MailBackend, MailSender, MessageFlagsUpdate, MessageUid, Result,
@@ -339,26 +340,55 @@ impl MailBackend for GraphBackend {
 impl MailSender for GraphBackend {
     async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
         let url = format!("{}/sendMail", self.base_url);
-        let to_recips: Vec<_> = req
-            .to
-            .iter()
-            .map(
-                |a| serde_json::json!({ "emailAddress": { "address": a.address, "name": a.name } }),
-            )
-            .collect();
+        let map_recip = |a: &EmailAddress| {
+            serde_json::json!({ "emailAddress": { "address": a.address, "name": a.name } })
+        };
+        let to_recips: Vec<_> = req.to.iter().map(map_recip).collect();
+        let cc_recips: Vec<_> = req.cc.iter().map(map_recip).collect();
+        let bcc_recips: Vec<_> = req.bcc.iter().map(map_recip).collect();
+
+        let mut message = serde_json::json!({
+            "subject": req.subject,
+            "body": {
+                "contentType": if req.html_body.is_some() { "HTML" } else { "Text" },
+                "content": req.html_body.as_deref().unwrap_or(&req.text_body)
+            },
+            "toRecipients": to_recips
+        });
+
+        if let Some(obj) = message.as_object_mut() {
+            if !cc_recips.is_empty() {
+                obj.insert("ccRecipients".to_owned(), serde_json::Value::Array(cc_recips));
+            }
+            if !bcc_recips.is_empty() {
+                obj.insert("bccRecipients".to_owned(), serde_json::Value::Array(bcc_recips));
+            }
+            if !req.attachments.is_empty() {
+                let mut atts = Vec::with_capacity(req.attachments.len());
+                for att in &req.attachments {
+                    let bytes = std::fs::read(&att.path).map_err(|e| {
+                        CoreError::Io(std::io::Error::new(
+                            e.kind(),
+                            format!("read attachment '{}': {e}", att.filename),
+                        ))
+                    })?;
+                    atts.push(serde_json::json!({
+                        "@odata.type": "#microsoft.graph.fileAttachment",
+                        "name": att.filename,
+                        "contentType": att.content_type,
+                        "contentBytes": B64.encode(bytes)
+                    }));
+                }
+                obj.insert("attachments".to_owned(), serde_json::Value::Array(atts));
+            }
+        }
+
         let resp = self
             .http
             .post(&url)
             .bearer_auth(self.access_token.expose())
             .json(&serde_json::json!({
-                "message": {
-                    "subject": req.subject,
-                    "body": {
-                        "contentType": if req.html_body.is_some() { "HTML" } else { "Text" },
-                        "content": req.html_body.as_deref().unwrap_or(&req.text_body)
-                    },
-                    "toRecipients": to_recips
-                },
+                "message": message,
                 "saveToSentItems": true
             }))
             .send()
@@ -371,5 +401,125 @@ impl MailSender for GraphBackend {
             )));
         }
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plume_core::{AccountColor, AccountId, AccountProtocol, OutboxAttachmentRef};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn send_message_includes_cc_bcc_and_file_attachments_in_graph_payload() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "plume-graph-att-{}.bin",
+            std::process::id()
+        ));
+        let att_bytes = b"\x89PNG\r\n\x1a\ngraph-bytes";
+        std::fs::write(&tmp_path, att_bytes).unwrap();
+
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_str = String::from_utf8_lossy(&req_buf[..pos]);
+                    let content_len = headers_str
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let body_start = pos + 4;
+                    if req_buf.len() >= body_start + content_len {
+                        let body = String::from_utf8_lossy(
+                            &req_buf[body_start..body_start + content_len],
+                        )
+                        .into_owned();
+                        *captured_srv.lock().await = body;
+                        break;
+                    }
+                }
+            }
+            let resp = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("outlook"),
+            display_name: "Outlook".to_owned(),
+            email: EmailAddress::new(Some("Jiabin".to_owned()), "me@outlook.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::MicrosoftGraph,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GraphBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+
+        let req = SendRequest {
+            account_id: AccountId::new("outlook"),
+            idempotency_key: "k-graph-1".to_owned(),
+            to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
+            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            subject: "Graph Test".to_owned(),
+            text_body: "Hello Graph".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![OutboxAttachmentRef {
+                upload_id: "u-graph-1".to_owned(),
+                filename: "screenshot.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                path: tmp_path.display().to_string(),
+            }],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+
+        backend.send_message(&req).await.unwrap();
+        server.await.unwrap();
+
+        let payload: serde_json::Value =
+            serde_json::from_str(&captured.lock().await).unwrap();
+        let msg = &payload["message"];
+        assert_eq!(msg["toRecipients"][0]["emailAddress"]["address"], "bob@example.com");
+        assert_eq!(msg["ccRecipients"][0]["emailAddress"]["address"], "carol@example.com");
+        assert_eq!(msg["bccRecipients"][0]["emailAddress"]["address"], "audit@example.com");
+
+        let atts = msg["attachments"].as_array().expect("attachments array");
+        assert_eq!(atts.len(), 1);
+        assert_eq!(atts[0]["@odata.type"], "#microsoft.graph.fileAttachment");
+        assert_eq!(atts[0]["name"], "screenshot.png");
+        assert_eq!(atts[0]["contentType"], "image/png");
+        assert_eq!(atts[0]["contentBytes"], B64.encode(att_bytes));
+
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

@@ -1,4 +1,4 @@
-use crate::{DaemonState, rpc};
+use crate::{DaemonState, attachments, rpc};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -162,7 +162,8 @@ pub fn build_http_router(state: Arc<DaemonState>) -> Router {
         .route("/events", get(http_sse))
         .route("/api/attachments/upload", post(http_upload_attachment))
         .route("/api/tempmail/inbound", post(http_tempmail_inbound))
-        .layer(RequestBodyLimitLayer::new(26 * 1024 * 1024))
+        .layer(axum::extract::DefaultBodyLimit::max(36 * 1024 * 1024))
+        .layer(RequestBodyLimitLayer::new(36 * 1024 * 1024))
         .layer(
             CorsLayer::new()
                 .allow_origin(Any)
@@ -260,30 +261,21 @@ async fn http_upload_attachment(
     if !check_bearer_auth(&state, &headers, None) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if body.len() > 25 * 1024 * 1024 {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "attachment exceeds 25 MB limit",
-        )
-            .into_response();
+    let raw_filename = q.filename.as_deref().unwrap_or("attachment.bin");
+    match attachments::store_uploaded_attachment(
+        &state.uploads_dir,
+        raw_filename,
+        q.content_type.as_deref(),
+        &body,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(attachments::AttachmentStoreError::TooLarge(msg)) => {
+            (StatusCode::PAYLOAD_TOO_LARGE, msg).into_response()
+        }
+        Err(attachments::AttachmentStoreError::Io(msg)) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response()
+        }
     }
-    let upload_id = uuid::Uuid::new_v4().to_string();
-    let filename = q.filename.unwrap_or_else(|| "attachment.bin".to_owned());
-    let content_type = q
-        .content_type
-        .unwrap_or_else(|| "application/octet-stream".to_owned());
-    let path = state.uploads_dir.join(&upload_id);
-    if let Err(e) = std::fs::write(&path, &body) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
-    }
-    Json(serde_json::json!({
-        "upload_id": upload_id,
-        "filename": filename,
-        "content_type": content_type,
-        "size_bytes": body.len(),
-        "path": path.display().to_string()
-    }))
-    .into_response()
 }
 
 #[derive(Deserialize)]

@@ -41,8 +41,8 @@ impl SmtpSender {
         if let Some(reply_to) = &req.in_reply_to {
             builder = builder.in_reply_to(reply_to.clone());
         }
-        for r in &req.references {
-            builder = builder.references(r.clone());
+        if !req.references.is_empty() {
+            builder = builder.references(req.references.join(" "));
         }
 
         let body_part = if let Some(html) = &req.html_body {
@@ -153,6 +153,7 @@ mod tests {
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: None,
         };
         let sender = SmtpSender::new(account, SecretValue::new("secret"));
         let req = SendRequest {
@@ -177,5 +178,74 @@ mod tests {
         assert!(raw.contains("Subject: Re: Architecture"));
         assert!(raw.contains("In-Reply-To: <orig-1@example.com>"));
         assert!(raw.contains("Looks great!"));
+    }
+
+    #[test]
+    fn builds_message_with_cc_bcc_and_mime_attachments() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let tmp_path = std::env::temp_dir().join(format!("plume-smtp-att-{short}.pdf"));
+        let payload = b"%PDF-1.4\n\x00\xff\x80";
+        std::fs::write(&tmp_path, payload).unwrap();
+
+        let account = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(Some("Alice".to_owned()), "alice@example.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let sender = SmtpSender::new(account, SecretValue::new("secret"));
+        let req = SendRequest {
+            account_id: AccountId::new("work"),
+            idempotency_key: "k-cc-bcc-att".to_owned(),
+            to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
+            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            subject: "Quarterly Report".to_owned(),
+            text_body: "Please see attached report.".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![plume_core::OutboxAttachmentRef {
+                upload_id: "att-1".to_owned(),
+                filename: "summary.pdf".to_owned(),
+                content_type: "application/pdf".to_owned(),
+                path: tmp_path.display().to_string(),
+            }],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+
+        let msg = sender.build_message(&req).unwrap();
+        let envelope_to: Vec<String> = msg.envelope().to().iter().map(ToString::to_string).collect();
+        assert!(envelope_to.contains(&"bob@example.com".to_owned()));
+        assert!(envelope_to.contains(&"carol@example.com".to_owned()));
+        assert!(
+            envelope_to.contains(&"audit@example.com".to_owned()),
+            "SMTP envelope must include BCC recipient"
+        );
+
+        let raw = String::from_utf8(msg.formatted()).unwrap();
+        assert!(raw.contains("Cc: Carol <carol@example.com>"));
+        assert!(
+            !raw.contains("audit@example.com"),
+            "SMTP formatted message must not leak BCC address into transmitted headers"
+        );
+        assert!(raw.contains("Content-Type: application/pdf"));
+        assert!(raw.contains("Content-Disposition: attachment; filename=\"summary.pdf\""));
+        assert!(raw.contains("JVBERi0xLjQKAP+A"), "raw mime:\n{raw}");
+
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

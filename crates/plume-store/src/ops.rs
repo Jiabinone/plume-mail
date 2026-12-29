@@ -99,6 +99,7 @@ pub fn list_account_infos(conn: &mut Connection) -> StoreResult<Vec<AccountInfo>
             protocol: cfg.protocol,
             enabled: cfg.enabled,
             proxy: cfg.proxy,
+            signature: cfg.signature,
             state: if cfg.enabled {
                 state
             } else {
@@ -1780,6 +1781,29 @@ pub fn list_outbox(conn: &mut Connection, pending_only: bool) -> StoreResult<Vec
     Ok(out)
 }
 
+pub fn list_pending_outbox_upload_ids(
+    conn: &mut Connection,
+) -> StoreResult<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT payload_json
+         FROM outbox
+         WHERE status IN ('undo_window', 'scheduled', 'queued', 'sending')",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        let payload_json = row?;
+        if let Ok(req) = serde_json::from_str::<SendRequest>(&payload_json) {
+            for att in req.attachments {
+                if !att.upload_id.is_empty() {
+                    ids.insert(att.upload_id);
+                }
+            }
+        }
+    }
+    Ok(ids)
+}
+
 pub fn trust_sender(conn: &mut Connection, sender: &str) -> StoreResult<()> {
     conn.execute(
         "INSERT OR REPLACE INTO trusted_senders (sender_addr, added_at_ts) VALUES (?1, ?2)",
@@ -2779,6 +2803,7 @@ mod tests {
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: None,
         }
     }
 
@@ -2971,6 +2996,7 @@ mod tests {
                 jmap_session_url: None,
                 oauth: None,
                 secret: None,
+                signature: None,
             })
             .await
             .unwrap();
@@ -3166,6 +3192,7 @@ mod tests {
             proxy: None,
             enabled: true,
             sync_on_start: true,
+            signature: None,
         };
         store.upsert_account(cfg).await.unwrap();
         store
@@ -4410,5 +4437,26 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn account_signature_round_trips_through_store_config_and_account_info() {
+        let store = Store::open_in_memory().unwrap();
+        let mut acct = sample_account();
+        acct.signature = Some("Best regards,\nAlice".to_owned());
+        store.upsert_account(acct).await.unwrap();
+
+        let loaded_cfg = store.get_account_config(AccountId::new("work")).await.unwrap();
+        assert_eq!(
+            loaded_cfg.signature.as_deref(),
+            Some("Best regards,\nAlice")
+        );
+
+        let infos = store.list_account_infos().await.unwrap();
+        assert_eq!(infos.len(), 1);
+        assert_eq!(
+            infos[0].signature.as_deref(),
+            Some("Best regards,\nAlice")
+        );
     }
 }

@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
+lettre.workspace = true
 plume-core.workspace = true
 plume-oauth.workspace = true
 reqwest.workspace = true
@@ -20,3 +21,7 @@ time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+mail-parser.workspace = true

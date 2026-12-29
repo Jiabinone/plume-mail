@@ -23,10 +23,12 @@ public struct ComposeDraftState: Sendable {
     public var accountId: String = ""
     public var to: String = ""
     public var cc: String = ""
+    public var bcc: String = ""
     public var subject: String = ""
     public var body: String = ""
     public var inReplyTo: String? = nil
     public var draftUid: UInt32? = nil
+    public var attachments: [ComposeAttachment] = []
     public var suggestedTranslateLanguage: TranslationTargetLanguage? = nil
 }
 
@@ -258,6 +260,7 @@ final class AppStore {
     var polishStreamEndpointHost: String = ""
     var polishPreviewSubject: String? = nil
     var polishPreviewBody: String = ""
+    var polishPreservedSignatureBlock: String = ""
     var polishPreviewVisible: Bool = false
     var polishStreamError: String? = nil
     var isPolishingDraft: Bool { activePolishStreamId != nil }
@@ -2366,13 +2369,244 @@ final class AppStore {
         }
     }
 
+    func signatureForAccount(id: String) -> String? {
+        let resolvedId = id.isEmpty ? (accounts.first?.id ?? "") : id
+        guard !resolvedId.isEmpty else { return nil }
+        return ComposeSignatureHelper.normalize(
+            accounts.first(where: { $0.id == resolvedId })?.signature
+        )
+    }
+
+    var activeComposeSignature: String? {
+        signatureForAccount(id: composeState.accountId)
+    }
+
+    func switchComposeAccount(to newAccountId: String) {
+        let oldAccountId = composeState.accountId
+        guard oldAccountId != newAccountId else { return }
+        let oldSig = signatureForAccount(id: oldAccountId)
+        let newSig = signatureForAccount(id: newAccountId)
+        composeState.accountId = newAccountId
+        composeState.body = ComposeSignatureHelper.swapSignature(
+            in: composeState.body,
+            from: oldSig,
+            to: newSig
+        )
+        if polishPreviewVisible {
+            polishPreservedSignatureBlock = ComposeSignatureHelper.splitBodyAndSignature(
+                composeState.body,
+                signature: newSig
+            ).trailingSignatureBlock
+        } else {
+            polishPreservedSignatureBlock = ""
+        }
+    }
+
+    private func isUploadReferencedInSentCache(_ uploadId: String) -> Bool {
+        sentDraftCache.values.contains { draft in
+            draft.attachments.contains { $0.uploadId == uploadId }
+        }
+    }
+
+    func addComposeAttachments(urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        lastComposeError = nil
+        for url in urls {
+            await addComposeAttachment(url: url, preserveExistingError: lastComposeError != nil)
+        }
+    }
+
+    func addComposeAttachment(url: URL, preserveExistingError: Bool = false) async {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let filename = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "attachment.bin"
+            : url.lastPathComponent
+
+        if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) {
+            if values.isDirectory == true {
+                return
+            }
+            if let fileSize = values.fileSize,
+               ComposeAttachmentLimits.wouldExceedLimit(
+                   existingAttachments: composeState.attachments,
+                   addingBytes: fileSize
+               ) {
+                let projected = ComposeAttachmentLimits.totalBytes(of: composeState.attachments) + max(0, fileSize)
+                let errMsg = lf("compose.attach.error.too_large", ComposeAttachment.formattedByteSize(projected))
+                lastComposeError = errMsg
+                return
+            }
+        }
+
+        let data: Data
+        do {
+            data = try await Task.detached(priority: .userInitiated) {
+                try Data(contentsOf: url)
+            }.value
+        } catch {
+            lastComposeError = lf("compose.attach.error.read_failed", filename, error.localizedDescription)
+            return
+        }
+
+        let contentType = ComposeAttachment.inferContentType(forFilename: filename)
+        await addComposeAttachmentData(
+            filename: filename,
+            contentType: contentType,
+            data: data,
+            preserveExistingError: preserveExistingError
+        )
+    }
+
+    func addComposeAttachmentData(
+        filename: String,
+        contentType: String,
+        data: Data,
+        preserveExistingError: Bool = false
+    ) async {
+        if ComposeAttachmentLimits.wouldExceedLimit(
+            existingAttachments: composeState.attachments,
+            addingBytes: data.count
+        ) {
+            let projected = ComposeAttachmentLimits.totalBytes(of: composeState.attachments) + data.count
+            lastComposeError = lf("compose.attach.error.too_large", ComposeAttachment.formattedByteSize(projected))
+            return
+        }
+
+        let sessionId = composeState.sessionId
+        let pending = ComposeAttachment(
+            filename: filename,
+            contentType: contentType,
+            sizeBytes: data.count,
+            isUploading: true
+        )
+        if !preserveExistingError {
+            lastComposeError = nil
+        }
+        composeState.attachments.append(pending)
+
+        do {
+            let res = try await client.uploadAttachment(
+                filename: pending.filename,
+                contentType: pending.contentType,
+                data: data
+            )
+            guard composeState.sessionId == sessionId else {
+                Task { [client] in
+                    _ = try? await client.deleteAttachment(uploadId: res.uploadId)
+                }
+                return
+            }
+            guard let idx = composeState.attachments.firstIndex(where: { $0.id == pending.id }) else {
+                Task { [client] in
+                    _ = try? await client.deleteAttachment(uploadId: res.uploadId)
+                }
+                return
+            }
+            composeState.attachments[idx].uploadId = res.uploadId
+            composeState.attachments[idx].filename = res.filename
+            composeState.attachments[idx].contentType = res.contentType
+            composeState.attachments[idx].sizeBytes = res.sizeBytes
+            composeState.attachments[idx].path = res.path
+            composeState.attachments[idx].isUploading = false
+            composeState.attachments[idx].error = nil
+        } catch {
+            guard composeState.sessionId == sessionId else { return }
+            if let idx = composeState.attachments.firstIndex(where: { $0.id == pending.id }) {
+                composeState.attachments[idx].isUploading = false
+                composeState.attachments[idx].error = error.localizedDescription
+            }
+            lastComposeError = lf("compose.attach.error.upload_failed", pending.filename, error.localizedDescription)
+        }
+    }
+
+    func removeComposeAttachment(id: UUID) async {
+        guard let idx = composeState.attachments.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        let removed = composeState.attachments.remove(at: idx)
+        if !composeState.attachments.contains(where: { $0.error != nil }) {
+            lastComposeError = nil
+        }
+        if let uploadId = removed.uploadId,
+           !uploadId.isEmpty,
+           !isUploadReferencedInSentCache(uploadId) {
+            _ = try? await client.deleteAttachment(uploadId: uploadId)
+        }
+    }
+
+    @discardableResult
+    func pasteComposeAttachmentFromPasteboard(_ pasteboard: NSPasteboard = .general) async -> Bool {
+        if let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+            await addComposeAttachmentData(
+                filename: ComposeAttachment.clipboardImageFilename(),
+                contentType: "image/png",
+                data: pngData
+            )
+            return true
+        }
+        if let tiffData = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiffData),
+           let pngData = rep.representation(using: .png, properties: [:]),
+           !pngData.isEmpty {
+            await addComposeAttachmentData(
+                filename: ComposeAttachment.clipboardImageFilename(),
+                contentType: "image/png",
+                data: pngData
+            )
+            return true
+        }
+        return false
+    }
+
+    func saveCurrentComposeDraft() async -> Bool {
+        let sessionId = composeState.sessionId
+        let acctId = composeState.accountId.isEmpty ? (accounts.first?.id ?? "work") : composeState.accountId
+        let toList = parseAddressList(composeState.to).filter { !$0.address.isEmpty }
+        let ccList = parseAddressList(composeState.cc).filter { !$0.address.isEmpty }
+        let bccList = parseAddressList(composeState.bcc).filter { !$0.address.isEmpty }
+        guard let res = try? await client.saveDraft(
+            accountId: acctId,
+            replaceUid: composeState.draftUid,
+            to: toList,
+            cc: ccList,
+            bcc: bccList,
+            subject: composeState.subject,
+            textBody: composeState.body
+        ) else {
+            return false
+        }
+        guard composeState.sessionId == sessionId else { return false }
+        composeState.draftUid = res.uid
+        return true
+    }
+
     func sendComposedEmail(sendAt: Date? = nil, followUpDays: Int? = nil) async -> Bool {
         lastComposeError = nil
-        let toAddrs = parseAddressList(composeState.to)
-        let ccAddrs = parseAddressList(composeState.cc)
-        let invalidTo = toAddrs.filter { !AccountOnboardingHelper.isValidEmail($0.address) }
-        let invalidCc = ccAddrs.filter { !AccountOnboardingHelper.isValidEmail($0.address) }
-        if toAddrs.isEmpty || !invalidTo.isEmpty || !invalidCc.isEmpty {
+        if composeState.attachments.contains(where: \.isUploading) {
+            let errMsg = l("compose.attach.error.uploading")
+            lastComposeError = errMsg
+            showError(errMsg)
+            return false
+        }
+        if composeState.attachments.contains(where: { $0.error != nil }) {
+            let errMsg = l("compose.attach.error.failed_items")
+            lastComposeError = errMsg
+            showError(errMsg)
+            return false
+        }
+
+        let recipients = ComposeRecipientValidation.validate(
+            to: composeState.to,
+            cc: composeState.cc,
+            bcc: composeState.bcc
+        )
+        if !recipients.isValid {
             let errMsg = l("compose.error.invalid_recipient")
             lastComposeError = errMsg
             showError(errMsg)
@@ -2382,17 +2616,20 @@ final class AppStore {
         let acctId = composeState.accountId.isEmpty ? (accounts.first?.id ?? "work") : composeState.accountId
         let sendAtTs = sendAt.map { Int64($0.timeIntervalSince1970) }
         let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
+        let attachmentRefs = composeState.attachments.compactMap(\.outboxRef)
         var draftSnapshot = composeState
         draftSnapshot.accountId = acctId
 
         do {
             let item = try await client.enqueueSend(
                 accountId: acctId,
-                to: toAddrs,
-                cc: ccAddrs,
+                to: recipients.to,
+                cc: recipients.cc,
+                bcc: recipients.bcc,
                 subject: composeState.subject,
                 textBody: composeState.body,
                 inReplyTo: composeState.inReplyTo,
+                attachments: attachmentRefs,
                 undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
                 sendAtTs: sendAtTs,
                 followUpAfterSecs: followUpSecs
@@ -2561,7 +2798,17 @@ final class AppStore {
 
     func prepareNewCompose() {
         cancelActiveDraftStream()
-        composeState = ComposeDraftState(accountId: preferredAccountId)
+        let acctId = preferredAccountId
+        let initialBody = ComposeSignatureHelper.applyInitialSignature(
+            body: "",
+            signature: signatureForAccount(id: acctId)
+        )
+        composeState = ComposeDraftState(
+            accountId: acctId,
+            bcc: "",
+            body: initialBody,
+            attachments: []
+        )
         lastStreamedDraftBody = ""
         draftStreamError = nil
         lastDraftStreamRequest = nil
@@ -2586,13 +2833,19 @@ final class AppStore {
         let detectedLanguage = detectComposeTargetLanguage(
             from: detail.summary.subject + "\n" + detail.textBody
         )
+        let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
+            body: "\n\n\(quoteHeader)\n\(detail.textBody)",
+            signature: signatureForAccount(id: detail.summary.accountId)
+        )
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,
             to: Array(Set(toList)).joined(separator: ", "),
             cc: replyAll ? detail.cc.map(\.address).joined(separator: ", ") : "",
+            bcc: "",
             subject: subj,
-            body: "\n\n\(quoteHeader)\n\(detail.textBody)",
+            body: bodyWithSignature,
             inReplyTo: detail.summary.messageIdHeader,
+            attachments: [],
             suggestedTranslateLanguage: detectedLanguage
         )
         lastComposeError = nil
@@ -2618,14 +2871,20 @@ final class AppStore {
         let detectedLanguage = detectComposeTargetLanguage(
             from: detail.summary.subject + "\n" + detail.textBody
         )
+        let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
+            body: "\n\n\(forwardHeader)\n\(detail.textBody)",
+            signature: signatureForAccount(id: detail.summary.accountId)
+        )
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,
             to: "",
             cc: "",
+            bcc: "",
             subject: subj,
-            body: "\n\n\(forwardHeader)\n\(detail.textBody)",
+            body: bodyWithSignature,
             inReplyTo: nil,
             draftUid: nil,
+            attachments: [],
             suggestedTranslateLanguage: detectedLanguage
         )
         lastComposeError = nil
@@ -2642,10 +2901,12 @@ final class AppStore {
             accountId: detail.summary.accountId,
             to: detail.summary.to.map(\.address).joined(separator: ", "),
             cc: detail.cc.map(\.address).joined(separator: ", "),
+            bcc: "",
             subject: detail.summary.subject,
             body: detail.textBody,
             inReplyTo: nil,
             draftUid: detail.summary.uid,
+            attachments: [],
             suggestedTranslateLanguage: detectedLanguage
         )
         lastComposeError = nil
@@ -2951,6 +3212,7 @@ final class AppStore {
         polishStreamRawText = ""
         polishPreviewSubject = nil
         polishPreviewBody = ""
+        polishPreservedSignatureBlock = ""
         polishPreviewVisible = false
         polishStreamError = nil
     }
@@ -2958,13 +3220,18 @@ final class AppStore {
     func startComposePolish(style: ComposePolishStyle, includeSubject: Bool) async {
         cancelComposePolishStream()
         let subject = composeState.subject
-        let body = composeState.body
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            composeState.body,
+            signature: activeComposeSignature
+        )
+        let editableBody = split.editableBody
         let shouldPolishSubject = includeSubject && !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasBody = !editableBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasBody || shouldPolishSubject else {
             polishPreviewVisible = true
             polishPreviewSubject = nil
             polishPreviewBody = ""
+            polishPreservedSignatureBlock = ""
             polishStreamError = l("compose.polish.error.empty")
             return
         }
@@ -2978,13 +3245,14 @@ final class AppStore {
         polishStreamEndpointHost = settings.ai.endpointDisplayHost
         polishPreviewSubject = nil
         polishPreviewBody = ""
+        polishPreservedSignatureBlock = split.trailingSignatureBlock
         polishPreviewVisible = true
         polishStreamError = nil
 
         do {
             let res = try await client.aiPolishTextStream(
                 subject: shouldPolishSubject ? subject : "",
-                body: body,
+                body: editableBody,
                 style: style,
                 includeSubject: shouldPolishSubject,
                 streamId: streamId
@@ -2998,6 +3266,21 @@ final class AppStore {
             activePolishStreamId = nil
             polishStreamError = error.localizedDescription
         }
+    }
+
+    func applyComposePolishPreview() {
+        if let polishedSubj = polishPreviewSubject,
+           !polishedSubj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            composeState.subject = polishedSubj
+        }
+        if !polishPreviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            composeState.body = ComposeSignatureHelper.applyPolishedBody(
+                polishPreviewBody,
+                toCurrentBody: composeState.body,
+                activeSignature: activeComposeSignature
+            )
+        }
+        clearComposePolishState()
     }
 
     func notifyUserEditedDraftBody() {
@@ -3523,8 +3806,12 @@ final class AppStore {
                 if !draftStreamYieldedToUser,
                    let finalBody = draftResult?.body,
                    !finalBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    composeState.body = finalBody
-                    lastStreamedDraftBody = finalBody
+                    let withSig = ComposeSignatureHelper.applyInitialSignature(
+                        body: finalBody,
+                        signature: activeComposeSignature
+                    )
+                    composeState.body = withSig
+                    lastStreamedDraftBody = withSig
                 }
                 activeDraftStreamId = nil
             } else if kind == "polish_text" {

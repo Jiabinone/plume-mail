@@ -2,6 +2,7 @@ import AppKit
 import PlumeModels
 import SwiftUI
 import Translation
+import UniformTypeIdentifiers
 
 struct ComposeWindowView: View {
     @Bindable var store: AppStore
@@ -18,6 +19,9 @@ struct ComposeWindowView: View {
     @State private var showSchedulePicker: Bool = false
     @State private var scheduleDate: Date = Date().addingTimeInterval(3600)
     @State private var autosaveTask: Task<Void, Never>? = nil
+    @State private var showBccField: Bool = false
+    @State private var isDropTargeted: Bool = false
+    @State private var pasteMonitor: Any? = nil
 
     // Compose Translation state
     @State private var selectedEngine: TranslationEngine = .system
@@ -124,11 +128,23 @@ struct ComposeWindowView: View {
     }
 
     private var hasValidRecipient: Bool {
-        let toAddrs = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.to)
-        let ccAddrs = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.cc)
-        return !toAddrs.isEmpty
-            && toAddrs.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) }
-            && ccAddrs.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) }
+        ComposeRecipientValidation.validate(
+            to: store.composeState.to,
+            cc: store.composeState.cc,
+            bcc: store.composeState.bcc
+        ).isValid
+    }
+
+    private var hasUploadingAttachments: Bool {
+        store.composeState.attachments.contains(where: \.isUploading)
+    }
+
+    private var hasFailedAttachments: Bool {
+        store.composeState.attachments.contains(where: { $0.error != nil })
+    }
+
+    private var canSendNow: Bool {
+        !isSending && hasValidRecipient && !hasUploadingAttachments && !hasFailedAttachments
     }
 
     private var privacyAccentColor: Color {
@@ -197,14 +213,58 @@ struct ComposeWindowView: View {
                 hairlineDivider
 
                 headerRow(label: store.l("compose.cc"), topAlignLabel: true) {
-                    PlumeRecipientField(
-                        text: $store.composeState.cc,
-                        placeholder: store.l("compose.cc_placeholder"),
-                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
-                    ) {
-                        draftSaved = false
-                        scheduleDraftAutosave()
+                    HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
+                        PlumeRecipientField(
+                            text: $store.composeState.cc,
+                            placeholder: store.l("compose.cc_placeholder"),
+                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                        ) {
+                            draftSaved = false
+                            scheduleDraftAutosave()
+                        }
+
+                        if !showBccField {
+                            Button {
+                                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                    showBccField = true
+                                }
+                            } label: {
+                                Text(store.l("compose.bcc_toggle"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                                            .fill(palette.surfaceSubtle)
+                                    )
+                                    .overlay(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                                            .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                            .help(store.l("compose.bcc_toggle_help"))
+                            .fixedSize()
+                        }
                     }
+                }
+
+                if showBccField {
+                    hairlineDivider
+
+                    headerRow(label: store.l("compose.bcc"), topAlignLabel: true) {
+                        PlumeRecipientField(
+                            text: $store.composeState.bcc,
+                            placeholder: store.l("compose.bcc_placeholder"),
+                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                        ) {
+                            draftSaved = false
+                            scheduleDraftAutosave()
+                        }
+                    }
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                 }
 
                 hairlineDivider
@@ -301,9 +361,17 @@ struct ComposeWindowView: View {
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
 
-            // Inline Send Error Banner
-            if let err = sendError {
+            // Inline Send / Attachment Error Banner
+            if let err = sendError ?? store.lastComposeError {
                 sendErrorBanner(err)
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space2)
+                    .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
+
+            // Compact Attachment Pill Strip
+            if !store.composeState.attachments.isEmpty {
+                attachmentStrip
                     .padding(.horizontal, PlumeMetrics.space4)
                     .padding(.bottom, PlumeMetrics.space2)
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
@@ -317,19 +385,37 @@ struct ComposeWindowView: View {
         }
         .background(palette.canvasDetail)
         .background(ComposeWindowChromeBridge(isDark: palette.isDark))
+        .overlay {
+            if isDropTargeted {
+                dropTargetOverlay
+            }
+        }
+        .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleFileDrop(providers)
+        }
         .frame(minWidth: 580, minHeight: 480)
         .onAppear {
             targetLanguage = defaultTargetLanguage
+            if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                showBccField = true
+            }
+            installImagePasteMonitor()
         }
         .onChange(of: store.composeState.sessionId) { _, _ in
             draftSaved = false
             sendError = nil
             isSending = false
+            showBccField = !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             resetTranslationStateForNewSession()
             store.clearComposePolishState()
             copiedPolishPreview = false
             pendingCloudPolishStyle = nil
             showCloudPolishConfirmAlert = false
+        }
+        .onChange(of: store.composeState.bcc) { _, newValue in
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !showBccField {
+                showBccField = true
+            }
         }
         .onChange(of: store.isStreamingDraft) { wasStreaming, isStreaming in
             if wasStreaming && !isStreaming
@@ -353,6 +439,7 @@ struct ComposeWindowView: View {
             }
         }
         .onDisappear {
+            removeImagePasteMonitor()
             store.cancelActiveDraftStream()
             store.cancelComposePolishStream()
             translationRequestId += 1
@@ -494,8 +581,16 @@ struct ComposeWindowView: View {
         let current = selectedComposeAccount
         let displayLabel = current.map { "\($0.displayName) <\($0.email.address)>" } ?? ""
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let accountSelection = Binding<String>(
+            get: { store.composeState.accountId },
+            set: { newAccountId in
+                store.switchComposeAccount(to: newAccountId)
+                draftSaved = false
+                scheduleDraftAutosave()
+            }
+        )
         return Menu {
-            Picker(selection: $store.composeState.accountId) {
+            Picker(selection: accountSelection) {
                 ForEach(store.accounts) { acct in
                     Label {
                         Text("\(acct.displayName) <\(acct.email.address)>")
@@ -654,6 +749,8 @@ struct ComposeWindowView: View {
                     .transition(.opacity)
                 }
 
+                attachButton
+
                 polishMenu
 
                 translateMenu
@@ -684,8 +781,8 @@ struct ComposeWindowView: View {
                             )
                     }
                     .buttonStyle(PlumePressButtonStyle())
-                    .disabled(isSending || !hasValidRecipient)
-                    .opacity(isSending || !hasValidRecipient ? 0.45 : 1)
+                    .disabled(!canSendNow)
+                    .opacity(canSendNow ? 1 : 0.45)
                 }
 
                 scheduleMenu
@@ -695,8 +792,176 @@ struct ComposeWindowView: View {
         }
     }
 
+    private var attachButton: some View {
+        let count = store.composeState.attachments.count
+        let isActive = count > 0
+        let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+        return Button {
+            openAttachmentPicker()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 12, weight: .medium))
+                if isActive {
+                    Text("\(count)")
+                        .plumeFont(PlumeTypography.badgeCount)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule()
+                                .fill(palette.accentPrimary.opacity(palette.isDark ? 0.22 : 0.14))
+                        )
+                }
+            }
+            .foregroundStyle(isActive ? palette.accentPrimary : palette.inkSecondary)
+            .padding(.horizontal, isActive ? 8 : 9)
+            .padding(.vertical, 6)
+            .background(
+                pillShape.fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                pillShape.strokeBorder(
+                    isActive
+                        ? palette.accentPrimary.opacity(0.32)
+                        : palette.borderStrong.opacity(0.72),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(pillShape)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .fixedSize()
+        .help(store.l("compose.attach.button_help"))
+        .accessibilityLabel(store.l("compose.attach.button_help"))
+    }
+
+    private var attachmentStrip: some View {
+        let attachments = store.composeState.attachments
+        let totalSize = ComposeAttachmentLimits.totalBytes(of: attachments)
+        return HStack(spacing: PlumeMetrics.space2) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    ForEach(attachments) { att in
+                        attachmentPill(att)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+
+            if attachments.count > 1 {
+                Text(store.lf(
+                    "compose.attach.total_size",
+                    Int64(attachments.count),
+                    ComposeAttachment.formattedByteSize(totalSize)
+                ))
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkTertiary)
+                .fixedSize()
+            }
+        }
+    }
+
+    private func attachmentPill(_ att: ComposeAttachment) -> some View {
+        let hasError = att.error != nil
+        let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+        return HStack(spacing: 6) {
+            if att.isUploading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.72)
+                    .frame(width: 12, height: 12)
+            } else {
+                Image(systemName: hasError ? "exclamationmark.triangle.fill" : att.sfSymbolName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(hasError ? palette.accentDanger : palette.accentPrimary)
+            }
+
+            Text(att.filename)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(hasError ? palette.accentDanger : palette.inkPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 160, alignment: .leading)
+
+            Text(att.formattedSize)
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(hasError ? palette.accentDanger.opacity(0.85) : palette.inkTertiary)
+                .fixedSize()
+
+            Button {
+                Task {
+                    await store.removeComposeAttachment(id: att.id)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(hasError ? palette.accentDanger : palette.inkTertiary)
+                    .frame(width: 15, height: 15)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
+            .help(store.lf("compose.attach.remove_help", att.filename))
+            .accessibilityLabel(store.lf("compose.attach.remove_help", att.filename))
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(
+            pillShape.fill(hasError ? palette.accentDangerSoft : palette.surfaceCard)
+        )
+        .overlay(
+            pillShape.strokeBorder(
+                hasError
+                    ? palette.accentDanger.opacity(palette.isDark ? 0.45 : 0.34)
+                    : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+        .help(att.error ?? "\(att.filename) (\(att.formattedSize))")
+    }
+
+    private var dropTargetOverlay: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        return ZStack {
+            shape
+                .fill(palette.accentPrimarySoft.opacity(palette.isDark ? 0.48 : 0.62))
+                .overlay(
+                    shape.strokeBorder(
+                        palette.accentPrimary.opacity(0.75),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
+                    )
+                )
+                .padding(10)
+
+            HStack(spacing: 8) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(store.l("compose.attach.drop_hint"))
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(palette.surfaceCard)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.accentPrimary.opacity(0.35), lineWidth: 1)
+            )
+            .plumeShadow(palette.shadowAmbient)
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
     private var sendPrimaryButton: some View {
-        let isDisabled = isSending || !hasValidRecipient
+        let isDisabled = !canSendNow
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         return Button {
             Task {
@@ -742,7 +1007,7 @@ struct ComposeWindowView: View {
     }
 
     private var scheduleMenu: some View {
-        let isDisabled = isSending || !hasValidRecipient
+        let isDisabled = !canSendNow
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
         return Menu {
             Button(store.l("compose.send_in_1h")) {
@@ -1545,6 +1810,7 @@ struct ComposeWindowView: View {
                 ) {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                         sendError = nil
+                        store.lastComposeError = nil
                     }
                 }
             }
@@ -1571,7 +1837,11 @@ struct ComposeWindowView: View {
         // Keep drawer area mutually exclusive with Translation preview
         dismissTranslationPreview()
 
-        let hasBody = !store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        let hasBody = !split.editableBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasSubject = polishIncludeSubject && !store.composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard hasBody || hasSubject else {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -1632,18 +1902,11 @@ struct ComposeWindowView: View {
             body: store.composeState.body,
             mode: .polish(store.polishStreamStyle)
         )
-        if let polishedSubj = store.polishPreviewSubject,
-           !polishedSubj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            store.composeState.subject = polishedSubj
-        }
-        if !store.polishPreviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            store.composeState.body = store.polishPreviewBody
-        }
+        store.applyComposePolishPreview()
         draftSaved = false
         scheduleDraftAutosave()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             undoSnapshot = snapshot
-            store.clearComposePolishState()
             copiedPolishPreview = false
         }
     }
@@ -1943,8 +2206,99 @@ struct ComposeWindowView: View {
         return allResponses
     }
 
+    private func openAttachmentPicker() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.prompt = store.l("compose.attach.panel_prompt")
+        if panel.runModal() == .OK {
+            let urls = panel.urls
+            guard !urls.isEmpty else { return }
+            Task {
+                await store.addComposeAttachments(urls: urls)
+            }
+        }
+    }
+
+    private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        guard !fileProviders.isEmpty else { return false }
+
+        let appStore = store
+        for provider in fileProviders {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let resolvedURL: URL? = {
+                    if let url = item as? URL {
+                        return url
+                    }
+                    if let data = item as? Data {
+                        return URL(dataRepresentation: data, relativeTo: nil)
+                    }
+                    if let raw = item as? String {
+                        return URL(string: raw)
+                    }
+                    return nil
+                }()
+                guard let url = resolvedURL, url.isFileURL else { return }
+                Task { @MainActor in
+                    await appStore.addComposeAttachment(url: url)
+                }
+            }
+        }
+        return true
+    }
+
+    private func installImagePasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        let appStore = store
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v" else {
+                return event
+            }
+            guard let keyWindow = NSApp.keyWindow,
+                  let rawId = keyWindow.identifier?.rawValue,
+                  rawId == "compose" || rawId.hasPrefix("compose-") else {
+                return event
+            }
+            let pb = NSPasteboard.general
+            let hasPlainText = pb.availableType(from: [.string]) != nil
+            let hasImage = pb.availableType(from: [.png, .tiff]) != nil
+            guard !hasPlainText, hasImage else {
+                return event
+            }
+            Task { @MainActor in
+                _ = await appStore.pasteComposeAttachmentFromPasteboard(pb)
+            }
+            return nil
+        }
+    }
+
+    private func removeImagePasteMonitor() {
+        if let monitor = pasteMonitor {
+            NSEvent.removeMonitor(monitor)
+            pasteMonitor = nil
+        }
+    }
+
     private func performSend(sendAt: Date?) async {
         guard !isSending else { return }
+        guard !hasUploadingAttachments else {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                sendError = store.l("compose.attach.error.uploading")
+            }
+            return
+        }
+        guard !hasFailedAttachments else {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                sendError = store.l("compose.attach.error.failed_items")
+            }
+            return
+        }
         guard hasValidRecipient else {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 sendError = store.l("compose.error.invalid_recipient")
@@ -1975,17 +2329,7 @@ struct ComposeWindowView: View {
         autosaveTask = Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
-            let acctId = store.composeState.accountId.isEmpty ? (store.accounts.first?.id ?? "work") : store.composeState.accountId
-            let toList = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.to)
-                .filter { !$0.address.isEmpty }
-            if let res = try? await store.client.saveDraft(
-                accountId: acctId,
-                replaceUid: store.composeState.draftUid,
-                to: toList,
-                subject: store.composeState.subject,
-                textBody: store.composeState.body
-            ) {
-                store.composeState.draftUid = res.uid
+            if await store.saveCurrentComposeDraft() {
                 draftSaved = true
             }
         }

@@ -437,6 +437,12 @@ impl Store {
             .await
     }
 
+    pub async fn list_pending_outbox_upload_ids(
+        &self,
+    ) -> StoreResult<std::collections::HashSet<String>> {
+        self.exec(ops::list_pending_outbox_upload_ids).await
+    }
+
     pub async fn trust_sender(&self, sender: String) -> StoreResult<()> {
         self.exec(move |conn| ops::trust_sender(conn, &sender))
             .await

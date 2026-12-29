@@ -236,6 +236,33 @@ pub struct AttachmentDownloadResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentUploadParams {
+    pub filename: String,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentUploadResult {
+    pub upload_id: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: u64,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentDeleteParams {
+    pub upload_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentDeleteResult {
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxCancelParams {
     pub outbox_id: OutboxId,
 }

@@ -1,4 +1,4 @@
-use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, demo};
+use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
@@ -16,8 +16,9 @@ use plume_protocol::{
     AiDigestSubscriptionsParams, AiDigestSubscriptionsResult, AiDraftReplyResult,
     AiDraftReplyStreamParams, AiDraftReplyStreamResult, AiListModelsResult, AiMessageParams,
     AiPolishTextStreamParams, AiPolishTextStreamResult, AiSubscriptionDigestItem,
-    AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult, AttachmentDownloadParams,
-    AttachmentDownloadResult, DaemonEvent, DaemonStatus, DraftSavedResult, ERR_INTERNAL,
+    AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult, AttachmentDeleteParams,
+    AttachmentDeleteResult, AttachmentDownloadParams, AttachmentDownloadResult,
+    AttachmentUploadParams, DaemonEvent, DaemonStatus, DraftSavedResult, ERR_INTERNAL,
     ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams, FoldersListParams,
     FollowUpSetParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
     MessageSearchParams, MessageSetCategoryParams, MessagesListParams, OAuthSessionParams,
@@ -1262,6 +1263,57 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             emit_counts(state).await;
             RpcResponse::ok(id, json!({ "deleted": total_deleted }))
         }
+        "attachments.upload" => {
+            let p: AttachmentUploadParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            if p.data_base64.len() > attachments::MAX_ATTACHMENT_BASE64_BYTES {
+                return RpcResponse::err(
+                    id,
+                    ERR_INVALID_PARAMS,
+                    "attachment exceeds 25 MB limit",
+                );
+            }
+            let decoded = match B64.decode(p.data_base64.trim()) {
+                Ok(b) => b,
+                Err(e) => {
+                    return RpcResponse::err(
+                        id,
+                        ERR_INVALID_PARAMS,
+                        format!("invalid base64 attachment data: {e}"),
+                    );
+                }
+            };
+            match attachments::store_uploaded_attachment(
+                &state.uploads_dir,
+                &p.filename,
+                p.content_type.as_deref(),
+                &decoded,
+            ) {
+                Ok(res) => RpcResponse::ok(id, serde_json::to_value(res).unwrap_or(Value::Null)),
+                Err(attachments::AttachmentStoreError::TooLarge(msg)) => {
+                    RpcResponse::err(id, ERR_INVALID_PARAMS, msg)
+                }
+                Err(attachments::AttachmentStoreError::Io(msg)) => {
+                    RpcResponse::err(id, ERR_INTERNAL, msg)
+                }
+            }
+        }
+        "attachments.delete" => {
+            let p: AttachmentDeleteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match attachments::delete_uploaded_attachment(&state.uploads_dir, &p.upload_id) {
+                Ok(deleted) => RpcResponse::ok(
+                    id,
+                    serde_json::to_value(AttachmentDeleteResult { deleted })
+                        .unwrap_or(Value::Null),
+                ),
+                Err(e) => RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            }
+        }
         "attachments.download" => {
             let p: AttachmentDownloadParams = match parse_params(req.params) {
                 Ok(v) => v,
@@ -1423,10 +1475,16 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             )
         }
         "send.enqueue" => {
-            let send_req: SendRequest = match parse_params(req.params) {
+            let mut send_req: SendRequest = match parse_params(req.params) {
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            if let Err(e) = attachments::validate_and_resolve_send_attachments(
+                &state.uploads_dir,
+                &mut send_req.attachments,
+            ) {
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, e);
+            }
             let settings = state.store.get_settings().await.unwrap_or_default();
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             match state

@@ -37,6 +37,7 @@ struct AddAccountWizardView: View {
     @State private var isAuthorizingOAuth: Bool = false
     @State private var oauthPollTask: Task<Void, Never>? = nil
     @State private var displayName: String = ""
+    @State private var signature: String = ""
     @State private var proxy: String = ""
     @State private var imapHost: String = ""
     @State private var imapPort: String = "993"
@@ -599,6 +600,39 @@ struct AddAccountWizardView: View {
                                         )
                                     }
 
+                                    // Per-Account Signature
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(store.l("settings.accounts.signature.label"))
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(palette.inkSecondary)
+                                        ZStack(alignment: .topLeading) {
+                                            if signature.isEmpty {
+                                                Text(store.l("settings.accounts.signature.placeholder"))
+                                                    .plumeFont(PlumeTypography.callout)
+                                                    .foregroundStyle(palette.inkTertiary)
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 7)
+                                                    .allowsHitTesting(false)
+                                            }
+                                            TextEditor(text: $signature)
+                                                .plumeFont(PlumeTypography.callout)
+                                                .foregroundStyle(palette.inkPrimary)
+                                                .scrollContentBackground(.hidden)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 4)
+                                        }
+                                        .frame(minHeight: 68, maxHeight: 96)
+                                        .background(
+                                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                                .fill(palette.surfaceSubtle)
+                                        )
+                                        .overlay(
+                                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                                        )
+                                    }
+
                                     // Color Swatch Picker
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(store.l("settings.accounts.color"))
@@ -924,7 +958,8 @@ struct AddAccountWizardView: View {
                                 provider: "microsoft",
                                 clientId: trimmedClientId,
                                 tokenFile: tokenFile
-                            )
+                            ),
+                            signature: ComposeSignatureHelper.normalize(signature)
                         )
                         do {
                             let testRes = try await store.client.testAccount(cfg)
@@ -1039,7 +1074,8 @@ struct AddAccountWizardView: View {
                 port: parsedSmtpPort,
                 tls: preset.smtpTls,
                 starttls: preset.smtpStarttls
-            )
+            ),
+            signature: ComposeSignatureHelper.normalize(signature)
         )
     }
 

@@ -326,9 +326,10 @@ public struct AccountConfig: Codable, Sendable {
     public var smtp: SmtpConfig?
     public var jmapSessionUrl: String?
     public var oauth: OAuthAccountConfig?
+    public var signature: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, color, enabled, proxy, imap, smtp, oauth
+        case id, email, color, enabled, proxy, imap, smtp, oauth, signature
         case displayName = "display_name"
         case protocolType = "protocol"
         case syncOnStart = "sync_on_start"
@@ -347,7 +348,8 @@ public struct AccountConfig: Codable, Sendable {
         imap: ImapConfig? = nil,
         smtp: SmtpConfig? = nil,
         jmapSessionUrl: String? = nil,
-        oauth: OAuthAccountConfig? = nil
+        oauth: OAuthAccountConfig? = nil,
+        signature: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -361,6 +363,24 @@ public struct AccountConfig: Codable, Sendable {
         self.smtp = smtp
         self.jmapSessionUrl = jmapSessionUrl
         self.oauth = oauth
+        self.signature = signature
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.email = try c.decode(EmailAddress.self, forKey: .email)
+        self.color = try c.decodeIfPresent(AccountColor.self, forKey: .color) ?? .blue
+        self.protocolType = try c.decodeIfPresent(AccountProtocol.self, forKey: .protocolType) ?? .imapSmtp
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.proxy = try c.decodeIfPresent(String.self, forKey: .proxy)
+        self.syncOnStart = try c.decodeIfPresent(Bool.self, forKey: .syncOnStart) ?? true
+        self.imap = try c.decodeIfPresent(ImapConfig.self, forKey: .imap)
+        self.smtp = try c.decodeIfPresent(SmtpConfig.self, forKey: .smtp)
+        self.jmapSessionUrl = try c.decodeIfPresent(String.self, forKey: .jmapSessionUrl)
+        self.oauth = try c.decodeIfPresent(OAuthAccountConfig.self, forKey: .oauth)
+        self.signature = try c.decodeIfPresent(String.self, forKey: .signature)
     }
 }
 
@@ -372,18 +392,63 @@ public struct AccountInfo: Codable, Sendable, Identifiable, Hashable {
     public var protocolType: AccountProtocol
     public var enabled: Bool
     public var proxy: String?
+    public var signature: String?
     public var state: AccountSyncState
     public var unreadCount: UInt64
     public var lastSyncTs: Int64?
     public var lastError: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, color, enabled, proxy, state
+        case id, email, color, enabled, proxy, signature, state
         case displayName = "display_name"
         case protocolType = "protocol"
         case unreadCount = "unread_count"
         case lastSyncTs = "last_sync_ts"
         case lastError = "last_error"
+    }
+
+    public init(
+        id: String,
+        displayName: String,
+        email: EmailAddress,
+        color: AccountColor,
+        protocolType: AccountProtocol,
+        enabled: Bool,
+        proxy: String? = nil,
+        signature: String? = nil,
+        state: AccountSyncState,
+        unreadCount: UInt64,
+        lastSyncTs: Int64? = nil,
+        lastError: String? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.email = email
+        self.color = color
+        self.protocolType = protocolType
+        self.enabled = enabled
+        self.proxy = proxy
+        self.signature = signature
+        self.state = state
+        self.unreadCount = unreadCount
+        self.lastSyncTs = lastSyncTs
+        self.lastError = lastError
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.email = try c.decode(EmailAddress.self, forKey: .email)
+        self.color = try c.decode(AccountColor.self, forKey: .color)
+        self.protocolType = try c.decode(AccountProtocol.self, forKey: .protocolType)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.proxy = try c.decodeIfPresent(String.self, forKey: .proxy)
+        self.signature = try c.decodeIfPresent(String.self, forKey: .signature)
+        self.state = try c.decode(AccountSyncState.self, forKey: .state)
+        self.unreadCount = try c.decode(UInt64.self, forKey: .unreadCount)
+        self.lastSyncTs = try c.decodeIfPresent(Int64.self, forKey: .lastSyncTs)
+        self.lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
     }
 }
 

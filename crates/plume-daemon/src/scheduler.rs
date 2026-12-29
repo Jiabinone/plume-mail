@@ -1,5 +1,5 @@
-use crate::{DaemonState, rpc};
-use plume_core::{AccountProtocol, MailSender, OutboxStatus};
+use crate::{DaemonState, attachments, rpc};
+use plume_core::{AccountProtocol, AttachmentMeta, MailSender, OutboxStatus};
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
 use plume_jmap::JmapBackend;
@@ -77,7 +77,7 @@ pub(crate) async fn process_outbox_tick(state: &Arc<DaemonState>) {
                     });
                 }
             }
-            cleanup_attachments(&req.attachments);
+            cleanup_attachments(&state.uploads_dir, &req.attachments);
             rpc::emit_counts(state).await;
             continue;
         }
@@ -129,7 +129,7 @@ pub(crate) async fn process_outbox_tick(state: &Arc<DaemonState>) {
                         });
                     }
                 }
-                cleanup_attachments(&req.attachments);
+                cleanup_attachments(&state.uploads_dir, &req.attachments);
             }
             Err(err) => {
                 if let Ok(failed) = state
@@ -165,6 +165,22 @@ async fn record_local_sent_copy(
     let sent_folder = rpc::resolve_special_folder(&folders, plume_core::SpecialUse::Sent);
     let uid = plume_core::MessageUid((now & 0x7fff_ffff) as u32);
     let msg_id = plume_core::MessageId::new(format!("{}:{}:{}", req.account_id, sent_folder, uid.0));
+    let sent_attachments: Vec<AttachmentMeta> = req
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(idx, att)| {
+            let size_bytes = std::fs::metadata(&att.path).map(|m| m.len()).unwrap_or(0);
+            AttachmentMeta {
+                part_id: idx.to_string(),
+                filename: att.filename.clone(),
+                content_type: att.content_type.clone(),
+                size_bytes,
+                content_id: None,
+                is_inline: false,
+            }
+        })
+        .collect();
     if state
         .store
         .upsert_message(plume_store::UpsertMessageInput {
@@ -188,7 +204,7 @@ async fn record_local_sent_copy(
             snippet: req.text_body.chars().take(160).collect(),
             text_body: req.text_body.clone(),
             html_body: req.html_body.clone(),
-            attachments: vec![],
+            attachments: sent_attachments,
             is_read: true,
             is_starred: false,
             is_draft: false,
@@ -239,7 +255,7 @@ async fn deliver_real_outbox(
     sender.send_message(req).await.map_err(|e| e.to_string())
 }
 
-async fn process_maintenance_tick(state: &Arc<DaemonState>) {
+pub(crate) async fn process_maintenance_tick(state: &Arc<DaemonState>) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     if let Ok(woke) = state.store.wake_expired_snoozes(now).await
@@ -274,9 +290,24 @@ async fn process_maintenance_tick(state: &Arc<DaemonState>) {
         rpc::emit_counts(state).await;
     }
 
+    gc_orphan_uploads(state).await;
+}
+
+pub(crate) async fn gc_orphan_uploads(state: &Arc<DaemonState>) {
+    // Fail safe: if we cannot query pending outbox attachment refs, skip GC so scheduled
+    // attachments are never deleted prematurely.
+    let Ok(pending_upload_ids) = state.store.list_pending_outbox_upload_ids().await else {
+        return;
+    };
+
     // Orphan temp attachment upload GC (> 24h)
     if let Ok(entries) = std::fs::read_dir(&state.uploads_dir) {
         for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str()
+                && pending_upload_ids.contains(name)
+            {
+                continue;
+            }
             if let Ok(meta) = entry.metadata()
                 && let Ok(modified) = meta.modified()
                 && let Ok(age) = modified.elapsed()
@@ -288,8 +319,8 @@ async fn process_maintenance_tick(state: &Arc<DaemonState>) {
     }
 }
 
-fn cleanup_attachments(atts: &[plume_core::OutboxAttachmentRef]) {
+fn cleanup_attachments(uploads_dir: &std::path::Path, atts: &[plume_core::OutboxAttachmentRef]) {
     for att in atts {
-        let _ = std::fs::remove_file(&att.path);
+        let _ = attachments::delete_uploaded_attachment(uploads_dir, &att.upload_id);
     }
 }

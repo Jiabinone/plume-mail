@@ -324,10 +324,24 @@
 "compose.to_placeholder" = "recipient@example.com, ...";
 "compose.cc" = "Cc:";
 "compose.cc_placeholder" = "optional";
+"compose.bcc" = "Bcc:";
+"compose.bcc_placeholder" = "optional";
+"compose.bcc_toggle" = "+ Bcc";
+"compose.bcc_toggle_help" = "Show Bcc recipient field";
 "compose.subject" = "Subject:";
 "compose.subject_placeholder" = "Subject";
 "compose.body_placeholder" = "Write your message…";
 "compose.draft_saved" = "Draft saved";
+"compose.attach.button_help" = "Attach files (max 25 MB total)";
+"compose.attach.panel_prompt" = "Attach";
+"compose.attach.drop_hint" = "Drop files to attach";
+"compose.attach.remove_help" = "Remove %@";
+"compose.attach.total_size" = "%lld files · %@";
+"compose.attach.error.too_large" = "Attachments exceed the 25 MB total limit (%@).";
+"compose.attach.error.read_failed" = "Could not read \"%@\": %@";
+"compose.attach.error.upload_failed" = "Failed to upload \"%@\": %@";
+"compose.attach.error.uploading" = "Please wait for attachments to finish uploading before sending.";
+"compose.attach.error.failed_items" = "Remove failed attachments before sending.";
 "compose.followup_toggle" = "Follow-up in %lldd";
 "compose.followup_days" = "%lldd";
 "compose.confirm_schedule" = "Confirm Schedule";
@@ -480,6 +494,11 @@
 "settings.accounts.delete_confirm.confirm" = "Remove";
 "settings.accounts.saving" = "Saving…";
 "settings.accounts.load_failed" = "Failed to load account configuration: %@";
+"settings.accounts.signature.section" = "Email Signature";
+"settings.accounts.signature.label" = "Signature";
+"settings.accounts.signature.placeholder" = "e.g. Best regards,\nYour Name";
+"settings.accounts.signature.hint" = "Inserted automatically with \"-- \" when composing, replying, or forwarding from this account.";
+"settings.accounts.signature.badge" = "Signature";
 
 /* Account Onboarding Wizard */
 "onboarding.step1.title" = "Add a Mail Account";
@@ -679,6 +698,7 @@
 "error.connection_failed" = "Connection failed: %@";
 "error.invalid_response" = "Invalid response: %@";
 "error.unauthorized" = "Unauthorized (check Bearer token)";
+"error.attachment_too_large" = "Attachment exceeds the %@ size limit.";
 
 /* Sync Progress */
 "sync.status.connecting" = "Connecting…";

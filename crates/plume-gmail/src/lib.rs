@@ -1,5 +1,9 @@
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use lettre::message::{
+    Attachment, Mailbox, MultiPart, SinglePart,
+    header::ContentType,
+};
 use plume_core::{
     AccountConfig, AttachmentMeta, CoreError, DraftRequest, EmailAddress, FetchedMessage,
     FolderInfo, FolderPath, MailBackend, MailSender, MessageFlagsUpdate, MessageUid, Result,
@@ -45,6 +49,75 @@ impl GmailBackend {
         }
         h.max(1)
     }
+
+    fn build_raw_mime(&self, req: &SendRequest) -> Result<Vec<u8>> {
+        let from_mailbox = format_mailbox(
+            self.account.email.name.as_deref(),
+            &self.account.email.address,
+        )?;
+        let mut builder = lettre::Message::builder()
+            .from(from_mailbox)
+            .subject(&req.subject)
+            .message_id(Some(format!("<{}@plume.local>", uuid::Uuid::new_v4())));
+
+        for to in &req.to {
+            builder = builder.to(format_mailbox(to.name.as_deref(), &to.address)?);
+        }
+        for cc in &req.cc {
+            builder = builder.cc(format_mailbox(cc.name.as_deref(), &cc.address)?);
+        }
+        for bcc in &req.bcc {
+            builder = builder.bcc(format_mailbox(bcc.name.as_deref(), &bcc.address)?);
+        }
+        // Gmail API `messages.send` relies on the `Bcc:` header in `raw` to deliver to
+        // BCC recipients (and strips it server-side before delivering to To/Cc).
+        if !req.bcc.is_empty() {
+            builder = builder.keep_bcc();
+        }
+        if let Some(reply_to) = &req.in_reply_to {
+            builder = builder.in_reply_to(reply_to.clone());
+        }
+        if !req.references.is_empty() {
+            builder = builder.references(req.references.join(" "));
+        }
+
+        let body_part = if let Some(html) = &req.html_body {
+            MultiPart::alternative_plain_html(req.text_body.clone(), html.clone())
+        } else {
+            MultiPart::mixed().singlepart(SinglePart::plain(req.text_body.clone()))
+        };
+
+        let message = if req.attachments.is_empty() {
+            builder
+                .multipart(body_part)
+                .map_err(|e| CoreError::Protocol(format!("build gmail mime message: {e}")))?
+        } else {
+            let mut mixed = MultiPart::mixed().multipart(body_part);
+            for att in &req.attachments {
+                let bytes = std::fs::read(&att.path).map_err(|e| {
+                    CoreError::Io(std::io::Error::new(
+                        e.kind(),
+                        format!("read attachment '{}': {e}", att.filename),
+                    ))
+                })?;
+                let ct = ContentType::parse(&att.content_type)
+                    .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+                mixed = mixed.singlepart(Attachment::new(att.filename.clone()).body(bytes, ct));
+            }
+            builder
+                .multipart(mixed)
+                .map_err(|e| CoreError::Protocol(format!("build gmail mime w/ attachments: {e}")))?
+        };
+
+        Ok(message.formatted())
+    }
+}
+
+fn format_mailbox(name: Option<&str>, address: &str) -> Result<Mailbox> {
+    let addr = address
+        .parse()
+        .map_err(|e| CoreError::InvalidArgument(format!("invalid email '{address}': {e}")))?;
+    Ok(Mailbox::new(name.map(ToOwned::to_owned), addr))
 }
 
 #[derive(Deserialize)]
@@ -369,22 +442,13 @@ impl MailBackend for GmailBackend {
 #[async_trait]
 impl MailSender for GmailBackend {
     async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
-        let to_hdr = req
-            .to
-            .iter()
-            .map(|a| a.address.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let raw = format!(
-            "From: {}\r\nTo: {}\r\nSubject: {}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{}",
-            self.account.email.address, to_hdr, req.subject, req.text_body
-        );
+        let raw = self.build_raw_mime(req)?;
         let url = format!("{}/messages/send", self.base_url);
         let resp = self
             .http
             .post(&url)
             .bearer_auth(self.access_token.expose())
-            .json(&serde_json::json!({ "raw": URL_SAFE_NO_PAD.encode(raw.as_bytes()) }))
+            .json(&serde_json::json!({ "raw": URL_SAFE_NO_PAD.encode(&raw) }))
             .send()
             .await
             .map_err(|e| CoreError::Network(format!("gmail send: {e}")))?;
@@ -394,7 +458,7 @@ impl MailSender for GmailBackend {
                 resp.status()
             )));
         }
-        Ok(raw.into_bytes())
+        Ok(raw)
     }
 }
 
@@ -436,6 +500,7 @@ mod tests {
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: None,
         };
         let backend =
             GmailBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
@@ -445,5 +510,266 @@ mod tests {
         assert_eq!(folders[0].special_use, SpecialUse::Inbox);
         assert_eq!(folders[0].unread_count, 3);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn send_message_transmits_rfc5322_mime_with_cc_bcc_threading_and_attachments() {
+        use mail_parser::MessageParser;
+
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let tmp_path = std::env::temp_dir().join(format!("plume-gmail-att-{short}.pdf"));
+        let att_bytes = b"%PDF-1.4\n\x00\xffhello-gmail-att";
+        std::fs::write(&tmp_path, att_bytes).unwrap();
+
+        let captured_body = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured_body.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_str = String::from_utf8_lossy(&req_buf[..pos]);
+                    let content_len = headers_str
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let body_start = pos + 4;
+                    if req_buf.len() >= body_start + content_len {
+                        let body = String::from_utf8_lossy(
+                            &req_buf[body_start..body_start + content_len],
+                        )
+                        .into_owned();
+                        *captured_srv.lock().await = body;
+                        break;
+                    }
+                }
+            }
+            let resp_body = r#"{"id":"gmail-msg-1","threadId":"t1"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(Some("Jiabin".to_owned()), "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GmailBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+
+        let req = SendRequest {
+            account_id: AccountId::new("gmail"),
+            idempotency_key: "k-gmail-1".to_owned(),
+            to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
+            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            subject: "季度评审：Plume 附件测试".to_owned(),
+            text_body: "Plain body text".to_owned(),
+            html_body: Some("<p>HTML body text</p>".to_owned()),
+            in_reply_to: Some("<parent-1@example.com>".to_owned()),
+            references: vec!["<root-0@example.com>".to_owned(), "<parent-1@example.com>".to_owned()],
+            attachments: vec![plume_core::OutboxAttachmentRef {
+                upload_id: "u1".to_owned(),
+                filename: "deck.pdf".to_owned(),
+                content_type: "application/pdf".to_owned(),
+                path: tmp_path.display().to_string(),
+            }],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+
+        let raw_returned = backend.send_message(&req).await.unwrap();
+        server.await.unwrap();
+
+        let json_body: serde_json::Value =
+            serde_json::from_str(&captured_body.lock().await).unwrap();
+        let raw_b64 = json_body["raw"].as_str().unwrap();
+        let raw_bytes = URL_SAFE_NO_PAD.decode(raw_b64).unwrap();
+        assert_eq!(raw_bytes, raw_returned);
+
+        let parsed = MessageParser::default()
+            .parse(&raw_bytes)
+            .expect("valid RFC 5322 MIME message");
+        assert_eq!(parsed.subject(), Some("季度评审：Plume 附件测试"));
+        assert_eq!(
+            parsed.from().unwrap().first().unwrap().address(),
+            Some("me@gmail.com")
+        );
+        assert_eq!(
+            parsed.to().unwrap().first().unwrap().address(),
+            Some("bob@example.com")
+        );
+        assert_eq!(
+            parsed.cc().unwrap().first().unwrap().address(),
+            Some("carol@example.com")
+        );
+        assert_eq!(
+            parsed.bcc().unwrap().first().unwrap().address(),
+            Some("audit@example.com")
+        );
+        assert_eq!(
+            parsed.in_reply_to().and_then(|l| l.first()),
+            Some("parent-1@example.com")
+        );
+        let refs: Vec<&str> = parsed
+            .references()
+            .map(|l| l.iter().collect())
+            .unwrap_or_default();
+        assert_eq!(refs, vec!["root-0@example.com", "parent-1@example.com"]);
+        assert!(parsed.body_text(0).unwrap().contains("Plain body text"));
+        assert!(parsed.body_html(0).unwrap().contains("<p>HTML body text</p>"));
+
+        let atts: Vec<_> = parsed.attachments().collect();
+        assert_eq!(atts.len(), 1);
+        assert_eq!(atts[0].attachment_name(), Some("deck.pdf"));
+        assert_eq!(atts[0].decoded().as_ref(), att_bytes);
+
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[tokio::test]
+    async fn send_message_supports_bcc_only_recipients() {
+        use mail_parser::MessageParser;
+
+        let captured_body = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured_body.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers_str = String::from_utf8_lossy(&req_buf[..pos]);
+                    let content_len = headers_str
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let body_start = pos + 4;
+                    if req_buf.len() >= body_start + content_len {
+                        let body = String::from_utf8_lossy(
+                            &req_buf[body_start..body_start + content_len],
+                        )
+                        .into_owned();
+                        *captured_srv.lock().await = body;
+                        break;
+                    }
+                }
+            }
+            let resp_body = r#"{"id":"gmail-bcc-only","threadId":"t-bcc"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(Some("Jiabin".to_owned()), "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GmailBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+
+        let req = SendRequest {
+            account_id: AccountId::new("gmail"),
+            idempotency_key: "k-gmail-bcc-only".to_owned(),
+            to: vec![],
+            cc: vec![],
+            bcc: vec![EmailAddress::new(
+                Some("Alice".to_owned()),
+                "alice@example.com",
+            )],
+            subject: "BCC-only announcement".to_owned(),
+            text_body: "Confidential update.".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+
+        let raw_returned = backend.send_message(&req).await.unwrap();
+        server.await.unwrap();
+
+        let json_body: serde_json::Value =
+            serde_json::from_str(&captured_body.lock().await).unwrap();
+        let raw_b64 = json_body["raw"].as_str().unwrap();
+        let raw_bytes = URL_SAFE_NO_PAD.decode(raw_b64).unwrap();
+        assert_eq!(raw_bytes, raw_returned);
+
+        let raw_str = String::from_utf8_lossy(&raw_bytes);
+        assert!(
+            raw_str.contains("Bcc:") && raw_str.contains("alice@example.com"),
+            "raw MIME must preserve Bcc header for Gmail API: {raw_str}"
+        );
+
+        let parsed = MessageParser::default()
+            .parse(&raw_bytes)
+            .expect("valid RFC 5322 MIME message");
+        assert!(parsed.to().is_none());
+        assert_eq!(
+            parsed.bcc().unwrap().first().unwrap().address(),
+            Some("alice@example.com")
+        );
     }
 }

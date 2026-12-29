@@ -183,6 +183,8 @@ pub struct AccountConfig {
     pub oauth: Option<OAuthAccountConfig>,
     #[serde(default)]
     pub secret: Option<SecretSource>,
+    #[serde(default)]
+    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +196,8 @@ pub struct AccountInfo {
     pub protocol: AccountProtocol,
     pub enabled: bool,
     pub proxy: Option<String>,
+    #[serde(default)]
+    pub signature: Option<String>,
     pub state: AccountSyncState,
     pub unread_count: u64,
     pub last_sync_ts: Option<i64>,
@@ -950,5 +954,41 @@ mod tests {
             serde_json::to_string(&SmartFolder::Subscriptions).unwrap(),
             "\"subscriptions\""
         );
+    }
+
+    #[test]
+    fn account_config_and_info_signature_defaults_to_none_and_round_trips() {
+        let legacy_cfg_json = r#"{
+            "id": "work",
+            "display_name": "Work",
+            "email": { "name": "Alice", "address": "alice@example.com" }
+        }"#;
+        let cfg: AccountConfig = serde_json::from_str(legacy_cfg_json).unwrap();
+        assert_eq!(cfg.signature, None);
+
+        let with_sig_json = r#"{
+            "id": "work",
+            "display_name": "Work",
+            "email": { "name": "Alice", "address": "alice@example.com" },
+            "signature": "Best regards,\nAlice"
+        }"#;
+        let cfg_with_sig: AccountConfig = serde_json::from_str(with_sig_json).unwrap();
+        assert_eq!(cfg_with_sig.signature.as_deref(), Some("Best regards,\nAlice"));
+
+        let legacy_info_json = r#"{
+            "id": "work",
+            "display_name": "Work",
+            "email": { "name": "Alice", "address": "alice@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "proxy": null,
+            "state": "idle",
+            "unread_count": 0,
+            "last_sync_ts": null,
+            "last_error": null
+        }"#;
+        let info: AccountInfo = serde_json::from_str(legacy_info_json).unwrap();
+        assert_eq!(info.signature, None);
     }
 }

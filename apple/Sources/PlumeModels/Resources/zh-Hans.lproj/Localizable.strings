@@ -324,10 +324,24 @@
 "compose.to_placeholder" = "输入收件人邮箱，回车或逗号分隔";
 "compose.cc" = "抄送：";
 "compose.cc_placeholder" = "选填，输入抄送邮箱";
+"compose.bcc" = "密送：";
+"compose.bcc_placeholder" = "选填，输入密送邮箱";
+"compose.bcc_toggle" = "+ 密送";
+"compose.bcc_toggle_help" = "显示密送收件人栏";
 "compose.subject" = "主题：";
 "compose.subject_placeholder" = "请输入主题";
 "compose.body_placeholder" = "撰写邮件内容…";
 "compose.draft_saved" = "草稿已保存";
+"compose.attach.button_help" = "添加附件（总计不超过 25 MB）";
+"compose.attach.panel_prompt" = "添加附件";
+"compose.attach.drop_hint" = "松开即可添加附件";
+"compose.attach.remove_help" = "移除 %@";
+"compose.attach.total_size" = "共 %lld 个附件 · %@";
+"compose.attach.error.too_large" = "附件总大小超过 25 MB 限制（%@）。";
+"compose.attach.error.read_failed" = "无法读取「%@」：%@";
+"compose.attach.error.upload_failed" = "上传「%@」失败：%@";
+"compose.attach.error.uploading" = "请等待附件上传完成后再发送。";
+"compose.attach.error.failed_items" = "请先移除上传失败的附件后再发送。";
 "compose.followup_toggle" = "%lld 天无回复提醒";
 "compose.followup_days" = "%lld 天";
 "compose.confirm_schedule" = "确认定时发送";
@@ -480,6 +494,11 @@
 "settings.accounts.delete_confirm.confirm" = "移除";
 "settings.accounts.saving" = "正在保存…";
 "settings.accounts.load_failed" = "加载账户配置失败：%@";
+"settings.accounts.signature.section" = "邮件签名";
+"settings.accounts.signature.label" = "签名内容";
+"settings.accounts.signature.placeholder" = "例如：祝好，\n你的名字";
+"settings.accounts.signature.hint" = "使用该账户新建、回复或转发邮件时，将自动在正文末尾附带「-- 」分隔符与签名。";
+"settings.accounts.signature.badge" = "已设签名";
 
 /* Account Onboarding Wizard */
 "onboarding.step1.title" = "添加邮箱账户";
@@ -679,6 +698,7 @@
 "error.connection_failed" = "连接失败：%@";
 "error.invalid_response" = "无效响应：%@";
 "error.unauthorized" = "鉴权失败（请检查 Bearer Token）";
+"error.attachment_too_large" = "附件大小超过 %@ 限制。";
 
 /* Sync Progress */
 "sync.status.connecting" = "正在连接…";

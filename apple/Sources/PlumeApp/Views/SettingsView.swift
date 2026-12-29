@@ -164,6 +164,7 @@ private struct SettingsSidebarTabRow: View {
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSelected)
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.98))
+        .focusEffectDisabled()
         .onHover { isHovered = $0 }
     }
 }
@@ -1070,10 +1071,31 @@ private struct AccountsSettingsTab: View {
             )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(acct.displayName)
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(acct.displayName)
+                        .plumeFont(PlumeTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    if ComposeSignatureHelper.normalize(acct.signature) != nil {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "pencil.line")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(store.l("settings.accounts.signature.badge"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(palette.accentPrimary.opacity(palette.isDark ? 0.14 : 0.10))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.22), lineWidth: 1)
+                        )
+                    }
+                }
                 Text("\(acct.email.address) · \(acct.protocolType.localizedTitle(localeCode: store.effectiveLocaleCode))")
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
@@ -1082,7 +1104,7 @@ private struct AccountsSettingsTab: View {
                 if let p = acct.proxy, !p.isEmpty {
                     Text(store.lf("settings.accounts.proxy_prefix", p))
                         .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkSecondary.opacity(0.85))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -1138,6 +1160,7 @@ private struct EditAccountView: View {
     @State private var emailAddr: String = ""
     @State private var color: AccountColor = .blue
     @State private var enabled: Bool = true
+    @State private var signature: String = ""
     @State private var proxy: String = ""
     @State private var secretInput: String = ""
     @State private var protocolType: AccountProtocol = .imapSmtp
@@ -1223,6 +1246,37 @@ private struct EditAccountView: View {
                         SettingsRowDivider()
 
                         SettingsToggleRow(label: store.l("settings.accounts.edit.enabled"), isOn: $enabled)
+                    }
+
+                    SettingsSectionCard(
+                        title: store.l("settings.accounts.signature.section"),
+                        footer: store.l("settings.accounts.signature.hint")
+                    ) {
+                        ZStack(alignment: .topLeading) {
+                            if signature.isEmpty {
+                                Text(store.l("settings.accounts.signature.placeholder"))
+                                    .plumeFont(PlumeTypography.callout)
+                                    .foregroundStyle(palette.inkTertiary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .allowsHitTesting(false)
+                            }
+                            TextEditor(text: $signature)
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkPrimary)
+                                .scrollContentBackground(.hidden)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 5)
+                        }
+                        .frame(minHeight: 78, maxHeight: 108)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
                     }
 
                     SettingsSectionCard(
@@ -1420,6 +1474,7 @@ private struct EditAccountView: View {
         emailAddr = account.email.address
         color = account.color
         enabled = account.enabled
+        signature = account.signature ?? ""
         proxy = account.proxy ?? ""
         protocolType = account.protocolType
 
@@ -1429,6 +1484,7 @@ private struct EditAccountView: View {
             emailAddr = cfg.email.address
             color = cfg.color
             enabled = cfg.enabled
+            signature = cfg.signature ?? ""
             proxy = cfg.proxy ?? ""
             protocolType = cfg.protocolType
             syncOnStart = cfg.syncOnStart
@@ -1499,7 +1555,8 @@ private struct EditAccountView: View {
             imap: imapCfg,
             smtp: smtpCfg,
             jmapSessionUrl: protocolType == .jmap && !trimmedJmap.isEmpty ? trimmedJmap : nil,
-            oauth: loadedOAuth
+            oauth: loadedOAuth,
+            signature: ComposeSignatureHelper.normalize(signature)
         )
     }
 
@@ -1622,6 +1679,7 @@ private struct SettingsSelectableCard: View {
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSelected)
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.98))
+        .focusEffectDisabled()
         .onHover { isHovered = $0 }
     }
 }

@@ -26,6 +26,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: Some("Best,\nJiabin".to_owned()),
         },
         AccountConfig {
             id: AccountId::new("work"),
@@ -41,6 +42,10 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: Some(
+                "Jiabin Feng\nProduct & Engineering · Plume Studio\njiabin@studio.example.com"
+                    .to_owned(),
+            ),
         },
         AccountConfig {
             id: AccountId::new("icloud"),
@@ -56,6 +61,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             jmap_session_url: None,
             oauth: None,
             secret: None,
+            signature: None,
         },
     ];
 

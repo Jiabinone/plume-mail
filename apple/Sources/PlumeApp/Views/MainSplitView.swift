@@ -24,6 +24,8 @@ struct MainSplitView: View {
                     Group {
                         if case .smart(.tempMail) = store.selection {
                             TempMailAliasListView(store: store)
+                        } else if case .smart(.subscriptions) = store.selection {
+                            SubscriptionHubListView(store: store)
                         } else {
                             MessageListView(store: store)
                         }
@@ -32,12 +34,18 @@ struct MainSplitView: View {
                     .background(palette.canvasList.ignoresSafeArea(.container, edges: .top))
                     .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 440)
                 } detail: {
-                    MessageDetailView(store: store)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                        .background(palette.canvasDetail.ignoresSafeArea(.container, edges: .top))
-                        .overlay(alignment: .bottom) {
-                            floatingToastsOverlay
+                    Group {
+                        if case .smart(.subscriptions) = store.selection {
+                            SubscriptionHubDetailView(store: store)
+                        } else {
+                            MessageDetailView(store: store)
                         }
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background(palette.canvasDetail.ignoresSafeArea(.container, edges: .top))
+                    .overlay(alignment: .bottom) {
+                        floatingToastsOverlay
+                    }
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -163,6 +171,7 @@ struct MainSplitView: View {
                 return appStore.handleEscapeShortcut() ? nil : event
             }
             if case .smart(.tempMail) = appStore.selection { return event }
+            if case .smart(.subscriptions) = appStore.selection { return event }
             if case .smart(.scheduled) = appStore.selection { return event }
             if isNavKey {
                 appStore.selectNextMessage(delta: keyChar == "j" ? 1 : -1)
@@ -205,7 +214,7 @@ struct MainSplitView: View {
                     .lineLimit(1)
                 Spacer(minLength: PlumeMetrics.space2)
                 Button {
-                    Task { await store.refreshAll() }
+                    Task { await store.reconnect() }
                 } label: {
                     Text(store.l("offline.banner.retry"))
                         .plumeFont(PlumeTypography.caption)

@@ -248,7 +248,7 @@
 "snoozed.empty.title" = "暂无稍后提醒的邮件";
 "snoozed.empty.description" = "在任意邮件中按 H、点击顶栏时钟按钮，或点击 AI 待办右侧时钟，即可设定时段推迟处理。";
 "followup.empty.title" = "暂无待跟进邮件";
-"followup.empty.description" = "写信时勾选左下角「无回复提醒跟进」，或在已发送邮件中点击顶栏铃铛按钮，即可在对方未回复时自动提醒。";
+"followup.empty.description" = "写信时勾选左下角「无回复提醒」，或在已发送邮件中点击顶栏铃铛按钮，即可在对方未回复时自动提醒。";
 
 /* Snooze Presets */
 "snooze.1h" = "1 小时后";
@@ -321,13 +321,14 @@
 /* Compose Window */
 "compose.from" = "发件人：";
 "compose.to" = "收件人：";
-"compose.to_placeholder" = "recipient@example.com，多个地址用逗号分隔";
+"compose.to_placeholder" = "输入收件人邮箱，回车或逗号分隔";
 "compose.cc" = "抄送：";
-"compose.cc_placeholder" = "选填";
+"compose.cc_placeholder" = "选填，输入抄送邮箱";
 "compose.subject" = "主题：";
 "compose.subject_placeholder" = "请输入主题";
+"compose.body_placeholder" = "撰写邮件内容…";
 "compose.draft_saved" = "草稿已保存";
-"compose.followup_toggle" = "%lld 天内无回复则提醒跟进";
+"compose.followup_toggle" = "%lld 天无回复提醒";
 "compose.followup_days" = "%lld 天";
 "compose.confirm_schedule" = "确认定时发送";
 "compose.send_in_1h" = "1 小时后发送";
@@ -363,6 +364,30 @@
 "compose.translate.cloud_alert.cancel" = "取消";
 "compose.translate.preview.title" = "翻译预览 · %@";
 "compose.translate.preview.subject_prefix" = "主题：%@";
+
+/* Compose AI Polish */
+"compose.polish.button" = "润色";
+"compose.polish.button_help" = "使用 AI 润色当前草稿";
+"compose.polish.menu.styles_section" = "润色风格";
+"compose.polish.menu.include_subject" = "同时优化主题";
+"compose.polish.menu.open_ai_settings" = "前往设置开启 AI 助手…";
+"compose.polish.style.clarity" = "优化表达";
+"compose.polish.style.professional" = "更专业正式";
+"compose.polish.style.concise" = "更简洁精炼";
+"compose.polish.style.polite" = "更温和礼貌";
+"compose.polish.preview.title" = "AI 润色 · %@";
+"compose.polish.preview.streaming" = "正在润色…";
+"compose.polish.preview.stop" = "停止";
+"compose.polish.preview.replace" = "替换正文";
+"compose.polish.preview.retry" = "重新润色";
+"compose.polish.error.empty" = "请先输入邮件正文或主题再进行润色。";
+"compose.polish.error.local_only_blocked" = "已开启「写信仅使用本地处理」，云端 AI 润色已阻止。可在设置 → 隐私中调整。";
+"compose.polish.error.ai_not_enabled" = "尚未启用 AI 助手，请先在「设置 → AI」中配置模型。";
+"compose.polish.cloud_alert.title" = "发送草稿至云端 AI 润色？";
+"compose.polish.cloud_alert.message" = "仅将当前草稿的主题和正文发送至 %@ 进行润色，收件人、邮件头与附件绝不会上传。";
+"compose.polish.cloud_alert.confirm_once" = "仅本次润色";
+"compose.polish.cloud_alert.confirm_remember" = "润色并记住选择";
+"compose.polish.undo.applied" = "已应用「%@」润色结果。";
 "compose.translate.preview.replace" = "替换正文";
 "compose.translate.preview.insert_bilingual" = "插入双语对照";
 "compose.translate.preview.copy" = "复制译文";
@@ -716,6 +741,7 @@
 "settings.sender_prefs.badge.never_translate" = "永不自动翻译";
 "settings.sender_prefs.badge.light_paper" = "浅色纸面";
 "settings.sender_prefs.badge.dark_adaptive" = "深色适配";
+"settings.sender_prefs.badge.route_category" = "始终归入%@";
 "settings.sender_prefs.reset_help" = "重置该发件人偏好";
 
 /* AI Streaming */
@@ -723,3 +749,73 @@
 "ai.stream.drafting" = "正在起草回复…";
 "ai.stream.stop" = "停止";
 "ai.stream.stop_help" = "停止生成 (Esc)";
+
+/* Smart Triage & Split Inbox */
+"triage.category.primary" = "主要";
+"triage.category.promotions" = "推广广告";
+"triage.category.newsletters" = "订阅资讯";
+"triage.category.updates" = "通知动态";
+"triage.badge.primary" = "主要";
+"triage.badge.promotions" = "推广";
+"triage.badge.newsletters" = "订阅";
+"triage.badge.updates" = "通知";
+"triage.filter.focused" = "聚焦";
+"triage.filter.all" = "全部";
+"triage.filter.noise" = "推广订阅";
+"triage.action.archive_all" = "归档全部";
+"toast.triage_moved" = "已归类为「%@」";
+"toast.triage_saved_for_sender" = "已归类为「%@」并记住此发件人";
+"toast.triage_ai_classified" = "AI 已归类为「%@」";
+"toast.triage_ai_classified_reason" = "AI 分类：%@ — %@";
+"triage.source.rule" = "本地规则";
+"triage.source.ai" = "AI 智能";
+"triage.source.sender_pref" = "发件人规则";
+"triage.source.manual" = "手动归类";
+"triage.banner.classified_by" = "已归类为「%@」· %@";
+"triage.banner.rescue_button" = "移入聚焦";
+"triage.action.ai_reclassify" = "AI 归类";
+"triage.action.ai_classifying" = "正在归类…";
+"triage.menu.help" = "调整邮件分类并记住发件人";
+"triage.menu.section_move" = "归类并记住此发件人";
+
+/* Subscription Hub */
+"smart_folder.subscriptions" = "订阅管理";
+"subscriptions.filter.all" = "全部";
+"subscriptions.filter.inactive" = "建议退订";
+"subscriptions.filter.unsubscribed" = "已退订";
+"subscriptions.header.count" = "%lld 个发件人";
+"subscriptions.ai_digest.button" = "AI 速览";
+"subscriptions.ai_digest.loading" = "生成中…";
+"subscriptions.ai_digest.title" = "AI 订阅速览";
+"subscriptions.ai_digest.refresh" = "刷新";
+"subscriptions.ai_digest.collapse" = "收起";
+"subscriptions.ai_digest.expand" = "展开";
+"subscriptions.ai_digest.open_message" = "查看原信";
+"subscriptions.ai_digest.empty" = "近期没有可汇总的未读订阅邮件。";
+"subscriptions.badge.inactive" = "建议退订";
+"subscriptions.badge.one_click" = "一键退订";
+"subscriptions.badge.unsubscribed" = "已退订";
+"subscriptions.row.recent_30d" = "近30天 %lld 封";
+"subscriptions.row.read_rate" = "阅读 %lld%%";
+"subscriptions.stat.total" = "累计邮件";
+"subscriptions.stat.recent_30d" = "近 30 天";
+"subscriptions.stat.read_rate" = "阅读率";
+"subscriptions.action.one_click_unsubscribe" = "一键退订";
+"subscriptions.action.unsubscribe" = "退订";
+"subscriptions.action.unsubscribing" = "退订中…";
+"subscriptions.action.unsubscribe_and_archive" = "退订并归档";
+"subscriptions.action.archive_history" = "归档全部历史";
+"subscriptions.latest_email.section" = "最近一封邮件";
+"subscriptions.latest_email.open" = "查看邮件";
+"subscriptions.empty_list.title" = "暂无订阅发件人";
+"subscriptions.empty_list.subtitle" = "带有退订头或归类为订阅/推广的发件人会自动聚合在此。";
+"subscriptions.empty_filter.title" = "当前筛选下暂无发件人";
+"subscriptions.empty_detail.title" = "选择一个订阅发件人";
+"subscriptions.empty_detail.subtitle" = "查看近 30 天发信频率与阅读率，支持一键退订或非破坏性归档历史邮件。";
+"subscriptions.toast.unsubscribed_one_click" = "已一键退订 %@";
+"subscriptions.toast.unsubscribed_and_archived" = "已退订 %@ · 归档 %lld 封";
+"subscriptions.toast.opened_url" = "已打开 %@ 的退订页面";
+"subscriptions.toast.opened_mailto" = "已为您生成发送给 %@ 的退订邮件";
+"subscriptions.toast.muted_locally" = "已在本地静音并退订 %@";
+"subscriptions.toast.archived_sender" = "已归档 %lld 封来自 %@ 的邮件";
+"subscriptions.toast.no_messages_to_archive" = "%@ 在收件箱中没有可归档的邮件";

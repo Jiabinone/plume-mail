@@ -199,9 +199,12 @@ struct MessageDetailView: View {
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
 
-            // 3. Cohesive Atelier Cards Stack (OTP, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
+            // 3. Cohesive Atelier Cards Stack (OTP, Triage, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
+            let showTriageBanner = !isDraftDetail(detail)
+                && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
             let showAiCard = shouldShowAiResultCard
             let hasCards = detail.summary.otpCode != nil
+                || showTriageBanner
                 || detail.summary.snoozeUntilTs != nil
                 || detail.summary.followUpAtTs != nil
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
@@ -214,6 +217,12 @@ struct MessageDetailView: View {
                     if let code = detail.summary.otpCode {
                         otpBanner(code: code, service: detail.summary.otpService)
                             .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if showTriageBanner {
+                        triageBanner(detail)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                     }
 
                     if let snoozeTs = detail.summary.snoozeUntilTs {
@@ -248,6 +257,7 @@ struct MessageDetailView: View {
                     }
                 }
                 .padding(.bottom, PlumeMetrics.space3)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
             }
@@ -435,6 +445,29 @@ struct MessageDetailView: View {
                 ) {
                     Task { await store.toggleNeedsReply(detail.summary) }
                 }
+
+                TriageToolbarMenuButton(
+                    currentCategory: detail.summary.category,
+                    isClassifying: store.isClassifyingMessage,
+                    localeCode: store.effectiveLocaleCode,
+                    helpText: store.l("triage.menu.help"),
+                    sectionTitle: store.l("triage.menu.section_move"),
+                    aiReclassifyTitle: store.l(
+                        store.isClassifyingMessage ? "triage.action.ai_classifying" : "triage.action.ai_reclassify"
+                    ),
+                    onSelectCategory: { category in
+                        Task {
+                            await store.setMessageCategory(
+                                messageId: detail.summary.id,
+                                category: category,
+                                applyToSender: true
+                            )
+                        }
+                    },
+                    onAiReclassify: {
+                        Task { await store.runAiClassify(messageId: detail.summary.id) }
+                    }
+                )
             }
 
             if store.isMessageInTrash(detail.summary) || store.isMessageInArchive(detail.summary) {
@@ -718,6 +751,129 @@ struct MessageDetailView: View {
     }
 
     // MARK: - Cohesive Atelier Cards
+
+    private func triageSourceLabel(for source: String?) -> String {
+        switch source {
+        case "ai":
+            return store.l("triage.source.ai")
+        case "sender_pref":
+            return store.l("triage.source.sender_pref")
+        case "manual":
+            return store.l("triage.source.manual")
+        default:
+            return store.l("triage.source.rule")
+        }
+    }
+
+    private func triageBanner(_ detail: MessageDetail) -> some View {
+        let isPromo = detail.summary.category == .promotions
+        let tint = isPromo ? palette.accentWarning : palette.accentAi
+        let iconName = isPromo ? "tag.fill" : "newspaper.fill"
+        let categoryTitle = detail.summary.category.localizedTitle(localeCode: store.effectiveLocaleCode)
+        let sourceLabel = triageSourceLabel(for: detail.summary.categorySource)
+        let normalizedSender = SenderPreference.normalizedAddress(detail.summary.from.address)
+        let isAlreadyUnsubscribed = store.senderPreference(for: detail.summary.from.address)?.unsubscribedAtTs != nil
+        let isUnsubscribingThisSender = store.isUnsubscribingSender.map(SenderPreference.normalizedAddress) == normalizedSender
+
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+            elevation: .flat,
+            accentBarColor: tint,
+            tint: tint
+        ) {
+            HStack(spacing: PlumeMetrics.space2 + 2) {
+                Image(systemName: iconName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+
+                Text(store.lf("triage.banner.classified_by", categoryTitle, sourceLabel))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                HStack(spacing: 6) {
+                    if detail.summary.hasUnsubscribeAction {
+                        if isAlreadyUnsubscribed {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(store.l("subscriptions.badge.unsubscribed"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.semibold)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentSuccess)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.accentSuccessSoft)
+                            )
+                            .overlay(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .strokeBorder(palette.accentSuccess.opacity(0.24), lineWidth: 1)
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                        } else {
+                            PlumeSubtlePillButton(
+                                title: store.l("subscriptions.action.unsubscribe"),
+                                systemImage: detail.summary.unsubscribeOneClick ? "bolt.fill" : "hand.raised.fill",
+                                horizontalPadding: 8,
+                                isLoading: isUnsubscribingThisSender,
+                                isDisabled: store.isUnsubscribingSender != nil
+                            ) {
+                                Task {
+                                    await store.unsubscribeSender(
+                                        senderAddr: detail.summary.from.address,
+                                        messageId: detail.summary.id,
+                                        archiveExisting: false
+                                    )
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                        }
+                    }
+
+                    PlumeSubtlePillButton(
+                        title: store.l(
+                            store.isClassifyingMessage ? "triage.action.ai_classifying" : "triage.action.ai_reclassify"
+                        ),
+                        systemImage: "sparkles",
+                        horizontalPadding: 8,
+                        isDisabled: store.isClassifyingMessage
+                    ) {
+                        Task { await store.runAiClassify(messageId: detail.summary.id) }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+
+                    PlumeSubtlePillButton(
+                        title: store.l("triage.banner.rescue_button"),
+                        prominentTint: tint,
+                        horizontalPadding: 8,
+                        isDisabled: store.isClassifyingMessage
+                    ) {
+                        Task {
+                            await store.setMessageCategory(
+                                messageId: detail.summary.id,
+                                category: .primary,
+                                applyToSender: true
+                            )
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                }
+            }
+        }
+    }
 
     private func snoozeStatusBanner(_ detail: MessageDetail, untilTs: Int64) -> some View {
         let formatted = ReminderTimeFormatter.compactLabel(
@@ -2323,10 +2479,107 @@ struct MessageDetailView: View {
 
 // MARK: - Private Atelier Controls
 
+private struct TriageToolbarMenuButton: View {
+    let currentCategory: MailCategory
+    let isClassifying: Bool
+    let localeCode: String
+    let helpText: String
+    let sectionTitle: String
+    let aiReclassifyTitle: String
+    let onSelectCategory: (MailCategory) -> Void
+    let onAiReclassify: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering: Bool = false
+
+    private var isActive: Bool {
+        currentCategory != .primary
+    }
+
+    private var activeTint: Color {
+        switch currentCategory {
+        case .promotions: palette.accentWarning
+        case .newsletters: palette.accentAi
+        case .updates: palette.accentPrimary
+        case .primary: palette.accentPrimary
+        }
+    }
+
+    private var foregroundColor: Color {
+        if isActive {
+            return activeTint
+        }
+        return isHovering ? palette.inkPrimary : palette.inkSecondary
+    }
+
+    private var backgroundFill: Color {
+        if isActive {
+            return activeTint.opacity(palette.isDark ? 0.20 : 0.13)
+        }
+        return isHovering ? palette.surfaceHover : .clear
+    }
+
+    var body: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+        Menu {
+            Section(sectionTitle) {
+                ForEach(MailCategory.allCases) { category in
+                    Button {
+                        onSelectCategory(category)
+                    } label: {
+                        HStack {
+                            Text(category.localizedTitle(localeCode: localeCode))
+                            if category == currentCategory {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                onAiReclassify()
+            } label: {
+                Label(aiReclassifyTitle, systemImage: "sparkles")
+            }
+            .disabled(isClassifying)
+        } label: {
+            Group {
+                if isClassifying {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: "tray.2")
+                        .font(.system(size: 13, weight: isActive ? .semibold : .medium))
+                        .foregroundStyle(foregroundColor)
+                }
+            }
+            .frame(width: PlumeMetrics.iconButtonSize, height: PlumeMetrics.iconButtonSize)
+            .background(shape.fill(backgroundFill))
+            .contentShape(shape)
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .focusEffectDisabled()
+        .fixedSize()
+        .onHover { isHovering = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
 struct PlumeSubtlePillButton: View {
     let title: String
     var systemImage: String? = nil
     var prominentTint: Color? = nil
+    var horizontalPadding: CGFloat = 10
+    var isLoading: Bool = false
     var isDisabled: Bool = false
     let action: () -> Void
 
@@ -2335,9 +2588,15 @@ struct PlumeSubtlePillButton: View {
     @State private var isHovering: Bool = false
 
     var body: some View {
+        let effectivelyDisabled = isDisabled || isLoading
         Button(action: action) {
             HStack(spacing: 5) {
-                if let systemImage {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                        .frame(width: 11, height: 11)
+                } else if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 11, weight: .semibold))
                 }
@@ -2347,7 +2606,7 @@ struct PlumeSubtlePillButton: View {
                     .lineLimit(1)
             }
             .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 5)
             .background(
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
@@ -2361,8 +2620,8 @@ struct PlumeSubtlePillButton: View {
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
         }
         .buttonStyle(PlumePressButtonStyle())
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.55 : 1)
+        .disabled(effectivelyDisabled)
+        .opacity(effectivelyDisabled ? 0.55 : 1)
         .onHover { isHovering = $0 }
     }
 

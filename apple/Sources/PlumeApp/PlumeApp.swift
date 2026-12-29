@@ -30,6 +30,7 @@ struct PlumeMailApp: App {
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
         }
+        .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1200, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
@@ -254,6 +255,7 @@ struct PlumeMailApp: App {
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 660, height: 520)
 
         Settings {

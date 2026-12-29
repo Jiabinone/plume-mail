@@ -1959,6 +1959,26 @@ private struct PrivacySettingsTab: View {
                             background: palette.surfaceSubtle
                         )
                     }
+
+                    if let defaultCategory = pref.defaultCategory {
+                        let (fg, bg) = senderCategoryBadgeColors(for: defaultCategory)
+                        senderPrefBadge(
+                            store.lf(
+                                "settings.sender_prefs.badge.route_category",
+                                defaultCategory.localizedTitle(localeCode: store.effectiveLocaleCode)
+                            ),
+                            foreground: fg,
+                            background: bg
+                        )
+                    }
+
+                    if pref.unsubscribedAtTs != nil {
+                        senderPrefBadge(
+                            store.l("subscriptions.badge.unsubscribed"),
+                            foreground: palette.accentSuccess,
+                            background: palette.accentSuccessSoft
+                        )
+                    }
                 }
             }
 
@@ -1988,6 +2008,19 @@ private struct PrivacySettingsTab: View {
         return parts.joined(separator: " · ")
     }
 
+    private func senderCategoryBadgeColors(for category: MailCategory) -> (Color, Color) {
+        switch category {
+        case .primary:
+            (palette.accentPrimary, palette.accentPrimarySoft)
+        case .promotions:
+            (palette.accentWarning, palette.accentWarningSoft)
+        case .newsletters:
+            (palette.accentAi, palette.accentAiSoft)
+        case .updates:
+            (palette.inkSecondary, palette.surfaceSubtle)
+        }
+    }
+
     private func senderPrefBadge(_ text: String, foreground: Color, background: Color) -> some View {
         Text(text)
             .plumeFont(PlumeTypography.timestamp)
@@ -1999,6 +2032,7 @@ private struct PrivacySettingsTab: View {
                     .fill(background)
             )
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

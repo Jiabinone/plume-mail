@@ -248,6 +248,7 @@ pub enum SmartFolder {
     Scheduled,
     Drafts,
     Sent,
+    Subscriptions,
     TempMail,
     Archive,
     Trash,
@@ -263,6 +264,43 @@ pub struct AttachmentMeta {
     pub content_id: Option<String>,
     #[serde(default)]
     pub is_inline: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailCategory {
+    #[default]
+    Primary,
+    Promotions,
+    Newsletters,
+    Updates,
+}
+
+impl MailCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Promotions => "promotions",
+            Self::Newsletters => "newsletters",
+            Self::Updates => "updates",
+        }
+    }
+
+    pub fn parse_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "primary" => Some(Self::Primary),
+            "promotions" | "promotion" | "promo" | "ads" | "ad" => Some(Self::Promotions),
+            "newsletters" | "newsletter" => Some(Self::Newsletters),
+            "updates" | "update" => Some(Self::Updates),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for MailCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,6 +325,16 @@ pub struct MessageSummary {
     pub follow_up_at_ts: Option<i64>,
     pub otp_code: Option<String>,
     pub otp_service: Option<String>,
+    #[serde(default)]
+    pub category: MailCategory,
+    #[serde(default = "default_category_source")]
+    pub category_source: String,
+    #[serde(default)]
+    pub unsubscribe_url: Option<String>,
+    #[serde(default)]
+    pub unsubscribe_mailto: Option<String>,
+    #[serde(default)]
+    pub unsubscribe_one_click: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -683,6 +731,10 @@ pub struct SenderPreference {
     #[serde(default)]
     pub force_light_paper: Option<bool>,
     #[serde(default)]
+    pub default_category: Option<MailCategory>,
+    #[serde(default)]
+    pub unsubscribed_at_ts: Option<i64>,
+    #[serde(default)]
     pub updated_at_ts: i64,
 }
 
@@ -692,7 +744,35 @@ impl SenderPreference {
             && self.display_mode.is_none()
             && self.engine.is_none()
             && self.force_light_paper.is_none()
+            && self.default_category.is_none()
+            && self.unsubscribed_at_ts.is_none()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubscriptionSenderSummary {
+    pub sender_addr: String,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    pub account_id: AccountId,
+    #[serde(default)]
+    pub category: MailCategory,
+    pub total_count: u64,
+    pub recent_30d_count: u64,
+    pub unread_count: u64,
+    pub read_rate_pct: u8,
+    pub is_inactive: bool,
+    pub latest_message_id: MessageId,
+    pub latest_subject: String,
+    pub latest_date_ts: i64,
+    #[serde(default)]
+    pub unsubscribe_url: Option<String>,
+    #[serde(default)]
+    pub unsubscribe_mailto: Option<String>,
+    #[serde(default)]
+    pub unsubscribe_one_click: bool,
+    #[serde(default)]
+    pub unsubscribed_at_ts: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,6 +786,12 @@ pub struct SmartFolderCounts {
     pub scheduled: u64,
     pub drafts: u64,
     pub temp_mail: u64,
+    #[serde(default)]
+    pub subscriptions: u64,
+    #[serde(default)]
+    pub inbox_promotions: u64,
+    #[serde(default)]
+    pub inbox_newsletters: u64,
 }
 
 fn default_true() -> bool {
@@ -740,6 +826,10 @@ fn default_background_sync_interval_secs() -> u64 {
     60
 }
 
+fn default_category_source() -> String {
+    "rule".to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,5 +855,100 @@ mod tests {
         assert_eq!(decoded.language, "system");
         assert!(decoded.imap_idle_enabled);
         assert_eq!(decoded.background_sync_interval_secs, 60);
+    }
+
+    #[test]
+    fn mail_category_serde_and_default() {
+        assert_eq!(MailCategory::default(), MailCategory::Primary);
+        for (cat, expected) in [
+            (MailCategory::Primary, "\"primary\""),
+            (MailCategory::Promotions, "\"promotions\""),
+            (MailCategory::Newsletters, "\"newsletters\""),
+            (MailCategory::Updates, "\"updates\""),
+        ] {
+            let s = serde_json::to_string(&cat).unwrap();
+            assert_eq!(s, expected);
+            let back: MailCategory = serde_json::from_str(&s).unwrap();
+            assert_eq!(back, cat);
+        }
+    }
+
+    #[test]
+    fn message_summary_legacy_json_defaults_category_and_source() {
+        let legacy_json = r#"{
+            "id": "acc:INBOX:1",
+            "account_id": "acc",
+            "folder_path": "INBOX",
+            "uid": 1,
+            "message_id_header": null,
+            "thread_id": "t1",
+            "subject": "Hello",
+            "from": {"name": "Alice", "address": "alice@example.com"},
+            "to": [],
+            "date_ts": 1700000000,
+            "snippet": "Hi",
+            "is_read": false,
+            "is_starred": false,
+            "is_draft": false,
+            "has_attachments": false,
+            "needs_reply": false,
+            "snooze_until_ts": null,
+            "follow_up_at_ts": null,
+            "otp_code": null,
+            "otp_service": null
+        }"#;
+        let decoded: MessageSummary = serde_json::from_str(legacy_json).expect("decode legacy summary");
+        assert_eq!(decoded.category, MailCategory::Primary);
+        assert_eq!(decoded.category_source, "rule");
+        assert_eq!(decoded.unsubscribe_url, None);
+        assert_eq!(decoded.unsubscribe_mailto, None);
+        assert!(!decoded.unsubscribe_one_click);
+    }
+
+    #[test]
+    fn sender_preference_default_category_and_is_empty() {
+        let legacy_json = r#"{
+            "sender_addr": "promo@shop.com",
+            "updated_at_ts": 100
+        }"#;
+        let decoded: SenderPreference = serde_json::from_str(legacy_json).expect("decode legacy pref");
+        assert_eq!(decoded.default_category, None);
+        assert_eq!(decoded.unsubscribed_at_ts, None);
+        assert!(decoded.is_empty());
+
+        let with_cat = SenderPreference {
+            default_category: Some(MailCategory::Promotions),
+            ..decoded.clone()
+        };
+        assert!(!with_cat.is_empty());
+
+        let with_unsub = SenderPreference {
+            unsubscribed_at_ts: Some(1_700_000_000),
+            ..decoded
+        };
+        assert!(!with_unsub.is_empty());
+    }
+
+    #[test]
+    fn smart_folder_counts_legacy_json_defaults_noise_counts_to_zero() {
+        let legacy_json = r#"{
+            "unified_inbox": 5,
+            "needs_reply": 2,
+            "follow_up": 1,
+            "snoozed": 0,
+            "verification_codes": 1,
+            "starred": 1,
+            "scheduled": 0,
+            "drafts": 1,
+            "temp_mail": 0
+        }"#;
+        let decoded: SmartFolderCounts = serde_json::from_str(legacy_json).expect("decode legacy counts");
+        assert_eq!(decoded.subscriptions, 0);
+        assert_eq!(decoded.inbox_promotions, 0);
+        assert_eq!(decoded.inbox_newsletters, 0);
+        assert_eq!(
+            serde_json::to_string(&SmartFolder::Subscriptions).unwrap(),
+            "\"subscriptions\""
+        );
     }
 }

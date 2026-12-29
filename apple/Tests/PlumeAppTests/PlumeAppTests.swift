@@ -160,6 +160,20 @@ import PlumeClient
             let title = group.localizedTitle(localeCode: locale)
             #expect(!title.hasPrefix("date_group."), "Unresolved date group \(group) for \(locale)")
         }
+        for style in ComposePolishStyle.allCases {
+            let title = style.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("compose.polish.style."), "Unresolved polish style \(style) for \(locale)")
+        }
+        for category in MailCategory.allCases {
+            let title = category.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("triage.category."), "Unresolved triage category \(category) for \(locale)")
+            let badge = category.shortBadgeTitle(localeCode: locale)
+            #expect(!badge.hasPrefix("triage.badge."), "Unresolved triage badge \(category) for \(locale)")
+        }
+        for filter in InboxTriageFilter.allCases {
+            let title = filter.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("triage.filter."), "Unresolved triage filter \(filter) for \(locale)")
+        }
     }
     #expect(AppAppearance.from(code: "dark") == .dark)
     #expect(AppAppearance.from(code: "LIGHT") == .light)
@@ -770,6 +784,11 @@ import PlumeClient
         "date_group.",
         "onboarding.",
         "ai.draft_intent.",
+        "compose.polish.style.",
+        "triage.category.",
+        "triage.badge.",
+        "triage.filter.",
+        "subscriptions.filter.",
     ]
 
     let orphaned = en.keys.sorted().filter { key in
@@ -1835,4 +1854,1193 @@ import PlumeClient
     let setParams = box.requests[0]["params"] as? [String: Any]
     #expect(setParams?["message_id"] as? String == "acc:Sent:9")
     #expect(setParams?["remind_at_ts"] as? Int == 1_735_536_000)
+}
+
+@Test func composePolishStreamParserAndEventDecodingWorkCleanly() {
+    // Body-only strips markdown fences
+    let fenced = ComposePolishStreamParser.parse("```\nPolished body text.\n```", includeSubject: false)
+    #expect(fenced.subject == nil)
+    #expect(fenced.body == "Polished body text.")
+
+    // Partial prefix while streaming does not flash raw "SUBJ"
+    let partial = ComposePolishStreamParser.parse("SUBJ", includeSubject: true)
+    #expect(partial.subject == nil)
+    #expect(partial.body == "")
+
+    // Subject + separator + body
+    let full = ComposePolishStreamParser.parse(
+        "SUBJECT: Launch Sync — Tue 10:00 AM\n---\nHi Alex,\n\nPlease confirm Tuesday at 10:00 AM.",
+        includeSubject: true
+    )
+    #expect(full.subject == "Launch Sync — Tue 10:00 AM")
+    #expect(full.body == "Hi Alex,\n\nPlease confirm Tuesday at 10:00 AM.")
+
+    // Chinese subject prefix
+    let zh = ComposePolishStreamParser.parse(
+        "主题：下周评审时间确认\n---\n您好，请确认周二上午 10:00。",
+        includeSubject: true
+    )
+    #expect(zh.subject == "下周评审时间确认")
+    #expect(zh.body == "您好，请确认周二上午 10:00。")
+
+    // DaemonEvent.decode handles polish_text completion & error payloads
+    let completedJson = """
+    {"type":"ai_stream_completed","stream_id":"pol-1","message_id":"compose:polish","kind":"polish_text","result":{"subject":"Polished Subject","body":"Polished Body"}}
+    """
+    let completedEv = DaemonEvent.decode(from: Data(completedJson.utf8))
+    if case let .aiStreamCompleted(streamId, messageId, kind, summaryResult, draftResult) = completedEv {
+        #expect(streamId == "pol-1")
+        #expect(messageId == "compose:polish")
+        #expect(kind == "polish_text")
+        #expect(summaryResult == nil)
+        #expect(draftResult?.subject == "Polished Subject")
+        #expect(draftResult?.body == "Polished Body")
+    } else {
+        Issue.record("Expected aiStreamCompleted for polish_text, got \(completedEv)")
+    }
+}
+
+@Test func aiPolishTextStreamClientContractSendsExpectedRpcParams() async throws {
+    let short = String(UUID().uuidString.prefix(8))
+    let sockPath = "/tmp/plume-pol-\(short).sock"
+    unlink(sockPath)
+    defer { unlink(sockPath) }
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = sockPath.utf8CString
+    withUnsafeMutablePointer(to: &addr.sun_path) { sunPathPtr in
+        sunPathPtr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dst in
+            for i in 0..<pathBytes.count {
+                dst[i] = pathBytes[i]
+            }
+        }
+    }
+    let bindOk = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindOk == 0)
+    #expect(Darwin.listen(listenFd, 4) == 0)
+
+    final class RequestBox: @unchecked Sendable {
+        var request: [String: Any]? = nil
+    }
+    let box = RequestBox()
+
+    let serverTask = Task.detached {
+        defer { Darwin.close(listenFd) }
+        let conn = Darwin.accept(listenFd, nil, nil)
+        guard conn >= 0 else { return }
+        defer { Darwin.close(conn) }
+
+        var raw = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(conn, &chunk, chunk.count)
+            if n <= 0 { break }
+            raw.append(contentsOf: chunk[0..<n])
+            if raw.contains(0x0A) { break }
+        }
+        guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+              let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+              let id = reqObj["id"] as? String else {
+            return
+        }
+        box.request = reqObj
+        let respObj: [String: Any] = ["id": id, "result": ["stream_id": "polish-rpc-42"]]
+        if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+            respData.append(0x0A)
+            _ = respData.withUnsafeBytes { ptr in
+                Darwin.write(conn, ptr.baseAddress, respData.count)
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let res = try await client.aiPolishTextStream(
+        subject: "Launch Sync",
+        body: "Please confirm Tuesday 10:00 AM.",
+        style: .professional,
+        includeSubject: true,
+        streamId: "polish-rpc-42"
+    )
+    #expect(res.streamId == "polish-rpc-42")
+
+    await serverTask.value
+    #expect(box.request?["method"] as? String == "ai.polish_text_stream")
+    let params = box.request?["params"] as? [String: Any]
+    #expect(params?["subject"] as? String == "Launch Sync")
+    #expect(params?["body"] as? String == "Please confirm Tuesday 10:00 AM.")
+    #expect(params?["style"] as? String == "professional")
+    #expect(params?["include_subject"] as? Bool == true)
+    #expect(params?["stream_id"] as? String == "polish-rpc-42")
+}
+
+@Test func followUpEmptyCopyMatchesComposeToggle() {
+    let zhEmpty = L10n.string("followup.empty.description", localeCode: "zh-Hans")
+    let zhToggle = L10n.format("compose.followup_toggle", localeCode: "zh-Hans", Int64(3))
+    #expect(zhToggle == "3 天无回复提醒")
+    #expect(zhEmpty.contains("无回复提醒"))
+    #expect(!zhEmpty.contains("无回复提醒跟进"))
+
+    let enEmpty = L10n.string("followup.empty.description", localeCode: "en")
+    let enToggle = L10n.format("compose.followup_toggle", localeCode: "en", Int64(3))
+    #expect(enToggle == "Follow-up in 3d")
+    #expect(enEmpty.contains("Follow-up"))
+    #expect(!enEmpty.contains("Follow-up if no reply"))
+}
+
+@Test func triageModelsDecodeLegacyDefaultsAndEncodeSenderCategory() throws {
+    // 1. MailCategory & InboxTriageFilter contracts
+    #expect(MailCategory.allCases == [.primary, .promotions, .newsletters, .updates])
+    #expect(InboxTriageFilter.focused.rpcCategoryFilter == "focused")
+    #expect(InboxTriageFilter.all.rpcCategoryFilter == nil)
+    #expect(InboxTriageFilter.noise.rpcCategoryFilter == "noise")
+
+    // 2. MessageSummary legacy JSON (no category / category_source) defaults cleanly
+    let legacySummaryJson = """
+    {
+      "id": "acc:INBOX:1",
+      "account_id": "acc",
+      "folder_path": "INBOX",
+      "uid": 1,
+      "thread_id": "t1",
+      "subject": "Hello",
+      "from": {"name": "Bob", "address": "bob@example.com"},
+      "to": [],
+      "date_ts": 1735276800,
+      "snippet": "Hi",
+      "is_read": false,
+      "is_starred": false,
+      "is_draft": false,
+      "has_attachments": false,
+      "needs_reply": false
+    }
+    """.data(using: .utf8)!
+    let legacySummary = try JSONDecoder().decode(MessageSummary.self, from: legacySummaryJson)
+    #expect(legacySummary.category == .primary)
+    #expect(legacySummary.categorySource == nil)
+
+    // Enriched MessageSummary decodes category and category_source
+    let promoSummaryJson = """
+    {
+      "id": "acc:INBOX:2",
+      "account_id": "acc",
+      "folder_path": "INBOX",
+      "uid": 2,
+      "thread_id": "t2",
+      "subject": "50% Off Flash Sale",
+      "from": {"name": "Shop", "address": "deals@shop.example"},
+      "to": [],
+      "date_ts": 1735276800,
+      "snippet": "Limited time offer",
+      "is_read": false,
+      "is_starred": false,
+      "is_draft": false,
+      "has_attachments": false,
+      "needs_reply": false,
+      "category": "promotions",
+      "category_source": "ai"
+    }
+    """.data(using: .utf8)!
+    let promoSummary = try JSONDecoder().decode(MessageSummary.self, from: promoSummaryJson)
+    #expect(promoSummary.category == .promotions)
+    #expect(promoSummary.categorySource == "ai")
+
+    // 3. SmartFolderCounts legacy JSON defaults inbox_promotions & inbox_newsletters to 0
+    let legacyCountsJson = """
+    {
+      "unified_inbox": 10,
+      "needs_reply": 2,
+      "follow_up": 1,
+      "snoozed": 0,
+      "verification_codes": 1,
+      "starred": 3,
+      "scheduled": 0,
+      "drafts": 1,
+      "temp_mail": 0
+    }
+    """.data(using: .utf8)!
+    let legacyCounts = try JSONDecoder().decode(SmartFolderCounts.self, from: legacyCountsJson)
+    #expect(legacyCounts.inboxPromotions == 0)
+    #expect(legacyCounts.inboxNewsletters == 0)
+    #expect(legacyCounts.inboxNoiseCount == 0)
+
+    let enrichedCountsJson = """
+    {
+      "unified_inbox": 10,
+      "needs_reply": 2,
+      "follow_up": 1,
+      "snoozed": 0,
+      "verification_codes": 1,
+      "starred": 3,
+      "scheduled": 0,
+      "drafts": 1,
+      "temp_mail": 0,
+      "inbox_promotions": 4,
+      "inbox_newsletters": 3
+    }
+    """.data(using: .utf8)!
+    let enrichedCounts = try JSONDecoder().decode(SmartFolderCounts.self, from: enrichedCountsJson)
+    #expect(enrichedCounts.inboxPromotions == 4)
+    #expect(enrichedCounts.inboxNewsletters == 3)
+    #expect(enrichedCounts.inboxNoiseCount == 7)
+
+    // 4. SenderPreference.defaultCategory explicit-null encoding and isEmpty
+    let withCategory = SenderPreference(
+        senderAddr: "deals@shop.example",
+        defaultCategory: .promotions
+    )
+    #expect(!withCategory.isEmpty)
+    let encodedWithCat = try JSONEncoder().encode(withCategory)
+    let objWithCat = try #require(try JSONSerialization.jsonObject(with: encodedWithCat) as? [String: Any])
+    #expect(objWithCat["default_category"] as? String == "promotions")
+    let decodedWithCat = try JSONDecoder().decode(SenderPreference.self, from: encodedWithCat)
+    #expect(decodedWithCat.defaultCategory == .promotions)
+
+    let clearedCat = SenderPreference(senderAddr: "deals@shop.example")
+    #expect(clearedCat.isEmpty)
+    let encodedCleared = try JSONEncoder().encode(clearedCat)
+    let objCleared = try #require(try JSONSerialization.jsonObject(with: encodedCleared) as? [String: Any])
+    #expect(objCleared["default_category"] is NSNull)
+
+    // 5. AiClassifyMessageResult decodes cleanly
+    let classifyJson = """
+    {
+      "message": {
+        "id": "acc:INBOX:2",
+        "account_id": "acc",
+        "folder_path": "INBOX",
+        "uid": 2,
+        "thread_id": "t2",
+        "subject": "50% Off Flash Sale",
+        "from": {"name": "Shop", "address": "deals@shop.example"},
+        "to": [],
+        "date_ts": 1735276800,
+        "snippet": "Limited time offer",
+        "is_read": false,
+        "is_starred": false,
+        "is_draft": false,
+        "has_attachments": false,
+        "needs_reply": false,
+        "category": "promotions",
+        "category_source": "ai"
+      },
+      "category": "promotions",
+      "reason": "Promotional discount campaign"
+    }
+    """.data(using: .utf8)!
+    let classifyRes = try JSONDecoder().decode(AiClassifyMessageResult.self, from: classifyJson)
+    #expect(classifyRes.category == .promotions)
+    #expect(classifyRes.reason == "Promotional discount campaign")
+    #expect(classifyRes.message.id == "acc:INBOX:2")
+    #expect(classifyRes.message.category == .promotions)
+}
+
+@Test func triageDetailAndSettingsLocalizationContract() {
+    let requiredKeys = [
+        "triage.source.rule",
+        "triage.source.ai",
+        "triage.source.sender_pref",
+        "triage.source.manual",
+        "triage.banner.classified_by",
+        "triage.banner.rescue_button",
+        "triage.action.ai_reclassify",
+        "triage.action.ai_classifying",
+        "triage.menu.help",
+        "triage.menu.section_move",
+        "settings.sender_prefs.badge.route_category",
+    ]
+
+    for locale in AppLanguage.supportedLocaleCodes {
+        for key in requiredKeys {
+            let resolved = L10n.string(key, localeCode: locale)
+            #expect(resolved != key, "Missing localization key \(key) for \(locale)")
+            #expect(!resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+
+        let promoTitle = MailCategory.promotions.localizedTitle(localeCode: locale)
+        let ruleSource = L10n.string("triage.source.rule", localeCode: locale)
+        let bannerText = L10n.format("triage.banner.classified_by", localeCode: locale, promoTitle, ruleSource)
+        #expect(bannerText.contains(promoTitle))
+        #expect(bannerText.contains(ruleSource))
+
+        for category in MailCategory.allCases {
+            let catTitle = category.localizedTitle(localeCode: locale)
+            let badgeText = L10n.format("settings.sender_prefs.badge.route_category", localeCode: locale, catTitle)
+            #expect(badgeText.contains(catTitle))
+        }
+    }
+
+    // SenderPreference with only defaultCategory is active and clears cleanly on reset
+    var pref = SenderPreference(senderAddr: "promo@brand.example", defaultCategory: .promotions)
+    #expect(!pref.isEmpty)
+    #expect(pref.defaultCategory == .promotions)
+    pref.defaultCategory = nil
+    #expect(pref.isEmpty)
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsTriageContract() async throws {
+    let sockPath = "/tmp/plume-triage-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var requests: [[String: Any]] = []
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<3 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                continue
+            }
+            let params = reqObj["params"] as? [String: Any] ?? [:]
+            box.requests.append(reqObj)
+
+            func makeSummary(category: String, source: String) -> [String: Any] {
+                [
+                    "id": "acc:INBOX:2",
+                    "account_id": "acc",
+                    "folder_path": "INBOX",
+                    "uid": 2,
+                    "thread_id": "t-2",
+                    "subject": "Weekly Digest",
+                    "from": ["name": "Digest", "address": "news@digest.example"],
+                    "to": [["address": "me@example.com"]],
+                    "date_ts": 1_735_276_800,
+                    "snippet": "Top stories this week",
+                    "is_read": false,
+                    "is_starred": false,
+                    "is_draft": false,
+                    "has_attachments": false,
+                    "needs_reply": false,
+                    "category": category,
+                    "category_source": source,
+                ]
+            }
+
+            let resultObj: Any
+            switch method {
+            case "messages.list":
+                resultObj = [makeSummary(category: "primary", source: "rule")]
+            case "messages.set_category":
+                let cat = params["category"] as? String ?? "primary"
+                resultObj = makeSummary(category: cat, source: "manual")
+            case "ai.classify_message":
+                resultObj = [
+                    "message": makeSummary(category: "newsletters", source: "ai"),
+                    "category": "newsletters",
+                    "reason": "Subscribed weekly digest",
+                ]
+            default:
+                resultObj = [:]
+            }
+
+            let respObj: [String: Any] = ["id": id, "result": resultObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+
+    let listed = try await client.listMessages(
+        smartFolder: .unifiedInbox,
+        unreadOnly: false,
+        categoryFilter: "focused",
+        limit: 50
+    )
+    #expect(listed.count == 1)
+    #expect(listed[0].category == .primary)
+
+    let updated = try await client.setMessageCategory(
+        messageId: "acc:INBOX:2",
+        category: .primary,
+        applyToSender: true
+    )
+    #expect(updated.category == .primary)
+    #expect(updated.categorySource == "manual")
+
+    let classified = try await client.aiClassifyMessage(
+        messageId: "acc:INBOX:2",
+        outputLanguage: "zh-CN"
+    )
+    #expect(classified.category == .newsletters)
+    #expect(classified.reason == "Subscribed weekly digest")
+    #expect(classified.message.category == .newsletters)
+    #expect(classified.message.categorySource == "ai")
+
+    await serverTask.value
+    #expect(box.requests.map { $0["method"] as? String } == [
+        "messages.list",
+        "messages.set_category",
+        "ai.classify_message",
+    ])
+    let listParams = box.requests[0]["params"] as? [String: Any]
+    #expect(listParams?["category_filter"] as? String == "focused")
+    let setParams = box.requests[1]["params"] as? [String: Any]
+    #expect(setParams?["message_id"] as? String == "acc:INBOX:2")
+    #expect(setParams?["category"] as? String == "primary")
+    #expect(setParams?["apply_to_sender"] as? Bool == true)
+    let aiParams = box.requests[2]["params"] as? [String: Any]
+    #expect(aiParams?["message_id"] as? String == "acc:INBOX:2")
+    #expect(aiParams?["output_language"] as? String == "zh-CN")
+}
+
+@Test func noiseArchiveTargetsOnlyAllowsNoiseInCleanUnifiedInboxState() throws {
+    func makeSummary(id: String, category: String) throws -> MessageSummary {
+        let json = """
+        {
+          "id": "\(id)",
+          "account_id": "acc",
+          "folder_path": "INBOX",
+          "uid": 1,
+          "thread_id": "t-\(id)",
+          "subject": "Subject \(id)",
+          "from": {"name": "Sender", "address": "sender@example.com"},
+          "to": [{"address": "me@example.com"}],
+          "date_ts": 1735276800,
+          "snippet": "",
+          "is_read": false,
+          "is_starred": false,
+          "is_draft": false,
+          "has_attachments": false,
+          "needs_reply": false,
+          "category": "\(category)"
+        }
+        """
+        return try JSONDecoder().decode(MessageSummary.self, from: Data(json.utf8))
+    }
+
+    let mixed = try [
+        makeSummary(id: "m-primary", category: "primary"),
+        makeSummary(id: "m-promo", category: "promotions"),
+        makeSummary(id: "m-update", category: "updates"),
+        makeSummary(id: "m-news", category: "newsletters"),
+    ]
+    let focusedOnly = try [
+        makeSummary(id: "m-primary", category: "primary"),
+        makeSummary(id: "m-update", category: "updates"),
+    ]
+
+    // Clean Unified Inbox + Noise filter: returns ONLY promotions & newsletters
+    let allowed = InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .noise,
+        isLoading: false,
+        searchText: "   "
+    )
+    #expect(allowed.map(\.id) == ["m-promo", "m-news"])
+
+    // Guard blocks when not in Unified Inbox
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: false,
+        activeFilter: .noise,
+        isLoading: false,
+        searchText: ""
+    ).isEmpty)
+
+    // Guard blocks when filter is .focused or .all
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .focused,
+        isLoading: false,
+        searchText: ""
+    ).isEmpty)
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .all,
+        isLoading: false,
+        searchText: ""
+    ).isEmpty)
+
+    // Guard blocks while messages are still loading
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .noise,
+        isLoading: true,
+        searchText: ""
+    ).isEmpty)
+
+    // Guard blocks when a search query is active
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .noise,
+        isLoading: false,
+        searchText: "invoice"
+    ).isEmpty)
+
+    // Guard returns empty when no noise items are present
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: focusedOnly,
+        isUnifiedInbox: true,
+        activeFilter: .noise,
+        isLoading: false,
+        searchText: ""
+    ).isEmpty)
+}
+
+@Test func subscriptionModelsLaunchOptionsAndLegacyDecoding() throws {
+    // 1. SmartFolder.subscriptions & --view subscriptions launch parsing
+    #expect(SmartFolder.subscriptions.rawValue == "subscriptions")
+    #expect(!SmartFolder.subscriptions.systemImage.isEmpty)
+    let launchOpts = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--view", "subscriptions", "--demo"],
+        environment: [:]
+    )
+    #expect(launchOpts.smartFolder == .subscriptions)
+    #expect(launchOpts.demoMode == true)
+
+    // 2. SmartFolderCounts.subscriptions legacy default & explicit decode
+    let legacyCountsJson = """
+    {
+      "unified_inbox": 4,
+      "needs_reply": 1,
+      "follow_up": 0,
+      "snoozed": 0,
+      "verification_codes": 1,
+      "starred": 0,
+      "scheduled": 0,
+      "drafts": 0,
+      "temp_mail": 0
+    }
+    """.data(using: .utf8)!
+    let legacyCounts = try JSONDecoder().decode(SmartFolderCounts.self, from: legacyCountsJson)
+    #expect(legacyCounts.subscriptions == 0)
+
+    let withSubsCountsJson = """
+    {
+      "unified_inbox": 4,
+      "needs_reply": 1,
+      "follow_up": 0,
+      "snoozed": 0,
+      "verification_codes": 1,
+      "starred": 0,
+      "scheduled": 0,
+      "drafts": 0,
+      "temp_mail": 0,
+      "subscriptions": 7
+    }
+    """.data(using: .utf8)!
+    let withSubsCounts = try JSONDecoder().decode(SmartFolderCounts.self, from: withSubsCountsJson)
+    #expect(withSubsCounts.subscriptions == 7)
+
+    // 3. MessageSummary unsubscribe fields legacy default & explicit decode
+    let legacySummaryJson = """
+    {
+      "id": "acc:INBOX:10",
+      "account_id": "acc",
+      "folder_path": "INBOX",
+      "uid": 10,
+      "thread_id": "t10",
+      "subject": "Hello",
+      "from": {"name": "Alice", "address": "alice@example.com"},
+      "to": [],
+      "date_ts": 1735276800,
+      "snippet": "Hi",
+      "is_read": true,
+      "is_starred": false,
+      "is_draft": false,
+      "has_attachments": false,
+      "needs_reply": false
+    }
+    """.data(using: .utf8)!
+    let legacySummary = try JSONDecoder().decode(MessageSummary.self, from: legacySummaryJson)
+    #expect(legacySummary.unsubscribeUrl == nil)
+    #expect(legacySummary.unsubscribeMailto == nil)
+    #expect(legacySummary.unsubscribeOneClick == false)
+    #expect(legacySummary.hasUnsubscribeAction == false)
+
+    let unsubSummaryJson = """
+    {
+      "id": "acc:INBOX:11",
+      "account_id": "acc",
+      "folder_path": "INBOX",
+      "uid": 11,
+      "thread_id": "t11",
+      "subject": "Weekly Tech Digest",
+      "from": {"name": "Tech Digest", "address": "digest@tech.example"},
+      "to": [],
+      "date_ts": 1735276900,
+      "snippet": "Issue #42",
+      "is_read": false,
+      "is_starred": false,
+      "is_draft": false,
+      "has_attachments": false,
+      "needs_reply": false,
+      "category": "newsletters",
+      "unsubscribe_url": "https://tech.example/unsub?token=abc",
+      "unsubscribe_mailto": "mailto:unsub@tech.example",
+      "unsubscribe_one_click": true
+    }
+    """.data(using: .utf8)!
+    let unsubSummary = try JSONDecoder().decode(MessageSummary.self, from: unsubSummaryJson)
+    #expect(unsubSummary.unsubscribeUrl == "https://tech.example/unsub?token=abc")
+    #expect(unsubSummary.unsubscribeMailto == "mailto:unsub@tech.example")
+    #expect(unsubSummary.unsubscribeOneClick == true)
+    #expect(unsubSummary.hasUnsubscribeAction == true)
+
+    // 4. SenderPreference.unsubscribedAtTs explicit-null encoding and isEmpty
+    let unsubPref = SenderPreference(
+        senderAddr: "digest@tech.example",
+        unsubscribedAtTs: 1_735_300_000
+    )
+    #expect(!unsubPref.isEmpty)
+    let encodedUnsubPref = try JSONEncoder().encode(unsubPref)
+    let objUnsubPref = try #require(try JSONSerialization.jsonObject(with: encodedUnsubPref) as? [String: Any])
+    #expect((objUnsubPref["unsubscribed_at_ts"] as? NSNumber)?.int64Value == 1_735_300_000)
+    let decodedUnsubPref = try JSONDecoder().decode(SenderPreference.self, from: encodedUnsubPref)
+    #expect(decodedUnsubPref.unsubscribedAtTs == 1_735_300_000)
+
+    let clearedPref = SenderPreference(senderAddr: "digest@tech.example")
+    #expect(clearedPref.isEmpty)
+    let encodedCleared = try JSONEncoder().encode(clearedPref)
+    let objCleared = try #require(try JSONSerialization.jsonObject(with: encodedCleared) as? [String: Any])
+    #expect(objCleared["unsubscribed_at_ts"] is NSNull)
+
+    // 5. SubscriptionSenderSummary, SubscriptionUnsubscribeResult, SubscriptionArchiveSenderResult, AiDigestSubscriptionsResult
+    let senderJson = """
+    {
+      "sender_addr": "digest@tech.example",
+      "sender_name": "Tech Digest",
+      "account_id": "acc",
+      "category": "newsletters",
+      "total_count": 12,
+      "recent_30d_count": 4,
+      "unread_count": 4,
+      "read_rate_pct": 0,
+      "is_inactive": true,
+      "latest_message_id": "acc:INBOX:11",
+      "latest_subject": "Weekly Tech Digest",
+      "latest_date_ts": 1735276900,
+      "unsubscribe_url": "https://tech.example/unsub?token=abc",
+      "unsubscribe_mailto": null,
+      "unsubscribe_one_click": true,
+      "unsubscribed_at_ts": null
+    }
+    """.data(using: .utf8)!
+    let senderSummary = try JSONDecoder().decode(SubscriptionSenderSummary.self, from: senderJson)
+    #expect(senderSummary.id == "digest@tech.example")
+    #expect(senderSummary.senderName == "Tech Digest")
+    #expect(senderSummary.recent30dCount == 4)
+    #expect(senderSummary.readRatePct == 0)
+    #expect(senderSummary.isInactive == true)
+    #expect(senderSummary.unsubscribeOneClick == true)
+    #expect(senderSummary.isUnsubscribed == false)
+
+    let unsubResultJson = """
+    {
+      "status": "unsubscribed_one_click",
+      "sender_addr": "digest@tech.example",
+      "target_url": "https://tech.example/unsub?token=abc",
+      "target_mailto": null,
+      "archived_count": 4,
+      "unsubscribed_at_ts": 1735300000
+    }
+    """.data(using: .utf8)!
+    let unsubResult = try JSONDecoder().decode(SubscriptionUnsubscribeResult.self, from: unsubResultJson)
+    #expect(unsubResult.status == "unsubscribed_one_click")
+    #expect(unsubResult.archivedCount == 4)
+    #expect(unsubResult.unsubscribedAtTs == 1_735_300_000)
+
+    let archiveResultJson = """
+    {
+      "sender_addr": "digest@tech.example",
+      "archived_count": 9
+    }
+    """.data(using: .utf8)!
+    let archiveResult = try JSONDecoder().decode(SubscriptionArchiveSenderResult.self, from: archiveResultJson)
+    #expect(archiveResult.senderAddr == "digest@tech.example")
+    #expect(archiveResult.archivedCount == 9)
+
+    let digestJson = """
+    {
+      "headline": "2 newsletters worth skimming today",
+      "items": [
+        {
+          "message_id": "acc:INBOX:11",
+          "sender_name": "Tech Digest",
+          "subject": "Weekly Tech Digest",
+          "takeaway": "Swift 6.1 and Rust async updates."
+        }
+      ],
+      "generated_at_ts": 1735300100
+    }
+    """.data(using: .utf8)!
+    let digest = try JSONDecoder().decode(AiDigestSubscriptionsResult.self, from: digestJson)
+    #expect(digest.headline == "2 newsletters worth skimming today")
+    #expect(digest.items.count == 1)
+    #expect(digest.items[0].messageId == "acc:INBOX:11")
+    #expect(digest.generatedAtTs == 1_735_300_100)
+
+    // 6. SubscriptionFilter localization
+    for locale in AppLanguage.supportedLocaleCodes {
+        for filter in SubscriptionFilter.allCases {
+            let title = filter.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("subscriptions.filter."), "Unresolved filter \(filter) for \(locale)")
+            #expect(!title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsSubscriptionsContract() async throws {
+    let sockPath = "/tmp/plume-subs-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var requests: [[String: Any]] = []
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<4 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                continue
+            }
+            let params = reqObj["params"] as? [String: Any] ?? [:]
+            box.requests.append(reqObj)
+
+            let resultObj: Any
+            switch method {
+            case "subscriptions.list":
+                resultObj = [
+                    [
+                        "sender_addr": "digest@tech.example",
+                        "sender_name": "Tech Digest",
+                        "account_id": "acc",
+                        "category": "newsletters",
+                        "total_count": 8,
+                        "recent_30d_count": 4,
+                        "unread_count": 4,
+                        "read_rate_pct": 0,
+                        "is_inactive": true,
+                        "latest_message_id": "acc:INBOX:11",
+                        "latest_subject": "Weekly Tech Digest",
+                        "latest_date_ts": 1_735_276_900,
+                        "unsubscribe_url": "https://tech.example/unsub",
+                        "unsubscribe_mailto": NSNull(),
+                        "unsubscribe_one_click": true,
+                        "unsubscribed_at_ts": NSNull(),
+                    ]
+                ]
+            case "subscriptions.unsubscribe":
+                let sender = params["sender_addr"] as? String ?? ""
+                let archive = params["archive_existing"] as? Bool ?? false
+                resultObj = [
+                    "status": "unsubscribed_one_click",
+                    "sender_addr": sender,
+                    "target_url": "https://tech.example/unsub",
+                    "target_mailto": NSNull(),
+                    "archived_count": archive ? 4 : 0,
+                    "unsubscribed_at_ts": 1_735_300_000,
+                ]
+            case "subscriptions.archive_sender":
+                let sender = params["sender_addr"] as? String ?? ""
+                resultObj = [
+                    "sender_addr": sender,
+                    "archived_count": 6,
+                ]
+            case "ai.digest_subscriptions":
+                resultObj = [
+                    "headline": "Top newsletter highlights",
+                    "items": [
+                        [
+                            "message_id": "acc:INBOX:11",
+                            "sender_name": "Tech Digest",
+                            "subject": "Weekly Tech Digest",
+                            "takeaway": "Key platform updates.",
+                        ]
+                    ],
+                    "generated_at_ts": 1_735_300_123,
+                ]
+            default:
+                resultObj = [:]
+            }
+
+            let respObj: [String: Any] = ["id": id, "result": resultObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+
+    let subs = try await client.listSubscriptions()
+    #expect(subs.count == 1)
+    #expect(subs[0].senderAddr == "digest@tech.example")
+    #expect(subs[0].unsubscribeOneClick == true)
+
+    let unsub = try await client.unsubscribeSender(
+        senderAddr: "digest@tech.example",
+        messageId: "acc:INBOX:11",
+        archiveExisting: true
+    )
+    #expect(unsub.status == "unsubscribed_one_click")
+    #expect(unsub.archivedCount == 4)
+
+    let archived = try await client.archiveSubscriptionSender(senderAddr: "digest@tech.example")
+    #expect(archived.senderAddr == "digest@tech.example")
+    #expect(archived.archivedCount == 6)
+
+    let digest = try await client.aiDigestSubscriptions(outputLanguage: "zh-CN")
+    #expect(digest.headline == "Top newsletter highlights")
+    #expect(digest.items.count == 1)
+    #expect(digest.items[0].messageId == "acc:INBOX:11")
+
+    await serverTask.value
+    #expect(box.requests.map { $0["method"] as? String } == [
+        "subscriptions.list",
+        "subscriptions.unsubscribe",
+        "subscriptions.archive_sender",
+        "ai.digest_subscriptions",
+    ])
+    let unsubParams = box.requests[1]["params"] as? [String: Any]
+    #expect(unsubParams?["sender_addr"] as? String == "digest@tech.example")
+    #expect(unsubParams?["message_id"] as? String == "acc:INBOX:11")
+    #expect(unsubParams?["archive_existing"] as? Bool == true)
+    let archiveParams = box.requests[2]["params"] as? [String: Any]
+    #expect(archiveParams?["sender_addr"] as? String == "digest@tech.example")
+    let digestParams = box.requests[3]["params"] as? [String: Any]
+    #expect(digestParams?["output_language"] as? String == "zh-CN")
+}
+
+@Test func detailBannerAndSettingsUnsubscribeLocalizationAndSenderPreferenceState() {
+    // 1. Localization keys reused across Reading Pane quick unsubscribe & Settings Remembered Senders badge
+    #expect(L10n.string("subscriptions.action.unsubscribe", localeCode: "en") == "Unsubscribe")
+    #expect(L10n.string("subscriptions.action.unsubscribe", localeCode: "zh-Hans") == "退订")
+    #expect(L10n.string("subscriptions.badge.unsubscribed", localeCode: "en") == "Unsubscribed")
+    #expect(L10n.string("subscriptions.badge.unsubscribed", localeCode: "zh-Hans") == "已退订")
+
+    // 2. SenderPreference.unsubscribedAtTs active vs cleared isEmpty transitions
+    var pref = SenderPreference(senderAddr: "News@Example.COM")
+    #expect(pref.isEmpty == true)
+    #expect(SenderPreference.normalizedAddress("  News@Example.COM \n") == "news@example.com")
+
+    pref.unsubscribedAtTs = 1_735_300_500
+    #expect(pref.isEmpty == false)
+
+    pref.unsubscribedAtTs = nil
+    #expect(pref.isEmpty == true)
+
+    // Preserves non-empty state when another rule remains active alongside cleared unsubscribedAtTs
+    pref.defaultCategory = .promotions
+    pref.unsubscribedAtTs = 1_735_300_500
+    #expect(pref.isEmpty == false)
+    pref.unsubscribedAtTs = nil
+    #expect(pref.isEmpty == false)
+    pref.defaultCategory = nil
+    #expect(pref.isEmpty == true)
+}
+
+@Test func subscriptionUnsubscribeResultValidationRejectsUnsafeUrlsAndMailto() {
+    let mkUrl = { (raw: String?) in
+        SubscriptionUnsubscribeResult(
+            status: "open_url",
+            senderAddr: "news@example.com",
+            targetUrl: raw,
+            targetMailto: nil,
+            archivedCount: 0,
+            unsubscribedAtTs: 1_735_300_000
+        )
+    }
+
+    // Rejected schemes, credentials, and local hosts
+    for bad in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "http://example.com/unsub",
+        "https://user:pass@example.com/unsub",
+        "https://user@example.com/unsub",
+        "https://localhost/unsub",
+        "https://sub.localhost/unsub",
+        "https://printer.local/unsub",
+        "https:///missing-host",
+        "",
+    ] {
+        #expect(mkUrl(bad).validatedHttpsOpenUrl() == nil, "expected \(bad) to be rejected")
+    }
+    #expect(mkUrl(nil).validatedHttpsOpenUrl() == nil)
+
+    // Accepted valid HTTPS URL
+    let goodUrl = mkUrl("https://news.example.com/unsub?token=abc").validatedHttpsOpenUrl()
+    #expect(goodUrl?.absoluteString == "https://news.example.com/unsub?token=abc")
+
+    let mkMailto = { (raw: String?) in
+        SubscriptionUnsubscribeResult(
+            status: "open_mailto",
+            senderAddr: "news@example.com",
+            targetUrl: nil,
+            targetMailto: raw,
+            archivedCount: 0,
+            unsubscribedAtTs: 1_735_300_000
+        )
+    }
+
+    // Rejected multi-recipient, CRLF, whitespace, and malformed mailto
+    for badMailto in [
+        "mailto:a@b.com,c@d.com",
+        "mailto:a@b.com;c@d.com",
+        "mailto:unsub@news.example.com\r\nBcc:evil@attacker.test",
+        "mailto:unsub@news.example.com?subject=ok\r\nBcc:evil@attacker.test",
+        "mailto:has space@news.example.com",
+        "mailto:not-an-email",
+        "mailto:",
+        "",
+    ] {
+        #expect(mkMailto(badMailto).validatedMailtoRecipient() == nil, "expected \(badMailto) to be rejected")
+    }
+    #expect(mkMailto(nil).validatedMailtoRecipient() == nil)
+
+    // Accepted valid and percent-encoded single mailto
+    #expect(
+        mkMailto("mailto:unsub@news.example.com?subject=unsubscribe").validatedMailtoRecipient()
+            == "unsub@news.example.com"
+    )
+    #expect(
+        mkMailto("mailto:unsub%40news.example.com?subject=bye").validatedMailtoRecipient()
+            == "unsub@news.example.com"
+    )
+}
+
+private func bindUnixSocketForTest(at sockPath: String) throws -> Int32 {
+    unlink(sockPath)
+    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    if bindRes != 0 {
+        let err = errno
+        Darwin.close(fd)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+    }
+    return fd
+}
+
+private func serveSingleStatusRpc(listenFd: Int32) {
+    let conn = Darwin.accept(listenFd, nil, nil)
+    guard conn >= 0 else { return }
+    defer { Darwin.close(conn) }
+
+    var raw = Data()
+    var chunk = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let n = Darwin.read(conn, &chunk, chunk.count)
+        if n <= 0 { break }
+        raw.append(contentsOf: chunk[0..<n])
+        if raw.contains(0x0A) { break }
+    }
+    guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+          let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+          let id = reqObj["id"] as? String else {
+        return
+    }
+    let respObj: [String: Any] = [
+        "id": id,
+        "result": [
+            "version": "0.1.0",
+            "pid": 12345,
+            "uptime_secs": 1,
+            "demo_mode": false,
+            "account_count": 0,
+            "total_unread": 0,
+            "smart_counts": [
+                "unified_inbox": 0,
+                "needs_reply": 0,
+                "follow_up": 0,
+                "snoozed": 0,
+                "verification_codes": 0,
+                "starred": 0,
+                "scheduled": 0,
+                "drafts": 0,
+                "temp_mail": 0,
+                "subscriptions": 0,
+                "inbox_promotions": 0,
+                "inbox_newsletters": 0,
+            ],
+        ],
+    ]
+    if var data = try? JSONSerialization.data(withJSONObject: respObj) {
+        data.append(0x0A)
+        _ = data.withUnsafeBytes { buf in
+            Darwin.write(conn, buf.baseAddress, buf.count)
+        }
+    }
+}
+
+@Test func localDaemonSocketPrepareRemovesStaleDeadSocketAndReturnsFalse() async throws {
+    let sockPath = "/tmp/plume-stale-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    // Create a real dead Unix socket file on disk (bound, then closed -> ECONNREFUSED / errno 61).
+    let deadFd = try bindUnixSocketForTest(at: sockPath)
+    Darwin.close(deadFd)
+    #expect(FileManager.default.fileExists(atPath: sockPath))
+
+    let alreadyRunning = await LocalDaemonSocketHelper.prepareSocketForLaunch(socketPath: sockPath)
+    #expect(alreadyRunning == false)
+    #expect(FileManager.default.fileExists(atPath: sockPath) == false)
+}
+
+@Test func localDaemonSocketPrepareKeepsLiveSocketAndReturnsTrue() async throws {
+    let sockPath = "/tmp/plume-live-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = try bindUnixSocketForTest(at: sockPath)
+    defer { Darwin.close(listenFd) }
+    #expect(Darwin.listen(listenFd, 4) == 0)
+
+    let serverTask = Task.detached {
+        serveSingleStatusRpc(listenFd: listenFd)
+    }
+
+    let alreadyRunning = await LocalDaemonSocketHelper.prepareSocketForLaunch(socketPath: sockPath)
+    await serverTask.value
+
+    #expect(alreadyRunning == true)
+    #expect(FileManager.default.fileExists(atPath: sockPath) == true)
+}
+
+@Test func localDaemonSocketWaitDoesNotReturnEarlyOnStaleSocketAndSucceedsOnceReady() async throws {
+    let sockPath = "/tmp/plume-wait-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    // Pre-populate a stale dead socket file (simulates DaemonLauncher racing a stale socket on disk).
+    let deadFd = try bindUnixSocketForTest(at: sockPath)
+    Darwin.close(deadFd)
+    #expect(FileManager.default.fileExists(atPath: sockPath))
+
+    let startedAt = Date()
+    let serverTask = Task.detached {
+        // Delay 250ms before replacing the stale socket with a live status-responding daemon.
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard let listenFd = try? bindUnixSocketForTest(at: sockPath) else { return }
+        defer { Darwin.close(listenFd) }
+        guard Darwin.listen(listenFd, 4) == 0 else { return }
+        serveSingleStatusRpc(listenFd: listenFd)
+    }
+
+    let ready = await LocalDaemonSocketHelper.waitUntilDaemonReady(
+        socketPath: sockPath,
+        timeoutSeconds: 3.0,
+        pollIntervalMilliseconds: 40
+    )
+    let elapsed = Date().timeIntervalSince(startedAt)
+    await serverTask.value
+
+    #expect(ready == true)
+    #expect(elapsed >= 0.2, "waitUntilDaemonReady must wait for live status RPC instead of returning early on stale fileExists")
+}
+
+@Test func localDaemonSocketWaitExitsPromptlyWhenProcessTerminates() async throws {
+    let sockPath = "/tmp/plume-exit-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let startedAt = Date()
+    let ready = await LocalDaemonSocketHelper.waitUntilDaemonReady(
+        socketPath: sockPath,
+        timeoutSeconds: 5.0,
+        pollIntervalMilliseconds: 50,
+        isProcessRunning: { false }
+    )
+    let elapsed = Date().timeIntervalSince(startedAt)
+
+    #expect(ready == false)
+    #expect(elapsed < 1.0, "waitUntilDaemonReady should abort early if the daemon process exited")
 }

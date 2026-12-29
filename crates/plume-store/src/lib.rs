@@ -3,9 +3,10 @@ pub mod schema;
 
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    FolderInfo, FolderPath, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest, SenderPreference,
-    SmartFolder, SmartFolderCounts, TempAlias, TempMessage,
+    FolderInfo, FolderPath, MailCategory, MessageDetail, MessageFlagsUpdate, MessageId,
+    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest,
+    SenderPreference, SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias,
+    TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -56,6 +57,10 @@ pub struct UpsertMessageInput {
     pub follow_up_at_ts: Option<i64>,
     pub otp_code: Option<String>,
     pub otp_service: Option<String>,
+    pub is_automated: bool,
+    pub list_unsubscribe_url: Option<String>,
+    pub list_unsubscribe_mailto: Option<String>,
+    pub list_unsubscribe_post: bool,
     pub raw_size: u64,
 }
 
@@ -66,6 +71,7 @@ pub struct ListMessagesQuery {
     pub folder: Option<FolderPath>,
     pub unread_only: bool,
     pub sender: Option<String>,
+    pub category_filter: Option<String>,
     pub limit: usize,
     pub offset: usize,
 }
@@ -84,16 +90,30 @@ impl Store {
             let _ = std::fs::create_dir_all(parent);
         }
         let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, true)
+    }
+
+    /// Opens the store and runs schema migrations immediately, without running a synchronous
+    /// full-table category backfill on the caller's startup path. Call
+    /// `backfill_mail_categories_if_needed()` in a background task once the server is listening.
+    pub fn open_without_backfill(path: &Path) -> StoreResult<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        Self::from_connection(conn, false)
     }
 
     pub fn open_in_memory() -> StoreResult<Self> {
         let conn = Connection::open_in_memory()?;
-        Self::from_connection(conn)
+        Self::from_connection(conn, true)
     }
 
-    fn from_connection(mut conn: Connection) -> StoreResult<Self> {
+    fn from_connection(mut conn: Connection, run_backfill: bool) -> StoreResult<Self> {
         schema::initialize_schema(&conn)?;
+        if run_backfill {
+            ops::backfill_mail_categories_if_needed(&mut conn)?;
+        }
         let (tx, mut rx) = mpsc::unbounded_channel::<BoxJob>();
         std::thread::Builder::new()
             .name("plume-sqlite".to_owned())
@@ -250,6 +270,20 @@ impl Store {
             .await
     }
 
+    pub async fn set_message_category(
+        &self,
+        message_id: MessageId,
+        category: MailCategory,
+        source: String,
+        apply_to_sender: bool,
+        now_ts: i64,
+    ) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| {
+            ops::set_message_category(conn, &message_id, category, &source, apply_to_sender, now_ts)
+        })
+        .await
+    }
+
     pub async fn clear_needs_reply_for_reply(
         &self,
         account_id: AccountId,
@@ -290,6 +324,14 @@ impl Store {
 
     pub async fn reclassify_historical_needs_reply(&self) -> StoreResult<usize> {
         self.exec(ops::reclassify_historical_needs_reply).await
+    }
+
+    pub async fn backfill_mail_categories(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_mail_categories).await
+    }
+
+    pub async fn backfill_mail_categories_if_needed(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_mail_categories_if_needed).await
     }
 
     pub async fn get_message_summary(&self, message_id: MessageId) -> StoreResult<MessageSummary> {
@@ -525,5 +567,33 @@ impl Store {
 
     pub async fn smart_folder_counts(&self) -> StoreResult<(u64, SmartFolderCounts)> {
         self.exec(ops::smart_folder_counts).await
+    }
+
+    pub async fn list_subscriptions(
+        &self,
+        now_ts: i64,
+    ) -> StoreResult<Vec<SubscriptionSenderSummary>> {
+        self.exec(move |conn| ops::list_subscriptions(conn, now_ts))
+            .await
+    }
+
+    pub async fn mark_sender_unsubscribed(
+        &self,
+        sender_addr: String,
+        now_ts: i64,
+        also_route_promotions: bool,
+    ) -> StoreResult<SenderPreference> {
+        self.exec(move |conn| {
+            ops::mark_sender_unsubscribed(conn, &sender_addr, now_ts, also_route_promotions)
+        })
+        .await
+    }
+
+    pub async fn archive_sender_messages(
+        &self,
+        sender_addr: String,
+    ) -> StoreResult<Vec<(MessageId, AccountId)>> {
+        self.exec(move |conn| ops::archive_sender_messages(conn, &sender_addr))
+            .await
     }
 }

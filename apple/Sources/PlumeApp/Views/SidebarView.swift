@@ -27,7 +27,7 @@ struct SidebarView: View {
     ]
 
     private let toolFolders: [SmartFolder] = [
-        .verificationCodes, .tempMail
+        .verificationCodes, .subscriptions, .tempMail
     ]
 
     private let mailboxFolders: [SmartFolder] = [
@@ -103,6 +103,9 @@ struct SidebarView: View {
             sidebarFooter
         }
         .onChange(of: store.selection) { _, _ in
+            if store.consumeSuppressedSelectionReload() {
+                return
+            }
             if !store.searchText.isEmpty {
                 store.searchText = ""
             }
@@ -622,6 +625,7 @@ struct SidebarView: View {
         case .starred: store.smartCounts.starred
         case .scheduled: store.smartCounts.scheduled
         case .drafts: store.smartCounts.drafts
+        case .subscriptions: UInt64(max(0, store.smartCounts.subscriptions))
         case .tempMail: store.smartCounts.tempMail
         default: nil
         }
@@ -633,7 +637,7 @@ struct SidebarView: View {
         case .needsReply: palette.accentAi
         case .verificationCodes: palette.accentOtp
         case .starred: palette.accentStar
-        case .followUp, .snoozed, .scheduled, .drafts, .sent, .tempMail, .archive, .trash:
+        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .tempMail, .archive, .trash:
             palette.inkSecondary
         }
     }
@@ -644,7 +648,7 @@ struct SidebarView: View {
         case .needsReply: palette.accentAi
         case .verificationCodes: palette.accentOtp
         case .starred: palette.accentStar
-        case .followUp, .snoozed, .scheduled, .drafts, .sent, .tempMail, .archive, .trash:
+        case .followUp, .snoozed, .scheduled, .drafts, .sent, .subscriptions, .tempMail, .archive, .trash:
             palette.accentPrimary
         }
     }

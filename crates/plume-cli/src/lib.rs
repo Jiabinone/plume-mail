@@ -350,6 +350,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 folder: folder.as_deref().map(FolderPath::new),
                 unread_only: *unread,
                 sender: None,
+                category_filter: None,
                 limit: *limit,
                 offset: 0,
             };

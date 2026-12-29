@@ -6,7 +6,9 @@ pub mod proxy;
 pub mod sanitize;
 pub mod secret;
 pub mod traits;
+pub mod triage;
 pub mod types;
+pub mod unsubscribe;
 
 pub use error::{CoreError, Result};
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
@@ -16,4 +18,8 @@ pub use proxy::{ProxyConfig, connect_tcp};
 pub use sanitize::{SanitizedHtml, sanitize_email_html};
 pub use secret::{SecretValue, Vault};
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};
+pub use triage::{TriageConfidence, TriageInput, TriageResult, classify_message};
 pub use types::*;
+pub use unsubscribe::{
+    UnsubscribeInfo, is_disallowed_ip, parse_list_unsubscribe_headers, validate_public_https_url,
+};

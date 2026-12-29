@@ -7,12 +7,46 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use plume_core::{
     AiBackend, AiCliInfo, AiCliPreset, AiCliProtocol, AiConfig, AiModelInfo, AiSummaryResult,
-    AiTestResult, AiTodoItem, CoreError, OpenAiProtocol, Result, SecretValue,
+    AiTestResult, AiTodoItem, CoreError, MailCategory, OpenAiProtocol, Result, SecretValue,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiClassification {
+    pub category: MailCategory,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SubscriptionDigestInput<'a> {
+    pub message_id: &'a str,
+    pub sender_name: &'a str,
+    pub subject: &'a str,
+    pub snippet: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSubscriptionDigestOutputItem {
+    #[serde(default)]
+    pub message_id: String,
+    #[serde(default)]
+    pub sender_name: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub takeaway: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSubscriptionDigestOutput {
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default)]
+    pub items: Vec<AiSubscriptionDigestOutputItem>,
+}
 
 #[derive(Clone)]
 pub struct AiClient {
@@ -1238,6 +1272,221 @@ impl AiClient {
         let reply_subject = reply_subject_for(subject);
         Ok((reply_subject, reply_body))
     }
+
+    /// Streams a polished version of a compose draft using a preset style while preserving
+    /// factual details (dates, numbers, URLs, addresses, signatures, and original language).
+    pub async fn polish_text_stream<F>(
+        &self,
+        subject: &str,
+        body: &str,
+        style: &str,
+        include_subject: bool,
+        on_delta: F,
+    ) -> Result<(String, String)>
+    where
+        F: FnMut(String) + Send,
+    {
+        let should_polish_subject = include_subject && !subject.trim().is_empty();
+        let style_directive = match style.trim().to_ascii_lowercase().as_str() {
+            "professional" => "Rewrite in a polished, confident, professional business tone suitable for clients or executives.",
+            "concise" => "Tighten and condense the message so it is crisp, direct, and easy to scan while preserving every key fact and action item.",
+            "polite" => "Soften the phrasing to sound warm, respectful, and diplomatic while keeping the core request clear.",
+            _ => "Improve clarity, flow, and grammar while keeping the author's original meaning and natural voice.",
+        };
+        let format_rule = if should_polish_subject {
+            "Output format MUST be:\nSUBJECT: <single-line polished subject>\n---\n<polished body>\nDo not wrap in markdown fences or add any commentary."
+        } else {
+            "Return ONLY the polished email body text. Do not include a subject line, markdown code fences, or any commentary."
+        };
+        let system = format!(
+            "You are an expert email editor. {style_directive} \
+             Keep the exact same language as the input draft. \
+             STRICTLY preserve all factual details including dates, times, numbers, prices, URLs, email addresses, people/company names, signatures, and quoted reply blocks. \
+             {format_rule}"
+        );
+        let trimmed_body: String = body.chars().take(6000).collect();
+        let prompt = if should_polish_subject {
+            format!(
+                "Subject: {}\n\nBody:\n{}",
+                subject.trim(),
+                trimmed_body
+            )
+        } else {
+            trimmed_body
+        };
+        let raw = self.complete_stream(&system, &prompt, on_delta).await?;
+        Ok(parse_polished_email_output(&raw, subject, should_polish_subject))
+    }
+
+    pub async fn classify_message(
+        &self,
+        subject: &str,
+        from: &str,
+        body: &str,
+        output_language: Option<&str>,
+    ) -> Result<AiClassification> {
+        let prompt = format!(
+            "From: {from}\nSubject: {subject}\n\nBody:\n{}",
+            body.chars().take(4000).collect::<String>()
+        );
+        let lang_instruction = match output_language.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(code) => format!(
+                "Write the `reason` strictly in {} as one concise sentence (under 20 words).",
+                describe_language(code)
+            ),
+            None => "Write the `reason` in the email's language as one concise sentence (under 20 words).".to_owned(),
+        };
+        let system = format!(
+            "You are an email triage classifier. Classify the email into exactly one category:\n\
+             - primary: direct human conversations, personal/work discussions, or urgent security/OTP/login verification notices (NEVER classify OTP or security codes as promotions).\n\
+             - promotions: marketing ads, discounts, coupons, product sales blasts, or unsolicited commercial cold outreach.\n\
+             - newsletters: subscribed digests, weekly issues, editorial roundups, or mailing lists.\n\
+             - updates: automated transactional receipts, invoices, order/shipping notices, billing statements, or CI/system alerts.\n\
+             Return JSON strictly matching {{\"category\": \"primary|promotions|newsletters|updates\", \"reason\": \"...\"}} with no extra text. {lang_instruction}"
+        );
+        let raw = self.complete(&system, &prompt).await?;
+        let cleaned = strip_code_fences(&raw).trim();
+        #[derive(Deserialize)]
+        struct ClassifyOut {
+            #[serde(default)]
+            category: String,
+            #[serde(default)]
+            reason: String,
+        }
+        if let Ok(parsed) = serde_json::from_str::<ClassifyOut>(cleaned) {
+            let category = MailCategory::parse_loose(&parsed.category)
+                .unwrap_or(MailCategory::Primary);
+            let reason = parsed.reason.trim().to_owned();
+            return Ok(AiClassification { category, reason });
+        }
+        Ok(AiClassification {
+            category: MailCategory::Primary,
+            reason: cleaned.lines().next().unwrap_or("").trim().to_owned(),
+        })
+    }
+
+    pub async fn digest_subscriptions(
+        &self,
+        items: &[SubscriptionDigestInput<'_>],
+        output_language: Option<&str>,
+    ) -> Result<AiSubscriptionDigestOutput> {
+        if items.is_empty() {
+            return Ok(AiSubscriptionDigestOutput {
+                headline: String::new(),
+                items: Vec::new(),
+            });
+        }
+
+        let mut prompt = String::from("Unread newsletters & subscriptions:\n\n");
+        for (idx, item) in items.iter().enumerate() {
+            let snippet_trimmed: String = item.snippet.trim().chars().take(320).collect();
+            prompt.push_str(&format!(
+                "{}. message_id: {}\n   sender_name: {}\n   subject: {}\n   snippet: {}\n\n",
+                idx + 1,
+                item.message_id,
+                item.sender_name,
+                item.subject,
+                snippet_trimmed
+            ));
+        }
+
+        let lang_instruction = match output_language.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(code) => format!(
+                "Write `headline` and every item's `takeaway` strictly in {}.",
+                describe_language(code)
+            ),
+            None => "Write `headline` and each `takeaway` in the primary language of the newsletters.".to_owned(),
+        };
+        let system = format!(
+            "You are an editorial newsletter digest assistant. Condense the unread subscriptions into one crisp headline and one concise takeaway (1 sentence, under 30 words) per item. \
+             Preserve each item's exact `message_id`, `sender_name`, and `subject`. \
+             Return JSON strictly matching {{\"headline\": \"...\", \"items\": [{{\"message_id\": \"...\", \"sender_name\": \"...\", \"subject\": \"...\", \"takeaway\": \"...\"}}]}} with no extra commentary. {lang_instruction}"
+        );
+
+        let raw = self.complete(&system, &prompt).await?;
+        let cleaned = strip_code_fences(&raw).trim();
+        if let Ok(mut parsed) = serde_json::from_str::<AiSubscriptionDigestOutput>(cleaned) {
+            parsed.headline = parsed.headline.trim().to_owned();
+            for out_item in &mut parsed.items {
+                out_item.message_id = out_item.message_id.trim().to_owned();
+                out_item.sender_name = out_item.sender_name.trim().to_owned();
+                out_item.subject = out_item.subject.trim().to_owned();
+                out_item.takeaway = out_item.takeaway.trim().to_owned();
+                if let Some(src) = items.iter().find(|i| i.message_id == out_item.message_id) {
+                    if out_item.sender_name.is_empty() {
+                        out_item.sender_name = src.sender_name.to_owned();
+                    }
+                    if out_item.subject.is_empty() {
+                        out_item.subject = src.subject.to_owned();
+                    }
+                    if out_item.takeaway.is_empty() {
+                        out_item.takeaway = src.snippet.trim().to_owned();
+                    }
+                }
+            }
+            if !parsed.headline.is_empty() || !parsed.items.is_empty() {
+                return Ok(parsed);
+            }
+        }
+
+        let fallback_headline = cleaned
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("Subscription Digest")
+            .to_owned();
+        let fallback_items = items
+            .iter()
+            .map(|src| AiSubscriptionDigestOutputItem {
+                message_id: src.message_id.to_owned(),
+                sender_name: src.sender_name.to_owned(),
+                subject: src.subject.to_owned(),
+                takeaway: src.snippet.trim().to_owned(),
+            })
+            .collect();
+        Ok(AiSubscriptionDigestOutput {
+            headline: fallback_headline,
+            items: fallback_items,
+        })
+    }
+}
+
+/// Parses optional `SUBJECT: ...\n---\n<body>` formatting produced by `polish_text_stream`.
+pub fn parse_polished_email_output(
+    raw: &str,
+    original_subject: &str,
+    include_subject: bool,
+) -> (String, String) {
+    let cleaned = strip_code_fences(raw).trim();
+    if !include_subject {
+        return (original_subject.to_owned(), cleaned.to_owned());
+    }
+    let mut lines = cleaned.lines();
+    if let Some(first) = lines.next() {
+        let trimmed_first = first.trim();
+        let extracted_subject = trimmed_first
+            .strip_prefix("SUBJECT:")
+            .or_else(|| trimmed_first.strip_prefix("Subject:"))
+            .or_else(|| trimmed_first.strip_prefix("主题："))
+            .or_else(|| trimmed_first.strip_prefix("主题:"))
+            .map(str::trim);
+        if let Some(subj) = extracted_subject {
+            let rest_lines: Vec<&str> = lines.collect();
+            let body_start = rest_lines
+                .iter()
+                .position(|l| l.trim() == "---")
+                .map(|idx| idx + 1)
+                .unwrap_or(0);
+            let body = rest_lines[body_start..].join("\n").trim().to_owned();
+            let final_subj = if subj.is_empty() {
+                original_subject.to_owned()
+            } else {
+                subj.to_owned()
+            };
+            return (final_subj, body);
+        }
+    }
+    (original_subject.to_owned(), cleaned.to_owned())
 }
 
 pub fn reply_subject_for(subject: &str) -> String {
@@ -2406,5 +2655,309 @@ mod tests {
             .unwrap();
         assert_eq!(d3, vec!["Auto fallback worked!".to_owned()]);
         assert_eq!(body3, "Auto fallback worked!");
+    }
+
+    #[tokio::test]
+    async fn polish_text_stream_streams_sse_parses_subject_and_strips_fences() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let reqs_server = Arc::clone(&captured_requests);
+
+        tokio::spawn(async move {
+            // 1. Responses SSE stream with SUBJECT + --- + body
+            {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                reqs_server
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                sock.write_all(header.as_bytes()).await.unwrap();
+                let events = [
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SUBJECT: Product Launch Sync — Tue 10:00 AM\\n---\\n\"}\n\n",
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi Alex,\\n\\nPlease confirm Tuesday at 10:00 AM.\"}\n\n",
+                    "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+                ];
+                for ev in events {
+                    sock.write_all(ev.as_bytes()).await.unwrap();
+                    sock.flush().await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+            // 2. Responses SSE body-only wrapped in markdown fences (include_subject = false)
+            {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                reqs_server
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                sock.write_all(header.as_bytes()).await.unwrap();
+                let events = [
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"```\\nCould you confirm Tuesday at 10:00 AM?\\n```\"}\n\n",
+                    "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+                ];
+                for ev in events {
+                    sock.write_all(ev.as_bytes()).await.unwrap();
+                    sock.flush().await.unwrap();
+                }
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::Responses,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-5.3-codex".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // Case 1: include_subject = true with professional style
+        let mut deltas1 = Vec::new();
+        let (subj1, body1) = client
+            .polish_text_stream(
+                "launch sync",
+                "hey alex confirm tue 10:00 am",
+                "professional",
+                true,
+                |d| deltas1.push(d),
+            )
+            .await
+            .unwrap();
+        assert_eq!(deltas1.len(), 2);
+        assert_eq!(subj1, "Product Launch Sync — Tue 10:00 AM");
+        assert_eq!(body1, "Hi Alex,\n\nPlease confirm Tuesday at 10:00 AM.");
+
+        // Case 2: include_subject = false with polite style preserves original subject and strips fences
+        let mut deltas2 = Vec::new();
+        let (subj2, body2) = client
+            .polish_text_stream(
+                "Original Subject",
+                "confirm tue 10:00 am",
+                "polite",
+                false,
+                |d| deltas2.push(d),
+            )
+            .await
+            .unwrap();
+        assert_eq!(subj2, "Original Subject");
+        assert_eq!(body2, "Could you confirm Tuesday at 10:00 AM?");
+
+        let recorded = captured_requests.lock().unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded[0].contains("professional business tone"));
+        assert!(recorded[0].contains("STRICTLY preserve all factual details"));
+        assert!(recorded[1].contains("warm, respectful, and diplomatic"));
+
+        // Parser edge cases
+        let (zh_subj, zh_body) = parse_polished_email_output(
+            "主题：下周评审时间确认\n---\n您好，请确认周二上午 10:00。",
+            "原主题",
+            true,
+        );
+        assert_eq!(zh_subj, "下周评审时间确认");
+        assert_eq!(zh_body, "您好，请确认周二上午 10:00。");
+
+        let (fallback_subj, fallback_body) =
+            parse_polished_email_output("Plain body without header", "原主题", true);
+        assert_eq!(fallback_subj, "原主题");
+        assert_eq!(fallback_body, "Plain body without header");
+    }
+
+    #[tokio::test]
+    async fn classify_message_parses_fenced_json_and_falls_back_on_invalid_category() {
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let replies = [
+                r#"{"choices":[{"message":{"content":"```json\n{\"category\":\"promotions\",\"reason\":\"限时促销折扣广告邮件\"}\n```"}}]}"#,
+                r#"{"choices":[{"message":{"content":"{\"category\":\"unknown_bucket\",\"reason\":\"Ambiguous commercial outreach\"}"}}]}"#,
+                r#"{"choices":[{"message":{"content":"Looks like a direct personal note"}}]}"#,
+            ];
+            for body in replies {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .await
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // 1. Valid fenced JSON with explicit zh-CN output_language
+        let res1: AiClassification = client
+            .classify_message(
+                "双十一满减优惠券限时领",
+                "商城活动 <deals@shop.example>",
+                "全场5折起，点击立即抢购。",
+                Some("zh-CN"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res1.category, plume_core::MailCategory::Promotions);
+        assert_eq!(res1.reason, "限时促销折扣广告邮件");
+
+        // 2. Invalid category falls back safely to Primary
+        let res2 = client
+            .classify_message(
+                "Quick intro",
+                "sales@vendor.io",
+                "Would love to show you our SaaS platform.",
+                Some("en"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res2.category, plume_core::MailCategory::Primary);
+        assert_eq!(res2.reason, "Ambiguous commercial outreach");
+
+        // 3. Plain non-JSON response falls back safely to Primary
+        let res3 = client
+            .classify_message("Lunch?", "friend@example.com", "Free at noon?", None)
+            .await
+            .unwrap();
+        assert_eq!(res3.category, plume_core::MailCategory::Primary);
+        assert_eq!(res3.reason, "Looks like a direct personal note");
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].contains("Simplified Chinese (zh-CN)"));
+        assert!(reqs[0].contains("deals@shop.example"));
+        assert!(reqs[1].contains("English"));
+        assert!(reqs[2].contains("email's language"));
+    }
+
+    #[tokio::test]
+    async fn digest_subscriptions_parses_fenced_json_handles_fallback_and_empty_input() {
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let replies = [
+                r#"{"choices":[{"message":{"content":"```json\n{\"headline\":\"今日 2 份科技订阅核心动态\",\"items\":[{\"message_id\":\"acc:INBOX:10\",\"sender_name\":\"TLDR Tech\",\"subject\":\"Rust 1.90\",\"takeaway\":\"增量编译提速 30%，async 生态进一步完善。\"},{\"message_id\":\"acc:INBOX:11\",\"sender_name\":\"Stratechery\",\"subject\":\"AI Hardware\",\"takeaway\":\"端侧推理芯片竞争转向能效比与本地隐私。\"}]}\n```"}}]}"#,
+                r#"{"choices":[{"message":{"content":"Here is a quick summary of your unread newsletters.\n- Rust 1.90 shipped faster incremental builds."}}]}"#,
+            ];
+            for body in replies {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .await
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // 0. Empty input short-circuits without hitting server
+        let empty = client.digest_subscriptions(&[], Some("zh-CN")).await.unwrap();
+        assert!(empty.headline.is_empty());
+        assert!(empty.items.is_empty());
+
+        let inputs = [
+            SubscriptionDigestInput {
+                message_id: "acc:INBOX:10",
+                sender_name: "TLDR Tech",
+                subject: "Rust 1.90",
+                snippet: "Incremental compilation is 30% faster in Rust 1.90.",
+            },
+            SubscriptionDigestInput {
+                message_id: "acc:INBOX:11",
+                sender_name: "Stratechery",
+                subject: "AI Hardware",
+                snippet: "Local inference shifts toward efficiency and privacy.",
+            },
+        ];
+
+        // 1. Valid fenced JSON response with zh-CN output_language
+        let res1: AiSubscriptionDigestOutput = client
+            .digest_subscriptions(&inputs, Some("zh-CN"))
+            .await
+            .unwrap();
+        assert_eq!(res1.headline, "今日 2 份科技订阅核心动态");
+        assert_eq!(res1.items.len(), 2);
+        assert_eq!(res1.items[0].message_id, "acc:INBOX:10");
+        assert_eq!(res1.items[0].sender_name, "TLDR Tech");
+        assert_eq!(
+            res1.items[0].takeaway,
+            "增量编译提速 30%，async 生态进一步完善。"
+        );
+        assert_eq!(res1.items[1].message_id, "acc:INBOX:11");
+
+        // 2. Non-JSON response degrades gracefully without failing
+        let res2 = client
+            .digest_subscriptions(&inputs, Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(
+            res2.headline,
+            "Here is a quick summary of your unread newsletters."
+        );
+        assert_eq!(res2.items.len(), 2);
+        assert_eq!(res2.items[0].message_id, "acc:INBOX:10");
+        assert_eq!(
+            res2.items[0].takeaway,
+            "Incremental compilation is 30% faster in Rust 1.90."
+        );
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].contains("Simplified Chinese (zh-CN)"));
+        assert!(reqs[0].contains("acc:INBOX:10"));
+        assert!(reqs[0].contains("TLDR Tech"));
+        assert!(reqs[1].contains("English"));
     }
 }

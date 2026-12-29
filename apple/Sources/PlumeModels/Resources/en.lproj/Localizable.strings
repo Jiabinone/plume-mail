@@ -248,7 +248,7 @@
 "snoozed.empty.title" = "No Snoozed Emails";
 "snoozed.empty.description" = "Press H, click the clock icon on any email, or click the clock next to an AI todo to snooze it until later.";
 "followup.empty.title" = "No Pending Follow-ups";
-"followup.empty.description" = "Check \"Follow-up if no reply\" when composing, or click the bell icon on any sent email to get reminded if they don't reply.";
+"followup.empty.description" = "Check \"Follow-up\" when composing, or click the bell icon on any sent email to get reminded if they don't reply.";
 
 /* Snooze Presets */
 "snooze.1h" = "In 1 Hour";
@@ -326,8 +326,9 @@
 "compose.cc_placeholder" = "optional";
 "compose.subject" = "Subject:";
 "compose.subject_placeholder" = "Subject";
+"compose.body_placeholder" = "Write your message…";
 "compose.draft_saved" = "Draft saved";
-"compose.followup_toggle" = "Follow-up if no reply in %lldd";
+"compose.followup_toggle" = "Follow-up in %lldd";
 "compose.followup_days" = "%lldd";
 "compose.confirm_schedule" = "Confirm Schedule";
 "compose.send_in_1h" = "Send in 1 Hour";
@@ -363,6 +364,30 @@
 "compose.translate.cloud_alert.cancel" = "Cancel";
 "compose.translate.preview.title" = "Translation Preview · %@";
 "compose.translate.preview.subject_prefix" = "Subject: %@";
+
+/* Compose AI Polish */
+"compose.polish.button" = "Polish";
+"compose.polish.button_help" = "Polish draft with AI";
+"compose.polish.menu.styles_section" = "Polish Style";
+"compose.polish.menu.include_subject" = "Also Polish Subject";
+"compose.polish.menu.open_ai_settings" = "Configure AI in Settings…";
+"compose.polish.style.clarity" = "Improve Clarity";
+"compose.polish.style.professional" = "More Professional";
+"compose.polish.style.concise" = "More Concise";
+"compose.polish.style.polite" = "More Polite";
+"compose.polish.preview.title" = "AI Polish · %@";
+"compose.polish.preview.streaming" = "Polishing…";
+"compose.polish.preview.stop" = "Stop";
+"compose.polish.preview.replace" = "Replace Draft";
+"compose.polish.preview.retry" = "Retry";
+"compose.polish.error.empty" = "Enter a draft body or subject before polishing.";
+"compose.polish.error.local_only_blocked" = "Cloud AI polish is blocked by your local-only compose privacy setting.";
+"compose.polish.error.ai_not_enabled" = "AI Assistant is disabled. Configure a model in Settings → AI.";
+"compose.polish.cloud_alert.title" = "Send Draft to Cloud AI?";
+"compose.polish.cloud_alert.message" = "Only the draft subject and body will be sent to %@ for polishing. Recipients, headers, and attachments are never uploaded.";
+"compose.polish.cloud_alert.confirm_once" = "Polish Once";
+"compose.polish.cloud_alert.confirm_remember" = "Polish & Don't Ask Again";
+"compose.polish.undo.applied" = "Applied %@ polish.";
 "compose.translate.preview.replace" = "Replace Body";
 "compose.translate.preview.insert_bilingual" = "Insert Bilingual";
 "compose.translate.preview.copy" = "Copy";
@@ -716,6 +741,7 @@
 "settings.sender_prefs.badge.never_translate" = "Never Auto-Translate";
 "settings.sender_prefs.badge.light_paper" = "Light Paper";
 "settings.sender_prefs.badge.dark_adaptive" = "Dark Adaptive";
+"settings.sender_prefs.badge.route_category" = "Always %@";
 "settings.sender_prefs.reset_help" = "Reset preference for this sender";
 
 /* AI Streaming */
@@ -723,3 +749,73 @@
 "ai.stream.drafting" = "Drafting reply…";
 "ai.stream.stop" = "Stop";
 "ai.stream.stop_help" = "Stop generating (Esc)";
+
+/* Smart Triage & Split Inbox */
+"triage.category.primary" = "Primary";
+"triage.category.promotions" = "Promotions";
+"triage.category.newsletters" = "Newsletters";
+"triage.category.updates" = "Updates";
+"triage.badge.primary" = "Primary";
+"triage.badge.promotions" = "Ad";
+"triage.badge.newsletters" = "Newsletter";
+"triage.badge.updates" = "Update";
+"triage.filter.focused" = "Focused";
+"triage.filter.all" = "All";
+"triage.filter.noise" = "Promos";
+"triage.action.archive_all" = "Archive All";
+"toast.triage_moved" = "Moved to %@";
+"toast.triage_saved_for_sender" = "Moved to %@ · Remembered for sender";
+"toast.triage_ai_classified" = "AI classified as %@";
+"toast.triage_ai_classified_reason" = "AI: %@ — %@";
+"triage.source.rule" = "Local Rules";
+"triage.source.ai" = "AI";
+"triage.source.sender_pref" = "Sender Rule";
+"triage.source.manual" = "Manual";
+"triage.banner.classified_by" = "Filtered as %@ · %@";
+"triage.banner.rescue_button" = "Move to Focused";
+"triage.action.ai_reclassify" = "AI Classify";
+"triage.action.ai_classifying" = "Classifying…";
+"triage.menu.help" = "Move to Category & Remember Sender";
+"triage.menu.section_move" = "Move & Always Route Sender";
+
+/* Subscription Hub */
+"smart_folder.subscriptions" = "Subscriptions";
+"subscriptions.filter.all" = "All";
+"subscriptions.filter.inactive" = "Suggest Unsub";
+"subscriptions.filter.unsubscribed" = "Unsubscribed";
+"subscriptions.header.count" = "%lld senders";
+"subscriptions.ai_digest.button" = "AI Digest";
+"subscriptions.ai_digest.loading" = "Summarizing…";
+"subscriptions.ai_digest.title" = "AI Newsletter Digest";
+"subscriptions.ai_digest.refresh" = "Refresh";
+"subscriptions.ai_digest.collapse" = "Collapse";
+"subscriptions.ai_digest.expand" = "Expand";
+"subscriptions.ai_digest.open_message" = "View Original";
+"subscriptions.ai_digest.empty" = "No recent unread newsletters to summarize.";
+"subscriptions.badge.inactive" = "Suggest Unsub";
+"subscriptions.badge.one_click" = "One-Click";
+"subscriptions.badge.unsubscribed" = "Unsubscribed";
+"subscriptions.row.recent_30d" = "%lld / 30d";
+"subscriptions.row.read_rate" = "Read %lld%%";
+"subscriptions.stat.total" = "Total Emails";
+"subscriptions.stat.recent_30d" = "Last 30 Days";
+"subscriptions.stat.read_rate" = "Read Rate";
+"subscriptions.action.one_click_unsubscribe" = "One-Click Unsubscribe";
+"subscriptions.action.unsubscribe" = "Unsubscribe";
+"subscriptions.action.unsubscribing" = "Unsubscribing…";
+"subscriptions.action.unsubscribe_and_archive" = "Unsubscribe & Archive";
+"subscriptions.action.archive_history" = "Archive All History";
+"subscriptions.latest_email.section" = "Latest Email";
+"subscriptions.latest_email.open" = "View Email";
+"subscriptions.empty_list.title" = "No Subscriptions Yet";
+"subscriptions.empty_list.subtitle" = "Newsletters and recurring senders with unsubscribe headers will appear here automatically.";
+"subscriptions.empty_filter.title" = "No Matching Subscriptions";
+"subscriptions.empty_detail.title" = "Select a Subscription";
+"subscriptions.empty_detail.subtitle" = "Review 30-day volume and read rate, unsubscribe in one click, or archive past issues.";
+"subscriptions.toast.unsubscribed_one_click" = "Unsubscribed from %@";
+"subscriptions.toast.unsubscribed_and_archived" = "Unsubscribed from %@ · Archived %lld";
+"subscriptions.toast.opened_url" = "Opened unsubscribe page for %@";
+"subscriptions.toast.opened_mailto" = "Drafted unsubscribe email to %@";
+"subscriptions.toast.muted_locally" = "Muted %@ locally";
+"subscriptions.toast.archived_sender" = "Archived %lld emails from %@";
+"subscriptions.toast.no_messages_to_archive" = "No inbox emails to archive for %@";

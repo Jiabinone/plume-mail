@@ -89,6 +89,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             case "inbox": return .unifiedInbox
             case "otp", "codes": return .verificationCodes
             case "tempmail", "temp": return .tempMail
+            case "subs", "subscription": return .subscriptions
             case "followup", "followups": return .followUp
             case "needsreply", "reply": return .needsReply
             default: return nil
@@ -169,6 +170,7 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
     case scheduled = "scheduled"
     case drafts = "drafts"
     case sent = "sent"
+    case subscriptions = "subscriptions"
     case tempMail = "temp_mail"
     case archive = "archive"
     case trash = "trash"
@@ -194,6 +196,7 @@ public enum SmartFolder: String, Codable, Sendable, CaseIterable, Identifiable, 
         case .scheduled: "calendar.badge.clock"
         case .drafts: "doc.text"
         case .sent: "paperplane"
+        case .subscriptions: "newspaper"
         case .tempMail: "envelope.badge.shield.half.filled"
         case .archive: "archivebox"
         case .trash: "trash"
@@ -422,6 +425,61 @@ public struct AttachmentMeta: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
+public enum MailCategory: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case primary
+    case promotions
+    case newsletters
+    case updates
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("triage.category.\(rawValue)", localeCode: localeCode)
+    }
+
+    public func shortBadgeTitle(localeCode: String) -> String {
+        L10n.string("triage.badge.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum InboxTriageFilter: String, Sendable, CaseIterable, Identifiable, Hashable {
+    case focused
+    case all
+    case noise
+
+    public var id: String { rawValue }
+
+    public var rpcCategoryFilter: String? {
+        switch self {
+        case .focused: "focused"
+        case .all: nil
+        case .noise: "noise"
+        }
+    }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("triage.filter.\(rawValue)", localeCode: localeCode)
+    }
+
+    /// Returns only `.promotions` and `.newsletters` messages when the user is viewing
+    /// Unified Inbox -> Noise with no active search query and no in-flight message load.
+    public static func noiseArchiveTargets(
+        in messages: [MessageSummary],
+        isUnifiedInbox: Bool,
+        activeFilter: InboxTriageFilter,
+        isLoading: Bool,
+        searchText: String
+    ) -> [MessageSummary] {
+        guard isUnifiedInbox,
+              activeFilter == .noise,
+              !isLoading,
+              searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return []
+        }
+        return messages.filter { $0.category == .promotions || $0.category == .newsletters }
+    }
+}
+
 public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var id: String
     public var accountId: String
@@ -443,9 +501,18 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var followUpAtTs: Int64?
     public var otpCode: String?
     public var otpService: String?
+    public var category: MailCategory
+    public var categorySource: String?
+    public var unsubscribeUrl: String?
+    public var unsubscribeMailto: String?
+    public var unsubscribeOneClick: Bool
+
+    public var hasUnsubscribeAction: Bool {
+        unsubscribeUrl != nil || unsubscribeMailto != nil
+    }
 
     enum CodingKeys: String, CodingKey {
-        case id, uid, subject, from, to, snippet
+        case id, uid, subject, from, to, snippet, category
         case accountId = "account_id"
         case folderPath = "folder_path"
         case messageIdHeader = "message_id_header"
@@ -460,6 +527,93 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         case followUpAtTs = "follow_up_at_ts"
         case otpCode = "otp_code"
         case otpService = "otp_service"
+        case categorySource = "category_source"
+        case unsubscribeUrl = "unsubscribe_url"
+        case unsubscribeMailto = "unsubscribe_mailto"
+        case unsubscribeOneClick = "unsubscribe_one_click"
+    }
+
+    public init(
+        id: String,
+        accountId: String,
+        folderPath: String,
+        uid: UInt32,
+        messageIdHeader: String? = nil,
+        threadId: String,
+        subject: String,
+        from: EmailAddress,
+        to: [EmailAddress],
+        dateTs: Int64,
+        snippet: String,
+        isRead: Bool,
+        isStarred: Bool,
+        isDraft: Bool,
+        hasAttachments: Bool,
+        needsReply: Bool,
+        snoozeUntilTs: Int64? = nil,
+        followUpAtTs: Int64? = nil,
+        otpCode: String? = nil,
+        otpService: String? = nil,
+        category: MailCategory = .primary,
+        categorySource: String? = nil,
+        unsubscribeUrl: String? = nil,
+        unsubscribeMailto: String? = nil,
+        unsubscribeOneClick: Bool = false
+    ) {
+        self.id = id
+        self.accountId = accountId
+        self.folderPath = folderPath
+        self.uid = uid
+        self.messageIdHeader = messageIdHeader
+        self.threadId = threadId
+        self.subject = subject
+        self.from = from
+        self.to = to
+        self.dateTs = dateTs
+        self.snippet = snippet
+        self.isRead = isRead
+        self.isStarred = isStarred
+        self.isDraft = isDraft
+        self.hasAttachments = hasAttachments
+        self.needsReply = needsReply
+        self.snoozeUntilTs = snoozeUntilTs
+        self.followUpAtTs = followUpAtTs
+        self.otpCode = otpCode
+        self.otpService = otpService
+        self.category = category
+        self.categorySource = categorySource
+        self.unsubscribeUrl = unsubscribeUrl
+        self.unsubscribeMailto = unsubscribeMailto
+        self.unsubscribeOneClick = unsubscribeOneClick
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.accountId = try c.decode(String.self, forKey: .accountId)
+        self.folderPath = try c.decode(String.self, forKey: .folderPath)
+        self.uid = try c.decode(UInt32.self, forKey: .uid)
+        self.messageIdHeader = try c.decodeIfPresent(String.self, forKey: .messageIdHeader)
+        self.threadId = try c.decode(String.self, forKey: .threadId)
+        self.subject = try c.decode(String.self, forKey: .subject)
+        self.from = try c.decode(EmailAddress.self, forKey: .from)
+        self.to = try c.decode([EmailAddress].self, forKey: .to)
+        self.dateTs = try c.decode(Int64.self, forKey: .dateTs)
+        self.snippet = try c.decode(String.self, forKey: .snippet)
+        self.isRead = try c.decode(Bool.self, forKey: .isRead)
+        self.isStarred = try c.decode(Bool.self, forKey: .isStarred)
+        self.isDraft = try c.decode(Bool.self, forKey: .isDraft)
+        self.hasAttachments = try c.decode(Bool.self, forKey: .hasAttachments)
+        self.needsReply = try c.decode(Bool.self, forKey: .needsReply)
+        self.snoozeUntilTs = try c.decodeIfPresent(Int64.self, forKey: .snoozeUntilTs)
+        self.followUpAtTs = try c.decodeIfPresent(Int64.self, forKey: .followUpAtTs)
+        self.otpCode = try c.decodeIfPresent(String.self, forKey: .otpCode)
+        self.otpService = try c.decodeIfPresent(String.self, forKey: .otpService)
+        self.category = try c.decodeIfPresent(MailCategory.self, forKey: .category) ?? .primary
+        self.categorySource = try c.decodeIfPresent(String.self, forKey: .categorySource)
+        self.unsubscribeUrl = try c.decodeIfPresent(String.self, forKey: .unsubscribeUrl)
+        self.unsubscribeMailto = try c.decodeIfPresent(String.self, forKey: .unsubscribeMailto)
+        self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
     }
 
     public var date: Date {
@@ -1018,19 +1172,73 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     public var scheduled: UInt64
     public var drafts: UInt64
     public var tempMail: UInt64
+    public var subscriptions: Int
+    public var inboxPromotions: Int
+    public var inboxNewsletters: Int
+
+    public var inboxNoiseCount: Int {
+        inboxPromotions + inboxNewsletters
+    }
 
     enum CodingKeys: String, CodingKey {
-        case snoozed, starred, scheduled, drafts
+        case snoozed, starred, scheduled, drafts, subscriptions
         case unifiedInbox = "unified_inbox"
         case needsReply = "needs_reply"
         case followUp = "follow_up"
         case verificationCodes = "verification_codes"
         case tempMail = "temp_mail"
+        case inboxPromotions = "inbox_promotions"
+        case inboxNewsletters = "inbox_newsletters"
+    }
+
+    public init(
+        unifiedInbox: UInt64,
+        needsReply: UInt64,
+        followUp: UInt64,
+        snoozed: UInt64,
+        verificationCodes: UInt64,
+        starred: UInt64,
+        scheduled: UInt64,
+        drafts: UInt64,
+        tempMail: UInt64,
+        subscriptions: Int = 0,
+        inboxPromotions: Int = 0,
+        inboxNewsletters: Int = 0
+    ) {
+        self.unifiedInbox = unifiedInbox
+        self.needsReply = needsReply
+        self.followUp = followUp
+        self.snoozed = snoozed
+        self.verificationCodes = verificationCodes
+        self.starred = starred
+        self.scheduled = scheduled
+        self.drafts = drafts
+        self.tempMail = tempMail
+        self.subscriptions = subscriptions
+        self.inboxPromotions = inboxPromotions
+        self.inboxNewsletters = inboxNewsletters
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.unifiedInbox = try c.decode(UInt64.self, forKey: .unifiedInbox)
+        self.needsReply = try c.decode(UInt64.self, forKey: .needsReply)
+        self.followUp = try c.decode(UInt64.self, forKey: .followUp)
+        self.snoozed = try c.decode(UInt64.self, forKey: .snoozed)
+        self.verificationCodes = try c.decode(UInt64.self, forKey: .verificationCodes)
+        self.starred = try c.decode(UInt64.self, forKey: .starred)
+        self.scheduled = try c.decode(UInt64.self, forKey: .scheduled)
+        self.drafts = try c.decode(UInt64.self, forKey: .drafts)
+        self.tempMail = try c.decode(UInt64.self, forKey: .tempMail)
+        self.subscriptions = try c.decodeIfPresent(Int.self, forKey: .subscriptions) ?? 0
+        self.inboxPromotions = try c.decodeIfPresent(Int.self, forKey: .inboxPromotions) ?? 0
+        self.inboxNewsletters = try c.decodeIfPresent(Int.self, forKey: .inboxNewsletters) ?? 0
     }
 
     public static let zero = SmartFolderCounts(
         unifiedInbox: 0, needsReply: 0, followUp: 0, snoozed: 0,
-        verificationCodes: 0, starred: 0, scheduled: 0, drafts: 0, tempMail: 0
+        verificationCodes: 0, starred: 0, scheduled: 0, drafts: 0, tempMail: 0,
+        subscriptions: 0, inboxPromotions: 0, inboxNewsletters: 0
     )
 }
 
@@ -1098,6 +1306,85 @@ public struct AiDraftReplyStreamResult: Codable, Sendable, Equatable {
     public init(streamId: String, subject: String) {
         self.streamId = streamId
         self.subject = subject
+    }
+}
+
+public enum ComposePolishStyle: String, Codable, Sendable, CaseIterable, Identifiable {
+    case clarity
+    case professional
+    case concise
+    case polite
+
+    public var id: String { rawValue }
+
+    public var sfSymbol: String {
+        switch self {
+        case .clarity: "sparkles"
+        case .professional: "briefcase"
+        case .concise: "text.alignleft"
+        case .polite: "heart.text.square"
+        }
+    }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("compose.polish.style.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public struct AiPolishTextStreamResult: Codable, Sendable, Equatable {
+    public var streamId: String
+
+    enum CodingKeys: String, CodingKey {
+        case streamId = "stream_id"
+    }
+
+    public init(streamId: String) {
+        self.streamId = streamId
+    }
+}
+
+/// Incrementally parses optional `SUBJECT: ...\n---\n<body>` formatting while streaming polish output.
+public enum ComposePolishStreamParser {
+    public static func parse(_ raw: String, includeSubject: Bool) -> (subject: String?, body: String) {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("```") {
+            if let nl = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: nl)...])
+            }
+            if text.hasSuffix("```") {
+                text = String(text.dropLast(3))
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard includeSubject else {
+            return (nil, text)
+        }
+
+        let lines = text.components(separatedBy: "\n")
+        guard let first = lines.first else {
+            return (nil, text)
+        }
+        let trimmedFirst = first.trimmingCharacters(in: .whitespaces)
+        let prefixes = ["SUBJECT:", "Subject:", "主题：", "主题:"]
+        if let matched = prefixes.first(where: { trimmedFirst.hasPrefix($0) }) {
+            let subj = trimmedFirst.dropFirst(matched.count).trimmingCharacters(in: .whitespaces)
+            let rest = Array(lines.dropFirst())
+            if let sepIdx = rest.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+                let body = rest[(sepIdx + 1)...].joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return (subj.isEmpty ? nil : subj, body)
+            }
+            // Still streaming the subject/separator header before body starts
+            let trailing = rest.filter { $0.trimmingCharacters(in: .whitespaces) != "---" }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (subj.isEmpty ? nil : subj, trailing)
+        }
+        // Avoid flashing a partial "SUBJ" prefix while the very first token streams in
+        if lines.count == 1 && "SUBJECT:".hasPrefix(trimmedFirst.uppercased()) {
+            return (nil, "")
+        }
+        return (nil, text)
     }
 }
 
@@ -1248,6 +1535,274 @@ public struct AiDraftReplyResult: Codable, Sendable, Equatable {
     public init(subject: String, body: String) {
         self.subject = subject
         self.body = body
+    }
+}
+
+public struct AiClassifyMessageResult: Codable, Sendable, Equatable {
+    public var message: MessageSummary
+    public var category: MailCategory
+    public var reason: String
+
+    public init(message: MessageSummary, category: MailCategory, reason: String) {
+        self.message = message
+        self.category = category
+        self.reason = reason
+    }
+}
+
+public enum SubscriptionFilter: String, CaseIterable, Identifiable, Sendable, Hashable {
+    case all
+    case inactive
+    case unsubscribed
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("subscriptions.filter.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public struct SubscriptionSenderSummary: Codable, Sendable, Identifiable, Equatable, Hashable {
+    public var id: String { senderAddr }
+    public var senderAddr: String
+    public var senderName: String?
+    public var accountId: String
+    public var category: MailCategory
+    public var totalCount: UInt64
+    public var recent30dCount: UInt64
+    public var unreadCount: UInt64
+    public var readRatePct: UInt8
+    public var isInactive: Bool
+    public var latestMessageId: String
+    public var latestSubject: String
+    public var latestDateTs: Int64
+    public var unsubscribeUrl: String?
+    public var unsubscribeMailto: String?
+    public var unsubscribeOneClick: Bool
+    public var unsubscribedAtTs: Int64?
+
+    public var displayName: String {
+        if let name = senderName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return senderAddr
+    }
+
+    public var isUnsubscribed: Bool {
+        unsubscribedAtTs != nil
+    }
+
+    public var hasUnsubscribeAction: Bool {
+        unsubscribeUrl != nil || unsubscribeMailto != nil
+    }
+
+    public var latestDate: Date {
+        Date(timeIntervalSince1970: TimeInterval(latestDateTs))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case category
+        case senderAddr = "sender_addr"
+        case senderName = "sender_name"
+        case accountId = "account_id"
+        case totalCount = "total_count"
+        case recent30dCount = "recent_30d_count"
+        case unreadCount = "unread_count"
+        case readRatePct = "read_rate_pct"
+        case isInactive = "is_inactive"
+        case latestMessageId = "latest_message_id"
+        case latestSubject = "latest_subject"
+        case latestDateTs = "latest_date_ts"
+        case unsubscribeUrl = "unsubscribe_url"
+        case unsubscribeMailto = "unsubscribe_mailto"
+        case unsubscribeOneClick = "unsubscribe_one_click"
+        case unsubscribedAtTs = "unsubscribed_at_ts"
+    }
+
+    public init(
+        senderAddr: String,
+        senderName: String? = nil,
+        accountId: String,
+        category: MailCategory = .newsletters,
+        totalCount: UInt64,
+        recent30dCount: UInt64,
+        unreadCount: UInt64,
+        readRatePct: UInt8,
+        isInactive: Bool,
+        latestMessageId: String,
+        latestSubject: String,
+        latestDateTs: Int64,
+        unsubscribeUrl: String? = nil,
+        unsubscribeMailto: String? = nil,
+        unsubscribeOneClick: Bool = false,
+        unsubscribedAtTs: Int64? = nil
+    ) {
+        self.senderAddr = senderAddr
+        self.senderName = senderName
+        self.accountId = accountId
+        self.category = category
+        self.totalCount = totalCount
+        self.recent30dCount = recent30dCount
+        self.unreadCount = unreadCount
+        self.readRatePct = readRatePct
+        self.isInactive = isInactive
+        self.latestMessageId = latestMessageId
+        self.latestSubject = latestSubject
+        self.latestDateTs = latestDateTs
+        self.unsubscribeUrl = unsubscribeUrl
+        self.unsubscribeMailto = unsubscribeMailto
+        self.unsubscribeOneClick = unsubscribeOneClick
+        self.unsubscribedAtTs = unsubscribedAtTs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.senderAddr = try c.decode(String.self, forKey: .senderAddr)
+        self.senderName = try c.decodeIfPresent(String.self, forKey: .senderName)
+        self.accountId = try c.decode(String.self, forKey: .accountId)
+        self.category = try c.decodeIfPresent(MailCategory.self, forKey: .category) ?? .newsletters
+        self.totalCount = try c.decode(UInt64.self, forKey: .totalCount)
+        self.recent30dCount = try c.decode(UInt64.self, forKey: .recent30dCount)
+        self.unreadCount = try c.decode(UInt64.self, forKey: .unreadCount)
+        self.readRatePct = try c.decode(UInt8.self, forKey: .readRatePct)
+        self.isInactive = try c.decode(Bool.self, forKey: .isInactive)
+        self.latestMessageId = try c.decode(String.self, forKey: .latestMessageId)
+        self.latestSubject = try c.decode(String.self, forKey: .latestSubject)
+        self.latestDateTs = try c.decode(Int64.self, forKey: .latestDateTs)
+        self.unsubscribeUrl = try c.decodeIfPresent(String.self, forKey: .unsubscribeUrl)
+        self.unsubscribeMailto = try c.decodeIfPresent(String.self, forKey: .unsubscribeMailto)
+        self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
+        self.unsubscribedAtTs = try c.decodeIfPresent(Int64.self, forKey: .unsubscribedAtTs)
+    }
+}
+
+public struct SubscriptionUnsubscribeResult: Codable, Sendable, Equatable {
+    public var status: String
+    public var senderAddr: String
+    public var targetUrl: String?
+    public var targetMailto: String?
+    public var archivedCount: UInt64
+    public var unsubscribedAtTs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case senderAddr = "sender_addr"
+        case targetUrl = "target_url"
+        case targetMailto = "target_mailto"
+        case archivedCount = "archived_count"
+        case unsubscribedAtTs = "unsubscribed_at_ts"
+    }
+
+    public init(
+        status: String,
+        senderAddr: String,
+        targetUrl: String? = nil,
+        targetMailto: String? = nil,
+        archivedCount: UInt64 = 0,
+        unsubscribedAtTs: Int64
+    ) {
+        self.status = status
+        self.senderAddr = senderAddr
+        self.targetUrl = targetUrl
+        self.targetMailto = targetMailto
+        self.archivedCount = archivedCount
+        self.unsubscribedAtTs = unsubscribedAtTs
+    }
+
+    public func validatedHttpsOpenUrl() -> URL? {
+        guard let raw = targetUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else { return nil }
+        guard let components = URLComponents(string: raw),
+              components.scheme?.lowercased() == "https",
+              components.user == nil,
+              components.password == nil,
+              let rawHost = components.host
+        else { return nil }
+        let host = rawHost.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !host.isEmpty,
+              host != "localhost",
+              !host.hasSuffix(".localhost"),
+              !host.hasSuffix(".local"),
+              !host.hasSuffix(".internal")
+        else { return nil }
+        return components.url ?? URL(string: raw)
+    }
+
+    public func validatedMailtoRecipient() -> String? {
+        guard let raw = targetMailto,
+              !raw.isEmpty,
+              !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let afterScheme: String
+        if trimmed.lowercased().hasPrefix("mailto:") {
+            afterScheme = String(trimmed.dropFirst("mailto:".count))
+        } else {
+            afterScheme = trimmed
+        }
+        let rawPath = afterScheme.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        guard let decoded = rawPath.removingPercentEncoding else { return nil }
+        guard !decoded.isEmpty,
+              !decoded.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
+              !decoded.contains(where: { $0.isWhitespace || $0 == "," || $0 == ";" })
+        else { return nil }
+        guard AccountOnboardingHelper.isValidEmail(decoded) else { return nil }
+        return decoded
+    }
+}
+
+public struct SubscriptionArchiveSenderResult: Codable, Sendable, Equatable {
+    public var senderAddr: String
+    public var archivedCount: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case senderAddr = "sender_addr"
+        case archivedCount = "archived_count"
+    }
+
+    public init(senderAddr: String, archivedCount: UInt64) {
+        self.senderAddr = senderAddr
+        self.archivedCount = archivedCount
+    }
+}
+
+public struct AiSubscriptionDigestItem: Codable, Sendable, Identifiable, Equatable {
+    public var id: String { messageId }
+    public var messageId: String
+    public var senderName: String
+    public var subject: String
+    public var takeaway: String
+
+    enum CodingKeys: String, CodingKey {
+        case subject, takeaway
+        case messageId = "message_id"
+        case senderName = "sender_name"
+    }
+
+    public init(messageId: String, senderName: String, subject: String, takeaway: String) {
+        self.messageId = messageId
+        self.senderName = senderName
+        self.subject = subject
+        self.takeaway = takeaway
+    }
+}
+
+public struct AiDigestSubscriptionsResult: Codable, Sendable, Equatable {
+    public var headline: String
+    public var items: [AiSubscriptionDigestItem]
+    public var generatedAtTs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case headline, items
+        case generatedAtTs = "generated_at_ts"
+    }
+
+    public init(headline: String, items: [AiSubscriptionDigestItem], generatedAtTs: Int64) {
+        self.headline = headline
+        self.items = items
+        self.generatedAtTs = generatedAtTs
     }
 }
 
@@ -1419,7 +1974,7 @@ public enum DaemonEvent: Sendable {
                         summaryResult: summary,
                         draftResult: nil
                     )
-                } else if meta.kind == "draft_reply" {
+                } else if meta.kind == "draft_reply" || meta.kind == "polish_text" {
                     struct DraftPayload: Decodable { let result: AiDraftReplyResult? }
                     let draft = (try? decoder.decode(DraftPayload.self, from: data))?.result
                     return .aiStreamCompleted(

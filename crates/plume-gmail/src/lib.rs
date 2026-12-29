@@ -221,7 +221,9 @@ impl MailBackend for GmailBackend {
                     .and_then(|s| s.parse::<i64>().ok())
                     .map(|ms| ms / 1000)
                     .unwrap_or_else(|| time::OffsetDateTime::now_utc().unix_timestamp());
-                let is_automated = hdr("List-Unsubscribe").is_some()
+                let list_unsubscribe = hdr("List-Unsubscribe");
+                let list_unsubscribe_post = hdr("List-Unsubscribe-Post");
+                let is_automated = list_unsubscribe.is_some()
                     || hdr("List-Id").is_some()
                     || hdr("Auto-Submitted").is_some_and(|v| {
                         let low = v.trim().to_ascii_lowercase();
@@ -253,6 +255,8 @@ impl MailBackend for GmailBackend {
                     is_starred: raw.label_ids.iter().any(|l| l == "STARRED"),
                     is_draft: raw.label_ids.iter().any(|l| l == "DRAFT"),
                     is_automated,
+                    list_unsubscribe,
+                    list_unsubscribe_post,
                     attachments: vec![],
                     raw_size: 0,
                 });

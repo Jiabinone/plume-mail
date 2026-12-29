@@ -3,7 +3,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
     AccountConfig, AccountProtocol, AiBackend, DraftRequest, FolderInfo, FolderPath, MailBackend,
-    MessageId, MessageUid, SecretSource, SecretValue, SendRequest, SpecialUse, provider_presets,
+    MailCategory, MessageId, MessageUid, SecretSource, SecretValue, SendRequest, SpecialUse,
+    provider_presets,
 };
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
@@ -11,15 +12,19 @@ use plume_imap::ImapBackend;
 use plume_jmap::JmapBackend;
 use plume_protocol::{
     AccountIdParams, AccountTestResult, AccountUpsertParams, AiCancelStreamParams,
-    AiCancelStreamResult, AiConfigDraftParams, AiDraftReplyResult, AiDraftReplyStreamParams,
-    AiDraftReplyStreamResult, AiListModelsResult, AiMessageParams, AiSummarizeStreamParams,
-    AiSummarizeStreamResult, AiTranslateResult, AttachmentDownloadParams, AttachmentDownloadResult,
-    DaemonEvent, DaemonStatus, DraftSavedResult, ERR_INTERNAL, ERR_INVALID_PARAMS,
-    ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams, FoldersListParams, FollowUpSetParams,
-    MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams,
-    MessagesListParams, OAuthSessionParams, OAuthSessionStatus, OAuthStartParams, OAuthStartResult,
-    OutboxCancelParams, OutboxListParams, RpcRequest, RpcResponse, SenderPrefAddrParams,
-    SenderPrefResult, SenderPrefUpsertParams, SnoozeSetParams, TempAliasCreateParams,
+    AiCancelStreamResult, AiClassifyMessageParams, AiClassifyMessageResult, AiConfigDraftParams,
+    AiDigestSubscriptionsParams, AiDigestSubscriptionsResult, AiDraftReplyResult,
+    AiDraftReplyStreamParams, AiDraftReplyStreamResult, AiListModelsResult, AiMessageParams,
+    AiPolishTextStreamParams, AiPolishTextStreamResult, AiSubscriptionDigestItem,
+    AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult, AttachmentDownloadParams,
+    AttachmentDownloadResult, DaemonEvent, DaemonStatus, DraftSavedResult, ERR_INTERNAL,
+    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams, FoldersListParams,
+    FollowUpSetParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
+    MessageSearchParams, MessageSetCategoryParams, MessagesListParams, OAuthSessionParams,
+    OAuthSessionStatus, OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams,
+    RpcRequest, RpcResponse, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
+    SnoozeSetParams, SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
+    SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
 };
 use plume_store::{ListMessagesQuery, StoreError, UpsertMessageInput};
@@ -157,6 +162,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     scheduled: 0,
                     drafts: 0,
                     temp_mail: 0,
+                    subscriptions: 0,
+                    inbox_promotions: 0,
+                    inbox_newsletters: 0,
                 },
             ));
             let status = DaemonStatus {
@@ -658,6 +666,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 folder: p.folder,
                 unread_only: p.unread_only,
                 sender: p.sender,
+                category_filter: p.category_filter,
                 limit: p.limit,
                 offset: p.offset,
             };
@@ -786,6 +795,34 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         message_id: summary.id.clone(),
                         account_id: summary.account_id.clone(),
                     });
+                    RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "messages.set_category" => {
+            let p: MessageSetCategoryParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .set_message_category(
+                    p.message_id,
+                    p.category,
+                    "manual".to_owned(),
+                    p.apply_to_sender,
+                    now,
+                )
+                .await
+            {
+                Ok(summary) => {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: summary.id.clone(),
+                        account_id: summary.account_id.clone(),
+                    });
+                    emit_counts(state).await;
                     RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
@@ -1195,6 +1232,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         folder: Some(tf.clone()),
                         unread_only: false,
                         sender: None,
+                        category_filter: None,
                         limit: 1000,
                         offset: 0,
                     };
@@ -1365,6 +1403,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 follow_up_at_ts: None,
                 otp_code: None,
                 otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
                 raw_size: draft.text_body.len() as u64,
             };
             if let Err(e) = state.store.upsert_message(input).await {
@@ -1435,6 +1477,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             };
             match state.store.set_snooze(p.message_id, Some(p.until_ts)).await {
                 Ok(summary) => {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: summary.id.clone(),
+                        account_id: summary.account_id.clone(),
+                    });
                     emit_counts(state).await;
                     RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
                 }
@@ -1448,6 +1494,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             };
             match state.store.set_snooze(p.message_id, None).await {
                 Ok(summary) => {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: summary.id.clone(),
+                        account_id: summary.account_id.clone(),
+                    });
                     emit_counts(state).await;
                     RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
                 }
@@ -1465,6 +1515,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .await
             {
                 Ok(summary) => {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: summary.id.clone(),
+                        account_id: summary.account_id.clone(),
+                    });
                     emit_counts(state).await;
                     RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
                 }
@@ -1478,6 +1532,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             };
             match state.store.set_follow_up(p.message_id, None).await {
                 Ok(summary) => {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: summary.id.clone(),
+                        account_id: summary.account_id.clone(),
+                    });
                     emit_counts(state).await;
                     RpcResponse::ok(id, serde_json::to_value(summary).unwrap_or(Value::Null))
                 }
@@ -1530,21 +1588,35 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             Err(e) => map_store_err(&id, e),
         },
         "sender_prefs.upsert" => {
-            let (has_auto_translate, has_display_mode, has_engine, has_force_light_paper) =
-                match req.params.get("preference").and_then(Value::as_object) {
-                    Some(obj) => (
-                        obj.contains_key("auto_translate"),
-                        obj.contains_key("display_mode"),
-                        obj.contains_key("engine"),
-                        obj.contains_key("force_light_paper"),
-                    ),
-                    None => (false, false, false, false),
-                };
+            let (
+                has_auto_translate,
+                has_display_mode,
+                has_engine,
+                has_force_light_paper,
+                has_default_category,
+                has_unsubscribed_at_ts,
+            ) = match req.params.get("preference").and_then(Value::as_object) {
+                Some(obj) => (
+                    obj.contains_key("auto_translate"),
+                    obj.contains_key("display_mode"),
+                    obj.contains_key("engine"),
+                    obj.contains_key("force_light_paper"),
+                    obj.contains_key("default_category"),
+                    obj.contains_key("unsubscribed_at_ts"),
+                ),
+                None => (false, false, false, false, false, false),
+            };
             let mut p: SenderPrefUpsertParams = match parse_params(req.params) {
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
-            if !has_auto_translate || !has_display_mode || !has_engine || !has_force_light_paper {
+            if !has_auto_translate
+                || !has_display_mode
+                || !has_engine
+                || !has_force_light_paper
+                || !has_default_category
+                || !has_unsubscribed_at_ts
+            {
                 match state
                     .store
                     .get_sender_preference(p.preference.sender_addr.clone())
@@ -1563,16 +1635,25 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         if !has_force_light_paper {
                             p.preference.force_light_paper = existing.force_light_paper;
                         }
+                        if !has_default_category {
+                            p.preference.default_category = existing.default_category;
+                        }
+                        if !has_unsubscribed_at_ts {
+                            p.preference.unsubscribed_at_ts = existing.unsubscribed_at_ts;
+                        }
                     }
                     Ok(None) => {}
                     Err(e) => return map_store_err(&id, e),
                 }
             }
             match state.store.upsert_sender_preference(p.preference).await {
-                Ok(preference) => RpcResponse::ok(
-                    id,
-                    serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
-                ),
+                Ok(preference) => {
+                    emit_counts(state).await;
+                    RpcResponse::ok(
+                        id,
+                        serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
+                    )
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -1582,9 +1663,23 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
             match state.store.delete_sender_preference(p.sender_addr).await {
-                Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Ok(deleted) => {
+                    emit_counts(state).await;
+                    RpcResponse::ok(id, json!({ "deleted": deleted }))
+                }
                 Err(e) => map_store_err(&id, e),
             }
+        }
+        "subscriptions.list" => {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.list_subscriptions(now).await {
+                Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "subscriptions.unsubscribe" => handle_subscriptions_unsubscribe(state, &id, req.params).await,
+        "subscriptions.archive_sender" => {
+            handle_subscriptions_archive_sender(state, &id, req.params).await
         }
         "ai.detect_clis" => {
             let clis = detect_local_clis();
@@ -1624,8 +1719,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "ai.summarize" | "ai.translate" | "ai.extract_todos" | "ai.draft_reply" => {
             handle_ai_rpc(state, &id, &req.method, req.params).await
         }
+        "ai.classify_message" => handle_ai_classify_message(state, &id, req.params).await,
+        "ai.digest_subscriptions" => handle_ai_digest_subscriptions(state, &id, req.params).await,
         "ai.summarize_stream" => handle_ai_summarize_stream(state, &id, req.params).await,
         "ai.draft_reply_stream" => handle_ai_draft_reply_stream(state, &id, req.params).await,
+        "ai.polish_text_stream" => handle_ai_polish_text_stream(state, &id, req.params).await,
         "ai.cancel_stream" => handle_ai_cancel_stream(state, &id, req.params).await,
         "ai.translate_text" => handle_ai_translate_text(state, &id, req.params).await,
         "translation.cache_get" => {
@@ -2332,6 +2430,285 @@ async fn handle_ai_draft_reply_stream(
     )
 }
 
+async fn handle_ai_polish_text_stream(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiPolishTextStreamParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let should_polish_subject = p.include_subject && !p.subject.trim().is_empty();
+    if p.body.trim().is_empty() && !should_polish_subject {
+        return RpcResponse::err(
+            id,
+            ERR_INVALID_PARAMS,
+            "Draft body or subject is empty; nothing to polish.",
+        );
+    }
+
+    let stream_id = resolve_stream_id(p.stream_id);
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    let msg_marker = MessageId("compose:polish".to_owned());
+
+    if settings.ai.enabled {
+        let api_key = settings
+            .ai
+            .api_key_vault_id
+            .as_deref()
+            .and_then(|k| state.vault.get(k).ok());
+        let client = match AiClient::new(settings.ai.clone(), api_key) {
+            Ok(c) => c,
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+
+        let st_bg = Arc::clone(state);
+        let sid_bg = stream_id.clone();
+        let mid_bg = msg_marker.clone();
+        let subject = p.subject.clone();
+        let body = p.body.clone();
+        let style = p.style.clone();
+        let run_id = crate::next_ai_stream_run_id();
+        let canceled = Arc::new(AtomicBool::new(false));
+        let canceled_bg = Arc::clone(&canceled);
+        let mut streams = state.active_ai_streams.lock().await;
+        if let Some(prev) = streams.remove(&stream_id) {
+            prev.canceled.store(true, Ordering::Relaxed);
+            prev.abort_handle.abort();
+        }
+        let handle = tokio::spawn(async move {
+            let events_tx = st_bg.events_tx.clone();
+            let sid_delta = sid_bg.clone();
+            let mid_delta = mid_bg.clone();
+            let canceled_delta = Arc::clone(&canceled_bg);
+            let res = client
+                .polish_text_stream(
+                    &subject,
+                    &body,
+                    &style,
+                    should_polish_subject,
+                    move |delta| {
+                        if canceled_delta.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let _ = events_tx.send(DaemonEvent::AiStreamDelta {
+                            stream_id: sid_delta.clone(),
+                            message_id: mid_delta.clone(),
+                            kind: "polish_text".to_owned(),
+                            delta,
+                        });
+                    },
+                )
+                .await;
+
+            if canceled_bg.load(Ordering::Relaxed) {
+                return;
+            }
+            let still_active = {
+                let mut guard = st_bg.active_ai_streams.lock().await;
+                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                    guard.remove(&sid_bg);
+                    true
+                } else {
+                    false
+                }
+            };
+            if !still_active || canceled_bg.load(Ordering::Relaxed) {
+                return;
+            }
+            match res {
+                Ok((polished_subject, polished_body)) => {
+                    let val = serde_json::to_value(AiDraftReplyResult {
+                        subject: polished_subject,
+                        body: polished_body,
+                    })
+                    .unwrap_or(Value::Null);
+                    let _ = st_bg.events_tx.send(DaemonEvent::AiStreamCompleted {
+                        stream_id: sid_bg,
+                        message_id: mid_bg,
+                        kind: "polish_text".to_owned(),
+                        result: val,
+                    });
+                }
+                Err(err) => {
+                    let _ = st_bg.events_tx.send(DaemonEvent::AiStreamError {
+                        stream_id: sid_bg,
+                        message_id: mid_bg,
+                        kind: "polish_text".to_owned(),
+                        error: err.to_string(),
+                        canceled: false,
+                    });
+                }
+            }
+        });
+        streams.insert(
+            stream_id.clone(),
+            ActiveAiStream {
+                run_id,
+                message_id: msg_marker,
+                kind: "polish_text".to_owned(),
+                canceled,
+                abort_handle: handle.abort_handle(),
+            },
+        );
+        drop(streams);
+
+        return RpcResponse::ok(
+            id,
+            serde_json::to_value(AiPolishTextStreamResult { stream_id }).unwrap_or(Value::Null),
+        );
+    }
+
+    if state.config.demo_mode {
+        let is_cjk = is_cjk_output(None, &p.subject, &p.body);
+        let style_key = p.style.trim().to_ascii_lowercase();
+        let (demo_subject, demo_body) =
+            demo_polished_draft(&p.subject, &p.body, &style_key, should_polish_subject, is_cjk);
+        let stream_payload = if should_polish_subject && !demo_subject.trim().is_empty() {
+            format!("SUBJECT: {demo_subject}\n---\n{demo_body}")
+        } else {
+            demo_body.clone()
+        };
+        let chunks = chunk_text_for_demo(&stream_payload, 12);
+
+        let st_bg = Arc::clone(state);
+        let sid_bg = stream_id.clone();
+        let mid_bg = msg_marker.clone();
+        let subj_bg = demo_subject.clone();
+        let body_bg = demo_body.clone();
+        let run_id = crate::next_ai_stream_run_id();
+        let canceled = Arc::new(AtomicBool::new(false));
+        let canceled_bg = Arc::clone(&canceled);
+        let mut streams = state.active_ai_streams.lock().await;
+        if let Some(prev) = streams.remove(&stream_id) {
+            prev.canceled.store(true, Ordering::Relaxed);
+            prev.abort_handle.abort();
+        }
+        let handle = tokio::spawn(async move {
+            for delta in chunks {
+                if canceled_bg.load(Ordering::Relaxed) {
+                    return;
+                }
+                let _ = st_bg.events_tx.send(DaemonEvent::AiStreamDelta {
+                    stream_id: sid_bg.clone(),
+                    message_id: mid_bg.clone(),
+                    kind: "polish_text".to_owned(),
+                    delta,
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if canceled_bg.load(Ordering::Relaxed) {
+                return;
+            }
+            let still_active = {
+                let mut guard = st_bg.active_ai_streams.lock().await;
+                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                    guard.remove(&sid_bg);
+                    true
+                } else {
+                    false
+                }
+            };
+            if !still_active || canceled_bg.load(Ordering::Relaxed) {
+                return;
+            }
+            let _ = st_bg.events_tx.send(DaemonEvent::AiStreamCompleted {
+                stream_id: sid_bg,
+                message_id: mid_bg,
+                kind: "polish_text".to_owned(),
+                result: serde_json::to_value(AiDraftReplyResult {
+                    subject: subj_bg,
+                    body: body_bg,
+                })
+                .unwrap_or(Value::Null),
+            });
+        });
+        streams.insert(
+            stream_id.clone(),
+            ActiveAiStream {
+                run_id,
+                message_id: msg_marker,
+                kind: "polish_text".to_owned(),
+                canceled,
+                abort_handle: handle.abort_handle(),
+            },
+        );
+        drop(streams);
+
+        return RpcResponse::ok(
+            id,
+            serde_json::to_value(AiPolishTextStreamResult { stream_id }).unwrap_or(Value::Null),
+        );
+    }
+
+    RpcResponse::err(
+        id,
+        ERR_INVALID_PARAMS,
+        "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+    )
+}
+
+fn demo_polished_draft(
+    subject: &str,
+    body: &str,
+    style: &str,
+    include_subject: bool,
+    is_cjk: bool,
+) -> (String, String) {
+    let trimmed_subj = subject.trim();
+    let trimmed_body = body.trim();
+    if is_cjk {
+        let polished_subj = if !include_subject || trimmed_subj.is_empty() {
+            trimmed_subj.to_owned()
+        } else {
+            match style {
+                "professional" => format!("【时间确认】{trimmed_subj}"),
+                "concise" => trimmed_subj.replace("关于", "").replace("的时间确认", "时间确认"),
+                "polite" => format!("烦请确认：{trimmed_subj}"),
+                _ => trimmed_subj.to_owned(),
+            }
+        };
+        let polished_body = match style {
+            "professional" => "Alex 您好：\n\n感谢您昨日在电话中同步最新进展。我们已完成下周二上午 10:00 产品发布评审会的议程整理，并附上最终版测试清单供会前查阅。\n\n如上述时间方便，烦请回复确认；若需调整至周三下午，我们也可随时配合协调。\n\n顺颂商祺，\nJiabin".to_owned(),
+            "concise" => "Alex 你好：\n\n下周二上午 10:00 产品发布评审议程与最终测试清单已备好。请确认该时间是否合适；如需改期至周三下午请告知。\n\n祝好，\nJiabin".to_owned(),
+            "polite" => "Alex 你好：\n\n非常感谢昨天电话中的细致同步！这边已整理好下周二上午 10:00 的产品发布评审议程，并随信附上最终版测试清单。\n\n不知道这个时间你是否方便？如果周三下午更合适，我们也可以灵活配合调整，辛苦回复告知即可。\n\n祝好，\nJiabin".to_owned(),
+            _ => {
+                if trimmed_body.contains("10:00") {
+                    "Alex 你好，\n\n感谢昨天电话同步最新进展。下周二上午 10:00 的产品发布评审议程已整理完毕，随信附上最终版测试清单。\n\n如该时间方便，请回复确认；若需改至周三下午，我们也可配合调整。\n\n祝好，\nJiabin".to_owned()
+                } else {
+                    format!("{trimmed_body}\n\n（已完成表达润色，保留原有核心信息。）")
+                }
+            }
+        };
+        (polished_subj, polished_body)
+    } else {
+        let polished_subj = if !include_subject || trimmed_subj.is_empty() {
+            trimmed_subj.to_owned()
+        } else {
+            match style {
+                "professional" => format!("Confirmation: {trimmed_subj}"),
+                "concise" => trimmed_subj.replace("Confirming ", ""),
+                "polite" => format!("Quick check-in: {trimmed_subj}"),
+                _ => trimmed_subj.to_owned(),
+            }
+        };
+        let polished_body = match style {
+            "professional" => "Hi Alex,\n\nThank you for the update on yesterday's call. We have finalized the agenda for Tuesday's 10:00 AM product launch review and attached the final release checklist for your review.\n\nPlease confirm if this slot works for you, or let us know if Wednesday afternoon would be preferable.\n\nBest regards,\nJiabin".to_owned(),
+            "concise" => "Hi Alex,\n\nTuesday's 10:00 AM launch review agenda and final release checklist are ready. Please confirm if this time works, or let me know if Wednesday afternoon is better.\n\nBest,\nJiabin".to_owned(),
+            "polite" => "Hi Alex,\n\nThanks so much for walking us through the latest progress yesterday! We've put together the agenda for Tuesday's 10:00 AM product launch review along with the final release checklist.\n\nWould that time still work on your end? If Wednesday afternoon is easier for you, we're happy to shift things around.\n\nWarm regards,\nJiabin".to_owned(),
+            _ => {
+                if trimmed_body.contains("10:00") {
+                    "Hi Alex,\n\nThanks for the update on yesterday's call. We've finalized the agenda for Tuesday's 10:00 AM product launch review and included the final release checklist.\n\nPlease let us know if that time works for you, or if Wednesday afternoon would be better.\n\nBest regards,\nJiabin".to_owned()
+                } else {
+                    trimmed_body.to_owned()
+                }
+            }
+        };
+        (polished_subj, polished_body)
+    }
+}
+
 async fn handle_ai_cancel_stream(
     state: &Arc<DaemonState>,
     id: &str,
@@ -2603,6 +2980,329 @@ async fn handle_ai_rpc(
     )
 }
 
+async fn handle_ai_classify_message(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiClassifyMessageParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let detail = match state
+        .store
+        .get_message_detail(p.message_id.clone(), false, true)
+        .await
+    {
+        Ok(d) => d,
+        Err(e) => return map_store_err(id, e),
+    };
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    let output_lang = settings
+        .ai
+        .resolved_output_language(p.output_language.as_deref());
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let effective_body = if detail.text_body.trim().is_empty() {
+        detail.summary.snippet.as_str()
+    } else {
+        detail.text_body.as_str()
+    };
+
+    let (category, reason) = if settings.ai.enabled {
+        let api_key = settings
+            .ai
+            .api_key_vault_id
+            .as_deref()
+            .and_then(|k| state.vault.get(k).ok());
+        let client = match AiClient::new(settings.ai.clone(), api_key) {
+            Ok(c) => c,
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+        match client
+            .classify_message(
+                &detail.summary.subject,
+                detail.summary.from.display_label(),
+                effective_body,
+                output_lang.as_deref(),
+            )
+            .await
+        {
+            Ok(cls) => (cls.category, cls.reason),
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        }
+    } else if state.config.demo_mode {
+        let own_addr = state
+            .store
+            .get_account_config(detail.summary.account_id.clone())
+            .await
+            .ok()
+            .map(|c| c.email.address);
+        let triage = plume_core::classify_message(&plume_core::TriageInput {
+            has_otp: detail.summary.otp_code.is_some(),
+            is_automated_header: false,
+            has_list_unsubscribe: false,
+            from_addr: &detail.summary.from.address,
+            from_name: detail.summary.from.name.as_deref(),
+            own_account_addr: own_addr.as_deref(),
+            subject: &detail.summary.subject,
+            text_body: effective_body,
+            html_body: detail.html_body.as_deref(),
+            in_reply_to: detail.in_reply_to.as_deref(),
+            to_count: detail.summary.to.len(),
+        });
+        let is_cjk = is_cjk_output(
+            output_lang.as_deref(),
+            &detail.summary.subject,
+            effective_body,
+        );
+        let demo_reason = match (triage.category, is_cjk) {
+            (MailCategory::Promotions, true) => {
+                "包含优惠活动、折扣促销或商业推广特征，归类为推广广告。"
+            }
+            (MailCategory::Promotions, false) => {
+                "Detected promotional campaign, discount offer, or marketing outreach."
+            }
+            (MailCategory::Newsletters, true) => {
+                "属于周期性订阅通讯、精选摘要或邮件列表内容，归类为订阅简报。"
+            }
+            (MailCategory::Newsletters, false) => {
+                "Identified as a recurring editorial digest or subscribed newsletter."
+            }
+            (MailCategory::Updates, true) => {
+                "属于自动化交易回执、账单通知或系统状态更新，归类为动态通知。"
+            }
+            (MailCategory::Updates, false) => {
+                "Automated transactional receipt, account notice, or system update."
+            }
+            (MailCategory::Primary, true) => {
+                "属于直接人工沟通或重要安全验证邮件，保留在聚焦收件箱。"
+            }
+            (MailCategory::Primary, false) => {
+                "Direct human correspondence or important security notice kept in Focused."
+            }
+        };
+        (triage.category, demo_reason.to_owned())
+    } else {
+        return RpcResponse::err(
+            id,
+            ERR_INVALID_PARAMS,
+            "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+        );
+    };
+
+    match state
+        .store
+        .set_message_category(p.message_id, category, "ai".to_owned(), false, now)
+        .await
+    {
+        Ok(summary) => {
+            let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                message_id: summary.id.clone(),
+                account_id: summary.account_id.clone(),
+            });
+            emit_counts(state).await;
+            RpcResponse::ok(
+                id,
+                serde_json::to_value(AiClassifyMessageResult {
+                    message: summary,
+                    category,
+                    reason,
+                })
+                .unwrap_or(Value::Null),
+            )
+        }
+        Err(e) => map_store_err(id, e),
+    }
+}
+
+async fn handle_ai_digest_subscriptions(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiDigestSubscriptionsParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    let mut candidates = state
+        .store
+        .list_messages(ListMessagesQuery {
+            smart_folder: Some(plume_core::SmartFolder::UnifiedInbox),
+            account_id: None,
+            folder: None,
+            unread_only: true,
+            sender: None,
+            category_filter: Some("newsletters".to_owned()),
+            limit: 8,
+            offset: 0,
+        })
+        .await
+        .unwrap_or_default();
+
+    if candidates.len() < 8 {
+        let remaining = 8 - candidates.len();
+        let seen_ids: std::collections::HashSet<String> =
+            candidates.iter().map(|m| m.id.0.clone()).collect();
+        let promos = state
+            .store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(plume_core::SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: true,
+                sender: None,
+                category_filter: Some("promotions".to_owned()),
+                limit: remaining,
+                offset: 0,
+            })
+            .await
+            .unwrap_or_default();
+        for msg in promos {
+            if !seen_ids.contains(&msg.id.0) && candidates.len() < 8 {
+                candidates.push(msg);
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        return RpcResponse::ok(
+            id,
+            serde_json::to_value(AiDigestSubscriptionsResult {
+                headline: String::new(),
+                items: Vec::new(),
+                generated_at_ts: now,
+            })
+            .unwrap_or(Value::Null),
+        );
+    }
+
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    let output_lang = settings
+        .ai
+        .resolved_output_language(p.output_language.as_deref());
+
+    if settings.ai.enabled {
+        let api_key = settings
+            .ai
+            .api_key_vault_id
+            .as_deref()
+            .and_then(|k| state.vault.get(k).ok());
+        let client = match AiClient::new(settings.ai.clone(), api_key) {
+            Ok(c) => c,
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+
+        let sender_labels: Vec<String> = candidates
+            .iter()
+            .map(|m| m.from.display_label().to_owned())
+            .collect();
+        let inputs: Vec<plume_ai::SubscriptionDigestInput<'_>> = candidates
+            .iter()
+            .zip(sender_labels.iter())
+            .map(|(m, sender_name)| plume_ai::SubscriptionDigestInput {
+                message_id: m.id.as_str(),
+                sender_name: sender_name.as_str(),
+                subject: m.subject.as_str(),
+                snippet: m.snippet.as_str(),
+            })
+            .collect();
+
+        return match client
+            .digest_subscriptions(&inputs, output_lang.as_deref())
+            .await
+        {
+            Ok(out) => {
+                let items = out
+                    .items
+                    .into_iter()
+                    .map(|item| AiSubscriptionDigestItem {
+                        message_id: MessageId::new(item.message_id),
+                        sender_name: item.sender_name,
+                        subject: item.subject,
+                        takeaway: item.takeaway,
+                    })
+                    .collect();
+                RpcResponse::ok(
+                    id,
+                    serde_json::to_value(AiDigestSubscriptionsResult {
+                        headline: out.headline,
+                        items,
+                        generated_at_ts: now,
+                    })
+                    .unwrap_or(Value::Null),
+                )
+            }
+            Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+    }
+
+    if state.config.demo_mode {
+        let combined_subjects: String = candidates
+            .iter()
+            .map(|m| m.subject.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let combined_snippets: String = candidates
+            .iter()
+            .map(|m| m.snippet.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let is_cjk = is_cjk_output(
+            output_lang.as_deref(),
+            &combined_subjects,
+            &combined_snippets,
+        );
+        let count = candidates.len();
+        let headline = if is_cjk {
+            format!("今日 {count} 封未读订阅与通讯核心速览")
+        } else {
+            format!("Editorial digest of {count} unread subscriptions")
+        };
+        let items = candidates
+            .into_iter()
+            .map(|m| {
+                let sender_name = m.from.display_label().to_owned();
+                let snippet_clean = m.snippet.trim();
+                let takeaway = if !snippet_clean.is_empty() {
+                    let truncated: String = snippet_clean.chars().take(120).collect();
+                    if is_cjk {
+                        format!("重点：{truncated}")
+                    } else {
+                        truncated
+                    }
+                } else if is_cjk {
+                    format!("来自 {sender_name} 的最新一期《{}》。", m.subject)
+                } else {
+                    format!("Latest issue \"{}\" from {sender_name}.", m.subject)
+                };
+                AiSubscriptionDigestItem {
+                    message_id: m.id,
+                    sender_name,
+                    subject: m.subject,
+                    takeaway,
+                }
+            })
+            .collect();
+        return RpcResponse::ok(
+            id,
+            serde_json::to_value(AiDigestSubscriptionsResult {
+                headline,
+                items,
+                generated_at_ts: now,
+            })
+            .unwrap_or(Value::Null),
+        );
+    }
+
+    RpcResponse::err(
+        id,
+        ERR_INVALID_PARAMS,
+        "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+    )
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AiTranslateTextParams {
@@ -2843,8 +3543,27 @@ async fn sync_folder_with_backend(
         let is_starred = m.is_starred || special_use == SpecialUse::Flagged;
         let is_draft = m.is_draft || special_use == SpecialUse::Drafts;
         let has_attachments = !m.attachments.is_empty();
+        let unsub_info = plume_core::parse_list_unsubscribe_headers(
+            m.list_unsubscribe.as_deref(),
+            m.list_unsubscribe_post.as_deref(),
+        );
+        let has_list_unsubscribe =
+            unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
 
         if is_inbox && !is_initial_sync && !m.is_read {
+            let triage = plume_core::classify_message(&plume_core::TriageInput {
+                has_otp: otp_code.is_some(),
+                is_automated_header: m.is_automated || has_list_unsubscribe,
+                has_list_unsubscribe,
+                from_addr: &m.from.address,
+                from_name: m.from.name.as_deref(),
+                own_account_addr: own_account_addr.as_deref(),
+                subject: &m.subject,
+                text_body: &m.text_body,
+                html_body: m.html_body.as_deref(),
+                in_reply_to: m.in_reply_to.as_deref(),
+                to_count: m.to.len(),
+            });
             new_inbox_summaries.push(plume_core::MessageSummary {
                 id: msg_id.clone(),
                 account_id: account_id.clone(),
@@ -2866,6 +3585,11 @@ async fn sync_folder_with_backend(
                 follow_up_at_ts: None,
                 otp_code: otp_code.clone(),
                 otp_service: otp_service.clone(),
+                category: triage.category,
+                category_source: "rule".to_owned(),
+                unsubscribe_url: unsub_info.https_url.clone(),
+                unsubscribe_mailto: unsub_info.mailto.clone(),
+                unsubscribe_one_click: unsub_info.one_click,
             });
         }
 
@@ -2902,6 +3626,10 @@ async fn sync_folder_with_backend(
             follow_up_at_ts: None,
             otp_code: otp_code.clone(),
             otp_service: otp_service.clone(),
+            is_automated: m.is_automated || has_list_unsubscribe,
+            list_unsubscribe_url: unsub_info.https_url,
+            list_unsubscribe_mailto: unsub_info.mailto,
+            list_unsubscribe_post: unsub_info.one_click,
             raw_size: m.raw_size,
         };
         let _ = state.store.upsert_message(input).await;
@@ -3288,6 +4016,263 @@ pub async fn sync_account_once(
     Ok(total_synced)
 }
 
+pub(crate) async fn execute_rfc8058_post(
+    url: &str,
+    client: &reqwest::Client,
+) -> Result<(), String> {
+    let resp = client
+        .post(url)
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body("List-Unsubscribe=One-Click")
+        .send()
+        .await
+        .map_err(|e| format!("one-click unsubscribe POST failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "one-click unsubscribe endpoint returned HTTP {}",
+            resp.status()
+        ));
+    }
+    Ok(())
+}
+
+async fn perform_ssrf_safe_rfc8058_post(raw_url: &str) -> Result<String, String> {
+    let validated = plume_core::unsubscribe::validate_public_https_url(raw_url)?;
+    let parsed =
+        url::Url::parse(&validated).map_err(|e| format!("invalid unsubscribe URL: {e}"))?;
+    let port = parsed.port_or_known_default().unwrap_or(443);
+
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("Plume-Mail/0.1");
+
+    match parsed.host() {
+        Some(url::Host::Ipv4(v4)) => {
+            let ip = std::net::IpAddr::V4(v4);
+            if plume_core::unsubscribe::is_disallowed_ip(ip) {
+                return Err(format!("blocked unsubscribe literal IPv4 {ip}"));
+            }
+        }
+        Some(url::Host::Ipv6(v6)) => {
+            let ip = std::net::IpAddr::V6(v6);
+            if plume_core::unsubscribe::is_disallowed_ip(ip) {
+                return Err(format!("blocked unsubscribe literal IPv6 {ip}"));
+            }
+        }
+        Some(url::Host::Domain(domain)) => {
+            let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host((domain, port))
+                .await
+                .map_err(|e| {
+                    format!("DNS resolution failed for unsubscribe host '{domain}': {e}")
+                })?
+                .collect();
+            if resolved.is_empty() {
+                return Err(format!(
+                    "unsubscribe host '{domain}' resolved to no addresses"
+                ));
+            }
+            for addr in &resolved {
+                if plume_core::unsubscribe::is_disallowed_ip(addr.ip()) {
+                    return Err(format!(
+                        "blocked unsubscribe host '{domain}' resolving to disallowed IP {}",
+                        addr.ip()
+                    ));
+                }
+            }
+            builder = builder.resolve(domain, resolved[0]);
+        }
+        None => return Err("unsubscribe URL missing host".to_owned()),
+    }
+
+    let client = builder
+        .build()
+        .map_err(|e| format!("failed to build unsubscribe HTTP client: {e}"))?;
+
+    execute_rfc8058_post(&validated, &client).await?;
+    Ok(validated)
+}
+
+async fn handle_subscriptions_unsubscribe(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: SubscriptionUnsubscribeParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let sender_addr = p.sender_addr.trim().to_ascii_lowercase();
+    if sender_addr.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "sender_addr must not be empty");
+    }
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    let mut unsub_url: Option<String> = None;
+    let mut unsub_mailto: Option<String> = None;
+    let mut one_click = false;
+    let mut requested_msg_account: Option<(MessageId, plume_core::AccountId)> = None;
+
+    if let Some(mid) = p.message_id.clone()
+        && let Ok(summary) = state.store.get_message_summary(mid).await
+        && summary.from.address.trim().eq_ignore_ascii_case(&sender_addr)
+    {
+        requested_msg_account = Some((summary.id.clone(), summary.account_id.clone()));
+        unsub_url = summary.unsubscribe_url;
+        unsub_mailto = summary.unsubscribe_mailto;
+        one_click = summary.unsubscribe_one_click;
+    }
+
+    if unsub_url.is_none()
+        && unsub_mailto.is_none()
+        && let Ok(subs) = state.store.list_subscriptions(now).await
+        && let Some(sub) = subs
+            .into_iter()
+            .find(|s| s.sender_addr.eq_ignore_ascii_case(&sender_addr))
+    {
+        unsub_url = sub.unsubscribe_url;
+        unsub_mailto = sub.unsubscribe_mailto;
+        one_click = sub.unsubscribe_one_click;
+    }
+
+    let (status, target_url, target_mailto) = if one_click
+        && let Some(raw_url) = unsub_url.as_deref()
+    {
+        let validated = match plume_core::unsubscribe::validate_public_https_url(raw_url) {
+            Ok(v) => v,
+            Err(e) => {
+                return RpcResponse::err(
+                    id,
+                    ERR_INVALID_PARAMS,
+                    format!("blocked unsafe unsubscribe URL: {e}"),
+                );
+            }
+        };
+        if !state.config.demo_mode
+            && let Err(e) = perform_ssrf_safe_rfc8058_post(&validated).await
+        {
+            return RpcResponse::err(id, ERR_INTERNAL, e);
+        }
+        (
+            "unsubscribed_one_click".to_owned(),
+            Some(validated),
+            None,
+        )
+    } else if let Some(raw_url) = unsub_url.as_deref()
+        && let Ok(validated) = plume_core::unsubscribe::validate_public_https_url(raw_url)
+    {
+        ("open_url".to_owned(), Some(validated), None)
+    } else if let Some(mailto) = unsub_mailto
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        ("open_mailto".to_owned(), None, Some(mailto.to_owned()))
+    } else {
+        ("muted_locally".to_owned(), None, None)
+    };
+
+    let also_route_promotions = status == "muted_locally";
+    if let Err(e) = state
+        .store
+        .mark_sender_unsubscribed(sender_addr.clone(), now, also_route_promotions)
+        .await
+    {
+        return map_store_err(id, e);
+    }
+
+    let mut emitted_update = false;
+    let mut archived_count = 0u64;
+    if p.archive_existing {
+        match state
+            .store
+            .archive_sender_messages(sender_addr.clone())
+            .await
+        {
+            Ok(archived) => {
+                archived_count = archived.len() as u64;
+                if let Some((mid, aid)) = archived.into_iter().next() {
+                    emitted_update = true;
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: mid,
+                        account_id: aid,
+                    });
+                }
+            }
+            Err(e) => return map_store_err(id, e),
+        }
+    }
+
+    if !emitted_update
+        && let Some((mid, aid)) = requested_msg_account
+    {
+        let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+            message_id: mid,
+            account_id: aid,
+        });
+    }
+    emit_counts(state).await;
+
+    RpcResponse::ok(
+        id,
+        serde_json::to_value(SubscriptionUnsubscribeResult {
+            status,
+            sender_addr,
+            target_url,
+            target_mailto,
+            archived_count,
+            unsubscribed_at_ts: now,
+        })
+        .unwrap_or(Value::Null),
+    )
+}
+
+async fn handle_subscriptions_archive_sender(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: SubscriptionArchiveSenderParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let sender_addr = p.sender_addr.trim().to_ascii_lowercase();
+    if sender_addr.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "sender_addr must not be empty");
+    }
+
+    match state
+        .store
+        .archive_sender_messages(sender_addr.clone())
+        .await
+    {
+        Ok(archived) => {
+            let archived_count = archived.len() as u64;
+            if let Some((mid, aid)) = archived.into_iter().next() {
+                let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                    message_id: mid,
+                    account_id: aid,
+                });
+            }
+            emit_counts(state).await;
+            RpcResponse::ok(
+                id,
+                serde_json::to_value(SubscriptionArchiveSenderResult {
+                    sender_addr,
+                    archived_count,
+                })
+                .unwrap_or(Value::Null),
+            )
+        }
+        Err(e) => map_store_err(id, e),
+    }
+}
+
 pub async fn emit_counts(state: &Arc<DaemonState>) {
     if let Ok((total_unread, smart_counts)) = state.store.smart_folder_counts().await {
         let _ = state.events_tx.send(DaemonEvent::CountsUpdated {
@@ -3368,6 +4353,20 @@ async fn handle_demo_simulate_incoming(
         .take(140)
         .collect();
 
+    let triage = plume_core::classify_message(&plume_core::TriageInput {
+        has_otp: otp_code.is_some(),
+        is_automated_header: false,
+        has_list_unsubscribe: false,
+        from_addr: &from.address,
+        from_name: from.name.as_deref(),
+        own_account_addr: Some("jiabin@gmail.com"),
+        subject: &p.subject,
+        text_body: &p.body,
+        html_body: None,
+        in_reply_to: None,
+        to_count: 1,
+    });
+
     let summary = plume_core::MessageSummary {
         id: msg_id.clone(),
         account_id: account_id.clone(),
@@ -3389,6 +4388,11 @@ async fn handle_demo_simulate_incoming(
         follow_up_at_ts: None,
         otp_code: otp_code.clone(),
         otp_service: otp_service.clone(),
+        category: triage.category,
+        category_source: "rule".to_owned(),
+        unsubscribe_url: None,
+        unsubscribe_mailto: None,
+        unsubscribe_one_click: false,
     };
 
     let input = UpsertMessageInput {
@@ -3418,6 +4422,10 @@ async fn handle_demo_simulate_incoming(
         follow_up_at_ts: None,
         otp_code: otp_code.clone(),
         otp_service: otp_service.clone(),
+        is_automated: false,
+        list_unsubscribe_url: None,
+        list_unsubscribe_mailto: None,
+        list_unsubscribe_post: false,
         raw_size: 1024,
     };
 

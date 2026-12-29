@@ -214,9 +214,21 @@ final class AppStore {
     var selectedTempAliasId: String? = nil
     var tempMessages: [TempMessage] = []
 
+    // Subscription Hub
+    var subscriptions: [SubscriptionSenderSummary] = []
+    var selectedSubscriptionSender: String? = nil
+    var subscriptionFilter: SubscriptionFilter = .all
+    var isLoadingSubscriptions: Bool = false
+    var isUnsubscribingSender: String? = nil
+    var subscriptionDigest: AiDigestSubscriptionsResult? = nil
+    var isLoadingSubscriptionDigest: Bool = false
+    var subscriptionDigestError: String? = nil
+
     var searchText: String = ""
     var remoteSearch: Bool = false
     var unreadOnly: Bool = false
+    var inboxTriageFilter: InboxTriageFilter = .focused
+    var isClassifyingMessage: Bool = false
     var isLoadingMessages: Bool = false
 
     // AI Panel
@@ -236,6 +248,19 @@ final class AppStore {
     private var draftStreamYieldedToUser: Bool = false
     private var lastDraftStreamRequest: (detail: MessageDetail, instruction: String?)? = nil
     private var autoSummarizeTask: Task<Void, Never>? = nil
+
+    // Compose AI Polish Stream
+    var activePolishStreamId: String? = nil
+    var polishStreamRawText: String = ""
+    var polishStreamStyle: ComposePolishStyle = .clarity
+    var polishStreamIncludeSubject: Bool = false
+    var polishStreamIsLocalAI: Bool = false
+    var polishStreamEndpointHost: String = ""
+    var polishPreviewSubject: String? = nil
+    var polishPreviewBody: String = ""
+    var polishPreviewVisible: Bool = false
+    var polishStreamError: String? = nil
+    var isPolishingDraft: Bool { activePolishStreamId != nil }
 
     // Translation Bar & Reader View
     var preferredTranslationEngine: TranslationEngine = .system
@@ -494,7 +519,7 @@ final class AppStore {
         switch selection {
         case .smart(let sf):
             switch sf {
-            case .drafts, .sent, .trash, .archive, .scheduled, .tempMail:
+            case .drafts, .sent, .trash, .archive, .scheduled, .subscriptions, .tempMail:
                 return true
             default:
                 return false
@@ -531,6 +556,174 @@ final class AppStore {
         selection = newSelection
         if !changedSelection && (hadSearch || previousUnreadOnly != unreadOnly) {
             Task { await loadMessages() }
+        }
+    }
+
+    func loadSubscriptions() async {
+        isLoadingSubscriptions = true
+        defer { isLoadingSubscriptions = false }
+        do {
+            let fetched = try await client.listSubscriptions()
+            subscriptions = fetched
+            if let sel = selectedSubscriptionSender,
+               !subscriptions.contains(where: { $0.senderAddr == sel }) {
+                selectedSubscriptionSender = subscriptions.first?.senderAddr
+            } else if selectedSubscriptionSender == nil {
+                selectedSubscriptionSender = subscriptions.first?.senderAddr
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func unsubscribeSender(
+        senderAddr: String,
+        messageId: String? = nil,
+        archiveExisting: Bool = false
+    ) async {
+        guard isUnsubscribingSender == nil else { return }
+        isUnsubscribingSender = senderAddr
+        defer { isUnsubscribingSender = nil }
+        let normalizedAddr = SenderPreference.normalizedAddress(senderAddr)
+        let displayLabel = subscriptions.first(where: {
+            SenderPreference.normalizedAddress($0.senderAddr) == normalizedAddr
+        })?.displayName ?? senderAddr
+        do {
+            let res = try await client.unsubscribeSender(
+                senderAddr: senderAddr,
+                messageId: messageId,
+                archiveExisting: archiveExisting
+            )
+            switch res.status {
+            case "unsubscribed_one_click":
+                if res.archivedCount > 0 {
+                    showActionToast(lf("subscriptions.toast.unsubscribed_and_archived", displayLabel, Int64(res.archivedCount)))
+                } else {
+                    showActionToast(lf("subscriptions.toast.unsubscribed_one_click", displayLabel))
+                }
+            case "open_url":
+                if let url = res.validatedHttpsOpenUrl() {
+                    NSWorkspace.shared.open(url)
+                    showActionToast(lf("subscriptions.toast.opened_url", displayLabel))
+                }
+            case "open_mailto":
+                if let recipient = res.validatedMailtoRecipient()
+                    ?? (AccountOnboardingHelper.isValidEmail(normalizedAddr) ? normalizedAddr : nil)
+                {
+                    prepareNewCompose()
+                    composeState.to = recipient
+                    composeState.subject = "Unsubscribe"
+                    onRestoreComposeWindow?()
+                    showActionToast(lf("subscriptions.toast.opened_mailto", displayLabel))
+                }
+            default:
+                if res.archivedCount > 0 {
+                    showActionToast(lf("subscriptions.toast.unsubscribed_and_archived", displayLabel, Int64(res.archivedCount)))
+                } else {
+                    showActionToast(lf("subscriptions.toast.muted_locally", displayLabel))
+                }
+            }
+            async let subsTask: Void = loadSubscriptions()
+            async let countsTask: Void = refreshCounts()
+            async let prefsTask = client.listSenderPreferences()
+            _ = await (subsTask, countsTask)
+            if let loadedPrefs = try? await prefsTask {
+                replaceSenderPreferences(loadedPrefs)
+            }
+            if case .smart(.subscriptions) = selection {
+                // Already reloaded via loadSubscriptions()
+            } else if archiveExisting {
+                await loadMessages()
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func archiveSubscriptionSender(senderAddr: String) async {
+        guard isUnsubscribingSender == nil else { return }
+        isUnsubscribingSender = senderAddr
+        defer { isUnsubscribingSender = nil }
+        let normalizedAddr = SenderPreference.normalizedAddress(senderAddr)
+        let displayLabel = subscriptions.first(where: {
+            SenderPreference.normalizedAddress($0.senderAddr) == normalizedAddr
+        })?.displayName ?? senderAddr
+        do {
+            let res = try await client.archiveSubscriptionSender(senderAddr: senderAddr)
+            if res.archivedCount > 0 {
+                showActionToast(lf("subscriptions.toast.archived_sender", Int64(res.archivedCount), displayLabel))
+            } else {
+                showActionToast(lf("subscriptions.toast.no_messages_to_archive", displayLabel))
+            }
+            await loadSubscriptions()
+            await refreshCounts()
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func runAiSubscriptionDigest() async {
+        guard !isLoadingSubscriptionDigest else { return }
+        isLoadingSubscriptionDigest = true
+        subscriptionDigestError = nil
+        defer { isLoadingSubscriptionDigest = false }
+        do {
+            subscriptionDigest = try await client.aiDigestSubscriptions(outputLanguage: settings.ai.outputLanguage)
+        } catch {
+            subscriptionDigestError = error.localizedDescription
+        }
+    }
+
+    private var suppressNextSelectionReload = false
+
+    func consumeSuppressedSelectionReload() -> Bool {
+        guard suppressNextSelectionReload else { return false }
+        suppressNextSelectionReload = false
+        return true
+    }
+
+    func openMessageById(_ messageId: String) async {
+        let detail = try? await client.readMessage(id: messageId, allowRemote: false)
+        let targetSelection: SidebarSelection
+        if let summary = detail?.summary {
+            let folderLower = summary.folderPath.lowercased()
+            let folderMeta = folders.first(where: {
+                $0.accountId == summary.accountId && $0.path == summary.folderPath
+            })
+            if summary.isDraft || folderMeta?.specialUse == .drafts || folderLower.contains("draft") || summary.folderPath.contains("草稿") {
+                targetSelection = .smart(.drafts)
+            } else if folderMeta?.specialUse == .archive || folderMeta?.specialUse == .all
+                || folderLower.contains("archive") || folderLower.contains("all mail")
+                || summary.folderPath.contains("归档")
+            {
+                targetSelection = .smart(.archive)
+            } else if folderMeta?.specialUse == .sent || folderLower.contains("sent") || summary.folderPath.contains("已发送") {
+                targetSelection = .smart(.sent)
+            } else {
+                inboxTriageFilter = .all
+                targetSelection = .smart(.unifiedInbox)
+            }
+        } else {
+            inboxTriageFilter = .all
+            targetSelection = .smart(.unifiedInbox)
+        }
+
+        unreadOnly = false
+        searchText = ""
+        remoteSearch = false
+        pinnedMessageIdForNextLoad = messageId
+        if selection != targetSelection {
+            suppressNextSelectionReload = true
+            selection = targetSelection
+        }
+        selectSingleMessage(messageId)
+        await loadMessages(preservingMessageId: messageId)
+        if selectedMessageId == messageId && selectedDetail?.summary.id != messageId {
+            if let detail {
+                selectedDetail = detail
+            } else {
+                await loadMessageDetail(id: messageId, allowRemote: false)
+            }
         }
     }
 
@@ -1062,6 +1255,16 @@ final class AppStore {
         startEventLoop()
     }
 
+    func reconnect() async {
+        if connectionMode == "local" {
+            await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: launchDemoMode)
+        }
+        await refreshAll()
+        if isConnected {
+            startEventLoop()
+        }
+    }
+
     func refreshAll() async {
         do {
             let st = try await client.status()
@@ -1121,6 +1324,7 @@ final class AppStore {
         let targetSearch = searchText
         let targetRemoteSearch = remoteSearch
         let targetUnreadOnly = unreadOnly
+        let targetInboxTriageFilter = inboxTriageFilter
 
         isLoadingMessages = true
         defer {
@@ -1144,6 +1348,23 @@ final class AppStore {
                 case .smart(let sf):
                     if sf == .scheduled {
                         fetchedOutbox = try await client.listOutbox(pendingOnly: true)
+                    } else if sf == .subscriptions {
+                        isLoadingSubscriptions = true
+                        defer {
+                            if generation == loadMessagesGeneration {
+                                isLoadingSubscriptions = false
+                            }
+                        }
+                        let fetchedSubs = try await client.listSubscriptions()
+                        guard generation == loadMessagesGeneration else { return }
+                        subscriptions = fetchedSubs
+                        if let sel = selectedSubscriptionSender,
+                           !subscriptions.contains(where: { $0.senderAddr == sel }) {
+                            selectedSubscriptionSender = subscriptions.first?.senderAddr
+                        } else if selectedSubscriptionSender == nil {
+                            selectedSubscriptionSender = subscriptions.first?.senderAddr
+                        }
+                        return
                     } else if sf == .tempMail {
                         let aliases = try await client.listTempAliases()
                         fetchedAliases = aliases
@@ -1152,7 +1373,13 @@ final class AppStore {
                             fetchedTempMessages = try await client.listTempMessages(aliasId: aid)
                         }
                     } else {
-                        fetchedMessages = try await client.listMessages(smartFolder: sf, unreadOnly: targetUnreadOnly, limit: 80)
+                        let categoryFilter = (sf == .unifiedInbox) ? targetInboxTriageFilter.rpcCategoryFilter : nil
+                        fetchedMessages = try await client.listMessages(
+                            smartFolder: sf,
+                            unreadOnly: targetUnreadOnly,
+                            categoryFilter: categoryFilter,
+                            limit: 80
+                        )
                     }
                 case .folder(let accountId, let path, _):
                     fetchedMessages = try await client.listMessages(accountId: accountId, folder: path, unreadOnly: targetUnreadOnly, limit: 80)
@@ -1712,6 +1939,79 @@ final class AppStore {
         await refreshCounts()
     }
 
+    func setInboxTriageFilter(_ filter: InboxTriageFilter) async {
+        guard inboxTriageFilter != filter else { return }
+        inboxTriageFilter = filter
+        await loadMessages()
+    }
+
+    func setMessageCategory(messageId: String, category: MailCategory, applyToSender: Bool) async {
+        do {
+            let updated = try await client.setMessageCategory(
+                messageId: messageId,
+                category: category,
+                applyToSender: applyToSender
+            )
+            replaceMessage(updated)
+            if applyToSender, let loadedPrefs = try? await client.listSenderPreferences() {
+                replaceSenderPreferences(loadedPrefs)
+            }
+            let catTitle = category.localizedTitle(localeCode: effectiveLocaleCode)
+            showActionToast(
+                applyToSender
+                    ? lf("toast.triage_saved_for_sender", catTitle)
+                    : lf("toast.triage_moved", catTitle)
+            )
+            await refreshCounts()
+            if selection == .smart(.unifiedInbox) && inboxTriageFilter != .all {
+                await loadMessages()
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func runAiClassify(messageId: String) async {
+        guard !isClassifyingMessage else { return }
+        isClassifyingMessage = true
+        defer { isClassifyingMessage = false }
+
+        do {
+            let result = try await client.aiClassifyMessage(
+                messageId: messageId,
+                outputLanguage: settings.ai.outputLanguage
+            )
+            replaceMessage(result.message)
+            let catTitle = result.category.localizedTitle(localeCode: effectiveLocaleCode)
+            let trimmedReason = result.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedReason.isEmpty {
+                showActionToast(lf("toast.triage_ai_classified", catTitle))
+            } else {
+                showActionToast(lf("toast.triage_ai_classified_reason", catTitle, trimmedReason))
+            }
+            await refreshCounts()
+            if selection == .smart(.unifiedInbox) && inboxTriageFilter != .all {
+                await loadMessages()
+            }
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    func archiveAllInboxNoise() async {
+        let noiseTargets = InboxTriageFilter.noiseArchiveTargets(
+            in: messages,
+            isUnifiedInbox: selection == .smart(.unifiedInbox),
+            activeFilter: inboxTriageFilter,
+            isLoading: isLoadingMessages,
+            searchText: searchText
+        )
+        guard !noiseTargets.isEmpty else {
+            return
+        }
+        await archiveMessages(noiseTargets)
+    }
+
     func moveToInbox(_ msg: MessageSummary) async {
         await moveMessagesToInbox([msg])
     }
@@ -2056,6 +2356,9 @@ final class AppStore {
             _ = try await client.deleteSenderPreference(senderAddr: norm)
             guard senderPrefMutationSeq[norm] == seq else { return }
             showActionToast(l("toast.sender_pref_reset"))
+            async let countsTask: Void = refreshCounts()
+            async let subsTask: Void = loadSubscriptions()
+            _ = await (countsTask, subsTask)
         } catch {
             guard senderPrefMutationSeq[norm] == seq else { return }
             upsertLocalSenderPreference(previous, forNormalizedAddress: norm)
@@ -2635,6 +2938,68 @@ final class AppStore {
         }
     }
 
+    func cancelComposePolishStream() {
+        guard let streamId = activePolishStreamId else { return }
+        activePolishStreamId = nil
+        Task { [client] in
+            _ = try? await client.aiCancelStream(streamId: streamId)
+        }
+    }
+
+    func clearComposePolishState() {
+        cancelComposePolishStream()
+        polishStreamRawText = ""
+        polishPreviewSubject = nil
+        polishPreviewBody = ""
+        polishPreviewVisible = false
+        polishStreamError = nil
+    }
+
+    func startComposePolish(style: ComposePolishStyle, includeSubject: Bool) async {
+        cancelComposePolishStream()
+        let subject = composeState.subject
+        let body = composeState.body
+        let shouldPolishSubject = includeSubject && !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasBody = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasBody || shouldPolishSubject else {
+            polishPreviewVisible = true
+            polishPreviewSubject = nil
+            polishPreviewBody = ""
+            polishStreamError = l("compose.polish.error.empty")
+            return
+        }
+
+        let streamId = UUID().uuidString
+        activePolishStreamId = streamId
+        polishStreamRawText = ""
+        polishStreamStyle = style
+        polishStreamIncludeSubject = shouldPolishSubject
+        polishStreamIsLocalAI = settings.ai.isLocalEndpoint
+        polishStreamEndpointHost = settings.ai.endpointDisplayHost
+        polishPreviewSubject = nil
+        polishPreviewBody = ""
+        polishPreviewVisible = true
+        polishStreamError = nil
+
+        do {
+            let res = try await client.aiPolishTextStream(
+                subject: shouldPolishSubject ? subject : "",
+                body: body,
+                style: style,
+                includeSubject: shouldPolishSubject,
+                streamId: streamId
+            )
+            guard activePolishStreamId == streamId else { return }
+            if res.streamId != streamId {
+                activePolishStreamId = res.streamId
+            }
+        } catch {
+            guard activePolishStreamId == streamId else { return }
+            activePolishStreamId = nil
+            polishStreamError = error.localizedDescription
+        }
+    }
+
     func notifyUserEditedDraftBody() {
         guard activeDraftStreamId != nil else { return }
         draftStreamYieldedToUser = true
@@ -3109,6 +3474,7 @@ final class AppStore {
         case .messageUpdated:
             Task {
                 await refreshCounts()
+                await loadMessages()
             }
         case .aiStreamDelta(let streamId, let messageId, let kind, let delta):
             if kind == "summarize" {
@@ -3126,6 +3492,17 @@ final class AppStore {
                 }
                 composeState.body.append(delta)
                 lastStreamedDraftBody = composeState.body
+            } else if kind == "polish_text" {
+                guard activePolishStreamId == streamId else { break }
+                polishStreamRawText.append(delta)
+                let parsed = ComposePolishStreamParser.parse(
+                    polishStreamRawText,
+                    includeSubject: polishStreamIncludeSubject
+                )
+                if let subj = parsed.subject, !subj.isEmpty {
+                    polishPreviewSubject = subj
+                }
+                polishPreviewBody = parsed.body
             }
         case .aiStreamCompleted(let streamId, let messageId, let kind, let summaryResult, let draftResult):
             if kind == "summarize" {
@@ -3150,6 +3527,25 @@ final class AppStore {
                     lastStreamedDraftBody = finalBody
                 }
                 activeDraftStreamId = nil
+            } else if kind == "polish_text" {
+                guard activePolishStreamId == streamId else { break }
+                if let finalResult = draftResult {
+                    if polishStreamIncludeSubject,
+                       !finalResult.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        polishPreviewSubject = finalResult.subject
+                    }
+                    if !finalResult.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        polishPreviewBody = finalResult.body
+                    }
+                } else if !polishStreamRawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let parsed = ComposePolishStreamParser.parse(
+                        polishStreamRawText,
+                        includeSubject: polishStreamIncludeSubject
+                    )
+                    polishPreviewSubject = parsed.subject
+                    polishPreviewBody = parsed.body
+                }
+                activePolishStreamId = nil
             }
         case .aiStreamError(let streamId, let messageId, let kind, let error, let canceled):
             if kind == "summarize" {
@@ -3166,6 +3562,12 @@ final class AppStore {
                     draftStreamError = error
                     aiError = error
                     showError(error)
+                }
+            } else if kind == "polish_text" {
+                guard activePolishStreamId == streamId else { break }
+                activePolishStreamId = nil
+                if !canceled {
+                    polishStreamError = error
                 }
             }
         default:

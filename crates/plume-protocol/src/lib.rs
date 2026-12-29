@@ -1,7 +1,8 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
-    AppSettings, FolderPath, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord,
-    OutboxId, OutboxItem, SenderPreference, SmartFolder, SmartFolderCounts, TempMessage,
+    AppSettings, FolderPath, MailCategory, MessageFlagsUpdate, MessageId, MessageSummary,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, SenderPreference, SmartFolder, SmartFolderCounts,
+    TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -167,6 +168,8 @@ pub struct MessagesListParams {
     pub unread_only: bool,
     #[serde(default)]
     pub sender: Option<String>,
+    #[serde(default)]
+    pub category_filter: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: usize,
     #[serde(default)]
@@ -203,6 +206,14 @@ pub struct MessageFlagsParams {
 pub struct MessageMoveParams {
     pub message_id: MessageId,
     pub to_folder: FolderPath,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageSetCategoryParams {
+    pub message_id: MessageId,
+    pub category: MailCategory,
+    #[serde(default)]
+    pub apply_to_sender: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -292,6 +303,71 @@ pub struct AiDraftReplyResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiClassifyMessageParams {
+    pub message_id: MessageId,
+    #[serde(default)]
+    pub output_language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiClassifyMessageResult {
+    pub message: MessageSummary,
+    pub category: MailCategory,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionUnsubscribeParams {
+    pub sender_addr: String,
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
+    #[serde(default)]
+    pub archive_existing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionUnsubscribeResult {
+    pub status: String,
+    pub sender_addr: String,
+    pub target_url: Option<String>,
+    pub target_mailto: Option<String>,
+    pub archived_count: u64,
+    pub unsubscribed_at_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionArchiveSenderParams {
+    pub sender_addr: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubscriptionArchiveSenderResult {
+    pub sender_addr: String,
+    pub archived_count: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AiDigestSubscriptionsParams {
+    #[serde(default)]
+    pub output_language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiSubscriptionDigestItem {
+    pub message_id: MessageId,
+    pub sender_name: String,
+    pub subject: String,
+    pub takeaway: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiDigestSubscriptionsResult {
+    pub headline: String,
+    pub items: Vec<AiSubscriptionDigestItem>,
+    pub generated_at_ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSummarizeStreamParams {
     pub message_id: MessageId,
     #[serde(default)]
@@ -322,6 +398,28 @@ pub struct AiDraftReplyStreamParams {
 pub struct AiDraftReplyStreamResult {
     pub stream_id: String,
     pub subject: String,
+}
+
+fn default_polish_style() -> String {
+    "clarity".to_owned()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiPolishTextStreamParams {
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    #[serde(default = "default_polish_style")]
+    pub style: String,
+    #[serde(default)]
+    pub include_subject: bool,
+    #[serde(default)]
+    pub stream_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiPolishTextStreamResult {
+    pub stream_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,8 +557,9 @@ pub use plume_core::{
     AccountInfo as ProtoAccountInfo, AiSummaryResult as ProtoAiSummaryResult,
     AiTodoItem as ProtoAiTodoItem, DraftRequest as ProtoDraftRequest,
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo,
-    MessageDetail as ProtoMessageDetail, ProviderPreset as ProtoProviderPreset,
-    SendRequest as ProtoSendRequest,
+    MailCategory as ProtoMailCategory, MessageDetail as ProtoMessageDetail,
+    ProviderPreset as ProtoProviderPreset, SendRequest as ProtoSendRequest,
+    SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
 
 fn default_limit() -> usize {
@@ -637,5 +736,172 @@ mod tests {
             }
             _ => panic!("expected AiStreamError"),
         }
+    }
+
+    #[test]
+    fn triage_and_ai_classify_params_and_result_roundtrip() {
+        // MessageSetCategoryParams defaults apply_to_sender to false
+        let minimal: MessageSetCategoryParams = serde_json::from_value(serde_json::json!({
+            "message_id": "acc:INBOX:1",
+            "category": "promotions"
+        }))
+        .unwrap();
+        assert_eq!(minimal.message_id.0, "acc:INBOX:1");
+        assert_eq!(minimal.category, MailCategory::Promotions);
+        assert!(!minimal.apply_to_sender);
+
+        let full: MessageSetCategoryParams = serde_json::from_value(serde_json::json!({
+            "message_id": "acc:INBOX:2",
+            "category": "primary",
+            "apply_to_sender": true
+        }))
+        .unwrap();
+        assert_eq!(full.category, MailCategory::Primary);
+        assert!(full.apply_to_sender);
+
+        // AiClassifyMessageParams defaults output_language to None
+        let classify_min: AiClassifyMessageParams = serde_json::from_value(serde_json::json!({
+            "message_id": "acc:INBOX:3"
+        }))
+        .unwrap();
+        assert_eq!(classify_min.message_id.0, "acc:INBOX:3");
+        assert!(classify_min.output_language.is_none());
+
+        let classify_lang: AiClassifyMessageParams = serde_json::from_value(serde_json::json!({
+            "message_id": "acc:INBOX:3",
+            "output_language": "zh-CN"
+        }))
+        .unwrap();
+        assert_eq!(classify_lang.output_language.as_deref(), Some("zh-CN"));
+
+        // AiClassifyMessageResult round-trips message, category, and reason
+        let summary = MessageSummary {
+            id: MessageId::new("acc:INBOX:3"),
+            account_id: AccountId::new("acc"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(3),
+            message_id_header: None,
+            thread_id: "t-3".to_owned(),
+            subject: "Flash Sale".to_owned(),
+            from: ProtoEmailAddress::new(Some("Shop".to_owned()), "deals@shop.example"),
+            to: vec![],
+            date_ts: 1_735_276_800,
+            snippet: "50% off today".to_owned(),
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            has_attachments: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            category: MailCategory::Promotions,
+            category_source: "ai".to_owned(),
+            unsubscribe_url: None,
+            unsubscribe_mailto: None,
+            unsubscribe_one_click: false,
+        };
+        let res = AiClassifyMessageResult {
+            message: summary,
+            category: MailCategory::Promotions,
+            reason: "Promotional discount campaign".to_owned(),
+        };
+        let val = serde_json::to_value(&res).unwrap();
+        assert_eq!(val["category"], "promotions");
+        assert_eq!(val["reason"], "Promotional discount campaign");
+        assert_eq!(val["message"]["category"], "promotions");
+        assert_eq!(val["message"]["category_source"], "ai");
+        let back: AiClassifyMessageResult = serde_json::from_value(val).unwrap();
+        assert_eq!(back.category, MailCategory::Promotions);
+        assert_eq!(back.reason, "Promotional discount campaign");
+        assert_eq!(back.message.id.0, "acc:INBOX:3");
+    }
+
+    #[test]
+    fn subscription_and_ai_digest_params_and_results_roundtrip() {
+        // SubscriptionUnsubscribeParams defaults message_id to None and archive_existing to false
+        let unsub_min: SubscriptionUnsubscribeParams = serde_json::from_value(serde_json::json!({
+            "sender_addr": "digest@example.com"
+        }))
+        .unwrap();
+        assert_eq!(unsub_min.sender_addr, "digest@example.com");
+        assert!(unsub_min.message_id.is_none());
+        assert!(!unsub_min.archive_existing);
+
+        let unsub_full: SubscriptionUnsubscribeParams = serde_json::from_value(serde_json::json!({
+            "sender_addr": "digest@example.com",
+            "message_id": "acc:INBOX:9",
+            "archive_existing": true
+        }))
+        .unwrap();
+        assert_eq!(unsub_full.message_id.as_ref().map(|m| m.0.as_str()), Some("acc:INBOX:9"));
+        assert!(unsub_full.archive_existing);
+
+        // SubscriptionUnsubscribeResult roundtrip
+        let unsub_res = SubscriptionUnsubscribeResult {
+            status: "unsubscribed_one_click".to_owned(),
+            sender_addr: "digest@example.com".to_owned(),
+            target_url: Some("https://digest.example.com/unsub".to_owned()),
+            target_mailto: None,
+            archived_count: 4,
+            unsubscribed_at_ts: 1_735_300_000,
+        };
+        let unsub_val = serde_json::to_value(&unsub_res).unwrap();
+        assert_eq!(unsub_val["status"], "unsubscribed_one_click");
+        assert_eq!(unsub_val["archived_count"], 4);
+        let unsub_back: SubscriptionUnsubscribeResult = serde_json::from_value(unsub_val).unwrap();
+        assert_eq!(unsub_back.sender_addr, "digest@example.com");
+        assert_eq!(
+            unsub_back.target_url.as_deref(),
+            Some("https://digest.example.com/unsub")
+        );
+        assert!(unsub_back.target_mailto.is_none());
+        assert_eq!(unsub_back.unsubscribed_at_ts, 1_735_300_000);
+
+        // SubscriptionArchiveSenderParams / Result
+        let arch_p: SubscriptionArchiveSenderParams = serde_json::from_value(serde_json::json!({
+            "sender_addr": "promo@shop.example"
+        }))
+        .unwrap();
+        assert_eq!(arch_p.sender_addr, "promo@shop.example");
+        let arch_res = SubscriptionArchiveSenderResult {
+            sender_addr: "promo@shop.example".to_owned(),
+            archived_count: 7,
+        };
+        let arch_back: SubscriptionArchiveSenderResult =
+            serde_json::from_value(serde_json::to_value(&arch_res).unwrap()).unwrap();
+        assert_eq!(arch_back.sender_addr, "promo@shop.example");
+        assert_eq!(arch_back.archived_count, 7);
+
+        // AiDigestSubscriptionsParams defaults output_language to None
+        let dig_min: AiDigestSubscriptionsParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(dig_min.output_language.is_none());
+
+        let dig_lang: AiDigestSubscriptionsParams = serde_json::from_value(serde_json::json!({
+            "output_language": "zh-CN"
+        }))
+        .unwrap();
+        assert_eq!(dig_lang.output_language.as_deref(), Some("zh-CN"));
+
+        // AiDigestSubscriptionsResult roundtrip
+        let dig_res = AiDigestSubscriptionsResult {
+            headline: "本周订阅精选".to_owned(),
+            items: vec![AiSubscriptionDigestItem {
+                message_id: MessageId::new("acc:INBOX:10"),
+                sender_name: "TLDR Tech".to_owned(),
+                subject: "Rust 1.90 Released".to_owned(),
+                takeaway: "Faster incremental builds and async improvements.".to_owned(),
+            }],
+            generated_at_ts: 1_735_300_123,
+        };
+        let dig_val = serde_json::to_value(&dig_res).unwrap();
+        assert_eq!(dig_val["headline"], "本周订阅精选");
+        assert_eq!(dig_val["items"][0]["message_id"], "acc:INBOX:10");
+        let dig_back: AiDigestSubscriptionsResult = serde_json::from_value(dig_val).unwrap();
+        assert_eq!(dig_back.items.len(), 1);
+        assert_eq!(dig_back.items[0].sender_name, "TLDR Tech");
+        assert_eq!(dig_back.generated_at_ts, 1_735_300_123);
     }
 }

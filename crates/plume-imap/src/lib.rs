@@ -938,6 +938,8 @@ pub fn parse_rfc822(
             is_starred,
             is_draft,
             is_automated: false,
+            list_unsubscribe: None,
+            list_unsubscribe_post: None,
             attachments: vec![],
             raw_size,
         };
@@ -1013,25 +1015,29 @@ pub fn parse_rfc822(
         .map(|l| l.iter().map(ToOwned::to_owned).collect())
         .unwrap_or_default();
 
-    let is_automated = msg.headers().iter().any(|h| {
-        let header_name = h.name();
-        let name = header_name.as_str();
-        if name.eq_ignore_ascii_case("List-Unsubscribe")
-            || name.eq_ignore_ascii_case("List-Id")
-            || name.eq_ignore_ascii_case("X-Auto-Response-Suppress")
-        {
-            return true;
-        }
-        if name.eq_ignore_ascii_case("Auto-Submitted") {
-            let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
-            return !val.is_empty() && val != "no";
-        }
-        if name.eq_ignore_ascii_case("Precedence") {
-            let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
-            return matches!(val.as_str(), "bulk" | "list" | "junk" | "auto_reply");
-        }
-        false
-    });
+    let list_unsubscribe = extract_raw_header(&msg, raw, "List-Unsubscribe");
+    let list_unsubscribe_post = extract_raw_header(&msg, raw, "List-Unsubscribe-Post");
+
+    let is_automated = list_unsubscribe.is_some()
+        || msg.headers().iter().any(|h| {
+            let header_name = h.name();
+            let name = header_name.as_str();
+            if name.eq_ignore_ascii_case("List-Unsubscribe")
+                || name.eq_ignore_ascii_case("List-Id")
+                || name.eq_ignore_ascii_case("X-Auto-Response-Suppress")
+            {
+                return true;
+            }
+            if name.eq_ignore_ascii_case("Auto-Submitted") {
+                let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+                return !val.is_empty() && val != "no";
+            }
+            if name.eq_ignore_ascii_case("Precedence") {
+                let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+                return matches!(val.as_str(), "bulk" | "list" | "junk" | "auto_reply");
+            }
+            false
+        });
 
     FetchedMessage {
         uid: MessageUid(uid),
@@ -1053,8 +1059,62 @@ pub fn parse_rfc822(
         is_starred,
         is_draft,
         is_automated,
+        list_unsubscribe,
+        list_unsubscribe_post,
         attachments,
         raw_size,
+    }
+}
+
+fn extract_raw_header(
+    msg: &mail_parser::Message<'_>,
+    raw: &[u8],
+    target_name: &str,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for h in msg.headers() {
+        if !h.name().as_str().eq_ignore_ascii_case(target_name) {
+            continue;
+        }
+        let raw_slice = raw
+            .get(h.offset_start() as usize..h.offset_end() as usize)
+            .map(|b| String::from_utf8_lossy(b).into_owned());
+        if let Some(s) = raw_slice {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_owned());
+                continue;
+            }
+        }
+        match h.value() {
+            mail_parser::HeaderValue::Text(t) => {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_owned());
+                }
+            }
+            mail_parser::HeaderValue::TextList(list) => {
+                for item in list.iter() {
+                    let trimmed = item.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed.to_owned());
+                    }
+                }
+            }
+            other => {
+                if let Some(t) = other.as_text() {
+                    let trimmed = t.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
     }
 }
 
@@ -1236,5 +1296,38 @@ mod tests {
                 vec![MessageUid(4), MessageUid(5)],
             ]
         );
+    }
+
+    #[test]
+    fn parses_list_unsubscribe_headers_from_raw_mime() {
+        let raw = concat!(
+            "From: Weekly Craft <digest@craft.example.com>\r\n",
+            "To: User <user@example.com>\r\n",
+            "Subject: Issue 42\r\n",
+            "List-Unsubscribe: <mailto:unsub@craft.example.com>, <https://craft.example.com/unsub?t=abc>\r\n",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+            "\r\n",
+            "Hello readers!\r\n"
+        );
+        let parsed = parse_rfc822(7, raw.as_bytes(), false, false, false, raw.len() as u64);
+        assert!(parsed.is_automated);
+        assert!(parsed.list_unsubscribe.is_some());
+        assert_eq!(
+            parsed.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+        let info = plume_core::parse_list_unsubscribe_headers(
+            parsed.list_unsubscribe.as_deref(),
+            parsed.list_unsubscribe_post.as_deref(),
+        );
+        assert_eq!(
+            info.https_url.as_deref(),
+            Some("https://craft.example.com/unsub?t=abc")
+        );
+        assert_eq!(
+            info.mailto.as_deref(),
+            Some("mailto:unsub@craft.example.com")
+        );
+        assert!(info.one_click);
     }
 }

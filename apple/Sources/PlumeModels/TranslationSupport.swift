@@ -1009,6 +1009,8 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
     public var displayMode: String?
     public var engine: String?
     public var forceLightPaper: Bool?
+    public var defaultCategory: MailCategory?
+    public var unsubscribedAtTs: Int64?
     public var updatedAtTs: Int64
 
     enum CodingKeys: String, CodingKey {
@@ -1017,6 +1019,8 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         case displayMode = "display_mode"
         case engine
         case forceLightPaper = "force_light_paper"
+        case defaultCategory = "default_category"
+        case unsubscribedAtTs = "unsubscribed_at_ts"
         case updatedAtTs = "updated_at_ts"
     }
 
@@ -1026,6 +1030,8 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         displayMode: String? = nil,
         engine: String? = nil,
         forceLightPaper: Bool? = nil,
+        defaultCategory: MailCategory? = nil,
+        unsubscribedAtTs: Int64? = nil,
         updatedAtTs: Int64 = 0
     ) {
         self.senderAddr = senderAddr
@@ -1033,6 +1039,8 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         self.displayMode = displayMode
         self.engine = engine
         self.forceLightPaper = forceLightPaper
+        self.defaultCategory = defaultCategory
+        self.unsubscribedAtTs = unsubscribedAtTs
         self.updatedAtTs = updatedAtTs
     }
 
@@ -1043,6 +1051,8 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         self.displayMode = try c.decodeIfPresent(String.self, forKey: .displayMode)
         self.engine = try c.decodeIfPresent(String.self, forKey: .engine)
         self.forceLightPaper = try c.decodeIfPresent(Bool.self, forKey: .forceLightPaper)
+        self.defaultCategory = try c.decodeIfPresent(MailCategory.self, forKey: .defaultCategory)
+        self.unsubscribedAtTs = try c.decodeIfPresent(Int64.self, forKey: .unsubscribedAtTs)
         self.updatedAtTs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtTs) ?? 0
     }
 
@@ -1069,11 +1079,26 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         } else {
             try c.encodeNil(forKey: .forceLightPaper)
         }
+        if let defaultCategory {
+            try c.encode(defaultCategory, forKey: .defaultCategory)
+        } else {
+            try c.encodeNil(forKey: .defaultCategory)
+        }
+        if let unsubscribedAtTs {
+            try c.encode(unsubscribedAtTs, forKey: .unsubscribedAtTs)
+        } else {
+            try c.encodeNil(forKey: .unsubscribedAtTs)
+        }
         try c.encode(updatedAtTs, forKey: .updatedAtTs)
     }
 
     public var isEmpty: Bool {
-        autoTranslate == nil && displayMode == nil && engine == nil && forceLightPaper == nil
+        autoTranslate == nil
+            && displayMode == nil
+            && engine == nil
+            && forceLightPaper == nil
+            && defaultCategory == nil
+            && unsubscribedAtTs == nil
     }
 
     public var parsedDisplayMode: TranslationDisplayMode? {

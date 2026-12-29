@@ -1,9 +1,10 @@
 use crate::{ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    EmailAddress, FolderInfo, FolderPath, MessageDetail, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest,
-    SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse, TempAlias, TempMessage,
+    EmailAddress, FolderInfo, FolderPath, MailCategory, MessageDetail, MessageFlagsUpdate,
+    MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
+    SendRequest, SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse,
+    SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, classify_message,
     sanitize_email_html,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -292,17 +293,73 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
     let refs_json = serde_json::to_string(&input.references)?;
     let att_json = serde_json::to_string(&input.attachments)?;
 
+    // Resolve category with precedence: manual/ai (preserved on conflict) > sender_pref > rule
+    let sender_norm = normalize_sender_addr(&input.from_addr);
+    let sender_pref_cat: Option<String> = if sender_norm.is_empty() {
+        None
+    } else {
+        tx.query_row(
+            "SELECT default_category FROM sender_preferences WHERE sender_addr = ?1",
+            params![sender_norm],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .filter(|s| MailCategory::parse_loose(s).is_some())
+    };
+
+    let (resolved_category, resolved_source) = if let Some(pref_cat) = sender_pref_cat {
+        let cat = MailCategory::parse_loose(&pref_cat).unwrap_or(MailCategory::Primary);
+        (cat.as_str(), "sender_pref")
+    } else {
+        let own_addr: Option<String> = tx
+            .query_row(
+                "SELECT config_json FROM accounts WHERE id = ?1",
+                params![input.account_id.as_str()],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|json| serde_json::from_str::<AccountConfig>(&json).ok())
+            .map(|cfg| cfg.email.address);
+
+        let body_for_triage = if !input.text_body.trim().is_empty() {
+            input.text_body.as_str()
+        } else {
+            input.snippet.as_str()
+        };
+        let has_list_unsubscribe =
+            input.list_unsubscribe_url.is_some() || input.list_unsubscribe_mailto.is_some();
+        let triage = classify_message(&TriageInput {
+            has_otp: input.otp_code.is_some(),
+            is_automated_header: input.is_automated || has_list_unsubscribe,
+            has_list_unsubscribe,
+            from_addr: &input.from_addr,
+            from_name: input.from_name.as_deref(),
+            own_account_addr: own_addr.as_deref(),
+            subject: &input.subject,
+            text_body: body_for_triage,
+            html_body: input.html_body.as_deref(),
+            in_reply_to: input.in_reply_to.as_deref(),
+            to_count: input.to.len(),
+        });
+        (triage.category.as_str(), "rule")
+    };
+
     tx.execute(
         "INSERT INTO messages (
             id, account_id, folder_path, uid, message_id_header, thread_id, in_reply_to,
             references_json, subject, from_name, from_addr, to_json, cc_json, date_ts,
             snippet, is_read, is_starred, is_draft, has_attachments, needs_reply,
-            snooze_until_ts, follow_up_at_ts, otp_code, otp_service, raw_size
+            snooze_until_ts, follow_up_at_ts, otp_code, otp_service, mail_category,
+            category_source, is_automated, list_unsubscribe_url, list_unsubscribe_mailto,
+            list_unsubscribe_post, raw_size
          ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7,
             ?8, ?9, ?10, ?11, ?12, ?13, ?14,
             ?15, ?16, ?17, ?18, ?19, ?20,
-            ?21, ?22, ?23, ?24, ?25
+            ?21, ?22, ?23, ?24, ?25,
+            ?26, ?27, ?28, ?29,
+            ?30, ?31
          )
          ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET
             subject = excluded.subject,
@@ -312,7 +369,19 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             is_draft = excluded.is_draft,
             has_attachments = excluded.has_attachments,
             otp_code = COALESCE(excluded.otp_code, messages.otp_code),
-            otp_service = COALESCE(excluded.otp_service, messages.otp_service)",
+            otp_service = COALESCE(excluded.otp_service, messages.otp_service),
+            is_automated = MAX(messages.is_automated, excluded.is_automated),
+            list_unsubscribe_url = COALESCE(excluded.list_unsubscribe_url, messages.list_unsubscribe_url),
+            list_unsubscribe_mailto = COALESCE(excluded.list_unsubscribe_mailto, messages.list_unsubscribe_mailto),
+            list_unsubscribe_post = MAX(messages.list_unsubscribe_post, excluded.list_unsubscribe_post),
+            mail_category = CASE
+                WHEN messages.category_source IN ('manual', 'ai') THEN messages.mail_category
+                ELSE excluded.mail_category
+            END,
+            category_source = CASE
+                WHEN messages.category_source IN ('manual', 'ai') THEN messages.category_source
+                ELSE excluded.category_source
+            END",
         params![
             input.id.as_str(),
             input.account_id.as_str(),
@@ -338,6 +407,12 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             input.follow_up_at_ts,
             input.otp_code.as_deref(),
             input.otp_service.as_deref(),
+            resolved_category,
+            resolved_source,
+            i32::from(input.is_automated),
+            input.list_unsubscribe_url.as_deref(),
+            input.list_unsubscribe_mailto.as_deref(),
+            i32::from(input.list_unsubscribe_post),
             input.raw_size
         ],
     )?;
@@ -462,6 +537,22 @@ pub fn list_messages(
                         .to_owned(),
                 );
             }
+            SmartFolder::Subscriptions => {
+                clauses.push("is_draft = 0".to_owned());
+                clauses.push(
+                    "(list_unsubscribe_url IS NOT NULL \
+                      OR list_unsubscribe_mailto IS NOT NULL \
+                      OR mail_category IN ('newsletters', 'promotions'))"
+                        .to_owned(),
+                );
+                clauses.push(
+                    "lower(folder_path) NOT LIKE '%trash%' \
+                     AND lower(folder_path) NOT LIKE '%deleted%' \
+                     AND lower(folder_path) NOT LIKE '%bin%' \
+                     AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')"
+                        .to_owned(),
+                );
+            }
             SmartFolder::Scheduled | SmartFolder::TempMail => {
                 // Handled via dedicated endpoints (outbox.list / tempmail.list)
                 return Ok(Vec::new());
@@ -508,6 +599,22 @@ pub fn list_messages(
         bind_vals.push(rusqlite::types::Value::Text(sender.to_ascii_lowercase()));
         clauses.push(format!("lower(from_addr) = ?{}", bind_vals.len()));
     }
+    if let Some(raw_filter) = &query.category_filter {
+        let filter = raw_filter.trim().to_ascii_lowercase();
+        match filter.as_str() {
+            "" | "all" => {}
+            "focused" => {
+                clauses.push("mail_category IN ('primary', 'updates')".to_owned());
+            }
+            "noise" => {
+                clauses.push("mail_category IN ('promotions', 'newsletters')".to_owned());
+            }
+            exact => {
+                bind_vals.push(rusqlite::types::Value::Text(exact.to_owned()));
+                clauses.push(format!("mail_category = ?{}", bind_vals.len()));
+            }
+        }
+    }
 
     let dedup_starred = is_flagged_folder || matches!(query.smart_folder, Some(SmartFolder::Starred));
 
@@ -520,11 +627,13 @@ pub fn list_messages(
         format!(
             "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
              FROM (
                  SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                         from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                         has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                        mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
                         ROW_NUMBER() OVER (
                             PARTITION BY account_id, COALESCE(NULLIF(message_id_header, ''), id)
                             ORDER BY CASE WHEN lower(folder_path) = 'inbox' THEN 0 ELSE 1 END, date_ts DESC
@@ -541,7 +650,8 @@ pub fn list_messages(
         format!(
             "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
              FROM messages
              WHERE {}
              ORDER BY date_ts DESC
@@ -570,14 +680,15 @@ pub fn get_message_detail(
             "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
                     cc_json, in_reply_to, references_json
              FROM messages WHERE id = ?1",
             params![message_id.as_str()],
             |r| {
                 let summary = map_message_summary(r)?;
-                let cc_json: String = r.get(21)?;
-                let in_reply_to: Option<String> = r.get(22)?;
-                let refs_json: String = r.get(23)?;
+                let cc_json: String = r.get(26)?;
+                let in_reply_to: Option<String> = r.get(27)?;
+                let refs_json: String = r.get(28)?;
                 Ok((summary, cc_json, in_reply_to, refs_json))
             },
         )
@@ -658,7 +769,8 @@ pub fn get_thread(
     let mut stmt = conn.prepare(
         "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
          FROM messages WHERE thread_id = ?1 ORDER BY date_ts ASC",
     )?;
     let rows = stmt.query_map(params![thread_id], map_message_summary)?;
@@ -686,14 +798,16 @@ pub fn search_messages(
         let sql = if account_id.is_some() {
             "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
                     m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service
+                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                    m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
              FROM messages m
              WHERE m.account_id = ?2 AND (m.subject LIKE ?1 OR m.from_name LIKE ?1 OR m.from_addr LIKE ?1 OR m.snippet LIKE ?1)
              ORDER BY m.date_ts DESC LIMIT ?3"
         } else {
             "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
                     m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service
+                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                    m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
              FROM messages m
              WHERE m.subject LIKE ?1 OR m.from_name LIKE ?1 OR m.from_addr LIKE ?1 OR m.snippet LIKE ?1
              ORDER BY m.date_ts DESC LIMIT ?2"
@@ -722,7 +836,8 @@ pub fn search_messages(
     let sql = if account_id.is_some() {
         "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
                 m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service
+                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
          FROM messages_fts f
          JOIN messages m ON m.id = f.message_id
          WHERE messages_fts MATCH ?1 AND m.account_id = ?2
@@ -730,7 +845,8 @@ pub fn search_messages(
     } else {
         "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
                 m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service
+                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
          FROM messages_fts f
          JOIN messages m ON m.id = f.message_id
          WHERE messages_fts MATCH ?1
@@ -825,6 +941,87 @@ pub fn set_message_flags(
         }
         Ok(updated)
     })
+}
+
+pub fn set_message_category(
+    conn: &mut Connection,
+    message_id: &MessageId,
+    category: MailCategory,
+    source: &str,
+    apply_to_sender: bool,
+    now_ts: i64,
+) -> StoreResult<MessageSummary> {
+    let existing = get_message_summary(conn, message_id)?;
+    let normalized_source = {
+        let trimmed = source.trim();
+        if trimmed.is_empty() {
+            "manual"
+        } else {
+            trimmed
+        }
+    };
+    let cat_str = category.as_str();
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE messages SET mail_category = ?2, category_source = ?3 WHERE id = ?1",
+        params![message_id.as_str(), cat_str, normalized_source],
+    )?;
+
+    if apply_to_sender {
+        let normalized_sender = normalize_sender_addr(&existing.from.address);
+        if !normalized_sender.is_empty() {
+            let existing_pref: Option<SenderPreference> = tx
+                .query_row(
+                    "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+                     FROM sender_preferences
+                     WHERE sender_addr = ?1",
+                    params![&normalized_sender],
+                    map_sender_preference,
+                )
+                .optional()?;
+
+            let (auto_translate, display_mode, engine, force_light_paper, unsubscribed_at_ts) =
+                match existing_pref {
+                    Some(p) => (
+                        p.auto_translate.map(i64::from),
+                        p.display_mode,
+                        p.engine,
+                        p.force_light_paper.map(i64::from),
+                        p.unsubscribed_at_ts,
+                    ),
+                    None => (None, None, None, None, None),
+                };
+
+            tx.execute(
+                "INSERT OR REPLACE INTO sender_preferences
+                 (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    &normalized_sender,
+                    auto_translate,
+                    &display_mode,
+                    &engine,
+                    force_light_paper,
+                    cat_str,
+                    unsubscribed_at_ts,
+                    now_ts,
+                ],
+            )?;
+
+            tx.execute(
+                "UPDATE messages
+                 SET mail_category = ?3, category_source = 'sender_pref'
+                 WHERE lower(trim(from_addr)) = ?1
+                   AND id != ?2
+                   AND (category_source IS NULL OR category_source != 'manual')",
+                params![&normalized_sender, message_id.as_str(), cat_str],
+            )?;
+        }
+    }
+
+    tx.commit()?;
+    get_message_summary(conn, message_id)
 }
 
 /// Clears `needs_reply` on messages in the same account that match the sent reply's
@@ -1105,6 +1302,169 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
     }
 
     Ok(to_clear.len())
+}
+
+const MAIL_CATEGORY_BACKFILL_KEY: &str = "mail_category_backfill_v1";
+
+/// Runs `backfill_mail_categories` at most once per database (tracked in `kv_settings`).
+/// Subsequent startups skip the full-table scan in O(1) time.
+pub fn backfill_mail_categories_if_needed(conn: &mut Connection) -> StoreResult<usize> {
+    let already_done: Option<String> = conn
+        .query_row(
+            "SELECT value_json FROM kv_settings WHERE key = ?1",
+            params![MAIL_CATEGORY_BACKFILL_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if already_done.is_some() {
+        return Ok(0);
+    }
+    backfill_mail_categories(conn)
+}
+
+/// Idempotently classifies existing non-manual/non-AI messages using sender preferences
+/// and the deterministic local classifier. Safe to run on startup after schema migration.
+pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
+    let mut own_addrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    {
+        let mut acct_stmt = conn.prepare("SELECT id, config_json FROM accounts")?;
+        let acct_rows = acct_stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in acct_rows.flatten() {
+            if let Ok(cfg) = serde_json::from_str::<AccountConfig>(&row.1) {
+                own_addrs.insert(row.0, cfg.email.address);
+            }
+        }
+    }
+
+    let mut sender_cats: std::collections::HashMap<String, MailCategory> =
+        std::collections::HashMap::new();
+    {
+        let mut pref_stmt = conn.prepare(
+            "SELECT sender_addr, default_category FROM sender_preferences WHERE default_category IS NOT NULL",
+        )?;
+        let pref_rows = pref_stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in pref_rows.flatten() {
+            if let Some(cat) = MailCategory::parse_loose(&row.1) {
+                sender_cats.insert(normalize_sender_addr(&row.0), cat);
+            }
+        }
+    }
+
+    struct RowCandidate {
+        id: String,
+        account_id: String,
+        message_id_header: Option<String>,
+        in_reply_to: Option<String>,
+        subject: String,
+        from_name: Option<String>,
+        from_addr: String,
+        to_json: String,
+        snippet: String,
+        otp_code: Option<String>,
+        is_automated: bool,
+        has_list_unsubscribe: bool,
+        current_category: String,
+        current_source: String,
+    }
+
+    let candidates: Vec<RowCandidate> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, account_id, message_id_header, in_reply_to, subject, from_name, from_addr,
+                    to_json, snippet, otp_code, is_automated, list_unsubscribe_url,
+                    list_unsubscribe_mailto, mail_category, category_source
+             FROM messages
+             WHERE category_source IS NULL OR category_source NOT IN ('manual', 'ai')",
+        )?;
+        stmt.query_map([], |r| {
+            let unsub_url: Option<String> = r.get(11)?;
+            let unsub_mailto: Option<String> = r.get(12)?;
+            Ok(RowCandidate {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                message_id_header: r.get(2)?,
+                in_reply_to: r.get(3)?,
+                subject: r.get(4)?,
+                from_name: r.get(5)?,
+                from_addr: r.get(6)?,
+                to_json: r.get(7)?,
+                snippet: r.get(8)?,
+                otp_code: r.get(9)?,
+                is_automated: r.get::<_, i32>(10).unwrap_or(0) != 0,
+                has_list_unsubscribe: unsub_url.is_some() || unsub_mailto.is_some(),
+                current_category: r.get::<_, Option<String>>(13)?.unwrap_or_default(),
+                current_source: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let mut updates: Vec<(String, &'static str, &'static str)> = Vec::new();
+    for c in candidates {
+        let sender_norm = normalize_sender_addr(&c.from_addr);
+        let (target_cat, target_src) = if let Some(pref_cat) = sender_cats.get(&sender_norm) {
+            (pref_cat.as_str(), "sender_pref")
+        } else {
+            let body_key = body_cache_key(c.message_id_header.as_deref(), &MessageId::new(c.id.clone()));
+            let body_row: Option<(String, Option<String>)> = conn
+                .query_row(
+                    "SELECT text_body, html_body FROM message_bodies WHERE account_id = ?1 AND message_id_key = ?2",
+                    params![&c.account_id, &body_key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let (text_body, html_body) = match body_row {
+                Some((t, h)) if !t.trim().is_empty() || h.is_some() => (t, h),
+                _ => (c.snippet.clone(), None),
+            };
+            let to_count = serde_json::from_str::<Vec<EmailAddress>>(&c.to_json)
+                .map(|v| v.len())
+                .unwrap_or(1);
+            let triage = classify_message(&TriageInput {
+                has_otp: c.otp_code.is_some(),
+                is_automated_header: c.is_automated || c.has_list_unsubscribe,
+                has_list_unsubscribe: c.has_list_unsubscribe,
+                from_addr: &c.from_addr,
+                from_name: c.from_name.as_deref(),
+                own_account_addr: own_addrs.get(&c.account_id).map(String::as_str),
+                subject: &c.subject,
+                text_body: &text_body,
+                html_body: html_body.as_deref(),
+                in_reply_to: c.in_reply_to.as_deref(),
+                to_count,
+            });
+            (triage.category.as_str(), "rule")
+        };
+
+        if c.current_category != target_cat || c.current_source != target_src {
+            updates.push((c.id, target_cat, target_src));
+        }
+    }
+
+    if !updates.is_empty() {
+        let tx = conn.transaction()?;
+        for (id, cat, src) in &updates {
+            tx.execute(
+                "UPDATE messages SET mail_category = ?2, category_source = ?3 WHERE id = ?1",
+                params![id, cat, src],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO kv_settings (key, value_json) VALUES (?1, '1')",
+            params![MAIL_CATEGORY_BACKFILL_KEY],
+        )?;
+        tx.commit()?;
+    } else {
+        conn.execute(
+            "INSERT OR REPLACE INTO kv_settings (key, value_json) VALUES (?1, '1')",
+            params![MAIL_CATEGORY_BACKFILL_KEY],
+        )?;
+    }
+
+    Ok(updates.len())
 }
 
 pub fn move_message(
@@ -1454,13 +1814,19 @@ fn normalize_sender_addr(sender_addr: &str) -> String {
 fn map_sender_preference(r: &Row<'_>) -> rusqlite::Result<SenderPreference> {
     let auto_translate: Option<i64> = r.get(1)?;
     let force_light_paper: Option<i64> = r.get(4)?;
+    let default_category_str: Option<String> = r.get(5)?;
+    let default_category = default_category_str
+        .as_deref()
+        .and_then(MailCategory::parse_loose);
     Ok(SenderPreference {
         sender_addr: r.get(0)?,
         auto_translate: auto_translate.map(|v| v != 0),
         display_mode: r.get(2)?,
         engine: r.get(3)?,
         force_light_paper: force_light_paper.map(|v| v != 0),
-        updated_at_ts: r.get(5)?,
+        default_category,
+        unsubscribed_at_ts: r.get(6)?,
+        updated_at_ts: r.get(7)?,
     })
 }
 
@@ -1474,7 +1840,7 @@ pub fn get_sender_preference(
     }
     let res = conn
         .query_row(
-            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
              FROM sender_preferences
              WHERE sender_addr = ?1",
             params![normalized],
@@ -1486,7 +1852,7 @@ pub fn get_sender_preference(
 
 pub fn list_sender_preferences(conn: &mut Connection) -> StoreResult<Vec<SenderPreference>> {
     let mut stmt = conn.prepare(
-        "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts
+        "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
          FROM sender_preferences
          ORDER BY updated_at_ts DESC, sender_addr ASC",
     )?;
@@ -1527,6 +1893,8 @@ pub fn upsert_sender_preference(
         display_mode,
         engine,
         force_light_paper: pref.force_light_paper,
+        default_category: pref.default_category,
+        unsubscribed_at_ts: pref.unsubscribed_at_ts,
         updated_at_ts: now_unix(),
     };
 
@@ -1540,14 +1908,16 @@ pub fn upsert_sender_preference(
 
     conn.execute(
         "INSERT OR REPLACE INTO sender_preferences
-         (sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             &normalized_pref.sender_addr,
             normalized_pref.auto_translate.map(i64::from),
             &normalized_pref.display_mode,
             &normalized_pref.engine,
             normalized_pref.force_light_paper.map(i64::from),
+            normalized_pref.default_category.map(MailCategory::as_str),
+            normalized_pref.unsubscribed_at_ts,
             normalized_pref.updated_at_ts,
         ],
     )?;
@@ -1794,6 +2164,42 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
          AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
     )?;
     let temp_mail = q("SELECT COUNT(*) FROM temp_aliases")?;
+    let subscriptions = q(
+        "SELECT COUNT(DISTINCT lower(trim(m.from_addr)))
+         FROM messages m
+         LEFT JOIN sender_preferences sp ON sp.sender_addr = lower(trim(m.from_addr))
+         WHERE m.is_draft = 0
+           AND trim(m.from_addr) != ''
+           AND (
+               m.list_unsubscribe_url IS NOT NULL
+               OR m.list_unsubscribe_mailto IS NOT NULL
+               OR m.mail_category IN ('newsletters', 'promotions')
+           )
+           AND lower(m.folder_path) NOT LIKE '%trash%'
+           AND lower(m.folder_path) NOT LIKE '%deleted%'
+           AND lower(m.folder_path) NOT LIKE '%bin%'
+           AND NOT EXISTS (
+               SELECT 1 FROM folders f
+               WHERE f.account_id = m.account_id
+                 AND f.path = m.folder_path
+                 AND f.special_use = 'trash'
+           )
+           AND sp.unsubscribed_at_ts IS NULL",
+    )?;
+    let inbox_promotions = q(
+        "SELECT COUNT(*) FROM messages
+         WHERE lower(folder_path) = 'inbox'
+           AND snooze_until_ts IS NULL
+           AND is_draft = 0
+           AND mail_category = 'promotions'",
+    )?;
+    let inbox_newsletters = q(
+        "SELECT COUNT(*) FROM messages
+         WHERE lower(folder_path) = 'inbox'
+           AND snooze_until_ts IS NULL
+           AND is_draft = 0
+           AND mail_category = 'newsletters'",
+    )?;
 
     Ok((
         unified_inbox,
@@ -1807,8 +2213,385 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
             scheduled,
             drafts,
             temp_mail,
+            subscriptions,
+            inbox_promotions,
+            inbox_newsletters,
         },
     ))
+}
+
+pub fn list_subscriptions(
+    conn: &mut Connection,
+    now_ts: i64,
+) -> StoreResult<Vec<SubscriptionSenderSummary>> {
+    struct SubRow {
+        id: String,
+        account_id: String,
+        from_name: Option<String>,
+        from_addr: String,
+        subject: String,
+        date_ts: i64,
+        is_read: bool,
+        category: MailCategory,
+        unsubscribe_url: Option<String>,
+        unsubscribe_mailto: Option<String>,
+        unsubscribe_one_click: bool,
+        unsubscribed_at_ts: Option<i64>,
+    }
+
+    let rows: Vec<SubRow> = {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.account_id, m.from_name, m.from_addr, m.subject, m.date_ts,
+                    m.is_read, m.mail_category, m.list_unsubscribe_url, m.list_unsubscribe_mailto,
+                    m.list_unsubscribe_post, sp.unsubscribed_at_ts
+             FROM messages m
+             LEFT JOIN sender_preferences sp ON sp.sender_addr = lower(trim(m.from_addr))
+             WHERE m.is_draft = 0
+               AND trim(m.from_addr) != ''
+               AND (
+                   m.list_unsubscribe_url IS NOT NULL
+                   OR m.list_unsubscribe_mailto IS NOT NULL
+                   OR m.mail_category IN ('newsletters', 'promotions')
+               )
+               AND lower(m.folder_path) NOT LIKE '%trash%'
+               AND lower(m.folder_path) NOT LIKE '%deleted%'
+               AND lower(m.folder_path) NOT LIKE '%bin%'
+               AND NOT EXISTS (
+                   SELECT 1 FROM folders f
+                   WHERE f.account_id = m.account_id
+                     AND f.path = m.folder_path
+                     AND f.special_use = 'trash'
+               )
+             ORDER BY m.date_ts DESC, m.id DESC",
+        )?;
+        stmt.query_map([], |r| {
+            let cat_str: Option<String> = r.get(7)?;
+            let category = cat_str
+                .as_deref()
+                .and_then(MailCategory::parse_loose)
+                .unwrap_or(MailCategory::Newsletters);
+            Ok(SubRow {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                from_name: r.get(2)?,
+                from_addr: r.get(3)?,
+                subject: r.get(4)?,
+                date_ts: r.get(5)?,
+                is_read: r.get::<_, i32>(6)? != 0,
+                category,
+                unsubscribe_url: r.get(8)?,
+                unsubscribe_mailto: r.get(9)?,
+                unsubscribe_one_click: r.get::<_, i32>(10).unwrap_or(0) != 0,
+                unsubscribed_at_ts: r.get(11)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let cutoff_30d = now_ts.saturating_sub(30 * 86_400);
+    let mut grouped: std::collections::HashMap<String, Vec<SubRow>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        let key = normalize_sender_addr(&row.from_addr);
+        if key.is_empty() {
+            continue;
+        }
+        grouped.entry(key).or_default().push(row);
+    }
+
+    let mut summaries = Vec::with_capacity(grouped.len());
+    for (sender_addr, items) in grouped {
+        // Items are already ordered by date_ts DESC, id DESC
+        let latest = &items[0];
+        let total_count = items.len() as u64;
+        let recent_30d_count = items
+            .iter()
+            .filter(|m| m.date_ts >= cutoff_30d)
+            .count() as u64;
+        let unread_count = items.iter().filter(|m| !m.is_read).count() as u64;
+        let read_count = total_count.saturating_sub(unread_count);
+        let read_rate_pct = (read_count * 100)
+            .checked_div(total_count)
+            .unwrap_or(0)
+            .min(100) as u8;
+        let is_inactive =
+            (recent_30d_count >= 2 && read_rate_pct <= 20) || (total_count >= 3 && read_rate_pct == 0);
+
+        let sender_name = items
+            .iter()
+            .find_map(|m| {
+                m.from_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+            });
+
+        let unsub_source = items
+            .iter()
+            .find(|m| m.unsubscribe_url.is_some() || m.unsubscribe_mailto.is_some());
+        let (unsubscribe_url, unsubscribe_mailto, unsubscribe_one_click) = match unsub_source {
+            Some(m) => (
+                m.unsubscribe_url.clone(),
+                m.unsubscribe_mailto.clone(),
+                m.unsubscribe_one_click && m.unsubscribe_url.is_some(),
+            ),
+            None => (None, None, false),
+        };
+
+        summaries.push(SubscriptionSenderSummary {
+            sender_addr,
+            sender_name,
+            account_id: AccountId::new(latest.account_id.clone()),
+            category: latest.category,
+            total_count,
+            recent_30d_count,
+            unread_count,
+            read_rate_pct,
+            is_inactive,
+            latest_message_id: MessageId::new(latest.id.clone()),
+            latest_subject: latest.subject.clone(),
+            latest_date_ts: latest.date_ts,
+            unsubscribe_url,
+            unsubscribe_mailto,
+            unsubscribe_one_click,
+            unsubscribed_at_ts: latest.unsubscribed_at_ts,
+        });
+    }
+
+    summaries.sort_by(|a, b| {
+        a.unsubscribed_at_ts
+            .is_some()
+            .cmp(&b.unsubscribed_at_ts.is_some())
+            .then_with(|| b.is_inactive.cmp(&a.is_inactive))
+            .then_with(|| b.recent_30d_count.cmp(&a.recent_30d_count))
+            .then_with(|| b.latest_date_ts.cmp(&a.latest_date_ts))
+            .then_with(|| a.sender_addr.cmp(&b.sender_addr))
+    });
+
+    Ok(summaries)
+}
+
+pub fn mark_sender_unsubscribed(
+    conn: &mut Connection,
+    sender_addr: &str,
+    now_ts: i64,
+    also_route_promotions: bool,
+) -> StoreResult<SenderPreference> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidState(
+            "sender_addr must not be empty".to_owned(),
+        ));
+    }
+
+    let tx = conn.transaction()?;
+    let existing: Option<SenderPreference> = tx
+        .query_row(
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+             FROM sender_preferences
+             WHERE sender_addr = ?1",
+            params![&normalized],
+            map_sender_preference,
+        )
+        .optional()?;
+
+    let updated = match existing {
+        Some(mut p) => {
+            p.unsubscribed_at_ts = Some(now_ts);
+            if also_route_promotions {
+                p.default_category = Some(MailCategory::Promotions);
+            }
+            p.updated_at_ts = now_ts;
+            p
+        }
+        None => SenderPreference {
+            sender_addr: normalized.clone(),
+            auto_translate: None,
+            display_mode: None,
+            engine: None,
+            force_light_paper: None,
+            default_category: also_route_promotions.then_some(MailCategory::Promotions),
+            unsubscribed_at_ts: Some(now_ts),
+            updated_at_ts: now_ts,
+        },
+    };
+
+    tx.execute(
+        "INSERT OR REPLACE INTO sender_preferences
+         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            &updated.sender_addr,
+            updated.auto_translate.map(i64::from),
+            &updated.display_mode,
+            &updated.engine,
+            updated.force_light_paper.map(i64::from),
+            updated.default_category.map(MailCategory::as_str),
+            updated.unsubscribed_at_ts,
+            updated.updated_at_ts,
+        ],
+    )?;
+
+    if also_route_promotions {
+        tx.execute(
+            "UPDATE messages
+             SET mail_category = 'promotions', category_source = 'sender_pref'
+             WHERE lower(trim(from_addr)) = ?1
+               AND (category_source IS NULL OR category_source != 'manual')",
+            params![&normalized],
+        )?;
+    }
+
+    tx.commit()?;
+    Ok(updated)
+}
+
+pub fn archive_sender_messages(
+    conn: &mut Connection,
+    sender_addr: &str,
+) -> StoreResult<Vec<(MessageId, AccountId)>> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tx = conn.transaction()?;
+    let candidates: Vec<(String, String, u32, Option<String>)> = {
+        let mut stmt = tx.prepare(
+            "SELECT m.id, m.account_id, m.uid, m.message_id_header
+             FROM messages m
+             WHERE lower(trim(m.from_addr)) = ?1
+               AND m.is_draft = 0
+               AND lower(m.folder_path) NOT LIKE '%trash%'
+               AND lower(m.folder_path) NOT LIKE '%deleted%'
+               AND lower(m.folder_path) NOT LIKE '%bin%'
+               AND lower(m.folder_path) NOT LIKE '%archive%'
+               AND lower(m.folder_path) NOT LIKE '%all mail%'
+               AND lower(m.folder_path) NOT LIKE '%draft%'
+               AND lower(m.folder_path) NOT LIKE '%sent%'
+               AND m.folder_path NOT LIKE '%已删除%'
+               AND m.folder_path NOT LIKE '%废纸篓%'
+               AND m.folder_path NOT LIKE '%草稿%'
+               AND m.folder_path NOT LIKE '%归档%'
+               AND NOT EXISTS (
+                   SELECT 1 FROM folders f
+                   WHERE f.account_id = m.account_id
+                     AND f.path = m.folder_path
+                     AND f.special_use IN ('trash', 'archive', 'all', 'drafts', 'sent')
+               )",
+        )?;
+        stmt.query_map(params![&normalized], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let mut archive_folders: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut moved: Vec<(MessageId, AccountId)> = Vec::new();
+
+    for (msg_id, account_id, uid, msg_id_header) in candidates {
+        let archive_path = if let Some(cached) = archive_folders.get(&account_id) {
+            cached.clone()
+        } else {
+            let resolved: Option<String> = tx
+                .query_row(
+                    "SELECT path FROM folders
+                     WHERE account_id = ?1 AND special_use IN ('archive', 'all')
+                     ORDER BY CASE WHEN special_use = 'archive' THEN 0 ELSE 1 END
+                     LIMIT 1",
+                    params![&account_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let resolved = match resolved {
+                Some(p) => Some(p),
+                None => tx
+                    .query_row(
+                        "SELECT path FROM folders
+                         WHERE account_id = ?1
+                           AND (lower(path) LIKE '%archive%'
+                                OR lower(path) LIKE '%all mail%'
+                                OR path LIKE '%归档%')
+                         ORDER BY CASE WHEN lower(path) LIKE '%archive%' THEN 0 ELSE 1 END
+                         LIMIT 1",
+                        params![&account_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?,
+            };
+            let path = resolved.unwrap_or_else(|| "Archive".to_owned());
+            archive_folders.insert(account_id.clone(), path.clone());
+            path
+        };
+
+        let is_true_duplicate = match msg_id_header
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(hdr) => {
+                tx.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM messages
+                        WHERE account_id = ?1 AND folder_path = ?2 AND message_id_header = ?3 AND id != ?4
+                    )",
+                    params![&account_id, &archive_path, hdr, &msg_id],
+                    |r| r.get::<_, i32>(0),
+                )
+                .unwrap_or(0)
+                    != 0
+            }
+            None => false,
+        };
+
+        if is_true_duplicate {
+            tx.execute("DELETE FROM messages_fts WHERE message_id = ?1", params![&msg_id])?;
+            tx.execute("DELETE FROM messages WHERE id = ?1", params![&msg_id])?;
+        } else {
+            let uid_collision: bool = tx
+                .query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM messages
+                        WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3 AND id != ?4
+                    )",
+                    params![&account_id, &archive_path, uid, &msg_id],
+                    |r| r.get::<_, i32>(0),
+                )
+                .unwrap_or(0)
+                != 0;
+
+            if uid_collision {
+                let max_uid: u32 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(uid), 0) FROM messages
+                         WHERE account_id = ?1 AND folder_path = ?2",
+                        params![&account_id, &archive_path],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                let new_uid = max_uid.max(0x7000_0000).saturating_add(1);
+                tx.execute(
+                    "UPDATE messages
+                     SET folder_path = ?2, uid = ?3, snooze_until_ts = NULL, needs_reply = 0
+                     WHERE id = ?1",
+                    params![&msg_id, &archive_path, new_uid],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE messages
+                     SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0
+                     WHERE id = ?1",
+                    params![&msg_id, &archive_path],
+                )?;
+            }
+        }
+        moved.push((MessageId::new(msg_id), AccountId::new(account_id)));
+    }
+
+    tx.commit()?;
+    Ok(moved)
 }
 
 pub fn get_message_summary(
@@ -1818,7 +2601,8 @@ pub fn get_message_summary(
     conn.query_row(
         "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
          FROM messages WHERE id = ?1",
         params![message_id.as_str()],
         map_message_summary,
@@ -1852,6 +2636,19 @@ fn get_outbox_by_key(conn: &mut Connection, key: &str) -> StoreResult<Option<Out
 fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     let to_json: String = r.get(9)?;
     let to: Vec<EmailAddress> = serde_json::from_str(&to_json).unwrap_or_default();
+    let category_str: Option<String> = r.get(21)?;
+    let category = category_str
+        .as_deref()
+        .and_then(MailCategory::parse_loose)
+        .unwrap_or(MailCategory::Primary);
+    let category_source: String = r
+        .get::<_, Option<String>>(22)?
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "rule".to_owned());
+    let unsubscribe_url: Option<String> = r.get(23)?;
+    let unsubscribe_mailto: Option<String> = r.get(24)?;
+    let unsubscribe_one_click =
+        unsubscribe_url.is_some() && r.get::<_, i32>(25).unwrap_or(0) != 0;
     Ok(MessageSummary {
         id: MessageId::new(r.get::<_, String>(0)?),
         account_id: AccountId::new(r.get::<_, String>(1)?),
@@ -1876,6 +2673,11 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         follow_up_at_ts: r.get(18)?,
         otp_code: r.get(19)?,
         otp_service: r.get(20)?,
+        category,
+        category_source,
+        unsubscribe_url,
+        unsubscribe_mailto,
+        unsubscribe_one_click,
     })
 }
 
@@ -2014,6 +2816,10 @@ mod tests {
             follow_up_at_ts: None,
             otp_code: Some("739204".to_owned()),
             otp_service: Some("阿里云".to_owned()),
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
             raw_size: 1024,
         };
         store.upsert_message(msg_a).await.unwrap();
@@ -2046,6 +2852,10 @@ mod tests {
             follow_up_at_ts: None,
             otp_code: Some("739204".to_owned()),
             otp_service: Some("阿里云".to_owned()),
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
             raw_size: 1024,
         };
         store.upsert_message(msg_b).await.unwrap();
@@ -2257,6 +3067,10 @@ mod tests {
                     follow_up_at_ts: None,
                     otp_code: None,
                     otp_service: None,
+                    is_automated: false,
+                    list_unsubscribe_url: None,
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
                     raw_size: 64,
                 })
                 .await
@@ -2283,6 +3097,7 @@ mod tests {
                 folder: None,
                 unread_only: false,
                 sender: None,
+                category_filter: None,
                 limit: 50,
                 offset: 0,
             })
@@ -2297,6 +3112,7 @@ mod tests {
                 folder: Some(FolderPath::new("[Gmail]/Starred")),
                 unread_only: false,
                 sender: None,
+                category_filter: None,
                 limit: 50,
                 offset: 0,
             })
@@ -2323,6 +3139,7 @@ mod tests {
                 folder: None,
                 unread_only: false,
                 sender: None,
+                category_filter: None,
                 limit: 50,
                 offset: 0,
             })
@@ -2404,6 +3221,10 @@ mod tests {
             follow_up_at_ts: None,
             otp_code: None,
             otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
             raw_size: 100,
         };
 
@@ -2492,5 +3313,1102 @@ mod tests {
             .await
             .unwrap();
         assert!(!toggled_off.needs_reply);
+    }
+
+    #[tokio::test]
+    async fn legacy_schema_migration_adds_triage_columns_idempotently_and_backfills() {
+        let dir = std::env::temp_dir().join(format!("plume-mig-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("legacy.db");
+
+        // Create a legacy DB without mail_category, category_source, or default_category
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+                INSERT INTO schema_version(version) VALUES (1);
+                CREATE TABLE accounts (
+                    id TEXT PRIMARY KEY,
+                    config_json TEXT NOT NULL,
+                    state TEXT NOT NULL DEFAULT 'idle',
+                    last_sync_ts INTEGER,
+                    last_error TEXT,
+                    created_at_ts INTEGER NOT NULL,
+                    updated_at_ts INTEGER NOT NULL
+                );
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    folder_path TEXT NOT NULL,
+                    uid INTEGER NOT NULL,
+                    message_id_header TEXT,
+                    thread_id TEXT NOT NULL,
+                    in_reply_to TEXT,
+                    references_json TEXT NOT NULL DEFAULT '[]',
+                    subject TEXT NOT NULL,
+                    from_name TEXT,
+                    from_addr TEXT NOT NULL,
+                    to_json TEXT NOT NULL DEFAULT '[]',
+                    cc_json TEXT NOT NULL DEFAULT '[]',
+                    date_ts INTEGER NOT NULL,
+                    snippet TEXT NOT NULL DEFAULT '',
+                    is_read INTEGER NOT NULL DEFAULT 0,
+                    is_starred INTEGER NOT NULL DEFAULT 0,
+                    is_draft INTEGER NOT NULL DEFAULT 0,
+                    has_attachments INTEGER NOT NULL DEFAULT 0,
+                    needs_reply INTEGER NOT NULL DEFAULT 0,
+                    snooze_until_ts INTEGER,
+                    follow_up_at_ts INTEGER,
+                    otp_code TEXT,
+                    otp_service TEXT,
+                    raw_size INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(account_id, folder_path, uid)
+                );
+                CREATE TABLE sender_preferences (
+                    sender_addr TEXT PRIMARY KEY,
+                    auto_translate INTEGER,
+                    display_mode TEXT,
+                    engine TEXT,
+                    force_light_paper INTEGER,
+                    updated_at_ts INTEGER NOT NULL
+                );
+                "#,
+            )
+            .unwrap();
+            let acct_json = serde_json::to_string(&sample_account()).unwrap();
+            conn.execute(
+                "INSERT INTO accounts (id, config_json, created_at_ts, updated_at_ts) VALUES ('work', ?1, 100, 100)",
+                params![acct_json],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, account_id, folder_path, uid, thread_id, subject, from_name, from_addr, date_ts, snippet)
+                 VALUES ('work:INBOX:1', 'work', 'INBOX', 1, 't1', 'Flash Sale: 50% OFF today', 'Brand Deals', 'promo@shop.example.com', 1000, 'Limited-time coupon! Unsubscribe anytime.')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, account_id, folder_path, uid, thread_id, subject, from_name, from_addr, date_ts, snippet)
+                 VALUES ('work:INBOX:2', 'work', 'INBOX', 2, 't2', 'Interface Craft #148 — Weekly', 'Interface Craft Weekly', 'digest@designweekly.io', 1001, 'This week in macOS design.')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, account_id, folder_path, uid, thread_id, subject, from_name, from_addr, date_ts, snippet)
+                 VALUES ('work:INBOX:3', 'work', 'INBOX', 3, 't3', 'Lunch tomorrow?', 'Bob', 'bob@example.com', 1002, 'Are you free at noon?')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Opening Store runs idempotent ALTER TABLE migrations + automatic backfill
+        let store = Store::open(&db_path).unwrap();
+        let m1 = store
+            .get_message_summary(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        let m2 = store
+            .get_message_summary(MessageId::new("work:INBOX:2"))
+            .await
+            .unwrap();
+        let m3 = store
+            .get_message_summary(MessageId::new("work:INBOX:3"))
+            .await
+            .unwrap();
+        assert_eq!(m1.category, plume_core::MailCategory::Promotions);
+        assert_eq!(m1.category_source, "rule");
+        assert_eq!(m2.category, plume_core::MailCategory::Newsletters);
+        assert_eq!(m3.category, plume_core::MailCategory::Primary);
+
+        // Second open and explicit backfill are idempotent
+        drop(store);
+        let store2 = Store::open(&db_path).unwrap();
+        let updated_again = store2.backfill_mail_categories().await.unwrap();
+        assert_eq!(updated_again, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn upsert_enforces_precedence_manual_over_sender_pref_over_rule() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let make_promo = |uid: u32| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<promo-{uid}@shop.io>")),
+            thread_id: format!("t-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Exclusive Offer: 40% OFF today".to_owned(),
+            from_name: Some("Shop Deals".to_owned()),
+            from_addr: "deals@shop.io".to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts: 1700000000 + i64::from(uid),
+            snippet: "Use promo code SAVE40. Unsubscribe.".to_owned(),
+            text_body: "Use promo code SAVE40. Unsubscribe.".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size: 100,
+        };
+
+        // 1. Default rule classifies as Promotions
+        store.upsert_message(make_promo(1)).await.unwrap();
+        let m1 = store
+            .get_message_summary(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        assert_eq!(m1.category, plume_core::MailCategory::Promotions);
+        assert_eq!(m1.category_source, "rule");
+
+        // 2. Sender preference overrides rule on subsequent upsert
+        store
+            .upsert_sender_preference(SenderPreference {
+                sender_addr: "deals@shop.io".to_owned(),
+                auto_translate: None,
+                display_mode: None,
+                engine: None,
+                force_light_paper: None,
+                default_category: Some(plume_core::MailCategory::Primary),
+                unsubscribed_at_ts: None,
+                updated_at_ts: 0,
+            })
+            .await
+            .unwrap();
+        store.upsert_message(make_promo(2)).await.unwrap();
+        let m2 = store
+            .get_message_summary(MessageId::new("work:INBOX:2"))
+            .await
+            .unwrap();
+        assert_eq!(m2.category, plume_core::MailCategory::Primary);
+        assert_eq!(m2.category_source, "sender_pref");
+
+        // 3. Manual override beats both sender_pref and rule on re-upsert
+        store
+            .exec(|conn| {
+                conn.execute(
+                    "UPDATE messages SET mail_category = 'updates', category_source = 'manual' WHERE id = 'work:INBOX:2'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        store.upsert_message(make_promo(2)).await.unwrap();
+        let m2_after = store
+            .get_message_summary(MessageId::new("work:INBOX:2"))
+            .await
+            .unwrap();
+        assert_eq!(m2_after.category, plume_core::MailCategory::Updates);
+        assert_eq!(m2_after.category_source, "manual");
+    }
+
+    #[tokio::test]
+    async fn list_messages_category_filter_and_smart_folder_noise_counts() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let insert = |uid: u32,
+                      from_addr: &str,
+                      subject: &str,
+                      body: &str,
+                      snooze: Option<i64>,
+                      is_draft: bool| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<m-{uid}@ex.com>")),
+            thread_id: format!("t-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: None,
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts: 1700000000 + i64::from(uid),
+            snippet: body.to_owned(),
+            text_body: body.to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft,
+            needs_reply: false,
+            snooze_until_ts: snooze,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size: 100,
+        };
+
+        // 1 primary, 1 updates, 1 promotions, 1 newsletters, 1 snoozed promo, 1 draft promo
+        store
+            .upsert_message(insert(1, "bob@example.com", "Dinner tonight?", "Free at 7?", None, false))
+            .await
+            .unwrap();
+        store
+            .upsert_message(insert(
+                2,
+                "notifications@github.com",
+                "[repo] Run failed: CI - main",
+                "CI workflow run failed",
+                None,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(insert(
+                3,
+                "promo@shop.io",
+                "Flash Sale: 50% OFF",
+                "Shop now with coupon SAVE50. Unsubscribe.",
+                None,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(insert(
+                4,
+                "digest@designweekly.io",
+                "Interface Craft #148 — Weekly",
+                "This week in design. Unsubscribe.",
+                None,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(insert(
+                5,
+                "promo@shop.io",
+                "Snoozed 40% OFF Deal",
+                "Limited-time coupon.",
+                Some(2_000_000_000),
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(insert(
+                6,
+                "promo@shop.io",
+                "Draft 30% OFF Deal",
+                "Limited-time coupon.",
+                None,
+                true,
+            ))
+            .await
+            .unwrap();
+
+        let focused = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: Some("focused".to_owned()),
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        let focused_ids: Vec<&str> = focused.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(focused_ids, vec!["work:INBOX:2", "work:INBOX:1"]);
+
+        let noise = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: Some("noise".to_owned()),
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        // Note: draft in INBOX has snooze_until_ts IS NULL, so check non-draft or exact match
+        assert!(noise.iter().any(|m| m.id.as_str() == "work:INBOX:3"));
+        assert!(noise.iter().any(|m| m.id.as_str() == "work:INBOX:4"));
+        assert!(!noise.iter().any(|m| m.id.as_str() == "work:INBOX:1"));
+        assert!(!noise.iter().any(|m| m.id.as_str() == "work:INBOX:2"));
+
+        let only_newsletters = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: Some("newsletters".to_owned()),
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(only_newsletters.len(), 1);
+        assert_eq!(only_newsletters[0].id.as_str(), "work:INBOX:4");
+
+        let (_unread, counts) = store.smart_folder_counts().await.unwrap();
+        // Only uid 3 counts for inbox_promotions (uid 5 is snoozed, uid 6 is draft)
+        assert_eq!(counts.inbox_promotions, 1);
+        assert_eq!(counts.inbox_newsletters, 1);
+    }
+
+    #[tokio::test]
+    async fn set_message_category_single_and_apply_to_sender_preserves_manual_and_prefs() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let mk = |uid: u32, from_addr: &str, subject: &str, body: &str| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<cat-{uid}@ex.com>")),
+            thread_id: format!("t-cat-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some("Promo Sender".to_owned()),
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts: 1700000100 + i64::from(uid),
+            snippet: body.to_owned(),
+            text_body: body.to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size: 100,
+        };
+
+        // Three messages from same sender (with mixed casing) + one from another sender
+        store
+            .upsert_message(mk(1, "  Offers@Brand.IO ", "Offer 1", "Hello there"))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(2, "offers@brand.io", "Offer 2", "Second hello"))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(3, "OFFERS@BRAND.IO", "Offer 3 (manual)", "Keep manual"))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(4, "other@example.com", "Other sender", "Unrelated"))
+            .await
+            .unwrap();
+
+        // Pre-seed sender preference with auto_translate & force_light_paper to verify preservation
+        store
+            .upsert_sender_preference(SenderPreference {
+                sender_addr: "offers@brand.io".to_owned(),
+                auto_translate: Some(true),
+                display_mode: Some("bilingual".to_owned()),
+                engine: Some("ai".to_owned()),
+                force_light_paper: Some(true),
+                default_category: None,
+                unsubscribed_at_ts: None,
+                updated_at_ts: 1000,
+            })
+            .await
+            .unwrap();
+
+        // 1. Single-message manual override on msg 3 (apply_to_sender = false)
+        let m3 = store
+            .set_message_category(
+                MessageId::new("work:INBOX:3"),
+                MailCategory::Updates,
+                "manual".to_owned(),
+                false,
+                1_750_000_001,
+            )
+            .await
+            .unwrap();
+        assert_eq!(m3.category, MailCategory::Updates);
+        assert_eq!(m3.category_source, "manual");
+        let pref_before = store
+            .get_sender_preference("offers@brand.io".to_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pref_before.default_category, None);
+
+        // 2. Set msg 1 to Promotions with apply_to_sender = true
+        let m1 = store
+            .set_message_category(
+                MessageId::new("work:INBOX:1"),
+                MailCategory::Promotions,
+                "manual".to_owned(),
+                true,
+                1_750_000_002,
+            )
+            .await
+            .unwrap();
+        assert_eq!(m1.category, MailCategory::Promotions);
+        assert_eq!(m1.category_source, "manual");
+
+        // Sender preference updated with default_category while preserving other fields
+        let pref_after = store
+            .get_sender_preference("offers@brand.io".to_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pref_after.default_category, Some(MailCategory::Promotions));
+        assert_eq!(pref_after.auto_translate, Some(true));
+        assert_eq!(pref_after.display_mode.as_deref(), Some("bilingual"));
+        assert_eq!(pref_after.engine.as_deref(), Some("ai"));
+        assert_eq!(pref_after.force_light_paper, Some(true));
+        assert_eq!(pref_after.updated_at_ts, 1_750_000_002);
+
+        // Msg 2 (same sender, non-manual) retroactively updated to Promotions with source = sender_pref
+        let m2 = store
+            .get_message_summary(MessageId::new("work:INBOX:2"))
+            .await
+            .unwrap();
+        assert_eq!(m2.category, MailCategory::Promotions);
+        assert_eq!(m2.category_source, "sender_pref");
+
+        // Msg 3 (same sender, manual) MUST retain its manual override
+        let m3_after = store
+            .get_message_summary(MessageId::new("work:INBOX:3"))
+            .await
+            .unwrap();
+        assert_eq!(m3_after.category, MailCategory::Updates);
+        assert_eq!(m3_after.category_source, "manual");
+
+        // Msg 4 (different sender) untouched
+        let m4 = store
+            .get_message_summary(MessageId::new("work:INBOX:4"))
+            .await
+            .unwrap();
+        assert_eq!(m4.category, MailCategory::Primary);
+        assert_eq!(m4.category_source, "rule");
+
+        // 3. Missing message returns NotFound
+        let err = store
+            .set_message_category(
+                MessageId::new("work:INBOX:9999"),
+                MailCategory::Primary,
+                "manual".to_owned(),
+                false,
+                1_750_000_003,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::NotFound(_)));
+    }
+
+    #[test]
+    fn schema_migration_adds_unsubscribe_columns_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a legacy DB without the new unsubscribe/is_automated columns
+        conn.execute_batch(
+            "CREATE TABLE accounts (id TEXT PRIMARY KEY, config_json TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'idle', last_sync_ts INTEGER, last_error TEXT, created_at_ts INTEGER NOT NULL, updated_at_ts INTEGER NOT NULL);
+             CREATE TABLE messages (
+                 id TEXT PRIMARY KEY, account_id TEXT NOT NULL, folder_path TEXT NOT NULL, uid INTEGER NOT NULL,
+                 message_id_header TEXT, thread_id TEXT NOT NULL, in_reply_to TEXT, references_json TEXT NOT NULL DEFAULT '[]',
+                 subject TEXT NOT NULL, from_name TEXT, from_addr TEXT NOT NULL, to_json TEXT NOT NULL DEFAULT '[]',
+                 cc_json TEXT NOT NULL DEFAULT '[]', date_ts INTEGER NOT NULL, snippet TEXT NOT NULL DEFAULT '',
+                 is_read INTEGER NOT NULL DEFAULT 0, is_starred INTEGER NOT NULL DEFAULT 0, is_draft INTEGER NOT NULL DEFAULT 0,
+                 has_attachments INTEGER NOT NULL DEFAULT 0, needs_reply INTEGER NOT NULL DEFAULT 0,
+                 snooze_until_ts INTEGER, follow_up_at_ts INTEGER, otp_code TEXT, otp_service TEXT,
+                 raw_size INTEGER NOT NULL DEFAULT 0, UNIQUE(account_id, folder_path, uid)
+             );
+             CREATE TABLE sender_preferences (
+                 sender_addr TEXT PRIMARY KEY, auto_translate INTEGER, display_mode TEXT,
+                 engine TEXT, force_light_paper INTEGER, updated_at_ts INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+
+        // Running initialize_schema twice must succeed cleanly
+        crate::schema::initialize_schema(&conn).unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+
+        let msg_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(messages)").unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        for expected in [
+            "is_automated",
+            "list_unsubscribe_url",
+            "list_unsubscribe_mailto",
+            "list_unsubscribe_post",
+        ] {
+            assert!(
+                msg_cols.iter().any(|c| c == expected),
+                "missing migrated column messages.{expected}"
+            );
+        }
+
+        let pref_cols: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(sender_preferences)").unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(1))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert!(pref_cols.iter().any(|c| c == "unsubscribed_at_ts"));
+    }
+
+    #[tokio::test]
+    async fn subscription_aggregation_triage_unsub_and_archive_work_end_to_end() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("[Gmail]/All Mail"),
+                        display_name: "All Mail".to_owned(),
+                        special_use: SpecialUse::All,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("Trash"),
+                        display_name: "Trash".to_owned(),
+                        special_use: SpecialUse::Trash,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let now = 1_760_000_000_i64;
+        let mk = |uid: u32,
+                  folder: &str,
+                  from_name: &str,
+                  from_addr: &str,
+                  subject: &str,
+                  date_ts: i64,
+                  is_read: bool,
+                  is_draft: bool,
+                  url: Option<&str>,
+                  mailto: Option<&str>,
+                  one_click: bool| UpsertMessageInput {
+            id: MessageId::new(format!("work:{folder}:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new(folder),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<sub-{uid}@example.com>")),
+            thread_id: format!("thread-sub-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some(from_name.to_owned()),
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts,
+            snippet: "Subscription content".to_owned(),
+            text_body: "Subscription content".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read,
+            is_starred: false,
+            is_draft,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: url.is_some() || mailto.is_some(),
+            list_unsubscribe_url: url.map(ToOwned::to_owned),
+            list_unsubscribe_mailto: mailto.map(ToOwned::to_owned),
+            list_unsubscribe_post: one_click,
+            raw_size: 256,
+        };
+
+        // 1. Zombie sender: 3 unread messages in last 14 days, RFC 8058 one-click
+        // Even with neutral subject/address, List-Unsubscribe header should classify as Newsletters!
+        for (i, days_ago) in [(1, 2), (2, 7), (3, 12)] {
+            store
+                .upsert_message(mk(
+                    i,
+                    "INBOX",
+                    "Cloud Weekly",
+                    "hello@cloudweekly.example",
+                    &format!("Cloud Weekly #{i}"),
+                    now - days_ago * 86_400,
+                    false,
+                    false,
+                    Some("https://cloudweekly.example/unsub?id=1"),
+                    Some("mailto:unsub@cloudweekly.example"),
+                    true,
+                ))
+                .await
+                .unwrap();
+        }
+        let m1 = store
+            .get_message_summary(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        assert_eq!(m1.category, MailCategory::Newsletters);
+        assert!(m1.unsubscribe_one_click);
+        assert_eq!(
+            m1.unsubscribe_url.as_deref(),
+            Some("https://cloudweekly.example/unsub?id=1")
+        );
+
+        // 2. Engaged sender: 2 read messages in last 10 days (100% read rate, NOT inactive)
+        for (i, days_ago) in [(10, 1), (11, 8)] {
+            store
+                .upsert_message(mk(
+                    i,
+                    "INBOX",
+                    "Craft Dispatch",
+                    "editor@craft.example",
+                    &format!("Craft Issue #{i}"),
+                    now - days_ago * 86_400,
+                    true,
+                    false,
+                    Some("https://craft.example/preferences"),
+                    None,
+                    false,
+                ))
+                .await
+                .unwrap();
+        }
+
+        // 3. Trash & Draft messages from another sender must be excluded
+        store
+            .upsert_message(mk(
+                20,
+                "Trash",
+                "Deleted List",
+                "deleted@trash.example",
+                "Old blast",
+                now - 100,
+                false,
+                false,
+                Some("https://trash.example/unsub"),
+                None,
+                true,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                21,
+                "INBOX",
+                "Draft Promo",
+                "draft@promo.example",
+                "Draft blast",
+                now - 100,
+                false,
+                true,
+                Some("https://promo.example/unsub"),
+                None,
+                true,
+            ))
+            .await
+            .unwrap();
+
+        // Check smart_folder_counts().subscriptions == 2 active senders
+        let (_, counts) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts.subscriptions, 2);
+
+        // Check list_subscriptions ordering: zombie sender first, then engaged sender
+        let subs = store.list_subscriptions(now).await.unwrap();
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0].sender_addr, "hello@cloudweekly.example");
+        assert_eq!(subs[0].total_count, 3);
+        assert_eq!(subs[0].recent_30d_count, 3);
+        assert_eq!(subs[0].unread_count, 3);
+        assert_eq!(subs[0].read_rate_pct, 0);
+        assert!(subs[0].is_inactive);
+        assert!(subs[0].unsubscribe_one_click);
+        assert_eq!(subs[0].latest_message_id, MessageId::new("work:INBOX:1"));
+
+        assert_eq!(subs[1].sender_addr, "editor@craft.example");
+        assert_eq!(subs[1].total_count, 2);
+        assert_eq!(subs[1].read_rate_pct, 100);
+        assert!(!subs[1].is_inactive);
+        assert!(!subs[1].unsubscribe_one_click);
+
+        // Check SmartFolder::Subscriptions returns subscription messages
+        let sub_msgs = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::Subscriptions),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(sub_msgs.len(), 5);
+
+        // Pre-seed sender preference to confirm mark_sender_unsubscribed preserves existing fields
+        store
+            .upsert_sender_preference(SenderPreference {
+                sender_addr: "hello@cloudweekly.example".to_owned(),
+                auto_translate: Some(true),
+                display_mode: Some("bilingual".to_owned()),
+                engine: None,
+                force_light_paper: Some(true),
+                default_category: None,
+                unsubscribed_at_ts: None,
+                updated_at_ts: now - 500,
+            })
+            .await
+            .unwrap();
+
+        let unsub_pref = store
+            .mark_sender_unsubscribed("HELLO@cloudweekly.example".to_owned(), now, true)
+            .await
+            .unwrap();
+        assert_eq!(unsub_pref.unsubscribed_at_ts, Some(now));
+        assert_eq!(unsub_pref.auto_translate, Some(true));
+        assert_eq!(unsub_pref.force_light_paper, Some(true));
+        assert_eq!(unsub_pref.default_category, Some(MailCategory::Promotions));
+
+        // Active subscriptions count decrements from 2 -> 1
+        let (_, counts_after) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts_after.subscriptions, 1);
+
+        // Unsubscribed sender now sorts after active sender
+        let subs_after = store.list_subscriptions(now).await.unwrap();
+        assert_eq!(subs_after[0].sender_addr, "editor@craft.example");
+        assert_eq!(subs_after[1].sender_addr, "hello@cloudweekly.example");
+        assert_eq!(subs_after[1].unsubscribed_at_ts, Some(now));
+
+        // Archive all messages from zombie sender -> moves to [Gmail]/All Mail
+        let archived = store
+            .archive_sender_messages("hello@cloudweekly.example".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(archived.len(), 3);
+        let m1_archived = store
+            .get_message_summary(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        assert_eq!(m1_archived.folder_path, FolderPath::new("[Gmail]/All Mail"));
+
+        // Second archive call is idempotent (already in archive/all folder)
+        let archived_again = store
+            .archive_sender_messages("hello@cloudweekly.example".to_owned())
+            .await
+            .unwrap();
+        assert!(archived_again.is_empty());
+    }
+
+    #[tokio::test]
+    async fn archive_sender_messages_preserves_unrelated_message_on_uid_collision_and_skips_sent_and_localized_folders() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    // Archive folder with Custom special_use to also test path-name fallback
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("归档"),
+                        display_name: "归档".to_owned(),
+                        special_use: SpecialUse::Custom,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("Sent"),
+                        display_name: "Sent".to_owned(),
+                        special_use: SpecialUse::Sent,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("已删除"),
+                        display_name: "已删除".to_owned(),
+                        special_use: SpecialUse::Custom,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let now = 1_760_000_000_i64;
+        let mk_msg = |id: &str, folder: &str, uid: u32, msg_hdr: &str, from_addr: &str, subject: &str| {
+            UpsertMessageInput {
+                id: MessageId::new(id),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new(folder),
+                uid: MessageUid(uid),
+                message_id_header: Some(msg_hdr.to_owned()),
+                thread_id: format!("thread-{id}"),
+                in_reply_to: None,
+                references: vec![],
+                subject: subject.to_owned(),
+                from_name: Some("Sender".to_owned()),
+                from_addr: from_addr.to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: now,
+                snippet: "Body".to_owned(),
+                text_body: "Body".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://news.example/unsub".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: true,
+                raw_size: 128,
+            }
+        };
+
+        // Existing UNRELATED message in Archive ("归档") with UID 42
+        store
+            .upsert_message(mk_msg(
+                "work:归档:42",
+                "归档",
+                42,
+                "<unrelated-42@other.example>",
+                "boss@company.example",
+                "Important archived contract",
+            ))
+            .await
+            .unwrap();
+
+        // Newsletter message in INBOX with the SAME UID 42 but DIFFERENT message_id_header
+        store
+            .upsert_message(mk_msg(
+                "work:INBOX:42",
+                "INBOX",
+                42,
+                "<newsletter-42@news.example>",
+                "digest@news.example",
+                "Weekly Newsletter #42",
+            ))
+            .await
+            .unwrap();
+
+        // True duplicate in INBOX (same message_id_header as already-archived message)
+        store
+            .upsert_message(mk_msg(
+                "work:归档:50",
+                "归档",
+                50,
+                "<dup-50@news.example>",
+                "digest@news.example",
+                "Duplicate issue",
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk_msg(
+                "work:INBOX:50",
+                "INBOX",
+                50,
+                "<dup-50@news.example>",
+                "digest@news.example",
+                "Duplicate issue",
+            ))
+            .await
+            .unwrap();
+
+        // Messages in Sent and localized Chinese Trash ("已删除") must NOT be archived
+        store
+            .upsert_message(mk_msg(
+                "work:Sent:70",
+                "Sent",
+                70,
+                "<sent-70@news.example>",
+                "digest@news.example",
+                "Sent copy",
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk_msg(
+                "work:已删除:71",
+                "已删除",
+                71,
+                "<trash-71@news.example>",
+                "digest@news.example",
+                "Deleted copy",
+            ))
+            .await
+            .unwrap();
+
+        let moved = store
+            .archive_sender_messages("digest@news.example".to_owned())
+            .await
+            .unwrap();
+        assert_eq!(moved.len(), 2);
+
+        // Both the unrelated archived message AND the moved newsletter message MUST survive!
+        let unrelated = store
+            .get_message_summary(MessageId::new("work:归档:42"))
+            .await
+            .expect("unrelated archived message must be preserved");
+        assert_eq!(unrelated.folder_path, FolderPath::new("归档"));
+        assert_eq!(unrelated.uid, MessageUid(42));
+
+        let moved_newsletter = store
+            .get_message_summary(MessageId::new("work:INBOX:42"))
+            .await
+            .expect("colliding newsletter must be moved with a synthetic UID, not deleted");
+        assert_eq!(moved_newsletter.folder_path, FolderPath::new("归档"));
+        assert_ne!(moved_newsletter.uid, MessageUid(42));
+        assert!(moved_newsletter.uid.0 >= 0x7000_0001);
+
+        // True duplicate source row was deduplicated, while the archived copy remains
+        assert!(
+            store
+                .get_message_summary(MessageId::new("work:INBOX:50"))
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .get_message_summary(MessageId::new("work:归档:50"))
+                .await
+                .is_ok()
+        );
+
+        // Sent and localized Trash remained untouched
+        let sent_msg = store
+            .get_message_summary(MessageId::new("work:Sent:70"))
+            .await
+            .unwrap();
+        assert_eq!(sent_msg.folder_path, FolderPath::new("Sent"));
+        let trash_msg = store
+            .get_message_summary(MessageId::new("work:已删除:71"))
+            .await
+            .unwrap();
+        assert_eq!(trash_msg.folder_path, FolderPath::new("已删除"));
+    }
+
+    #[tokio::test]
+    async fn backfill_mail_categories_if_needed_runs_once_and_skips_subsequent_opens() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = std::path::PathBuf::from(format!("/tmp/plume-bf-once-{short}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("plume.db");
+
+        {
+            // Initial open creates schema + runs one-time backfill marker
+            let store = Store::open(&db_path).unwrap();
+            store.upsert_account(sample_account()).await.unwrap();
+        }
+
+        // Insert a raw legacy-style promo row directly without resetting the one-time marker
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, account_id, folder_path, uid, thread_id, subject, from_name, from_addr, date_ts, snippet, mail_category, category_source)
+                 VALUES ('work:INBOX:900', 'work', 'INBOX', 900, 't900', 'Flash Sale: 60% OFF today', 'Shop', 'promo@shop.example', 2000, 'Coupon inside! Unsubscribe anytime.', 'primary', 'rule')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Re-opening Store must NOT rescan all rows because the one-time backfill marker is already set
+        let store2 = Store::open(&db_path).unwrap();
+        let msg_after_reopen = store2
+            .get_message_summary(MessageId::new("work:INBOX:900"))
+            .await
+            .unwrap();
+        assert_eq!(
+            msg_after_reopen.category,
+            plume_core::MailCategory::Primary,
+            "subsequent Store::open must skip redundant full-table backfill scan"
+        );
+        assert_eq!(store2.backfill_mail_categories_if_needed().await.unwrap(), 0);
+
+        // Explicit backfill_mail_categories() still runs unconditionally when requested
+        let updated = store2.backfill_mail_categories().await.unwrap();
+        assert_eq!(updated, 1);
+        let msg_after_explicit = store2
+            .get_message_summary(MessageId::new("work:INBOX:900"))
+            .await
+            .unwrap();
+        assert_eq!(
+            msg_after_explicit.category,
+            plume_core::MailCategory::Promotions
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

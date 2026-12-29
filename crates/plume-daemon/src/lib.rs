@@ -91,18 +91,11 @@ pub async fn run_daemon(
     } else {
         config.home_dir.join("plume.db")
     };
-    let store = Store::open(&db_path)?;
+    let store = Store::open_without_backfill(&db_path)?;
     let vault = Vault::open_in_dir(&config.home_dir)?;
 
     if config.demo_mode {
         demo::seed_demo_data(&store).await?;
-    } else if let Ok(cleared) = store.reclassify_historical_needs_reply().await
-        && cleared > 0
-    {
-        tracing::info!(
-            cleared,
-            "reclassified historical needs_reply flags and cleared non-human/replied entries"
-        );
     }
 
     let (events_tx, _) = broadcast::channel(512);
@@ -158,6 +151,39 @@ pub async fn run_daemon(
                 tracing::error!("http server error: {e}");
             }
         }));
+    }
+
+    // Run one-time category backfill & historical needs_reply cleanup asynchronously after
+    // listeners are spawned so socket binding is never delayed on large databases.
+    if !config.demo_mode {
+        let st = Arc::clone(&state);
+        tokio::spawn(async move {
+            let mut changed = 0usize;
+            match st.store.backfill_mail_categories_if_needed().await {
+                Ok(updated) => {
+                    if updated > 0 {
+                        tracing::info!(updated, "backfilled historical mail categories in background");
+                        changed += updated;
+                    }
+                }
+                Err(e) => tracing::warn!("background mail category backfill failed: {e}"),
+            }
+            match st.store.reclassify_historical_needs_reply().await {
+                Ok(cleared) => {
+                    if cleared > 0 {
+                        tracing::info!(
+                            cleared,
+                            "reclassified historical needs_reply flags and cleared non-human/replied entries"
+                        );
+                        changed += cleared;
+                    }
+                }
+                Err(e) => tracing::warn!("background needs_reply cleanup failed: {e}"),
+            }
+            if changed > 0 {
+                rpc::emit_counts(&st).await;
+            }
+        });
     }
 
     for h in handles {
@@ -533,6 +559,10 @@ mod tests {
                     follow_up_at_ts: None,
                     otp_code: None,
                     otp_service: None,
+                    is_automated: false,
+                    list_unsubscribe_url: None,
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
                     raw_size: 128,
                 })
                 .await
@@ -779,6 +809,10 @@ mod tests {
                 follow_up_at_ts: None,
                 otp_code: None,
                 otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
                 raw_size: 128,
             })
             .await
@@ -1152,6 +1186,10 @@ mod tests {
                 follow_up_at_ts: None,
                 otp_code: None,
                 otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
                 raw_size: 128,
             })
             .await
@@ -1373,6 +1411,10 @@ mod tests {
                 follow_up_at_ts: None,
                 otp_code: None,
                 otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
                 raw_size: 128,
             })
             .await
@@ -1511,6 +1553,7 @@ mod tests {
                 folder: None,
                 unread_only: false,
                 sender: None,
+                category_filter: None,
                 limit: 1,
                 offset: 0,
             })
@@ -1725,6 +1768,7 @@ mod tests {
                 folder: None,
                 unread_only: false,
                 sender: None,
+                category_filter: None,
                 limit: 1,
                 offset: 0,
             })
@@ -1865,6 +1909,10 @@ mod tests {
                 follow_up_at_ts: None,
                 otp_code: None,
                 otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
                 raw_size: 128,
             })
             .await
@@ -2059,6 +2107,10 @@ mod tests {
                     follow_up_at_ts: None,
                     otp_code: None,
                     otp_service: None,
+                    is_automated: false,
+                    list_unsubscribe_url: None,
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
                     raw_size: 64,
                 })
                 .await
@@ -2128,6 +2180,2584 @@ mod tests {
         let (_, counts_after) = state.store.smart_folder_counts().await.unwrap();
         assert_eq!(counts_after.drafts, 0);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ai_polish_text_stream_rpc_streams_cancels_and_validates_bounds() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            // Connection 1: complete SSE polish stream with SUBJECT + --- + body
+            {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = sock.read(&mut buf).await.unwrap();
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                sock.write_all(header.as_bytes()).await.unwrap();
+                let events = [
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SUBJECT: Confirmed Tuesday 10:00 AM\\n---\\n\"}\n\n",
+                    "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi Alex, Tuesday at 10:00 AM works well.\"}\n\n",
+                    "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n",
+                ];
+                for ev in events {
+                    sock.write_all(ev.as_bytes()).await.unwrap();
+                    sock.flush().await.unwrap();
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+            // Connection 2: slow SSE stream to test mid-flight cancellation
+            {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = sock.read(&mut buf).await.unwrap();
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                sock.write_all(header.as_bytes()).await.unwrap();
+                let first = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"First chunk \"}\n\n";
+                sock.write_all(first.as_bytes()).await.unwrap();
+                sock.flush().await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-polish-rpc-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let mut settings = store.get_settings().await.unwrap();
+        settings.ai.enabled = false;
+        store.save_settings(settings.clone()).await.unwrap();
+
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Empty body + include_subject=false -> ERR_INVALID_PARAMS
+        let empty_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.polish_text_stream",
+                serde_json::json!({
+                    "subject": "Ignored",
+                    "body": "   ",
+                    "style": "concise",
+                    "include_subject": false
+                }),
+            ),
+        )
+        .await;
+        assert!(empty_resp.error.is_some());
+
+        // 2. Disabled AI in non-demo mode -> clear disabled error
+        let disabled_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.polish_text_stream",
+                serde_json::json!({
+                    "subject": "Sync",
+                    "body": "Let's meet Tuesday",
+                    "style": "clarity",
+                    "include_subject": false
+                }),
+            ),
+        )
+        .await;
+        let disabled_err = disabled_resp.error.unwrap();
+        assert!(disabled_err.message.contains("AI Assistant is disabled"));
+
+        // 3. Enable AI pointing at local mock Responses SSE server -> complete stream
+        settings.ai.enabled = true;
+        settings.ai.api_protocol = plume_core::OpenAiProtocol::Responses;
+        settings.ai.base_url = format!("http://{addr}/v1");
+        settings.ai.model = "gpt-5.3-codex".to_owned();
+        state.store.save_settings(settings).await.unwrap();
+
+        let mut rx = state.events_tx.subscribe();
+        let start = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.polish_text_stream",
+                serde_json::json!({
+                    "subject": "tue sync",
+                    "body": "tue 10am ok",
+                    "style": "professional",
+                    "include_subject": true,
+                    "stream_id": "polish-ok-1"
+                }),
+            ),
+        )
+        .await;
+        assert!(start.error.is_none(), "unexpected error: {:?}", start.error);
+        assert_eq!(start.result.unwrap()["stream_id"], "polish-ok-1");
+
+        let mut delta_count = 0;
+        let res = loop {
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            match ev {
+                DaemonEvent::AiStreamDelta {
+                    stream_id, kind, ..
+                } if stream_id == "polish-ok-1" => {
+                    assert_eq!(kind, "polish_text");
+                    delta_count += 1;
+                }
+                DaemonEvent::AiStreamCompleted {
+                    stream_id,
+                    kind,
+                    result,
+                    ..
+                } if stream_id == "polish-ok-1" => {
+                    assert_eq!(kind, "polish_text");
+                    break result;
+                }
+                _ => {}
+            }
+        };
+        assert!(delta_count >= 2);
+        assert_eq!(res["subject"], "Confirmed Tuesday 10:00 AM");
+        assert_eq!(res["body"], "Hi Alex, Tuesday at 10:00 AM works well.");
+
+        // 4. Mid-flight cancel via ai.cancel_stream aborts polish stream cleanly
+        let start_cancel = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.polish_text_stream",
+                serde_json::json!({
+                    "subject": "",
+                    "body": "Cancel me mid stream",
+                    "style": "polite",
+                    "include_subject": false,
+                    "stream_id": "polish-cancel-1"
+                }),
+            ),
+        )
+        .await;
+        assert!(start_cancel.error.is_none());
+
+        loop {
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let DaemonEvent::AiStreamDelta {
+                stream_id, delta, ..
+            } = ev
+                && stream_id == "polish-cancel-1"
+            {
+                assert_eq!(delta, "First chunk ");
+                break;
+            }
+        }
+
+        let cancel = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.cancel_stream",
+                serde_json::json!({ "stream_id": "polish-cancel-1" }),
+            ),
+        )
+        .await;
+        assert_eq!(cancel.result.unwrap()["canceled"], true);
+
+        loop {
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let DaemonEvent::AiStreamError {
+                stream_id,
+                kind,
+                canceled,
+                ..
+            } = ev
+                && stream_id == "polish-cancel-1"
+            {
+                assert_eq!(kind, "polish_text");
+                assert!(canceled);
+                break;
+            }
+        }
+
+        // 5. Demo mode without AI enabled streams and completes cleanly
+        let demo_dir = dir.join("demo");
+        let demo_uploads = demo_dir.join("uploads");
+        std::fs::create_dir_all(&demo_uploads).unwrap();
+        let demo_store = Store::open(&demo_dir.join("plume.db")).unwrap();
+        let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
+        let (demo_events_tx, _) = broadcast::channel(64);
+        let (demo_shutdown_tx, _) = watch::channel(false);
+        let (demo_sync_tx, _) = watch::channel(0u64);
+        let demo_state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: demo_dir,
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store: demo_store,
+            vault: demo_vault,
+            uploads_dir: demo_uploads,
+            events_tx: demo_events_tx,
+            shutdown_tx: demo_shutdown_tx,
+            sync_config_tx: demo_sync_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+        let mut demo_rx = demo_state.events_tx.subscribe();
+        let demo_start = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "ai.polish_text_stream",
+                serde_json::json!({
+                    "subject": "关于下周产品发布会议的时间确认",
+                    "body": "周二上午 10:00 开会",
+                    "style": "concise",
+                    "include_subject": true,
+                    "stream_id": "polish-demo-1"
+                }),
+            ),
+        )
+        .await;
+        assert!(demo_start.error.is_none());
+        let demo_val = loop {
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(3), demo_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if let DaemonEvent::AiStreamCompleted {
+                stream_id,
+                kind,
+                result,
+                ..
+            } = ev
+                && stream_id == "polish-demo-1"
+            {
+                assert_eq!(kind, "polish_text");
+                break result;
+            }
+        };
+        assert!(!demo_val["subject"].as_str().unwrap().is_empty());
+        assert!(!demo_val["body"].as_str().unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn snooze_and_followup_rpcs_emit_message_updated_events() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-rem-events-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("rem-evt");
+        let acct_cfg = serde_json::json!({
+            "id": "rem-evt",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+        let msg_id = plume_core::MessageId::new("rem-evt:INBOX:1");
+        state
+            .store
+            .upsert_message(plume_store::UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: acct_id.clone(),
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(1),
+                message_id_header: None,
+                thread_id: "t-rem-1".to_owned(),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: "Reminder sync test".to_owned(),
+                from_name: Some("Alice".to_owned()),
+                from_addr: "alice@example.com".to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: 1_735_276_800,
+                snippet: "Body".to_owned(),
+                text_body: "Body".to_owned(),
+                html_body: None,
+                attachments: Vec::new(),
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 64,
+            })
+            .await
+            .unwrap();
+
+        let mut rx = state.events_tx.subscribe();
+        let cases: Vec<(&str, serde_json::Value)> = vec![
+            (
+                "snooze.set",
+                serde_json::json!({ "message_id": "rem-evt:INBOX:1", "until_ts": 1_800_000_000 }),
+            ),
+            (
+                "snooze.cancel",
+                serde_json::json!({ "message_id": "rem-evt:INBOX:1" }),
+            ),
+            (
+                "followup.set",
+                serde_json::json!({ "message_id": "rem-evt:INBOX:1", "remind_at_ts": 1_800_000_000 }),
+            ),
+            (
+                "followup.dismiss",
+                serde_json::json!({ "message_id": "rem-evt:INBOX:1" }),
+            ),
+        ];
+
+        for (method, params) in cases {
+            let resp = rpc::dispatch_rpc(&state, RpcRequest::new(method, params)).await;
+            assert!(resp.error.is_none(), "{method} failed: {:?}", resp.error);
+
+            let mut saw_message_updated = false;
+            while let Ok(Ok(ev)) =
+                tokio::time::timeout(std::time::Duration::from_millis(120), rx.recv()).await
+            {
+                if let DaemonEvent::MessageUpdated {
+                    message_id,
+                    account_id,
+                } = ev
+                    && message_id == msg_id
+                    && account_id == acct_id
+                {
+                    saw_message_updated = true;
+                    break;
+                }
+            }
+            assert!(
+                saw_message_updated,
+                "{method} must emit DaemonEvent::MessageUpdated for cross-client list sync"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn demo_mode_send_with_follow_up_records_sent_message_and_followup_count() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-demo-fu-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+        demo::seed_demo_data(&state.store).await.unwrap();
+        let mut settings = state.store.get_settings().await.unwrap();
+        settings.default_undo_window_secs = 0;
+        state.store.save_settings(settings).await.unwrap();
+
+        let (_, counts_before) = state.store.smart_folder_counts().await.unwrap();
+
+        let send_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "send.enqueue",
+                serde_json::json!({
+                    "account_id": "gmail",
+                    "to": [{ "name": "Alex", "address": "alex@acme.example" }],
+                    "cc": [],
+                    "bcc": [],
+                    "subject": "Demo Follow-up Check",
+                    "text_body": "Checking in on Tuesday launch.",
+                    "attachments": [],
+                    "idempotency_key": format!("demo-fu-{short}"),
+                    "follow_up_after_secs": 259200
+                }),
+            ),
+        )
+        .await;
+        assert!(send_resp.error.is_none(), "send.enqueue failed: {:?}", send_resp.error);
+
+        // Execute one outbox tick in demo mode
+        scheduler::process_outbox_tick(&state).await;
+
+        let (_, counts_after) = state.store.smart_folder_counts().await.unwrap();
+        assert_eq!(
+            counts_after.follow_up,
+            counts_before.follow_up + 1,
+            "Demo-mode send with follow_up_after_secs must increment follow_up count"
+        );
+
+        let follow_ups = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "follow_up", "limit": 50 })),
+        )
+        .await
+        .result
+        .unwrap();
+        let matched = follow_ups
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["subject"].as_str() == Some("Demo Follow-up Check"));
+        assert!(
+            matched.is_some(),
+            "Sent demo message with follow_up_after_secs must appear in follow_up smart folder"
+        );
+        assert!(matched.unwrap()["follow_up_at_ts"].as_i64().is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn demo_mode_triage_category_filtering_and_counts() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-triage-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+
+        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            api_token: None,
+            webhook_secret: None,
+            started_at: Instant::now(),
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        demo::seed_demo_data(&state.store).await.unwrap();
+
+        // Status counts report non-zero promotions and newsletters in Unified Inbox
+        let status = rpc::dispatch_rpc(&state, RpcRequest::new("status", serde_json::json!({})))
+            .await
+            .result
+            .unwrap();
+        let promo_count = status["smart_counts"]["inbox_promotions"].as_u64().unwrap();
+        let news_count = status["smart_counts"]["inbox_newsletters"].as_u64().unwrap();
+        assert!(promo_count >= 2, "expected >=2 demo promotions, got {promo_count}");
+        assert!(news_count >= 1, "expected >=1 demo newsletters, got {news_count}");
+
+        // Focused filter returns only primary + updates (including OTPs and CI)
+        let focused = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({
+                    "smart_folder": "unified_inbox",
+                    "category_filter": "focused",
+                    "limit": 50
+                }),
+            ),
+        )
+        .await
+        .result
+        .unwrap();
+        let focused_arr = focused.as_array().unwrap();
+        assert!(focused_arr.iter().any(|m| m["category"] == "primary"));
+        assert!(focused_arr.iter().any(|m| m["category"] == "updates"));
+        assert!(
+            focused_arr
+                .iter()
+                .all(|m| m["category"] == "primary" || m["category"] == "updates")
+        );
+
+        // Noise filter returns only promotions + newsletters
+        let noise = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({
+                    "smart_folder": "unified_inbox",
+                    "category_filter": "noise",
+                    "limit": 50
+                }),
+            ),
+        )
+        .await
+        .result
+        .unwrap();
+        let noise_arr = noise.as_array().unwrap();
+        assert!(noise_arr.iter().any(|m| m["category"] == "promotions"));
+        assert!(noise_arr.iter().any(|m| m["category"] == "newsletters"));
+        assert!(
+            noise_arr
+                .iter()
+                .all(|m| m["category"] == "promotions" || m["category"] == "newsletters")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn messages_set_category_rpc_updates_message_applies_to_sender_and_emits_events() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-triage-rpc-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("triage-acct");
+        let acct_cfg = serde_json::json!({
+            "id": "triage-acct",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+
+        for (uid, from_addr, subj) in [
+            (1u32, "Deals@Brand.IO", "Campaign 1"),
+            (2u32, "deals@brand.io", "Campaign 2"),
+            (3u32, "DEALS@BRAND.IO", "Keep Manual"),
+        ] {
+            state
+                .store
+                .upsert_message(plume_store::UpsertMessageInput {
+                    id: plume_core::MessageId::new(format!("triage-acct:INBOX:{uid}")),
+                    account_id: acct_id.clone(),
+                    folder_path: plume_core::FolderPath::new("INBOX"),
+                    uid: plume_core::MessageUid(uid),
+                    message_id_header: Some(format!("<tr-{uid}@brand.io>")),
+                    thread_id: format!("t-tr-{uid}"),
+                    in_reply_to: None,
+                    references: Vec::new(),
+                    subject: subj.to_owned(),
+                    from_name: Some("Brand".to_owned()),
+                    from_addr: from_addr.to_owned(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    date_ts: 1_735_276_800 + i64::from(uid),
+                    snippet: "Hello".to_owned(),
+                    text_body: "Hello".to_owned(),
+                    html_body: None,
+                    attachments: Vec::new(),
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: false,
+                    list_unsubscribe_url: None,
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
+                    raw_size: 128,
+                })
+                .await
+                .unwrap();
+        }
+
+        let mut rx = state.events_tx.subscribe();
+
+        // 1. Single-message override on msg 3 (apply_to_sender: false)
+        let r3 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.set_category",
+                serde_json::json!({
+                    "message_id": "triage-acct:INBOX:3",
+                    "category": "updates",
+                    "apply_to_sender": false
+                }),
+            ),
+        )
+        .await;
+        assert!(r3.error.is_none(), "unexpected error: {:?}", r3.error);
+        let s3 = r3.result.unwrap();
+        assert_eq!(s3["category"], "updates");
+        assert_eq!(s3["category_source"], "manual");
+
+        let mut saw_msg_updated = false;
+        let mut saw_counts = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                DaemonEvent::MessageUpdated { message_id, .. }
+                    if message_id.0 == "triage-acct:INBOX:3" =>
+                {
+                    saw_msg_updated = true;
+                }
+                DaemonEvent::CountsUpdated { .. } => saw_counts = true,
+                _ => {}
+            }
+        }
+        assert!(saw_msg_updated, "expected MessageUpdated event");
+        assert!(saw_counts, "expected CountsUpdated event");
+
+        // 2. apply_to_sender: true on msg 1 -> Promotions
+        let r1 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.set_category",
+                serde_json::json!({
+                    "message_id": "triage-acct:INBOX:1",
+                    "category": "promotions",
+                    "apply_to_sender": true
+                }),
+            ),
+        )
+        .await;
+        assert!(r1.error.is_none(), "unexpected error: {:?}", r1.error);
+        let s1 = r1.result.unwrap();
+        assert_eq!(s1["category"], "promotions");
+        assert_eq!(s1["category_source"], "manual");
+
+        let mut saw_msg1_updated = false;
+        let mut last_promo_count = None;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                DaemonEvent::MessageUpdated { message_id, .. }
+                    if message_id.0 == "triage-acct:INBOX:1" =>
+                {
+                    saw_msg1_updated = true;
+                }
+                DaemonEvent::CountsUpdated { smart_counts, .. } => {
+                    last_promo_count = Some(smart_counts.inbox_promotions);
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_msg1_updated, "expected MessageUpdated for msg 1");
+        assert_eq!(last_promo_count, Some(2));
+
+        // Sender preference persisted
+        let pref = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.get",
+                serde_json::json!({ "sender_addr": "deals@brand.io" }),
+            ),
+        )
+        .await
+        .result
+        .unwrap();
+        assert_eq!(pref["preference"]["default_category"], "promotions");
+
+        // Msg 2 retroactively updated to promotions / sender_pref; msg 3 preserved as updates / manual
+        let m2 = state
+            .store
+            .get_message_summary(plume_core::MessageId::new("triage-acct:INBOX:2"))
+            .await
+            .unwrap();
+        assert_eq!(m2.category, plume_core::MailCategory::Promotions);
+        assert_eq!(m2.category_source, "sender_pref");
+
+        let m3 = state
+            .store
+            .get_message_summary(plume_core::MessageId::new("triage-acct:INBOX:3"))
+            .await
+            .unwrap();
+        assert_eq!(m3.category, plume_core::MailCategory::Updates);
+        assert_eq!(m3.category_source, "manual");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sender_prefs_upsert_preserves_updates_and_clears_default_category() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-spref-cat-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Set default_category + auto_translate
+        let r1 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "Newsletter@Substack.com",
+                        "auto_translate": true,
+                        "default_category": "newsletters"
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(r1.error.is_none());
+        let p1 = r1.result.unwrap()["preference"].clone();
+        assert_eq!(p1["default_category"], "newsletters");
+        assert_eq!(p1["auto_translate"], true);
+
+        // 2. Partial upsert omitting default_category must preserve it
+        let r2 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "newsletter@substack.com",
+                        "force_light_paper": true
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(r2.error.is_none());
+        let p2 = r2.result.unwrap()["preference"].clone();
+        assert_eq!(p2["default_category"], "newsletters");
+        assert_eq!(p2["auto_translate"], true);
+        assert_eq!(p2["force_light_paper"], true);
+
+        // 3. Explicit default_category: null clears only default_category
+        let r3 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "newsletter@substack.com",
+                        "default_category": null
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(r3.error.is_none());
+        let p3 = r3.result.unwrap()["preference"].clone();
+        assert!(p3["default_category"].is_null());
+        assert_eq!(p3["auto_translate"], true);
+        assert_eq!(p3["force_light_paper"], true);
+
+        // 4. Clearing remaining fields auto-prunes the row
+        let r4 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "newsletter@substack.com",
+                        "auto_translate": null,
+                        "force_light_paper": null
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(r4.error.is_none());
+        assert!(r4.result.unwrap()["preference"].is_null());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ai_classify_message_rpc_enabled_demo_and_disabled_paths() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let body = r#"{"choices":[{"message":{"content":"{\"category\":\"promotions\",\"reason\":\"Cold B2B sales pitch offering a discount.\"}"}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-ai-cls-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("ai-cls");
+        let acct_cfg = serde_json::json!({
+            "id": "ai-cls",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+        state
+            .store
+            .upsert_message(plume_store::UpsertMessageInput {
+                id: plume_core::MessageId::new("ai-cls:INBOX:1"),
+                account_id: acct_id,
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(1),
+                message_id_header: None,
+                thread_id: "t-cls-1".to_owned(),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: "Quick question about your growth stack".to_owned(),
+                from_name: Some("Jake".to_owned()),
+                from_addr: "jake@outbound-sales.io".to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: 1_735_276_800,
+                snippet: "We can 3x your pipeline with 20% off.".to_owned(),
+                text_body: "Hi, we can 3x your pipeline with 20% off our annual plan.".to_owned(),
+                html_body: None,
+                attachments: Vec::new(),
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+
+        // 1. AI disabled + non-demo returns clear actionable error
+        let disabled_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({ "message_id": "ai-cls:INBOX:1" }),
+            ),
+        )
+        .await;
+        assert!(disabled_resp.error.is_some());
+        let err_msg = disabled_resp.error.unwrap().message;
+        assert!(
+            err_msg.contains("disabled") || err_msg.contains("Settings"),
+            "expected actionable disabled error, got: {err_msg}"
+        );
+
+        // 2. Enable AI pointing at mock HTTP server -> persists category_source = "ai" & emits events
+        let mut settings = state.store.get_settings().await.unwrap();
+        settings.ai.enabled = true;
+        settings.ai.base_url = format!("http://{addr}/v1");
+        settings.ai.model = "gpt-4o-mini".to_owned();
+        settings.ai.api_protocol = plume_core::OpenAiProtocol::ChatCompletions;
+        state.store.save_settings(settings).await.unwrap();
+
+        let mut rx = state.events_tx.subscribe();
+        let ok_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({
+                    "message_id": "ai-cls:INBOX:1",
+                    "output_language": "en"
+                }),
+            ),
+        )
+        .await;
+        assert!(ok_resp.error.is_none(), "unexpected error: {:?}", ok_resp.error);
+        let val = ok_resp.result.unwrap();
+        assert_eq!(val["category"], "promotions");
+        assert_eq!(val["reason"], "Cold B2B sales pitch offering a discount.");
+        assert_eq!(val["message"]["category"], "promotions");
+        assert_eq!(val["message"]["category_source"], "ai");
+
+        let mut saw_updated = false;
+        let mut saw_counts = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                DaemonEvent::MessageUpdated { message_id, .. }
+                    if message_id.0 == "ai-cls:INBOX:1" =>
+                {
+                    saw_updated = true;
+                }
+                DaemonEvent::CountsUpdated { .. } => saw_counts = true,
+                _ => {}
+            }
+        }
+        assert!(saw_updated, "expected MessageUpdated event after AI classify");
+        assert!(saw_counts, "expected CountsUpdated event after AI classify");
+
+        // 3. Demo mode (AI disabled) provides realistic bilingual classification & reason
+        let demo_dir = PathBuf::from(format!("/tmp/plume-ai-cls-demo-{short}"));
+        let demo_uploads = demo_dir.join("uploads");
+        std::fs::create_dir_all(&demo_uploads).unwrap();
+        let demo_store = Store::open(&demo_dir.join("plume-demo.db")).unwrap();
+        let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
+        demo::seed_demo_data(&demo_store).await.unwrap();
+        let (demo_events_tx, _) = broadcast::channel(64);
+        let (demo_sd_tx, _) = watch::channel(false);
+        let (demo_sc_tx, _) = watch::channel(0u64);
+        let demo_state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: demo_dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store: demo_store,
+            vault: demo_vault,
+            uploads_dir: demo_uploads,
+            events_tx: demo_events_tx,
+            shutdown_tx: demo_sd_tx,
+            sync_config_tx: demo_sc_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let promo_msgs = demo_state
+            .store
+            .list_messages(plume_store::ListMessagesQuery {
+                smart_folder: Some(plume_core::SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: Some("promotions".to_owned()),
+                limit: 5,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        let promo_id = promo_msgs[0].id.0.clone();
+
+        let demo_zh = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({
+                    "message_id": promo_id,
+                    "output_language": "zh-CN"
+                }),
+            ),
+        )
+        .await;
+        assert!(demo_zh.error.is_none(), "unexpected error: {:?}", demo_zh.error);
+        let zh_val = demo_zh.result.unwrap();
+        assert_eq!(zh_val["category"], "promotions");
+        assert_eq!(zh_val["message"]["category_source"], "ai");
+        let zh_reason = zh_val["reason"].as_str().unwrap();
+        assert!(
+            zh_reason.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            "expected Chinese demo reason, got: {zh_reason}"
+        );
+
+        let demo_en = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({
+                    "message_id": promo_id,
+                    "output_language": "en"
+                }),
+            ),
+        )
+        .await;
+        assert!(demo_en.error.is_none());
+        let en_val = demo_en.result.unwrap();
+        assert_eq!(en_val["category"], "promotions");
+        let en_reason = en_val["reason"].as_str().unwrap();
+        assert!(!en_reason.is_empty());
+        assert!(
+            !en_reason.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            "expected English demo reason, got: {en_reason}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&demo_dir);
+    }
+
+    #[tokio::test]
+    async fn ai_classify_message_falls_back_to_snippet_when_text_body_is_empty() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured_req = Arc::new(Mutex::new(String::new()));
+        let captured_req_bg = Arc::clone(&captured_req);
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 16384];
+            let n = sock.read(&mut buf).await.unwrap();
+            *captured_req_bg.lock().await = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"choices":[{"message":{"content":"{\"category\":\"promotions\",\"reason\":\"HTML promo snippet.\"}"}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-ai-html-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("html-only");
+        let acct_cfg = serde_json::json!({
+            "id": "html-only",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+
+        let html_snippet = "Limited-time flash sale! Shop now with promo code SAVE40. Unsubscribe anytime.";
+        state
+            .store
+            .upsert_message(plume_store::UpsertMessageInput {
+                id: plume_core::MessageId::new("html-only:INBOX:1"),
+                account_id: acct_id,
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(1),
+                message_id_header: None,
+                thread_id: "t-html-1".to_owned(),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: "Hello from Brand".to_owned(),
+                from_name: Some("Brand Team".to_owned()),
+                from_addr: "hello@brand.example".to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: 1_735_276_800,
+                snippet: html_snippet.to_owned(),
+                text_body: "   \n  ".to_owned(),
+                html_body: Some("<p>Image-heavy HTML email</p>".to_owned()),
+                attachments: Vec::new(),
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+
+        // 1. Demo path (AI disabled): must classify using snippet fallback -> promotions
+        let demo_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({
+                    "message_id": "html-only:INBOX:1",
+                    "output_language": "en"
+                }),
+            ),
+        )
+        .await;
+        assert!(demo_resp.error.is_none(), "unexpected error: {:?}", demo_resp.error);
+        assert_eq!(demo_resp.result.unwrap()["category"], "promotions");
+
+        // 2. Enabled AI path: must pass snippet fallback in the prompt body to AiClient
+        let mut settings = state.store.get_settings().await.unwrap();
+        settings.ai.enabled = true;
+        settings.ai.base_url = format!("http://{addr}/v1");
+        settings.ai.model = "gpt-4o-mini".to_owned();
+        settings.ai.api_protocol = plume_core::OpenAiProtocol::ChatCompletions;
+        state.store.save_settings(settings).await.unwrap();
+
+        let ai_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.classify_message",
+                serde_json::json!({
+                    "message_id": "html-only:INBOX:1",
+                    "output_language": "en"
+                }),
+            ),
+        )
+        .await;
+        assert!(ai_resp.error.is_none(), "unexpected error: {:?}", ai_resp.error);
+        let req_text = captured_req.lock().await.clone();
+        assert!(
+            req_text.contains("SAVE40"),
+            "expected AI request body to include snippet fallback, got: {req_text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sender_prefs_upsert_preserves_and_clears_unsubscribed_at_ts() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-spref-unsub-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Mark sender unsubscribed
+        let marked = state
+            .store
+            .mark_sender_unsubscribed("news@example.com".to_owned(), 1_735_300_000, false)
+            .await
+            .unwrap();
+        assert_eq!(marked.unsubscribed_at_ts, Some(1_735_300_000));
+
+        // 2. Partial upsert omitting unsubscribed_at_ts must preserve it
+        let partial = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "news@example.com",
+                        "force_light_paper": true,
+                        "updated_at_ts": 0
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(partial.error.is_none());
+        let p_val = partial.result.unwrap()["preference"].clone();
+        assert_eq!(p_val["force_light_paper"], true);
+        assert_eq!(p_val["unsubscribed_at_ts"], 1_735_300_000);
+
+        // 3. Explicit null clears unsubscribed_at_ts while preserving force_light_paper
+        let cleared = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "news@example.com",
+                        "unsubscribed_at_ts": null,
+                        "updated_at_ts": 0
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(cleared.error.is_none());
+        let c_val = cleared.result.unwrap()["preference"].clone();
+        assert_eq!(c_val["force_light_paper"], true);
+        assert!(c_val["unsubscribed_at_ts"].is_null());
+
+        // 4. Clearing remaining field auto-prunes row
+        let pruned = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "news@example.com",
+                        "force_light_paper": null,
+                        "updated_at_ts": 0
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(pruned.error.is_none());
+        assert!(pruned.result.unwrap()["preference"].is_null());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rfc8058_post_helper_sends_exact_payload_refuses_redirects_and_errors_on_non_2xx() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_srv = Arc::clone(&captured);
+
+        tokio::spawn(async move {
+            let responses = [
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK",
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail",
+            ];
+            for resp in responses {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .await
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let url = format!("http://{addr}/unsub?token=abc");
+
+        // 1. 200 OK succeeds and sends exact RFC 8058 method, Content-Type, and body
+        rpc::execute_rfc8058_post(&url, &client).await.unwrap();
+
+        // 2. 302 redirect is refused (not followed) and treated as error
+        let redirect_err = rpc::execute_rfc8058_post(&url, &client).await.unwrap_err();
+        assert!(
+            redirect_err.contains("302"),
+            "expected 302 error, got: {redirect_err}"
+        );
+
+        // 3. 500 error returns clear non-2xx failure
+        let server_err = rpc::execute_rfc8058_post(&url, &client).await.unwrap_err();
+        assert!(
+            server_err.contains("500"),
+            "expected 500 error, got: {server_err}"
+        );
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 3, "redirect must not trigger a 4th request");
+        let first_lower = reqs[0].to_ascii_lowercase();
+        assert!(reqs[0].starts_with("POST /unsub?token=abc HTTP/1.1\r\n"));
+        assert!(
+            first_lower.contains("content-type: application/x-www-form-urlencoded"),
+            "missing form content-type header: {}",
+            reqs[0]
+        );
+        assert!(
+            reqs[0].ends_with("\r\n\r\nList-Unsubscribe=One-Click"),
+            "unexpected RFC 8058 body: {}",
+            reqs[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn subscriptions_unsubscribe_blocks_ssrf_loopback_and_private_urls_without_posting() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-unsub-ssrf-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("ssrf-acct");
+        let acct_cfg = serde_json::json!({
+            "id": "ssrf-acct",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+
+        for (uid, sender, bad_url) in [
+            (1u32, "loopback@evil.test", "https://127.0.0.1/unsub"),
+            (2u32, "private@evil.test", "https://10.0.0.5/unsub"),
+            (3u32, "http@evil.test", "http://news.example.com/unsub"),
+        ] {
+            state
+                .store
+                .upsert_message(plume_store::UpsertMessageInput {
+                    id: plume_core::MessageId::new(format!("ssrf-acct:INBOX:{uid}")),
+                    account_id: acct_id.clone(),
+                    folder_path: plume_core::FolderPath::new("INBOX"),
+                    uid: plume_core::MessageUid(uid),
+                    message_id_header: None,
+                    thread_id: format!("t-{uid}"),
+                    in_reply_to: None,
+                    references: Vec::new(),
+                    subject: "Newsletter".to_owned(),
+                    from_name: Some("Evil List".to_owned()),
+                    from_addr: sender.to_owned(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    date_ts: 1_735_300_000,
+                    snippet: "Click to unsub".to_owned(),
+                    text_body: "Click to unsub".to_owned(),
+                    html_body: None,
+                    attachments: Vec::new(),
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: true,
+                    list_unsubscribe_url: Some(bad_url.to_owned()),
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: true,
+                    raw_size: 128,
+                })
+                .await
+                .unwrap();
+
+            let resp = rpc::dispatch_rpc(
+                &state,
+                RpcRequest::new(
+                    "subscriptions.unsubscribe",
+                    serde_json::json!({
+                        "sender_addr": sender,
+                        "message_id": format!("ssrf-acct:INBOX:{uid}"),
+                        "archive_existing": false
+                    }),
+                ),
+            )
+            .await;
+            assert!(
+                resp.error.is_some(),
+                "expected SSRF guard error for {bad_url}, got ok: {:?}",
+                resp.result
+            );
+            let pref = state
+                .store
+                .get_sender_preference(sender.to_owned())
+                .await
+                .unwrap();
+            assert!(
+                pref.is_none(),
+                "sender {sender} must not be marked unsubscribed when SSRF check fails"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn subscriptions_rpcs_list_unsubscribe_fallbacks_demo_one_click_and_archive_sender() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-sub-rpcs-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("sub-acct");
+        let acct_cfg = serde_json::json!({
+            "id": "sub-acct",
+            "display_name": "Personal",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+        state
+            .store
+            .upsert_folders(
+                acct_id.clone(),
+                vec![
+                    plume_core::FolderInfo {
+                        account_id: acct_id.clone(),
+                        path: plume_core::FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: plume_core::SpecialUse::Inbox,
+                        unread_count: 5,
+                        total_count: 5,
+                    },
+                    plume_core::FolderInfo {
+                        account_id: acct_id.clone(),
+                        path: plume_core::FolderPath::new("Archive"),
+                        display_name: "Archive".to_owned(),
+                        special_use: plume_core::SpecialUse::Archive,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let seed_rows = [
+            (
+                1u32,
+                "oneclick@news.example",
+                Some("https://news.example/unsub?id=1"),
+                None,
+                true,
+            ),
+            (
+                2u32,
+                "oneclick@news.example",
+                Some("https://news.example/unsub?id=2"),
+                None,
+                true,
+            ),
+            (
+                3u32,
+                "weblink@digest.example",
+                Some("https://digest.example/prefs"),
+                None,
+                false,
+            ),
+            (
+                4u32,
+                "mailtoonly@list.example",
+                None,
+                Some("mailto:leave@list.example?subject=unsubscribe"),
+                false,
+            ),
+            (5u32, "noheader@promo.example", None, None, false),
+        ];
+        for (uid, sender, url, mailto, one_click) in seed_rows {
+            state
+                .store
+                .upsert_message(plume_store::UpsertMessageInput {
+                    id: plume_core::MessageId::new(format!("sub-acct:INBOX:{uid}")),
+                    account_id: acct_id.clone(),
+                    folder_path: plume_core::FolderPath::new("INBOX"),
+                    uid: plume_core::MessageUid(uid),
+                    message_id_header: None,
+                    thread_id: format!("t-{uid}"),
+                    in_reply_to: None,
+                    references: Vec::new(),
+                    subject: format!("Weekly Deal #{uid}"),
+                    from_name: Some("Sender".to_owned()),
+                    from_addr: sender.to_owned(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    date_ts: now - (uid as i64) * 60,
+                    snippet: "Limited time flash sale promo code SAVE20".to_owned(),
+                    text_body: "Limited time flash sale promo code SAVE20".to_owned(),
+                    html_body: None,
+                    attachments: Vec::new(),
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: true,
+                    list_unsubscribe_url: url.map(ToOwned::to_owned),
+                    list_unsubscribe_mailto: mailto.map(ToOwned::to_owned),
+                    list_unsubscribe_post: one_click,
+                    raw_size: 128,
+                })
+                .await
+                .unwrap();
+        }
+
+        // 1. subscriptions.list returns all 4 senders
+        let list_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("subscriptions.list", serde_json::json!({})),
+        )
+        .await;
+        assert!(list_resp.error.is_none());
+        let list = list_resp.result.unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 4);
+
+        // 2. Demo one-click unsubscribe + archive_existing emits MessageUpdated & CountsUpdated
+        let mut rx = state.events_tx.subscribe();
+        let r1 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "oneclick@news.example",
+                    "message_id": "sub-acct:INBOX:1",
+                    "archive_existing": true
+                }),
+            ),
+        )
+        .await;
+        assert!(r1.error.is_none(), "unexpected error: {:?}", r1.error);
+        let v1 = r1.result.unwrap();
+        assert_eq!(v1["status"], "unsubscribed_one_click");
+        assert_eq!(v1["archived_count"], 2);
+        assert_eq!(v1["target_url"], "https://news.example/unsub?id=1");
+        assert!(v1["unsubscribed_at_ts"].as_i64().unwrap() > 0);
+
+        let mut saw_msg_updated = 0usize;
+        let mut saw_counts = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                DaemonEvent::MessageUpdated { .. } => saw_msg_updated += 1,
+                DaemonEvent::CountsUpdated { .. } => saw_counts = true,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            saw_msg_updated, 1,
+            "expected single representative MessageUpdated for bulk archive"
+        );
+        assert!(saw_counts, "expected CountsUpdated event");
+
+        // 3. open_url fallback (no message_id -> resolves via list_subscriptions)
+        let r2 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "weblink@digest.example",
+                    "archive_existing": false
+                }),
+            ),
+        )
+        .await;
+        assert!(r2.error.is_none());
+        let v2 = r2.result.unwrap();
+        assert_eq!(v2["status"], "open_url");
+        assert_eq!(v2["target_url"], "https://digest.example/prefs");
+        assert_eq!(v2["archived_count"], 0);
+
+        // 4. open_mailto fallback
+        let r3 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "mailtoonly@list.example",
+                    "message_id": "sub-acct:INBOX:4"
+                }),
+            ),
+        )
+        .await;
+        assert!(r3.error.is_none());
+        let v3 = r3.result.unwrap();
+        assert_eq!(v3["status"], "open_mailto");
+        assert_eq!(
+            v3["target_mailto"],
+            "mailto:leave@list.example?subject=unsubscribe"
+        );
+
+        // 5. muted_locally fallback
+        let r4 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "noheader@promo.example"
+                }),
+            ),
+        )
+        .await;
+        assert!(r4.error.is_none());
+        let v4 = r4.result.unwrap();
+        assert_eq!(v4["status"], "muted_locally");
+        let pref4 = state
+            .store
+            .get_sender_preference("noheader@promo.example".to_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(pref4.unsubscribed_at_ts.is_some());
+        assert_eq!(pref4.default_category, Some(plume_core::MailCategory::Promotions));
+
+        // 6. subscriptions.archive_sender archives remaining messages from weblink@digest.example
+        let arch = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.archive_sender",
+                serde_json::json!({ "sender_addr": "weblink@digest.example" }),
+            ),
+        )
+        .await;
+        assert!(arch.error.is_none());
+        let arch_v = arch.result.unwrap();
+        assert_eq!(arch_v["sender_addr"], "weblink@digest.example");
+        assert_eq!(arch_v["archived_count"], 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ai_digest_subscriptions_handles_empty_disabled_enabled_and_demo_modes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(String::new()));
+        let captured_srv = Arc::clone(&captured);
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 16384];
+            let n = sock.read(&mut buf).await.unwrap();
+            *captured_srv.lock().await = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = r#"{"choices":[{"message":{"content":"{\"headline\":\"Top 2 Unread Subscriptions\",\"items\":[{\"message_id\":\"dig-acct:INBOX:1\",\"sender_name\":\"TLDR Tech\",\"subject\":\"Rust 1.90\",\"takeaway\":\"Faster incremental builds and async polish.\"},{\"message_id\":\"dig-acct:INBOX:2\",\"sender_name\":\"Cloud Shop\",\"subject\":\"Spring Sale\",\"takeaway\":\"Up to 30% off compute instances this week.\"}]}"}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-ai-digest-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Empty store returns clean empty digest
+        let empty_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("ai.digest_subscriptions", serde_json::json!({})),
+        )
+        .await;
+        assert!(empty_resp.error.is_none(), "unexpected error: {:?}", empty_resp.error);
+        let empty_v = empty_resp.result.unwrap();
+        assert_eq!(empty_v["items"].as_array().unwrap().len(), 0);
+        assert!(empty_v["generated_at_ts"].as_i64().unwrap() > 0);
+
+        // Seed account + 1 unread newsletter + 1 unread promotion
+        let acct_id = plume_core::AccountId::new("dig-acct");
+        let acct_cfg = serde_json::json!({
+            "id": "dig-acct",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        state
+            .store
+            .upsert_message(plume_store::UpsertMessageInput {
+                id: plume_core::MessageId::new("dig-acct:INBOX:1"),
+                account_id: acct_id.clone(),
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(1),
+                message_id_header: None,
+                thread_id: "t-dig-1".to_owned(),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: "Rust 1.90".to_owned(),
+                from_name: Some("TLDR Tech".to_owned()),
+                from_addr: "newsletter@tldr.tech".to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: now - 60,
+                snippet: "Weekly digest: Rust 1.90 brings faster builds.".to_owned(),
+                text_body: "Weekly digest: Rust 1.90 brings faster builds.".to_owned(),
+                html_body: None,
+                attachments: Vec::new(),
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://tldr.tech/unsub".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: true,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+        state
+            .store
+            .upsert_message(plume_store::UpsertMessageInput {
+                id: plume_core::MessageId::new("dig-acct:INBOX:2"),
+                account_id: acct_id,
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(2),
+                message_id_header: None,
+                thread_id: "t-dig-2".to_owned(),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: "Spring Sale".to_owned(),
+                from_name: Some("Cloud Shop".to_owned()),
+                from_addr: "deals@cloudshop.example".to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: now - 120,
+                snippet: "Flash sale promo code SPRING30 for 30% off.".to_owned(),
+                text_body: "Flash sale promo code SPRING30 for 30% off.".to_owned(),
+                html_body: None,
+                attachments: Vec::new(),
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://cloudshop.example/unsub".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+
+        // 2. Disabled & non-demo returns ERR_INVALID_PARAMS
+        let disabled_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("ai.digest_subscriptions", serde_json::json!({})),
+        )
+        .await;
+        let err = disabled_resp.error.expect("expected error when AI disabled");
+        assert_eq!(err.code, plume_protocol::ERR_INVALID_PARAMS);
+
+        // 3. Enabled AI calls mock endpoint and returns structured digest
+        let mut settings = state.store.get_settings().await.unwrap();
+        settings.ai.enabled = true;
+        settings.ai.base_url = format!("http://{addr}/v1");
+        settings.ai.model = "gpt-4o-mini".to_owned();
+        settings.ai.api_protocol = plume_core::OpenAiProtocol::ChatCompletions;
+        state.store.save_settings(settings).await.unwrap();
+
+        let ai_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "ai.digest_subscriptions",
+                serde_json::json!({ "output_language": "en" }),
+            ),
+        )
+        .await;
+        assert!(ai_resp.error.is_none(), "unexpected error: {:?}", ai_resp.error);
+        let ai_v = ai_resp.result.unwrap();
+        assert_eq!(ai_v["headline"], "Top 2 Unread Subscriptions");
+        let ai_items = ai_v["items"].as_array().unwrap();
+        assert_eq!(ai_items.len(), 2);
+        assert_eq!(ai_items[0]["message_id"], "dig-acct:INBOX:1");
+        assert_eq!(ai_items[1]["message_id"], "dig-acct:INBOX:2");
+        assert!(captured.lock().await.contains("dig-acct:INBOX:1"));
+
+        // 4. Demo mode returns bilingual (ZH & EN) digest referencing real demo message IDs
+        let demo_dir = PathBuf::from(format!("/tmp/plume-ai-digest-demo-{short}"));
+        let demo_uploads = demo_dir.join("uploads");
+        std::fs::create_dir_all(&demo_uploads).unwrap();
+        let demo_store = Store::open(&demo_dir.join("plume-demo.db")).unwrap();
+        demo::seed_demo_data(&demo_store).await.unwrap();
+        let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
+        let (d_events_tx, _) = broadcast::channel(32);
+        let (d_shutdown_tx, _) = watch::channel(false);
+        let (d_sync_tx, _) = watch::channel(0u64);
+        let demo_state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: demo_dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store: demo_store,
+            vault: demo_vault,
+            uploads_dir: demo_uploads,
+            events_tx: d_events_tx,
+            shutdown_tx: d_shutdown_tx,
+            sync_config_tx: d_sync_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let demo_zh = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "ai.digest_subscriptions",
+                serde_json::json!({ "output_language": "zh-CN" }),
+            ),
+        )
+        .await;
+        assert!(demo_zh.error.is_none(), "unexpected error: {:?}", demo_zh.error);
+        let zh_v = demo_zh.result.unwrap();
+        let zh_headline = zh_v["headline"].as_str().unwrap();
+        assert!(
+            zh_headline.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            "expected Chinese demo headline, got: {zh_headline}"
+        );
+        let zh_items = zh_v["items"].as_array().unwrap();
+        assert!(!zh_items.is_empty(), "demo mode should have unread subscription items");
+        // Verify first message_id really exists in demo store
+        let first_id = plume_core::MessageId::new(zh_items[0]["message_id"].as_str().unwrap());
+        assert!(demo_state.store.get_message_summary(first_id).await.is_ok());
+
+        let demo_en = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "ai.digest_subscriptions",
+                serde_json::json!({ "output_language": "en" }),
+            ),
+        )
+        .await;
+        assert!(demo_en.error.is_none());
+        let en_v = demo_en.result.unwrap();
+        let en_headline = en_v["headline"].as_str().unwrap();
+        assert!(
+            !en_headline.is_empty()
+                && !en_headline.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            "expected English demo headline, got: {en_headline}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&demo_dir);
+    }
+
+    #[tokio::test]
+    async fn subscriptions_unsubscribe_and_sender_prefs_enforce_routing_sender_match_and_events() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-unsub-fixes-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, mut events_rx) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        let acct_id = plume_core::AccountId::new("sub-acct");
+        let acct_cfg = serde_json::json!({
+            "id": "sub-acct",
+            "display_name": "Work",
+            "email": { "name": "Me", "address": "me@example.com" },
+            "color": "blue",
+            "protocol": "imap_smtp",
+            "enabled": true,
+            "sync_on_start": false
+        });
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.upsert", serde_json::json!({ "config": acct_cfg })),
+        )
+        .await;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let mk = |uid: u32, from: &str, url: Option<&str>, one_click: bool| {
+            plume_store::UpsertMessageInput {
+                id: plume_core::MessageId::new(format!("sub-acct:INBOX:{uid}")),
+                account_id: acct_id.clone(),
+                folder_path: plume_core::FolderPath::new("INBOX"),
+                uid: plume_core::MessageUid(uid),
+                message_id_header: Some(format!("<msg-{uid}@example.com>")),
+                thread_id: format!("t-{uid}"),
+                in_reply_to: None,
+                references: Vec::new(),
+                subject: format!("Issue #{uid}"),
+                from_name: Some("Sender".to_owned()),
+                from_addr: from.to_owned(),
+                to: Vec::new(),
+                cc: Vec::new(),
+                date_ts: now - i64::from(uid) * 10,
+                snippet: "Newsletter body".to_owned(),
+                text_body: "Newsletter body".to_owned(),
+                html_body: None,
+                attachments: Vec::new(),
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: url.map(ToOwned::to_owned),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: one_click,
+                raw_size: 128,
+            }
+        };
+
+        // Sender A: has open_url (not one-click), 3 messages
+        for uid in 1..=3 {
+            state
+                .store
+                .upsert_message(mk(
+                    uid,
+                    "news@alpha.example",
+                    Some("https://alpha.example/unsub"),
+                    false,
+                ))
+                .await
+                .unwrap();
+        }
+        // Sender B: has NO unsubscribe metadata -> muted_locally
+        state
+            .store
+            .upsert_message(mk(10, "promo@beta.example", None, false))
+            .await
+            .unwrap();
+        // Sender C: has one-click URL (used to test mismatched message_id)
+        state
+            .store
+            .upsert_message(mk(
+                20,
+                "other@gamma.example",
+                Some("https://gamma.example/one-click"),
+                true,
+            ))
+            .await
+            .unwrap();
+
+        // Drain prior events
+        while events_rx.try_recv().is_ok() {}
+
+        // 1. Mismatched message_id (belongs to gamma.example) must NOT hijack alpha.example unsubscribe!
+        // Also status == "open_url" must NOT set default_category = promotions,
+        // and archive_existing with 3 messages must emit at most ONE MessageUpdated event.
+        let resp_a = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "news@alpha.example",
+                    "message_id": "sub-acct:INBOX:20",
+                    "archive_existing": true
+                }),
+            ),
+        )
+        .await;
+        assert!(resp_a.error.is_none(), "err: {:?}", resp_a.error);
+        let res_a = resp_a.result.unwrap();
+        assert_eq!(res_a["status"], "open_url");
+        assert_eq!(res_a["target_url"], "https://alpha.example/unsub");
+        assert_eq!(res_a["archived_count"], 3);
+
+        let pref_a = state
+            .store
+            .get_sender_preference("news@alpha.example".to_owned())
+            .await
+            .unwrap()
+            .expect("pref_a must exist");
+        assert!(pref_a.unsubscribed_at_ts.is_some());
+        assert_eq!(
+            pref_a.default_category, None,
+            "open_url must NOT force default_category = promotions"
+        );
+
+        let mut msg_updated_count = 0usize;
+        let mut counts_updated_count = 0usize;
+        while let Ok(ev) = events_rx.try_recv() {
+            match ev {
+                plume_protocol::DaemonEvent::MessageUpdated { .. } => msg_updated_count += 1,
+                plume_protocol::DaemonEvent::CountsUpdated { .. } => counts_updated_count += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            msg_updated_count, 1,
+            "bulk archive should emit at most ONE representative MessageUpdated"
+        );
+        assert!(counts_updated_count >= 1);
+
+        // 2. Muted locally (no URL/mailto) SHOULD route future messages to promotions
+        let resp_b = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "subscriptions.unsubscribe",
+                serde_json::json!({
+                    "sender_addr": "promo@beta.example",
+                    "archive_existing": false
+                }),
+            ),
+        )
+        .await;
+        assert!(resp_b.error.is_none());
+        let res_b = resp_b.result.unwrap();
+        assert_eq!(res_b["status"], "muted_locally");
+        let pref_b = state
+            .store
+            .get_sender_preference("promo@beta.example".to_owned())
+            .await
+            .unwrap()
+            .expect("pref_b must exist");
+        assert_eq!(
+            pref_b.default_category,
+            Some(plume_core::MailCategory::Promotions)
+        );
+
+        // 3. sender_prefs.upsert and sender_prefs.delete must emit CountsUpdated
+        while events_rx.try_recv().is_ok() {}
+        let upsert_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.upsert",
+                serde_json::json!({
+                    "preference": {
+                        "sender_addr": "promo@beta.example",
+                        "default_category": "primary",
+                        "updated_at_ts": now
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_resp.error.is_none());
+        let mut saw_counts_after_upsert = false;
+        while let Ok(ev) = events_rx.try_recv() {
+            if matches!(ev, plume_protocol::DaemonEvent::CountsUpdated { .. }) {
+                saw_counts_after_upsert = true;
+            }
+        }
+        assert!(saw_counts_after_upsert, "sender_prefs.upsert must emit CountsUpdated");
+
+        let del_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "sender_prefs.delete",
+                serde_json::json!({ "sender_addr": "promo@beta.example" }),
+            ),
+        )
+        .await;
+        assert!(del_resp.error.is_none());
+        let mut saw_counts_after_delete = false;
+        while let Ok(ev) = events_rx.try_recv() {
+            if matches!(ev, plume_protocol::DaemonEvent::CountsUpdated { .. }) {
+                saw_counts_after_delete = true;
+            }
+        }
+        assert!(saw_counts_after_delete, "sender_prefs.delete must emit CountsUpdated");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_daemon_recovers_from_stale_socket_and_backfills_in_background() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-stale-daemon-{short}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("p.sock");
+        let db_path = dir.join("plume.db");
+
+        // Create a real dead Unix socket file on disk (triggers ECONNREFUSED / errno 61 if left stale)
+        {
+            let _dead_listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        }
+        assert!(sock.exists(), "stale socket file should exist before daemon starts");
+
+        // Seed a DB without the one-time backfill marker
+        {
+            let store = Store::open_without_backfill(&db_path).unwrap();
+            let acct: plume_core::AccountConfig = serde_json::from_value(serde_json::json!({
+                "id": "acct1",
+                "display_name": "Test",
+                "email": { "name": "Me", "address": "me@example.com" },
+                "color": "blue",
+                "protocol": "imap_smtp",
+                "enabled": false,
+                "sync_on_start": false
+            }))
+            .unwrap();
+            store.upsert_account(acct).await.unwrap();
+            store
+                .upsert_message(plume_store::UpsertMessageInput {
+                    id: plume_core::MessageId::new("acct1:INBOX:1"),
+                    account_id: plume_core::AccountId::new("acct1"),
+                    folder_path: plume_core::FolderPath::new("INBOX"),
+                    uid: plume_core::MessageUid(1),
+                    message_id_header: Some("<p1@shop.example>".to_owned()),
+                    thread_id: "t1".to_owned(),
+                    in_reply_to: None,
+                    references: vec![],
+                    subject: "Flash Sale: 50% OFF today".to_owned(),
+                    from_name: Some("Deals".to_owned()),
+                    from_addr: "promo@shop.example".to_owned(),
+                    to: vec![plume_core::EmailAddress::new(
+                        Some("Me".to_owned()),
+                        "me@example.com",
+                    )],
+                    cc: vec![],
+                    date_ts: 1000,
+                    snippet: "Limited coupon! Unsubscribe anytime.".to_owned(),
+                    text_body: "Limited coupon! Unsubscribe anytime.".to_owned(),
+                    html_body: None,
+                    attachments: vec![],
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: true,
+                    list_unsubscribe_url: Some("https://shop.example/unsub".to_owned()),
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
+                    raw_size: 256,
+                })
+                .await
+                .unwrap();
+        }
+
+        let cfg = DaemonConfig {
+            home_dir: dir.clone(),
+            mode: ServeMode::Socket,
+            socket_path: Some(sock.clone()),
+            http_listen: None,
+            api_token: None,
+            webhook_secret: None,
+            demo_mode: false,
+        };
+        let handle = tokio::spawn(async move {
+            let _ = run_daemon(cfg).await;
+        });
+
+        // Connect once daemon replaces the stale socket with a live listener
+        let mut connected_stream = None;
+        for _ in 0..80 {
+            if let Ok(stream) = tokio::net::UnixStream::connect(&sock).await {
+                connected_stream = Some(stream);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let stream = connected_stream
+            .expect("daemon should recover from stale socket and accept connections");
+        let (r, mut w) = stream.into_split();
+        let mut lines = BufReader::new(r).lines();
+
+        // Status RPC succeeds promptly
+        let req = RpcRequest::new("status", serde_json::json!({}));
+        w.write_all(format!("{}\n", serde_json::to_string(&req).unwrap()).as_bytes())
+            .await
+            .unwrap();
+        let line = lines.next_line().await.unwrap().unwrap();
+        let resp: RpcResponse = serde_json::from_str(&line).unwrap();
+        assert!(resp.error.is_none());
+        let st = resp.result.unwrap();
+        assert_eq!(st["account_count"], 1);
+
+        // Background startup maintenance completes and marks the DB so subsequent backfill_if_needed is a no-op
+        let list_req = RpcRequest::new(
+            "messages.list",
+            serde_json::json!({
+                "smart_folder": "unified_inbox",
+                "limit": 10
+            }),
+        );
+        w.write_all(format!("{}\n", serde_json::to_string(&list_req).unwrap()).as_bytes())
+            .await
+            .unwrap();
+        let list_line = lines.next_line().await.unwrap().unwrap();
+        let list_resp: RpcResponse = serde_json::from_str(&list_line).unwrap();
+        let items = list_resp.result.unwrap();
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == "acct1:INBOX:1" && m["category"] == "promotions"),
+            "promo message should be listed with promotions category"
+        );
+
+        let shutdown_req = RpcRequest::new("shutdown", serde_json::json!({}));
+        w.write_all(format!("{}\n", serde_json::to_string(&shutdown_req).unwrap()).as_bytes())
+            .await
+            .unwrap();
+        let _ = lines.next_line().await;
+
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), handle).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

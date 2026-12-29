@@ -138,6 +138,10 @@ struct MessageListView: View {
             )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSearchFocused)
 
+            if store.selection == .smart(.unifiedInbox) {
+                inboxTriageFilterBar
+            }
+
             // Compact filter & metadata row
             HStack(spacing: PlumeMetrics.space2) {
                 unreadFilterPill
@@ -147,6 +151,16 @@ struct MessageListView: View {
                 }
 
                 Spacer(minLength: PlumeMetrics.space1)
+
+                if !InboxTriageFilter.noiseArchiveTargets(
+                    in: store.messages,
+                    isUnifiedInbox: store.selection == .smart(.unifiedInbox),
+                    activeFilter: store.inboxTriageFilter,
+                    isLoading: store.isLoadingMessages,
+                    searchText: store.searchText
+                ).isEmpty {
+                    archiveAllNoisePill
+                }
 
                 if store.isViewingTrash && !store.messages.isEmpty {
                     Button(role: .destructive) {
@@ -182,6 +196,98 @@ struct MessageListView: View {
         .padding(.horizontal, PlumeMetrics.space3)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, PlumeMetrics.space2)
+    }
+
+    private var inboxTriageFilterBar: some View {
+        HStack(spacing: 2) {
+            ForEach(InboxTriageFilter.allCases) { filter in
+                let isActive = store.inboxTriageFilter == filter
+                let noiseCount = store.smartCounts.inboxNoiseCount
+                Button {
+                    Task { await store.setInboxTriageFilter(filter) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(filter.localizedTitle(localeCode: store.effectiveLocaleCode))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(isActive ? .semibold : .medium)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        if filter == .noise && noiseCount > 0 {
+                            Text("\(noiseCount)")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(isActive ? palette.accentPrimary : palette.inkTertiary)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule().fill(
+                                        isActive
+                                            ? palette.accentPrimarySoft
+                                            : palette.surfaceCard.opacity(palette.isDark ? 0.75 : 0.9)
+                                    )
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .foregroundStyle(isActive ? palette.inkPrimary : palette.inkSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule().fill(isActive ? palette.surfaceCardElevated : .clear)
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isActive
+                                ? (palette.increasedContrast ? palette.borderStrong : palette.borderSubtle)
+                                : .clear,
+                            lineWidth: 0.75
+                        )
+                    )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .layoutPriority(filter == .noise ? 1 : 0)
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(palette.surfaceSubtle))
+        .overlay(
+            Capsule().strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+        .animation(
+            PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
+            value: store.inboxTriageFilter
+        )
+    }
+
+    private var archiveAllNoisePill: some View {
+        Button {
+            Task { await store.archiveAllInboxNoise() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "archivebox")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(store.l("triage.action.archive_all"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.accentPrimary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(palette.accentPrimarySoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.24),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
     }
 
     private var unreadFilterPill: some View {
@@ -840,6 +946,7 @@ private struct MessageRowView: View {
             || message.needsReply
             || message.snoozeUntilTs != nil
             || message.followUpAtTs != nil
+            || message.category != .primary
     }
 
     private var hasSnippet: Bool {
@@ -908,6 +1015,10 @@ private struct MessageRowView: View {
                     HStack(spacing: 6) {
                         if let code = message.otpCode {
                             otpPill(code: code)
+                        }
+
+                        if message.category != .primary {
+                            categoryMicroBadge(for: message.category)
                         }
 
                         if message.needsReply {
@@ -1104,6 +1215,35 @@ private struct MessageRowView: View {
             }
         }
         .plumeShadow(palette.shadowContact)
+    }
+
+    // MARK: - Subtle Category Micro-Badge
+
+    private func categoryMicroBadge(for category: MailCategory) -> some View {
+        let fg: Color
+        let bg: Color
+        switch category {
+        case .promotions:
+            fg = palette.accentWarning
+            bg = palette.accentWarningSoft
+        case .newsletters:
+            fg = palette.accentAi
+            bg = palette.accentAiSoft
+        case .updates:
+            fg = palette.inkSecondary
+            bg = palette.surfaceSubtle
+        case .primary:
+            fg = palette.accentPrimary
+            bg = palette.accentPrimarySoft
+        }
+        return Text(category.shortBadgeTitle(localeCode: localeCode))
+            .plumeFont(PlumeTypography.caption)
+            .fontWeight(.medium)
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(bg))
+            .lineLimit(1)
     }
 
     // MARK: - Inline OTP Pill with Copied Morph

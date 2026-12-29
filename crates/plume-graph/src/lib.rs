@@ -220,6 +220,8 @@ impl MailBackend for GraphBackend {
                     is_starred: false,
                     is_draft: m.is_draft,
                     is_automated: false,
+                    list_unsubscribe: None,
+                    list_unsubscribe_post: None,
                     attachments: vec![],
                     raw_size: 0,
                 }

@@ -6,11 +6,8 @@ final class DaemonLauncher {
     private var process: Process?
 
     func ensureLocalDaemonRunning(socketPath: String, demoMode: Bool) async {
-        if FileManager.default.fileExists(atPath: socketPath) {
-            let probe = PlumeAPIClient(config: .localSocket(path: socketPath))
-            if (try? await probe.status()) != nil {
-                return
-            }
+        if await LocalDaemonSocketHelper.prepareSocketForLaunch(socketPath: socketPath) {
+            return
         }
 
         guard let binary = locateDaemonBinary() else {
@@ -40,12 +37,12 @@ final class DaemonLauncher {
         do {
             try proc.run()
             self.process = proc
-            for _ in 0..<30 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if FileManager.default.fileExists(atPath: socketPath) {
-                    return
-                }
-            }
+            _ = await LocalDaemonSocketHelper.waitUntilDaemonReady(
+                socketPath: socketPath,
+                timeoutSeconds: 15.0,
+                pollIntervalMilliseconds: 100,
+                isProcessRunning: { proc.isRunning }
+            )
         } catch {
             // Will show offline banner and allow manual reconnect
         }

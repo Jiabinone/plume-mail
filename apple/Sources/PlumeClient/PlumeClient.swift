@@ -227,6 +227,7 @@ public actor PlumeAPIClient {
         accountId: String? = nil,
         folder: String? = nil,
         unreadOnly: Bool = false,
+        categoryFilter: String? = nil,
         limit: Int = 50
     ) async throws -> [MessageSummary] {
         struct P: Encodable, Sendable {
@@ -234,11 +235,19 @@ public actor PlumeAPIClient {
             let account_id: String?
             let folder: String?
             let unread_only: Bool
+            let category_filter: String?
             let limit: Int
         }
         return try await call(
             method: "messages.list",
-            params: P(smart_folder: smartFolder, account_id: accountId, folder: folder, unread_only: unreadOnly, limit: limit)
+            params: P(
+                smart_folder: smartFolder,
+                account_id: accountId,
+                folder: folder,
+                unread_only: unreadOnly,
+                category_filter: categoryFilter,
+                limit: limit
+            )
         )
     }
 
@@ -283,6 +292,22 @@ public actor PlumeAPIClient {
     public func moveMessage(messageId: String, toFolder: String) async throws -> MessageSummary {
         struct P: Encodable, Sendable { let message_id: String; let to_folder: String }
         return try await call(method: "messages.move", params: P(message_id: messageId, to_folder: toFolder))
+    }
+
+    public func setMessageCategory(
+        messageId: String,
+        category: MailCategory,
+        applyToSender: Bool = false
+    ) async throws -> MessageSummary {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let category: MailCategory
+            let apply_to_sender: Bool
+        }
+        return try await call(
+            method: "messages.set_category",
+            params: P(message_id: messageId, category: category, apply_to_sender: applyToSender)
+        )
     }
 
     public func deleteMessage(messageId: String) async throws -> MessageSummary {
@@ -517,6 +542,32 @@ public actor PlumeAPIClient {
         return try await call(method: "ai.cancel_stream", params: P(stream_id: streamId))
     }
 
+    public func aiPolishTextStream(
+        subject: String,
+        body: String,
+        style: ComposePolishStyle,
+        includeSubject: Bool,
+        streamId: String? = nil
+    ) async throws -> AiPolishTextStreamResult {
+        struct P: Encodable, Sendable {
+            let subject: String
+            let body: String
+            let style: String
+            let include_subject: Bool
+            let stream_id: String?
+        }
+        return try await call(
+            method: "ai.polish_text_stream",
+            params: P(
+                subject: subject,
+                body: body,
+                style: style.rawValue,
+                include_subject: includeSubject,
+                stream_id: streamId
+            )
+        )
+    }
+
     public func aiTranslate(messageId: String, targetLanguage: String) async throws -> AiTranslateResult {
         struct P: Encodable, Sendable { let message_id: String; let target_language: String }
         return try await call(method: "ai.translate", params: P(message_id: messageId, target_language: targetLanguage))
@@ -568,6 +619,20 @@ public actor PlumeAPIClient {
         )
     }
 
+    public func aiClassifyMessage(
+        messageId: String,
+        outputLanguage: String? = nil
+    ) async throws -> AiClassifyMessageResult {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let output_language: String?
+        }
+        return try await call(
+            method: "ai.classify_message",
+            params: P(message_id: messageId, output_language: outputLanguage)
+        )
+    }
+
     public func aiListModels(config: AiConfig, apiKeyPlaintext: String? = nil) async throws -> [AiModelInfo] {
         struct P: Encodable, Sendable { let config: AiConfig; let api_key_plaintext: String? }
         let res: AiListModelsResult = try await call(
@@ -607,6 +672,42 @@ public actor PlumeAPIClient {
     public func listTempMessages(aliasId: String) async throws -> [TempMessage] {
         struct P: Encodable, Sendable { let alias_id: String }
         return try await call(method: "tempmail.messages", params: P(alias_id: aliasId))
+    }
+
+    public func listSubscriptions() async throws -> [SubscriptionSenderSummary] {
+        try await callEmpty(method: "subscriptions.list")
+    }
+
+    public func unsubscribeSender(
+        senderAddr: String,
+        messageId: String? = nil,
+        archiveExisting: Bool = false
+    ) async throws -> SubscriptionUnsubscribeResult {
+        struct P: Encodable, Sendable {
+            let sender_addr: String
+            let message_id: String?
+            let archive_existing: Bool
+        }
+        return try await call(
+            method: "subscriptions.unsubscribe",
+            params: P(sender_addr: senderAddr, message_id: messageId, archive_existing: archiveExisting)
+        )
+    }
+
+    public func archiveSubscriptionSender(senderAddr: String) async throws -> SubscriptionArchiveSenderResult {
+        struct P: Encodable, Sendable { let sender_addr: String }
+        return try await call(
+            method: "subscriptions.archive_sender",
+            params: P(sender_addr: senderAddr)
+        )
+    }
+
+    public func aiDigestSubscriptions(outputLanguage: String? = nil) async throws -> AiDigestSubscriptionsResult {
+        struct P: Encodable, Sendable { let output_language: String? }
+        return try await call(
+            method: "ai.digest_subscriptions",
+            params: P(output_language: outputLanguage)
+        )
     }
 
     // MARK: - Transports

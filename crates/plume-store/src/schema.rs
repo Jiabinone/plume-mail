@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS messages (
     follow_up_at_ts INTEGER,
     otp_code TEXT,
     otp_service TEXT,
+    mail_category TEXT NOT NULL DEFAULT 'primary',
+    category_source TEXT NOT NULL DEFAULT 'rule',
+    is_automated INTEGER NOT NULL DEFAULT 0,
+    list_unsubscribe_url TEXT,
+    list_unsubscribe_mailto TEXT,
+    list_unsubscribe_post INTEGER NOT NULL DEFAULT 0,
     raw_size INTEGER NOT NULL DEFAULT 0,
     UNIQUE(account_id, folder_path, uid),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
@@ -113,6 +119,8 @@ CREATE TABLE IF NOT EXISTS sender_preferences (
     display_mode TEXT,
     engine TEXT,
     force_light_paper INTEGER,
+    default_category TEXT,
+    unsubscribed_at_ts INTEGER,
     updated_at_ts INTEGER NOT NULL
 );
 
@@ -150,6 +158,18 @@ CREATE TABLE IF NOT EXISTS kv_settings (
 );
 "#;
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -158,8 +178,71 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
          PRAGMA busy_timeout = 5000;",
     )?;
     conn.execute_batch(SCHEMA_SQL)?;
+
+    // Idempotent column migrations for existing databases
+    if !has_column(conn, "messages", "mail_category")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN mail_category TEXT NOT NULL DEFAULT 'primary'",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "category_source")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN category_source TEXT NOT NULL DEFAULT 'rule'",
+            [],
+        )?;
+    }
+    if !has_column(conn, "sender_preferences", "default_category")? {
+        conn.execute(
+            "ALTER TABLE sender_preferences ADD COLUMN default_category TEXT",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "is_automated")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN is_automated INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "list_unsubscribe_url")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN list_unsubscribe_url TEXT",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "list_unsubscribe_mailto")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN list_unsubscribe_mailto TEXT",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "list_unsubscribe_post")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN list_unsubscribe_post INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    if !has_column(conn, "sender_preferences", "unsubscribed_at_ts")? {
+        conn.execute(
+            "ALTER TABLE sender_preferences ADD COLUMN unsubscribed_at_ts INTEGER",
+            [],
+        )?;
+    }
+
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_messages_category ON messages(folder_path, mail_category, date_ts DESC)",
+        [],
+    )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (1)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (2)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (3)",
         [],
     )?;
     Ok(())

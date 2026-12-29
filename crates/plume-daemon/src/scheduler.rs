@@ -31,7 +31,7 @@ pub fn spawn_scheduler(state: Arc<DaemonState>) {
     });
 }
 
-async fn process_outbox_tick(state: &Arc<DaemonState>) {
+pub(crate) async fn process_outbox_tick(state: &Arc<DaemonState>) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     if let Ok(promoted) = state.store.promote_due_outbox(now).await {
         for item in promoted {
@@ -45,11 +45,13 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
             .send(DaemonEvent::OutboxUpdated { item: item.clone() });
 
         if state.config.demo_mode {
-            // In demo mode simulate clean 2-phase delivery without touching external SMTP.
+            // In demo mode simulate clean 2-phase delivery without touching external SMTP,
+            // while recording the local Sent copy (including optional follow_up_at_ts).
             let _ = state
                 .store
                 .update_outbox_status(item.id.clone(), OutboxStatus::Sent, None, now)
                 .await;
+            record_local_sent_copy(state, &item.id.0, &req, now, req.text_body.len() as u64).await;
             if let Ok(done) = state
                 .store
                 .update_outbox_status(item.id.clone(), OutboxStatus::ArchivedInSent, None, now)
@@ -100,54 +102,8 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
                     {
                         let _ = backend.append_sent(&raw_bytes).await;
                     }
-                    // Immediately record a local copy under the account's Sent folder so 已发送 updates right away
-                    let folders = state
-                        .store
-                        .list_folders(Some(req.account_id.clone()))
-                        .await
-                        .unwrap_or_default();
-                    let sent_folder = rpc::resolve_special_folder(&folders, plume_core::SpecialUse::Sent);
-                    let uid = plume_core::MessageUid((now & 0x7fff_ffff) as u32);
-                    let msg_id = plume_core::MessageId::new(format!(
-                        "{}:{}:{}",
-                        req.account_id, sent_folder, uid.0
-                    ));
-                    let _ = state
-                        .store
-                        .upsert_message(plume_store::UpsertMessageInput {
-                            id: msg_id.clone(),
-                            account_id: req.account_id.clone(),
-                            folder_path: sent_folder,
-                            uid,
-                            message_id_header: Some(format!("<sent-{}@plume.local>", item.id.0)),
-                            thread_id: req
-                                .in_reply_to
-                                .clone()
-                                .unwrap_or_else(|| msg_id.0.clone()),
-                            in_reply_to: req.in_reply_to.clone(),
-                            references: req.references.clone(),
-                            subject: req.subject.clone(),
-                            from_name: cfg.email.name.clone(),
-                            from_addr: cfg.email.address.clone(),
-                            to: req.to.clone(),
-                            cc: req.cc.clone(),
-                            date_ts: now,
-                            snippet: req.text_body.chars().take(160).collect(),
-                            text_body: req.text_body.clone(),
-                            html_body: req.html_body.clone(),
-                            attachments: vec![],
-                            is_read: true,
-                            is_starred: false,
-                            is_draft: false,
-                            needs_reply: false,
-                            snooze_until_ts: None,
-                            follow_up_at_ts: req.follow_up_after_secs.map(|s| now + s as i64),
-                            otp_code: None,
-                            otp_service: None,
-                            raw_size: raw_bytes.len() as u64,
-                        })
-                        .await;
                 }
+                record_local_sent_copy(state, &item.id.0, &req, now, raw_bytes.len() as u64).await;
                 if let Ok(done) = state
                     .store
                     .update_outbox_status(item.id.clone(), OutboxStatus::ArchivedInSent, None, now)
@@ -188,6 +144,72 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
             }
         }
         rpc::emit_counts(state).await;
+    }
+}
+
+async fn record_local_sent_copy(
+    state: &Arc<DaemonState>,
+    outbox_id: &str,
+    req: &plume_core::SendRequest,
+    now: i64,
+    raw_size: u64,
+) {
+    let Ok(cfg) = state.store.get_account_config(req.account_id.clone()).await else {
+        return;
+    };
+    let folders = state
+        .store
+        .list_folders(Some(req.account_id.clone()))
+        .await
+        .unwrap_or_default();
+    let sent_folder = rpc::resolve_special_folder(&folders, plume_core::SpecialUse::Sent);
+    let uid = plume_core::MessageUid((now & 0x7fff_ffff) as u32);
+    let msg_id = plume_core::MessageId::new(format!("{}:{}:{}", req.account_id, sent_folder, uid.0));
+    if state
+        .store
+        .upsert_message(plume_store::UpsertMessageInput {
+            id: msg_id.clone(),
+            account_id: req.account_id.clone(),
+            folder_path: sent_folder,
+            uid,
+            message_id_header: Some(format!("<sent-{outbox_id}@plume.local>")),
+            thread_id: req
+                .in_reply_to
+                .clone()
+                .unwrap_or_else(|| msg_id.0.clone()),
+            in_reply_to: req.in_reply_to.clone(),
+            references: req.references.clone(),
+            subject: req.subject.clone(),
+            from_name: cfg.email.name.clone(),
+            from_addr: cfg.email.address.clone(),
+            to: req.to.clone(),
+            cc: req.cc.clone(),
+            date_ts: now,
+            snippet: req.text_body.chars().take(160).collect(),
+            text_body: req.text_body.clone(),
+            html_body: req.html_body.clone(),
+            attachments: vec![],
+            is_read: true,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: req.follow_up_after_secs.map(|s| now + s as i64),
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size,
+        })
+        .await
+        .is_ok()
+    {
+        let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+            message_id: msg_id,
+            account_id: req.account_id.clone(),
+        });
     }
 }
 

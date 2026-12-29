@@ -3,10 +3,10 @@ pub mod schema;
 
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    FolderInfo, FolderPath, MailCategory, MessageDetail, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest,
-    SenderPreference, SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias,
-    TempMessage,
+    FolderInfo, FolderPath, MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId,
+    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
+    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SendRequest, SenderPreference,
+    SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -600,6 +600,57 @@ impl Store {
         sender_addr: String,
     ) -> StoreResult<Vec<(MessageId, AccountId)>> {
         self.exec(move |conn| ops::archive_sender_messages(conn, &sender_addr))
+            .await
+    }
+
+    pub async fn message_exists(&self, message_id: MessageId) -> StoreResult<bool> {
+        self.exec(move |conn| ops::message_exists(conn, &message_id))
+            .await
+    }
+
+    pub async fn list_mail_rules(&self) -> StoreResult<Vec<MailRule>> {
+        self.exec(ops::list_mail_rules).await
+    }
+
+    pub async fn get_mail_rule(&self, rule_id: String) -> StoreResult<MailRule> {
+        self.exec(move |conn| ops::get_mail_rule(conn, &rule_id))
+            .await
+    }
+
+    pub async fn upsert_mail_rule(&self, rule: MailRule, now_ts: i64) -> StoreResult<MailRule> {
+        self.exec(move |conn| ops::upsert_mail_rule(conn, &rule, now_ts))
+            .await
+    }
+
+    pub async fn delete_mail_rule(&self, rule_id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_mail_rule(conn, &rule_id))
+            .await
+    }
+
+    pub async fn preview_mail_rule(
+        &self,
+        rule: MailRule,
+        limit: usize,
+    ) -> StoreResult<RulePreviewResult> {
+        self.exec(move |conn| ops::preview_mail_rule(conn, &rule, limit))
+            .await
+    }
+
+    pub async fn apply_mail_rule_to_existing(
+        &self,
+        rule_id: String,
+        now_ts: i64,
+    ) -> StoreResult<RuleRunResult> {
+        self.exec(move |conn| ops::apply_mail_rule_to_existing(conn, &rule_id, now_ts))
+            .await
+    }
+
+    pub async fn apply_enabled_rules_to_message(
+        &self,
+        message_id: MessageId,
+        now_ts: i64,
+    ) -> StoreResult<RuleApplyMessageResult> {
+        self.exec(move |conn| ops::apply_enabled_rules_to_message(conn, &message_id, now_ts))
             .await
     }
 }

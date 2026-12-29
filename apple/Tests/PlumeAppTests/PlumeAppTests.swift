@@ -174,6 +174,22 @@ import PlumeClient
             let title = filter.localizedTitle(localeCode: locale)
             #expect(!title.hasPrefix("triage.filter."), "Unresolved triage filter \(filter) for \(locale)")
         }
+        for mode in RuleMatchMode.allCases {
+            let title = mode.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("rules.match_mode."), "Unresolved rule match mode \(mode) for \(locale)")
+        }
+        for field in RuleConditionField.allCases {
+            let title = field.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("rules.field."), "Unresolved rule field \(field) for \(locale)")
+        }
+        for op in RuleConditionOp.allCases {
+            let title = op.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("rules.op."), "Unresolved rule op \(op) for \(locale)")
+        }
+        for kind in RuleActionKind.allCases {
+            let title = kind.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("rules.action."), "Unresolved rule action \(kind) for \(locale)")
+        }
     }
     #expect(AppAppearance.from(code: "dark") == .dark)
     #expect(AppAppearance.from(code: "LIGHT") == .light)
@@ -789,6 +805,10 @@ import PlumeClient
         "triage.badge.",
         "triage.filter.",
         "subscriptions.filter.",
+        "rules.match_mode.",
+        "rules.field.",
+        "rules.op.",
+        "rules.action.",
     ]
 
     let orphaned = en.keys.sorted().filter { key in
@@ -3847,4 +3867,482 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     }
     #expect(decodedParams["filename"] == "C++_Notes.pdf")
     #expect(decodedParams["content_type"] == "image/svg+xml")
+}
+
+@Test func mailRuleModelsCodableWireRoundTripAndLaunchOptions() throws {
+    let rawJson = """
+    {
+      "id": "rule-stripe-1",
+      "name": "Star Stripe Invoices",
+      "enabled": true,
+      "account_id": "work",
+      "match_mode": "all",
+      "conditions": [
+        { "field": "from_domain", "op": "equals", "value": "stripe.com" },
+        { "field": "subject", "op": "contains", "value": "Invoice" },
+        { "field": "has_attachment", "op": "is", "value": "true" }
+      ],
+      "actions": [
+        { "kind": "star", "value": null },
+        { "kind": "set_category", "value": "primary" },
+        { "kind": "mark_needs_reply", "value": "true" }
+      ],
+      "stop_processing": true,
+      "priority": 10,
+      "hit_count": 7,
+      "last_hit_ts": 1735276800,
+      "created_at_ts": 1735000000,
+      "updated_at_ts": 1735276800
+    }
+    """.data(using: .utf8)!
+
+    let decoded = try JSONDecoder().decode(MailRule.self, from: rawJson)
+    #expect(decoded.id == "rule-stripe-1")
+    #expect(decoded.name == "Star Stripe Invoices")
+    #expect(decoded.enabled == true)
+    #expect(decoded.accountId == "work")
+    #expect(decoded.matchMode == .all)
+    #expect(decoded.conditions.count == 3)
+    #expect(decoded.conditions[0].field == .fromDomain)
+    #expect(decoded.conditions[0].op == .equals)
+    #expect(decoded.conditions[0].value == "stripe.com")
+    #expect(decoded.actions.count == 3)
+    #expect(decoded.actions[0].kind == .star)
+    #expect(decoded.actions[1].kind == .setCategory)
+    #expect(decoded.actions[1].value == "primary")
+    #expect(decoded.stopProcessing == true)
+    #expect(decoded.priority == 10)
+    #expect(decoded.hitCount == 7)
+    #expect(decoded.lastHitTs == 1_735_276_800)
+
+    // Re-encode and verify client UUIDs are not serialized into wire JSON
+    let encodedData = try JSONEncoder().encode(decoded)
+    let encodedObj = try #require(try JSONSerialization.jsonObject(with: encodedData) as? [String: Any])
+    let encodedConds = try #require(encodedObj["conditions"] as? [[String: Any]])
+    let encodedActs = try #require(encodedObj["actions"] as? [[String: Any]])
+    #expect(encodedConds[0]["id"] == nil)
+    #expect(encodedConds[0]["field"] as? String == "from_domain")
+    #expect(encodedActs[0]["id"] == nil)
+    #expect(encodedActs[1]["kind"] as? String == "set_category")
+
+    let roundTripped = try JSONDecoder().decode(MailRule.self, from: encodedData)
+    #expect(roundTripped == decoded)
+
+    // RuleRunResult decodes cleanly with minimal fields using safe defaults
+    let minimalRunJson = #"{"matched_count": 2}"#.data(using: .utf8)!
+    let minimalRun = try JSONDecoder().decode(RuleRunResult.self, from: minimalRunJson)
+    #expect(minimalRun.matchedCount == 2)
+    #expect(minimalRun.affectedMessageIds.isEmpty)
+    #expect(minimalRun.affectedAccountIds.isEmpty)
+    #expect(minimalRun.affectedMessages.isEmpty)
+
+    // Full AiParseRuleResult decode
+    let aiParseJson = """
+    {
+      "rule": {
+        "id": "draft-1",
+        "name": "Archive CI",
+        "enabled": true,
+        "account_id": null,
+        "match_mode": "any",
+        "conditions": [
+          { "field": "subject", "op": "not_contains", "value": "urgent" }
+        ],
+        "actions": [
+          { "kind": "archive" },
+          { "kind": "mark_read" }
+        ]
+      },
+      "explanation": "Archives non-urgent messages and marks them read.",
+      "preview": {
+        "matched_count": 1,
+        "samples": []
+      }
+    }
+    """.data(using: .utf8)!
+    let parsed = try JSONDecoder().decode(AiParseRuleResult.self, from: aiParseJson)
+    #expect(parsed.rule.matchMode == .any)
+    #expect(parsed.rule.stopProcessing == false)
+    #expect(parsed.rule.hitCount == 0)
+    #expect(parsed.explanation.contains("Archives"))
+    #expect(parsed.preview.matchedCount == 1)
+
+    // Launch options --open-settings rules & env var
+    let optsArg = PlumeLaunchOptions.parse(arguments: ["PlumeApp", "--open-settings", "rules"], environment: [:])
+    #expect(optsArg.openSettingsTab == "rules")
+    let optsEnv = PlumeLaunchOptions.parse(arguments: ["PlumeApp"], environment: ["PLUME_OPEN_SETTINGS": "RULES"])
+    #expect(optsEnv.openSettingsTab == "rules")
+}
+
+@Test func mailRuleHelperDraftsValidationSummariesAndTemplates() {
+    // 1. Custom domain -> targets from_domain
+    let stripeDraft = MailRuleHelper.draftForSender(
+        address: "billing@mail.stripe.com",
+        name: "Stripe Billing",
+        accountId: "work",
+        localeCode: "en"
+    )
+    #expect(stripeDraft.accountId == "work")
+    #expect(stripeDraft.conditions.count == 1)
+    #expect(stripeDraft.conditions[0].field == .fromDomain)
+    #expect(stripeDraft.conditions[0].op == .equals)
+    #expect(stripeDraft.conditions[0].value == "mail.stripe.com")
+    #expect(MailRuleHelper.clientValidationError(for: stripeDraft, localeCode: "en") == nil)
+
+    // 2. Freemail domain -> targets exact from address instead of whole domain
+    for freemail in [
+        "alice@gmail.com",
+        "bob@qq.com",
+        "carol@icloud.com",
+        "dave@outlook.com",
+        "erin@hotmail.com",
+        "frank@yahoo.com",
+        "grace@163.com",
+        "heidi@126.com",
+    ] {
+        let draft = MailRuleHelper.draftForSender(
+            address: freemail,
+            name: nil,
+            accountId: nil,
+            localeCode: "zh-Hans"
+        )
+        #expect(draft.conditions.count == 1)
+        #expect(draft.conditions[0].field == .from, "Expected .from for freemail \(freemail)")
+        #expect(draft.conditions[0].op == .equals)
+        #expect(draft.conditions[0].value == freemail)
+        #expect(MailRuleHelper.clientValidationError(for: draft, localeCode: "zh-Hans") == nil)
+    }
+
+    // 3. Validation mirrors Rust rules
+    var invalid = stripeDraft
+    invalid.name = "   "
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.name = String(repeating: "a", count: 121)
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.conditions = []
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.actions = []
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.conditions = [RuleCondition(field: .fromDomain, op: .equals, value: "bad domain")]
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.actions = [RuleAction(kind: .moveToFolder, value: "../Trash")]
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.actions = [RuleAction(kind: .setCategory, value: "invalid")]
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    invalid = stripeDraft
+    invalid.actions = [RuleAction(kind: .markNeedsReply, value: "maybe")]
+    #expect(MailRuleHelper.clientValidationError(for: invalid, localeCode: "en") != nil)
+
+    // 4. Summaries & starter templates
+    let enCond = MailRuleHelper.conditionSummary(for: stripeDraft, localeCode: "en")
+    let zhCond = MailRuleHelper.conditionSummary(for: stripeDraft, localeCode: "zh-Hans")
+    #expect(enCond.contains("mail.stripe.com"))
+    #expect(zhCond.contains("mail.stripe.com"))
+
+    let enAct = MailRuleHelper.actionSummary(for: stripeDraft, localeCode: "en")
+    let zhAct = MailRuleHelper.actionSummary(for: stripeDraft, localeCode: "zh-Hans")
+    #expect(!enAct.isEmpty)
+    #expect(!zhAct.isEmpty)
+
+    for locale in ["en", "zh-Hans"] {
+        let templates = MailRuleHelper.starterTemplates(localeCode: locale)
+        #expect(templates.count == 2)
+        for tpl in templates {
+            #expect(MailRuleHelper.clientValidationError(for: tpl, localeCode: locale) == nil)
+        }
+    }
+}
+
+@Test func mailRuleHelperNormalizesLooseAiInputsForEditor() {
+    let loose = MailRule(
+        id: "ai-draft-1",
+        name: "  Clean promo & newsletters  ",
+        enabled: true,
+        accountId: nil,
+        matchMode: .all,
+        conditions: [
+            RuleCondition(field: .hasAttachment, op: .equals, value: " TRUE "),
+            RuleCondition(field: .hasUnsubscribe, op: .equals, value: "False"),
+            RuleCondition(field: .category, op: .equals, value: " promo "),
+            RuleCondition(field: .category, op: .isOp, value: "Newsletter"),
+            RuleCondition(field: .fromDomain, op: .isOp, value: " @Mail.Stripe.COM. "),
+            RuleCondition(field: .subject, op: .isOp, value: "  Invoice  "),
+        ],
+        actions: [
+            RuleAction(kind: .markRead, value: "ignored"),
+            RuleAction(kind: .star, value: "true"),
+            RuleAction(kind: .archive, value: "Archive"),
+            RuleAction(kind: .setCategory, value: " promo "),
+            RuleAction(kind: .markNeedsReply, value: " TRUE "),
+            RuleAction(kind: .moveToFolder, value: "  Finance/Receipts  "),
+        ],
+        stopProcessing: false,
+        priority: 10
+    )
+
+    // Before normalization, loose category values ("promo") fail strict Swift validation
+    #expect(MailRuleHelper.clientValidationError(for: loose, localeCode: "en") != nil)
+
+    let normalized = MailRuleHelper.normalizedForEditor(loose)
+    #expect(normalized.name == "Clean promo & newsletters")
+    #expect(normalized.conditions[0].op == .isOp)
+    #expect(normalized.conditions[0].value == "true")
+    #expect(normalized.conditions[1].op == .isOp)
+    #expect(normalized.conditions[1].value == "false")
+    #expect(normalized.conditions[2].op == .isOp)
+    #expect(normalized.conditions[2].value == "promotions")
+    #expect(normalized.conditions[3].op == .isOp)
+    #expect(normalized.conditions[3].value == "newsletters")
+    #expect(normalized.conditions[4].op == .equals)
+    #expect(normalized.conditions[4].value == "mail.stripe.com")
+    #expect(normalized.conditions[5].op == .equals)
+    #expect(normalized.conditions[5].value == "Invoice")
+
+    #expect(normalized.actions[0].value == nil)
+    #expect(normalized.actions[1].value == nil)
+    #expect(normalized.actions[2].value == nil)
+    #expect(normalized.actions[3].value == "promotions")
+    #expect(normalized.actions[4].value == "true")
+    #expect(normalized.actions[5].value == "Finance/Receipts")
+
+    #expect(MailRuleHelper.clientValidationError(for: normalized, localeCode: "en") == nil)
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsMailRulesContract() async throws {
+    let sockPath = "/tmp/plume-rules-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class CaptureBox: @unchecked Sendable {
+        let lock = NSLock()
+        var requests: [(method: String, params: [String: Any])] = []
+        var completion: (() -> Void)?
+        var finished = false
+
+        func record(method: String, params: [String: Any]) {
+            lock.lock()
+            requests.append((method, params))
+            lock.unlock()
+        }
+
+        func markFinished() {
+            lock.lock()
+            finished = true
+            let cb = completion
+            completion = nil
+            lock.unlock()
+            cb?()
+        }
+
+        func waitFinished() async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    cont.resume()
+                    return
+                }
+                completion = { cont.resume() }
+                lock.unlock()
+            }
+        }
+    }
+    let box = CaptureBox()
+
+    DispatchQueue.global(qos: .userInitiated).async {
+        defer { box.markFinished() }
+        let sampleRuleDict: [String: Any] = [
+            "id": "rule-stripe-1",
+            "name": "Star Stripe Invoices",
+            "enabled": true,
+            "account_id": "work",
+            "match_mode": "all",
+            "conditions": [
+                ["field": "from_domain", "op": "equals", "value": "stripe.com"],
+            ],
+            "actions": [
+                ["kind": "star", "value": NSNull()],
+            ],
+            "stop_processing": true,
+            "priority": 10,
+            "hit_count": 3,
+            "last_hit_ts": 1_735_276_800,
+            "created_at_ts": 1_735_000_000,
+            "updated_at_ts": 1_735_276_800,
+        ]
+        let sampleMessageDict: [String: Any] = [
+            "id": "work:INBOX:42",
+            "account_id": "work",
+            "folder_path": "INBOX",
+            "uid": 42,
+            "thread_id": "t-42",
+            "subject": "Your Stripe Invoice",
+            "from": ["name": "Stripe", "address": "billing@stripe.com"],
+            "to": [["name": "Alice", "address": "alice@work.io"]],
+            "date_ts": 1_735_276_800,
+            "snippet": "Amount due $49",
+            "is_read": false,
+            "is_starred": false,
+            "is_draft": false,
+            "has_attachments": true,
+            "needs_reply": false,
+        ]
+
+        for _ in 0..<6 {
+            var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, 30_000)
+            guard ready > 0 else { break }
+
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                var rpfd = pollfd(fd: conn, events: Int16(POLLIN), revents: 0)
+                guard Darwin.poll(&rpfd, 1, 10_000) > 0 else { break }
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                continue
+            }
+            let params = reqObj["params"] as? [String: Any] ?? [:]
+            box.record(method: method, params: params)
+
+            let resultObj: Any
+            switch method {
+            case "rules.list":
+                resultObj = [sampleRuleDict]
+            case "rules.upsert":
+                resultObj = sampleRuleDict
+            case "rules.delete":
+                resultObj = ["deleted": true]
+            case "rules.preview":
+                resultObj = [
+                    "matched_count": 1,
+                    "samples": [sampleMessageDict],
+                ]
+            case "rules.run":
+                resultObj = [
+                    "matched_count": 1,
+                    "affected_message_ids": ["work:INBOX:42"],
+                    "affected_account_ids": ["work"],
+                    "affected_messages": [
+                        [
+                            "message_id": "work:INBOX:42",
+                            "account_id": "work",
+                            "original_folder": "INBOX",
+                            "uid": 42,
+                            "marked_read": false,
+                            "starred": true,
+                            "moved_to_folder": NSNull(),
+                            "category_changed": "primary",
+                        ]
+                    ],
+                ]
+            case "ai.parse_rule":
+                resultObj = [
+                    "rule": sampleRuleDict,
+                    "explanation": "Stars invoices from stripe.com.",
+                    "preview": [
+                        "matched_count": 1,
+                        "samples": [sampleMessageDict],
+                    ],
+                ]
+            default:
+                resultObj = NSNull()
+            }
+
+            let respObj: [String: Any] = ["id": id, "result": resultObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let draft = MailRule(
+        id: "rule-stripe-1",
+        name: "Star Stripe Invoices",
+        enabled: true,
+        accountId: "work",
+        matchMode: .all,
+        conditions: [RuleCondition(field: .fromDomain, op: .equals, value: "stripe.com")],
+        actions: [RuleAction(kind: .star)],
+        stopProcessing: true,
+        priority: 10
+    )
+
+    let listed = try await client.listMailRules()
+    let saved = try await client.upsertMailRule(draft)
+    let preview = try await client.previewMailRule(draft, limit: 6)
+    let runRes = try await client.runMailRule(id: "rule-stripe-1")
+    let aiParsed = try await client.aiParseMailRule(prompt: "Star Stripe invoices", accountId: "work", targetLanguage: "en")
+    let deleted = try await client.deleteMailRule(id: "rule-stripe-1")
+    await box.waitFinished()
+
+    #expect(listed.count == 1)
+    #expect(listed[0].id == "rule-stripe-1")
+    #expect(listed[0].hitCount == 3)
+    #expect(saved.name == "Star Stripe Invoices")
+    #expect(preview.matchedCount == 1)
+    #expect(preview.samples.first?.id == "work:INBOX:42")
+    #expect(runRes.matchedCount == 1)
+    #expect(runRes.affectedMessageIds == ["work:INBOX:42"])
+    #expect(runRes.affectedMessages.first?.starred == true)
+    #expect(runRes.affectedMessages.first?.categoryChanged == .primary)
+    #expect(aiParsed.rule.id == "rule-stripe-1")
+    #expect(aiParsed.explanation == "Stars invoices from stripe.com.")
+    #expect(aiParsed.preview.matchedCount == 1)
+    #expect(deleted == true)
+
+    let methods = box.requests.map(\.method)
+    #expect(methods == ["rules.list", "rules.upsert", "rules.preview", "rules.run", "ai.parse_rule", "rules.delete"])
+    #expect(box.requests[2].params["limit"] as? Int == 6)
+    #expect(box.requests[3].params["rule_id"] as? String == "rule-stripe-1")
+    #expect(box.requests[4].params["prompt"] as? String == "Star Stripe invoices")
+    #expect(box.requests[4].params["account_id"] as? String == "work")
+    #expect(box.requests[4].params["target_language"] as? String == "en")
+    #expect(box.requests[5].params["rule_id"] as? String == "rule-stripe-1")
 }

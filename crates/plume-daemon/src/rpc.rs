@@ -2,9 +2,11 @@ use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
-    AccountConfig, AccountProtocol, AiBackend, DraftRequest, FolderInfo, FolderPath, MailBackend,
-    MailCategory, MessageId, MessageUid, SecretSource, SecretValue, SendRequest, SpecialUse,
-    provider_presets,
+    AccountConfig, AccountId, AccountProtocol, AiBackend, DraftRequest, FolderInfo, FolderPath,
+    MailBackend, MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageUid, RuleAction,
+    RuleActionKind, RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp,
+    RuleMatchMode, SecretSource, SecretValue, SendRequest, SpecialUse, provider_presets,
+    validate_rule,
 };
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
@@ -15,15 +17,16 @@ use plume_protocol::{
     AiCancelStreamResult, AiClassifyMessageParams, AiClassifyMessageResult, AiConfigDraftParams,
     AiDigestSubscriptionsParams, AiDigestSubscriptionsResult, AiDraftReplyResult,
     AiDraftReplyStreamParams, AiDraftReplyStreamResult, AiListModelsResult, AiMessageParams,
-    AiPolishTextStreamParams, AiPolishTextStreamResult, AiSubscriptionDigestItem,
-    AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult, AttachmentDeleteParams,
-    AttachmentDeleteResult, AttachmentDownloadParams, AttachmentDownloadResult,
-    AttachmentUploadParams, DaemonEvent, DaemonStatus, DraftSavedResult, ERR_INTERNAL,
-    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams, FoldersListParams,
-    FollowUpSetParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
-    MessageSearchParams, MessageSetCategoryParams, MessagesListParams, OAuthSessionParams,
-    OAuthSessionStatus, OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams,
-    RpcRequest, RpcResponse, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
+    AiParseRuleParams, AiParseRuleResult, AiPolishTextStreamParams, AiPolishTextStreamResult,
+    AiSubscriptionDigestItem, AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult,
+    AttachmentDeleteParams, AttachmentDeleteResult, AttachmentDownloadParams,
+    AttachmentDownloadResult, AttachmentUploadParams, DaemonEvent, DaemonStatus, DraftSavedResult,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND, ERR_NOT_FOUND, FolderSyncParams,
+    FoldersListParams, FollowUpSetParams, MessageFlagsParams, MessageIdParams, MessageMoveParams,
+    MessageReadParams, MessageSearchParams, MessageSetCategoryParams, MessagesListParams,
+    OAuthSessionParams, OAuthSessionStatus, OAuthStartParams, OAuthStartResult, OutboxCancelParams,
+    OutboxListParams, RpcRequest, RpcResponse, RuleDeleteParams, RulePreviewParams, RuleRunParams,
+    RuleUpsertParams, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
     SnoozeSetParams, SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
@@ -125,10 +128,17 @@ pub(crate) fn resolve_special_folder(folders: &[FolderInfo], target: SpecialUse)
 }
 
 fn resolve_move_target(folders: &[FolderInfo], requested: &FolderPath) -> FolderPath {
-    if folders.iter().any(|f| f.path == *requested) {
-        return requested.clone();
+    let trimmed = requested.as_str().trim();
+    if folders.iter().any(|f| f.path.as_str() == trimmed) {
+        return FolderPath::new(trimmed);
     }
-    let lower = requested.as_str().trim().to_ascii_lowercase();
+    if let Some(f) = folders
+        .iter()
+        .find(|f| f.path.as_str().eq_ignore_ascii_case(trimmed))
+    {
+        return f.path.clone();
+    }
+    let lower = trimmed.to_ascii_lowercase();
     if lower == "archive" {
         return resolve_special_folder(folders, SpecialUse::Archive);
     }
@@ -138,7 +148,7 @@ fn resolve_move_target(folders: &[FolderInfo], requested: &FolderPath) -> Folder
     if lower == "inbox" {
         return resolve_special_folder(folders, SpecialUse::Inbox);
     }
-    requested.clone()
+    FolderPath::new(trimmed)
 }
 
 pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcResponse {
@@ -1739,6 +1749,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "subscriptions.archive_sender" => {
             handle_subscriptions_archive_sender(state, &id, req.params).await
         }
+        "rules.list" => match state.store.list_mail_rules().await {
+            Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+            Err(e) => map_store_err(&id, e),
+        },
+        "rules.upsert" => handle_rules_upsert(state, &id, req.params).await,
+        "rules.delete" => handle_rules_delete(state, &id, req.params).await,
+        "rules.preview" => handle_rules_preview(state, &id, req.params).await,
+        "rules.run" => handle_rules_run(state, &id, req.params).await,
         "ai.detect_clis" => {
             let clis = detect_local_clis();
             RpcResponse::ok(id, serde_json::to_value(clis).unwrap_or(Value::Null))
@@ -1779,6 +1797,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         }
         "ai.classify_message" => handle_ai_classify_message(state, &id, req.params).await,
         "ai.digest_subscriptions" => handle_ai_digest_subscriptions(state, &id, req.params).await,
+        "ai.parse_rule" => handle_ai_parse_rule(state, &id, req.params).await,
         "ai.summarize_stream" => handle_ai_summarize_stream(state, &id, req.params).await,
         "ai.draft_reply_stream" => handle_ai_draft_reply_stream(state, &id, req.params).await,
         "ai.polish_text_stream" => handle_ai_polish_text_stream(state, &id, req.params).await,
@@ -3531,7 +3550,7 @@ pub async fn sync_folder_once(
     Ok(count)
 }
 
-async fn sync_folder_with_backend(
+pub(crate) async fn sync_folder_with_backend(
     state: &Arc<DaemonState>,
     backend: &dyn MailBackend,
     account_id: &plume_core::AccountId,
@@ -3566,6 +3585,15 @@ async fn sync_folder_with_backend(
         .await
         .ok()
         .map(|cfg| cfg.email.address);
+    let account_folders = if is_inbox && !is_initial_sync {
+        state
+            .store
+            .list_folders(Some(account_id.clone()))
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let count = delta.messages.len();
     let mut new_inbox_summaries: Vec<plume_core::MessageSummary> = Vec::new();
     for m in delta.messages {
@@ -3575,6 +3603,15 @@ async fn sync_folder_with_backend(
             None
         };
         let msg_id = MessageId::new(format!("{}:{}:{}", account_id, folder, m.uid.0));
+        let existed_before = if is_inbox && !is_initial_sync {
+            state
+                .store
+                .message_exists(msg_id.clone())
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let thread_id = m
             .references
             .first()
@@ -3608,7 +3645,8 @@ async fn sync_folder_with_backend(
         let has_list_unsubscribe =
             unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
 
-        if is_inbox && !is_initial_sync && !m.is_read {
+        let mut candidate_summary = if is_inbox && !is_initial_sync && !m.is_read && !existed_before
+        {
             let triage = plume_core::classify_message(&plume_core::TriageInput {
                 has_otp: otp_code.is_some(),
                 is_automated_header: m.is_automated || has_list_unsubscribe,
@@ -3622,7 +3660,7 @@ async fn sync_folder_with_backend(
                 in_reply_to: m.in_reply_to.as_deref(),
                 to_count: m.to.len(),
             });
-            new_inbox_summaries.push(plume_core::MessageSummary {
+            Some(plume_core::MessageSummary {
                 id: msg_id.clone(),
                 account_id: account_id.clone(),
                 folder_path: folder.clone(),
@@ -3648,8 +3686,10 @@ async fn sync_folder_with_backend(
                 unsubscribe_url: unsub_info.https_url.clone(),
                 unsubscribe_mailto: unsub_info.mailto.clone(),
                 unsubscribe_one_click: unsub_info.one_click,
-            });
-        }
+            })
+        } else {
+            None
+        };
 
         let thread_id_for_followup = thread_id.clone();
         let in_reply_to_for_followup = m.in_reply_to.clone();
@@ -3691,6 +3731,86 @@ async fn sync_folder_with_backend(
             raw_size: m.raw_size,
         };
         let _ = state.store.upsert_message(input).await;
+
+        let mut suppress_new_message = false;
+        if is_inbox && !is_initial_sync && !existed_before && !is_draft {
+            let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .apply_enabled_rules_to_message(msg_id.clone(), now_ts)
+                .await
+            {
+                Ok(res) if !res.matched_rule_ids.is_empty() => {
+                    if !state.config.demo_mode {
+                        if res.marked_read || res.starred {
+                            let flags = MessageFlagsUpdate {
+                                read: res.marked_read.then_some(true),
+                                starred: res.starred.then_some(true),
+                                needs_reply: None,
+                            };
+                            if let Err(err) = backend.set_flags(folder, m.uid, flags).await {
+                                tracing::warn!(
+                                    account = %account_id,
+                                    message_id = %msg_id,
+                                    error = %err,
+                                    "best-effort remote flag update for incoming rule failed"
+                                );
+                            }
+                        }
+                        if let Some(dest) = &res.target_folder {
+                            let resolved_dest = resolve_move_target(&account_folders, dest);
+                            if resolved_dest != *folder
+                                && let Err(err) =
+                                    backend.move_message(folder, &resolved_dest, m.uid).await
+                            {
+                                tracing::warn!(
+                                    account = %account_id,
+                                    message_id = %msg_id,
+                                    dest = %resolved_dest,
+                                    error = %err,
+                                    "best-effort remote move for incoming rule failed"
+                                );
+                            }
+                        }
+                    }
+
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: msg_id.clone(),
+                        account_id: account_id.clone(),
+                    });
+
+                    if res.marked_read || res.archived_or_moved {
+                        suppress_new_message = true;
+                    } else if let Some(ref mut summary) = candidate_summary {
+                        if res.starred {
+                            summary.is_starred = true;
+                        }
+                        if let Some(cat) = res.category_changed {
+                            summary.category = cat;
+                            summary.category_source = "user_rule".to_owned();
+                        }
+                        if let Some(nr) = res.needs_reply_changed {
+                            summary.needs_reply = nr;
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        account = %account_id,
+                        message_id = %msg_id,
+                        error = %err,
+                        "failed to evaluate mail rules on incoming message"
+                    );
+                }
+            }
+        }
+
+        if !suppress_new_message
+            && let Some(summary) = candidate_summary
+        {
+            new_inbox_summaries.push(summary);
+        }
 
         if is_inbox
             && let Ok(cleared_followups) = state
@@ -4340,6 +4460,614 @@ pub async fn emit_counts(state: &Arc<DaemonState>) {
     }
 }
 
+async fn handle_rules_upsert(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let mut p: RuleUpsertParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    if p.rule.id.trim().is_empty() {
+        p.rule.id = uuid::Uuid::new_v4().to_string();
+    } else {
+        p.rule.id = p.rule.id.trim().to_owned();
+    }
+    if p.rule.created_at_ts <= 0 {
+        p.rule.created_at_ts = now;
+    }
+    p.rule.updated_at_ts = now;
+
+    plume_core::normalize_rule(&mut p.rule);
+
+    if let Err(reason) = validate_rule(&p.rule) {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, reason);
+    }
+
+    match state.store.upsert_mail_rule(p.rule, now).await {
+        Ok(saved) => RpcResponse::ok(id, serde_json::to_value(saved).unwrap_or(Value::Null)),
+        Err(e) => map_store_err(id, e),
+    }
+}
+
+async fn handle_rules_delete(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: RuleDeleteParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let rule_id = p.rule_id.trim().to_owned();
+    if rule_id.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "rule_id must not be empty");
+    }
+    match state.store.delete_mail_rule(rule_id).await {
+        Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+        Err(e) => map_store_err(id, e),
+    }
+}
+
+async fn handle_rules_preview(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let mut p: RulePreviewParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    plume_core::normalize_rule(&mut p.rule);
+    if let Err(reason) = validate_rule(&p.rule) {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, reason);
+    }
+    let limit = p.limit.unwrap_or(8).clamp(1, 50);
+    match state.store.preview_mail_rule(p.rule, limit).await {
+        Ok(preview) => RpcResponse::ok(id, serde_json::to_value(preview).unwrap_or(Value::Null)),
+        Err(e) => map_store_err(id, e),
+    }
+}
+
+async fn propagate_rule_actions_remote(
+    state: &Arc<DaemonState>,
+    affected_messages: &[RuleAffectedMessage],
+) {
+    if state.config.demo_mode || affected_messages.is_empty() {
+        return;
+    }
+
+    let mut by_account: std::collections::HashMap<AccountId, Vec<&RuleAffectedMessage>> =
+        std::collections::HashMap::new();
+    for item in affected_messages {
+        if item.uid.0 >= 0x7000_0000 {
+            continue;
+        }
+        if item.marked_read || item.starred || item.moved_to_folder.is_some() {
+            by_account
+                .entry(item.account_id.clone())
+                .or_default()
+                .push(item);
+        }
+    }
+
+    for (account_id, items) in by_account {
+        let Ok(cfg) = state.store.get_account_config(account_id.clone()).await else {
+            continue;
+        };
+        let Ok(secret) = resolve_account_secret(state, &cfg).await else {
+            continue;
+        };
+        let Ok(backend) = build_backend(&cfg, secret) else {
+            continue;
+        };
+        let folders = state
+            .store
+            .list_folders(Some(account_id.clone()))
+            .await
+            .unwrap_or_default();
+
+        for item in items {
+            if item.marked_read || item.starred {
+                let flags = MessageFlagsUpdate {
+                    read: item.marked_read.then_some(true),
+                    starred: item.starred.then_some(true),
+                    needs_reply: None,
+                };
+                if let Err(err) = backend
+                    .set_flags(&item.original_folder, item.uid, flags)
+                    .await
+                {
+                    tracing::warn!(
+                        account = %account_id,
+                        message_id = %item.message_id,
+                        error = %err,
+                        "best-effort remote flag update for mail rule failed"
+                    );
+                }
+            }
+            if let Some(target) = &item.moved_to_folder {
+                let resolved_target = resolve_move_target(&folders, target);
+                if resolved_target != item.original_folder
+                    && let Err(err) = backend
+                        .move_message(&item.original_folder, &resolved_target, item.uid)
+                        .await
+                {
+                    tracing::warn!(
+                        account = %account_id,
+                        message_id = %item.message_id,
+                        dest = %resolved_target,
+                        error = %err,
+                        "best-effort remote move for mail rule failed"
+                    );
+                }
+            }
+        }
+        backend.close().await;
+    }
+}
+
+async fn handle_rules_run(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: RuleRunParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let rule_id = p.rule_id.trim().to_owned();
+    if rule_id.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "rule_id must not be empty");
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    match state
+        .store
+        .apply_mail_rule_to_existing(rule_id, now)
+        .await
+    {
+        Ok(run_res) => {
+            propagate_rule_actions_remote(state, &run_res.affected_messages).await;
+
+            if run_res.affected_messages.len() <= 20 {
+                for item in &run_res.affected_messages {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: item.message_id.clone(),
+                        account_id: item.account_id.clone(),
+                    });
+                }
+            } else {
+                let mut emitted_accounts = std::collections::HashSet::new();
+                for item in &run_res.affected_messages {
+                    if emitted_accounts.insert(item.account_id.clone()) {
+                        let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                            message_id: item.message_id.clone(),
+                            account_id: item.account_id.clone(),
+                        });
+                    }
+                }
+            }
+
+            emit_counts(state).await;
+            RpcResponse::ok(id, serde_json::to_value(run_res).unwrap_or(Value::Null))
+        }
+        Err(e) => map_store_err(id, e),
+    }
+}
+
+fn extract_ascii_email_or_domain(prompt: &str) -> (Option<String>, Option<String>) {
+    let mut email_found: Option<String> = None;
+    let mut domain_found: Option<String> = None;
+
+    for raw in prompt.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | ':' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | '，' | '。'
+                    | '、' | '「' | '」' | '『' | '』' | '（' | '）'
+            )
+    }) {
+        let token = raw.trim_matches(|c: char| c == '.' || c == '/' || c == '?');
+        if token.len() < 4 || !token.is_ascii() {
+            continue;
+        }
+        if let Some((local, domain)) = token.split_once('@') {
+            if !local.is_empty()
+                && domain.contains('.')
+                && domain
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            {
+                email_found = Some(token.to_ascii_lowercase());
+                break;
+            }
+        } else if domain_found.is_none()
+            && token.contains('.')
+            && token
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        {
+            let parts: Vec<&str> = token.split('.').collect();
+            if parts.len() >= 2
+                && parts.iter().all(|p| !p.is_empty())
+                && parts
+                    .last()
+                    .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()))
+            {
+                domain_found = Some(token.to_ascii_lowercase());
+            }
+        }
+    }
+
+    (email_found, domain_found)
+}
+
+fn is_category_action_target(lower: &str, terms: &[&str]) -> bool {
+    let action_markers = [
+        "归类为",
+        "分类为",
+        "设为",
+        "标记为",
+        "set category",
+        "category to",
+        "categorize as",
+        "classify as",
+        "mark as",
+    ];
+    for marker in action_markers {
+        if let Some(pos) = lower.find(marker) {
+            let tail: String = lower[pos + marker.len()..].chars().take(24).collect();
+            if terms.iter().any(|t| tail.contains(t)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn demo_parse_mail_rule(
+    prompt: &str,
+    account_id: Option<AccountId>,
+    target_language: Option<&str>,
+    now: i64,
+) -> (MailRule, String) {
+    let trimmed = prompt.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_cjk = is_cjk_output(target_language, trimmed, "");
+
+    let match_mode = if trimmed.contains("或者")
+        || trimmed.contains("任一")
+        || trimmed.contains("满足任意")
+        || lower.contains(" or ")
+        || lower.contains("any of")
+    {
+        RuleMatchMode::Any
+    } else {
+        RuleMatchMode::All
+    };
+
+    let mut conditions: Vec<RuleCondition> = Vec::new();
+    let (email_opt, domain_opt) = extract_ascii_email_or_domain(trimmed);
+    if let Some(email) = email_opt {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::From,
+            op: RuleConditionOp::Equals,
+            value: email,
+        });
+    } else if let Some(domain) = domain_opt {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::FromDomain,
+            op: RuleConditionOp::Equals,
+            value: domain,
+        });
+    } else {
+        for (needle, domain) in [
+            ("github", "github.com"),
+            ("stripe", "stripe.com"),
+            ("aliyun", "aliyun.com"),
+            ("阿里云", "aliyun.com"),
+            ("navicat", "navicat.com.cn"),
+            ("apple", "apple.com"),
+        ] {
+            if lower.contains(needle) || trimmed.contains(needle) {
+                conditions.push(RuleCondition {
+                    field: RuleConditionField::FromDomain,
+                    op: RuleConditionOp::Equals,
+                    value: domain.to_owned(),
+                });
+                break;
+            }
+        }
+    }
+
+    // Subject keyword hints
+    let subject_keywords = [
+        ("invoice", "Invoice"),
+        ("发票", "发票"),
+        ("账单", "账单"),
+        ("receipt", "Receipt"),
+        ("security", "security"),
+        ("安全", "安全"),
+        ("verification", "verification"),
+        ("验证码", "验证码"),
+        ("flash sale", "Flash Sale"),
+        ("大促", "大促"),
+    ];
+    for (needle, val) in subject_keywords {
+        if lower.contains(needle) || trimmed.contains(needle) {
+            conditions.push(RuleCondition {
+                field: RuleConditionField::Subject,
+                op: RuleConditionOp::Contains,
+                value: val.to_owned(),
+            });
+            break;
+        }
+    }
+
+    if trimmed.contains("附件") || lower.contains("attachment") {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::HasAttachment,
+            op: RuleConditionOp::Is,
+            value: "true".to_owned(),
+        });
+    }
+
+    if trimmed.contains("退订") || lower.contains("unsubscribe") {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::HasUnsubscribe,
+            op: RuleConditionOp::Is,
+            value: "true".to_owned(),
+        });
+    }
+
+    // Category as condition (only when not solely used as action target)
+    let promo_terms = ["推广", "促销", "广告", "promotion", "promo"];
+    let news_terms = ["资讯", "订阅", "简报", "newsletter"];
+    let primary_terms = ["主要", "聚焦", "primary"];
+    let updates_terms = ["动态", "通知", "updates"];
+
+    let promo_is_action = is_category_action_target(&lower, &promo_terms);
+    let news_is_action = is_category_action_target(&lower, &news_terms);
+    let primary_is_action = is_category_action_target(&lower, &primary_terms);
+    let updates_is_action = is_category_action_target(&lower, &updates_terms);
+
+    if !promo_is_action && promo_terms.iter().any(|t| lower.contains(t) || trimmed.contains(t)) {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::Category,
+            op: RuleConditionOp::Is,
+            value: "promotions".to_owned(),
+        });
+    } else if !news_is_action
+        && news_terms
+            .iter()
+            .any(|t| lower.contains(t) || trimmed.contains(t))
+    {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::Category,
+            op: RuleConditionOp::Is,
+            value: "newsletters".to_owned(),
+        });
+    } else if !updates_is_action
+        && updates_terms
+            .iter()
+            .any(|t| lower.contains(t) || trimmed.contains(t))
+    {
+        conditions.push(RuleCondition {
+            field: RuleConditionField::Category,
+            op: RuleConditionOp::Is,
+            value: "updates".to_owned(),
+        });
+    }
+
+    if conditions.is_empty() {
+        let fallback_val: String = trimmed.chars().take(40).collect();
+        conditions.push(RuleCondition {
+            field: RuleConditionField::Subject,
+            op: RuleConditionOp::Contains,
+            value: fallback_val,
+        });
+    }
+
+    let mut actions: Vec<RuleAction> = Vec::new();
+    if trimmed.contains("已读")
+        || lower.contains("mark read")
+        || lower.contains("mark as read")
+        || lower.contains("marked read")
+        || lower.contains("marked as read")
+        || lower.contains("as read")
+    {
+        actions.push(RuleAction {
+            kind: RuleActionKind::MarkRead,
+            value: None,
+        });
+    }
+    if trimmed.contains("标星")
+        || trimmed.contains("星标")
+        || trimmed.contains("加星")
+        || lower.contains("star")
+        || lower.contains("flag")
+    {
+        actions.push(RuleAction {
+            kind: RuleActionKind::Star,
+            value: None,
+        });
+    }
+    if trimmed.contains("归档") || lower.contains("archive") {
+        actions.push(RuleAction {
+            kind: RuleActionKind::Archive,
+            value: None,
+        });
+    }
+    if primary_is_action {
+        actions.push(RuleAction {
+            kind: RuleActionKind::SetCategory,
+            value: Some("primary".to_owned()),
+        });
+    } else if promo_is_action {
+        actions.push(RuleAction {
+            kind: RuleActionKind::SetCategory,
+            value: Some("promotions".to_owned()),
+        });
+    } else if news_is_action {
+        actions.push(RuleAction {
+            kind: RuleActionKind::SetCategory,
+            value: Some("newsletters".to_owned()),
+        });
+    } else if updates_is_action {
+        actions.push(RuleAction {
+            kind: RuleActionKind::SetCategory,
+            value: Some("updates".to_owned()),
+        });
+    }
+    if trimmed.contains("待回复")
+        || trimmed.contains("需要回复")
+        || lower.contains("needs reply")
+        || lower.contains("needs_reply")
+    {
+        actions.push(RuleAction {
+            kind: RuleActionKind::MarkNeedsReply,
+            value: Some("true".to_owned()),
+        });
+    }
+
+    if actions.is_empty() {
+        actions.push(RuleAction {
+            kind: RuleActionKind::Star,
+            value: None,
+        });
+    }
+
+    let short_title: String = trimmed.chars().take(36).collect();
+    let name = if is_cjk {
+        format!("智能规则：{short_title}")
+    } else {
+        format!("Smart Rule: {short_title}")
+    };
+    let explanation = if is_cjk {
+        format!(
+            "根据你的描述生成了包含 {} 条条件和 {} 项动作的规则草稿，保存前可先预览匹配结果。",
+            conditions.len(),
+            actions.len()
+        )
+    } else {
+        format!(
+            "Drafted a rule with {} condition(s) and {} action(s). Review the live preview before saving.",
+            conditions.len(),
+            actions.len()
+        )
+    };
+
+    let rule = MailRule {
+        id: uuid::Uuid::new_v4().to_string(),
+        name,
+        enabled: true,
+        account_id,
+        match_mode,
+        conditions,
+        actions,
+        stop_processing: false,
+        priority: 0,
+        hit_count: 0,
+        last_hit_ts: None,
+        created_at_ts: now,
+        updated_at_ts: now,
+    };
+    (rule, explanation)
+}
+
+async fn handle_ai_parse_rule(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiParseRuleParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let prompt = p.prompt.trim();
+    if prompt.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "prompt must not be empty");
+    }
+
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    let output_lang = settings
+        .ai
+        .resolved_output_language(p.target_language.as_deref());
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    let (mut rule, explanation) = if settings.ai.is_configured() {
+        let api_key = settings
+            .ai
+            .api_key_vault_id
+            .as_deref()
+            .and_then(|k| state.vault.get(k).ok());
+        let client = match AiClient::new(settings.ai.clone(), api_key) {
+            Ok(c) => c,
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+        let available_folders: Vec<String> = {
+            let mut seen = std::collections::HashSet::new();
+            state
+                .store
+                .list_folders(p.account_id.clone())
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|f| f.path.0)
+                .filter(|path| seen.insert(path.clone()))
+                .take(30)
+                .collect()
+        };
+        match client
+            .parse_mail_rule(
+                prompt,
+                p.account_id.clone(),
+                &available_folders,
+                output_lang.as_deref(),
+            )
+            .await
+        {
+            Ok(res) => res,
+            Err(plume_core::CoreError::InvalidArgument(msg)) => {
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, msg);
+            }
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        }
+    } else if state.config.demo_mode {
+        demo_parse_mail_rule(prompt, p.account_id.clone(), output_lang.as_deref(), now)
+    } else {
+        return RpcResponse::err(
+            id,
+            ERR_INVALID_PARAMS,
+            "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+        );
+    };
+
+    plume_core::normalize_rule(&mut rule);
+
+    if let Err(reason) = validate_rule(&rule) {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, reason);
+    }
+
+    let preview = match state.store.preview_mail_rule(rule.clone(), 8).await {
+        Ok(pv) => pv,
+        Err(e) => return map_store_err(id, e),
+    };
+
+    RpcResponse::ok(
+        id,
+        serde_json::to_value(AiParseRuleResult {
+            rule,
+            explanation,
+            preview,
+        })
+        .unwrap_or(Value::Null),
+    )
+}
+
 async fn handle_demo_simulate_incoming(
     state: &Arc<DaemonState>,
     id: String,
@@ -4377,10 +5105,19 @@ async fn handle_demo_simulate_incoming(
         }
     };
 
+    static NEXT_DEMO_SIM_UID: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(1);
+
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let uid_num = ((now as u64) % 100_000 + 50_000) as u32;
+    let seq = NEXT_DEMO_SIM_UID.fetch_add(1, Ordering::Relaxed);
+    let uid_num = (((now as u64) % 100_000) as u32) + 50_000 + seq;
     let folder = FolderPath::new("INBOX");
     let msg_id = MessageId::new(format!("{}:{}:{}", account_id, folder, uid_num));
+    let existed_before = state
+        .store
+        .message_exists(msg_id.clone())
+        .await
+        .unwrap_or(false);
     let from = plume_core::EmailAddress {
         name: p.from_name.clone(),
         address: p.from_address.clone(),
@@ -4425,12 +5162,12 @@ async fn handle_demo_simulate_incoming(
         to_count: 1,
     });
 
-    let summary = plume_core::MessageSummary {
+    let mut summary = plume_core::MessageSummary {
         id: msg_id.clone(),
         account_id: account_id.clone(),
         folder_path: folder.clone(),
         uid: plume_core::MessageUid(uid_num),
-        message_id_header: Some(format!("<demo-{}@plume.local>", now)),
+        message_id_header: Some(format!("<demo-{now}-{seq}@plume.local>")),
         thread_id: msg_id.0.clone(),
         subject: p.subject.clone(),
         from: from.clone(),
@@ -4491,6 +5228,37 @@ async fn handle_demo_simulate_incoming(
         return RpcResponse::err(id, ERR_INTERNAL, e.to_string());
     }
 
+    let mut suppress_new_message = false;
+    if !existed_before {
+        match state
+            .store
+            .apply_enabled_rules_to_message(msg_id.clone(), now)
+            .await
+        {
+            Ok(res) if !res.matched_rule_ids.is_empty() => {
+                let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                    message_id: msg_id.clone(),
+                    account_id: account_id.clone(),
+                });
+                if res.marked_read || res.archived_or_moved {
+                    suppress_new_message = true;
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(
+                    account = %account_id,
+                    message_id = %msg_id,
+                    error = %err,
+                    "failed to evaluate mail rules on simulated incoming message"
+                );
+            }
+        }
+        if let Ok(refreshed) = state.store.get_message_summary(msg_id.clone()).await {
+            summary = refreshed;
+        }
+    }
+
     if let Some(code) = otp_code.clone() {
         let _ = state
             .events_tx
@@ -4507,9 +5275,11 @@ async fn handle_demo_simulate_incoming(
             });
     }
 
-    let _ = state.events_tx.send(DaemonEvent::NewMessage {
-        message: Box::new(summary.clone()),
-    });
+    if !suppress_new_message {
+        let _ = state.events_tx.send(DaemonEvent::NewMessage {
+            message: Box::new(summary.clone()),
+        });
+    }
     emit_counts(state).await;
 
     RpcResponse::ok(

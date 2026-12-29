@@ -5,6 +5,7 @@ import Translation
 struct MessageDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -466,6 +467,15 @@ struct MessageDetailView: View {
                     },
                     onAiReclassify: {
                         Task { await store.runAiClassify(messageId: detail.summary.id) }
+                    },
+                    createRuleForSenderTitle: store.l("rules.detail.create_for_sender"),
+                    onCreateRuleForSender: {
+                        store.openRuleCreatorForSender(
+                            address: detail.summary.from.address,
+                            name: detail.summary.from.name,
+                            accountId: detail.summary.accountId
+                        )
+                        openSettings()
                     }
                 )
             }
@@ -2488,6 +2498,8 @@ private struct TriageToolbarMenuButton: View {
     let aiReclassifyTitle: String
     let onSelectCategory: (MailCategory) -> Void
     let onAiReclassify: () -> Void
+    let createRuleForSenderTitle: String
+    let onCreateRuleForSender: () -> Void
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2546,6 +2558,14 @@ private struct TriageToolbarMenuButton: View {
                 Label(aiReclassifyTitle, systemImage: "sparkles")
             }
             .disabled(isClassifying)
+
+            Divider()
+
+            Button {
+                onCreateRuleForSender()
+            } label: {
+                Label(createRuleForSenderTitle, systemImage: "slider.horizontal.3")
+            }
         } label: {
             Group {
                 if isClassifying {

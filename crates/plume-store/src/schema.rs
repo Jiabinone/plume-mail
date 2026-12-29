@@ -156,6 +156,25 @@ CREATE TABLE IF NOT EXISTS kv_settings (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS mail_rules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    account_id TEXT,
+    match_mode TEXT NOT NULL DEFAULT 'all',
+    conditions_json TEXT NOT NULL,
+    actions_json TEXT NOT NULL,
+    stop_processing INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 100,
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    last_hit_ts INTEGER,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mail_rules_enabled_priority
+    ON mail_rules(enabled, priority ASC, created_at_ts ASC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -243,6 +262,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (3)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (4)",
         [],
     )?;
     Ok(())

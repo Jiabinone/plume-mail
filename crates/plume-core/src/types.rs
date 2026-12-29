@@ -611,6 +611,20 @@ pub struct AiConfig {
 }
 
 impl AiConfig {
+    /// Returns `true` when AI is enabled and its active backend has minimum required configuration.
+    pub fn is_configured(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match self.backend {
+            AiBackend::Api => !self.base_url.trim().is_empty() && !self.model.trim().is_empty(),
+            AiBackend::Cli => match self.cli_preset {
+                AiCliPreset::Custom => !self.cli_command.trim().is_empty(),
+                AiCliPreset::Agy | AiCliPreset::Codex => true,
+            },
+        }
+    }
+
     pub fn resolved_output_language(&self, override_lang: Option<&str>) -> Option<String> {
         let raw = override_lang
             .map(str::trim)

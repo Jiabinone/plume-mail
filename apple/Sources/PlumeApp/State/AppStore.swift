@@ -13,6 +13,7 @@ public enum SidebarSelection: Hashable, Sendable {
 public enum SettingsTab: String, Hashable, Sendable {
     case general
     case accounts
+    case rules
     case connection
     case privacy
     case ai
@@ -30,6 +31,26 @@ public struct ComposeDraftState: Sendable {
     public var draftUid: UInt32? = nil
     public var attachments: [ComposeAttachment] = []
     public var suggestedTranslateLanguage: TranslationTargetLanguage? = nil
+}
+
+public struct MailRuleEditorSession: Identifiable, Sendable {
+    public let id = UUID()
+    public var rule: MailRule
+    public var isEditingExisting: Bool
+    public var aiExplanation: String?
+    public var initialPreview: RulePreviewResult?
+
+    public init(
+        rule: MailRule,
+        isEditingExisting: Bool,
+        aiExplanation: String? = nil,
+        initialPreview: RulePreviewResult? = nil
+    ) {
+        self.rule = rule
+        self.isEditingExisting = isEditingExisting
+        self.aiExplanation = aiExplanation
+        self.initialPreview = initialPreview
+    }
 }
 
 public struct UndoToast: Identifiable, Sendable, Equatable {
@@ -225,6 +246,14 @@ final class AppStore {
     var subscriptionDigest: AiDigestSubscriptionsResult? = nil
     var isLoadingSubscriptionDigest: Bool = false
     var subscriptionDigestError: String? = nil
+
+    // Smart Mail Rules
+    var mailRules: [MailRule] = []
+    var mailRuleEditorSession: MailRuleEditorSession? = nil
+    var runningRuleIds: Set<String> = []
+    var aiRuleParsing: Bool = false
+    var ruleStatusMessage: String? = nil
+    var ruleErrorMessage: String? = nil
 
     var searchText: String = ""
     var remoteSearch: Bool = false
@@ -1285,6 +1314,7 @@ final class AppStore {
             async let otps = client.listOtps()
             async let trusted = client.listTrustedSenders()
             async let senderPrefs = client.listSenderPreferences()
+            async let rules = client.listMailRules()
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
@@ -1301,6 +1331,9 @@ final class AppStore {
             trustedSenders = try await trusted
             if let loadedSenderPrefs = try? await senderPrefs {
                 replaceSenderPreferences(loadedSenderPrefs)
+            }
+            if let loadedRules = try? await rules {
+                mailRules = loadedRules
             }
             tempAliases = try await aliases
             outboxItems = try await outbox
@@ -3896,5 +3929,172 @@ final class AppStore {
 
     private func parseAddressList(_ raw: String) -> [EmailAddress] {
         AccountOnboardingHelper.parseRecipientAddresses(raw)
+    }
+
+    // MARK: - Smart Mail Rules
+
+    func refreshMailRules() async {
+        do {
+            mailRules = try await client.listMailRules()
+        } catch {
+            ruleErrorMessage = error.localizedDescription
+        }
+    }
+
+    func openNewRuleEditor(template: MailRule? = nil) {
+        ruleErrorMessage = nil
+        let draftRule: MailRule
+        if let template {
+            draftRule = template
+        } else {
+            let nextPriority = (mailRules.map(\.priority).max() ?? 0) + 10
+            draftRule = MailRule(
+                id: "",
+                name: "",
+                enabled: true,
+                accountId: nil,
+                matchMode: .all,
+                conditions: [RuleCondition(field: .from, op: .contains, value: "")],
+                actions: [RuleAction(kind: .archive)],
+                stopProcessing: false,
+                priority: nextPriority
+            )
+        }
+        mailRuleEditorSession = MailRuleEditorSession(
+            rule: draftRule,
+            isEditingExisting: false
+        )
+    }
+
+    func openEditRuleEditor(_ rule: MailRule) {
+        ruleErrorMessage = nil
+        mailRuleEditorSession = MailRuleEditorSession(
+            rule: rule,
+            isEditingExisting: true
+        )
+    }
+
+    func openRuleCreatorForSender(address: String, name: String?, accountId: String?) {
+        selectedSettingsTab = .rules
+        ruleErrorMessage = nil
+        ruleStatusMessage = nil
+        mailRuleEditorSession = MailRuleEditorSession(
+            rule: MailRuleHelper.draftForSender(
+                address: address,
+                name: name,
+                accountId: accountId,
+                localeCode: effectiveLocaleCode
+            ),
+            isEditingExisting: false
+        )
+    }
+
+    func dismissRuleEditor() {
+        mailRuleEditorSession = nil
+    }
+
+    @discardableResult
+    func saveMailRule(_ rule: MailRule) async -> Bool {
+        if let validationError = MailRuleHelper.clientValidationError(for: rule, localeCode: effectiveLocaleCode) {
+            ruleErrorMessage = validationError
+            return false
+        }
+        do {
+            let saved = try await client.upsertMailRule(rule)
+            if let refreshed = try? await client.listMailRules() {
+                mailRules = refreshed
+            } else if let idx = mailRules.firstIndex(where: { $0.id == saved.id }) {
+                mailRules[idx] = saved
+            } else {
+                mailRules.append(saved)
+            }
+            ruleErrorMessage = nil
+            ruleStatusMessage = l("rules.status.saved")
+            return true
+        } catch {
+            ruleErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func toggleMailRuleEnabled(_ rule: MailRule) async {
+        var updated = rule
+        updated.enabled.toggle()
+        if let idx = mailRules.firstIndex(where: { $0.id == rule.id }) {
+            mailRules[idx] = updated
+        }
+        do {
+            let saved = try await client.upsertMailRule(updated)
+            if let idx = mailRules.firstIndex(where: { $0.id == saved.id }) {
+                mailRules[idx] = saved
+            }
+            ruleErrorMessage = nil
+        } catch {
+            if let idx = mailRules.firstIndex(where: { $0.id == rule.id }) {
+                mailRules[idx] = rule
+            }
+            ruleErrorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteMailRule(id: String) async {
+        do {
+            _ = try await client.deleteMailRule(id: id)
+            mailRules.removeAll { $0.id == id }
+            ruleErrorMessage = nil
+            ruleStatusMessage = l("rules.status.deleted")
+        } catch {
+            ruleErrorMessage = error.localizedDescription
+        }
+    }
+
+    func previewMailRule(_ rule: MailRule, limit: Int = 8) async throws -> RulePreviewResult {
+        try await client.previewMailRule(rule, limit: limit)
+    }
+
+    func runMailRuleNow(id: String) async {
+        guard !runningRuleIds.contains(id) else { return }
+        runningRuleIds.insert(id)
+        defer { runningRuleIds.remove(id) }
+
+        do {
+            let res = try await client.runMailRule(id: id)
+            ruleErrorMessage = nil
+            if res.matchedCount == 0 {
+                ruleStatusMessage = l("rules.status.run_none")
+            } else {
+                ruleStatusMessage = lf("rules.status.run_matched", Int64(res.matchedCount))
+            }
+            await refreshMailRules()
+            await refreshCounts()
+            await loadMessages(preservingMessageId: selectedMessageId)
+        } catch {
+            ruleErrorMessage = error.localizedDescription
+        }
+    }
+
+    func generateMailRuleWithAI(prompt: String, accountId: String? = nil) async {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !aiRuleParsing else { return }
+        aiRuleParsing = true
+        ruleErrorMessage = nil
+        ruleStatusMessage = nil
+        defer { aiRuleParsing = false }
+
+        do {
+            let parsed = try await client.aiParseMailRule(
+                prompt: trimmed,
+                accountId: accountId,
+                targetLanguage: effectiveLocaleCode
+            )
+            mailRuleEditorSession = MailRuleEditorSession(
+                rule: parsed.rule,
+                isEditingExisting: false,
+                aiExplanation: parsed.explanation,
+                initialPreview: parsed.preview
+            )
+        } catch {
+            ruleErrorMessage = error.localizedDescription
+        }
     }
 }

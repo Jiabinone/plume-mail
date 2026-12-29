@@ -362,6 +362,18 @@ struct CommandPaletteView: View {
                 openSettings()
             },
             PaletteItem(
+                id: "manage-rules",
+                group: .action,
+                title: store.l("palette.rules.title"),
+                subtitle: store.l("palette.rules.subtitle"),
+                searchKeywords: "rules filter automation auto archive star 规则 过滤 自动 归档 标星",
+                icon: "slider.horizontal.3",
+                shortcut: nil
+            ) {
+                store.selectedSettingsTab = .rules
+                openSettings()
+            },
+            PaletteItem(
                 id: "toggle-appearance",
                 group: .action,
                 title: store.l("palette.appearance.title"),

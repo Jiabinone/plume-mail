@@ -786,6 +786,53 @@ public actor PlumeAPIClient {
         )
     }
 
+    // MARK: - Smart Mail Rules
+
+    public func listMailRules() async throws -> [MailRule] {
+        try await callEmpty(method: "rules.list")
+    }
+
+    public func upsertMailRule(_ rule: MailRule) async throws -> MailRule {
+        struct P: Encodable, Sendable { let rule: MailRule }
+        return try await call(method: "rules.upsert", params: P(rule: rule))
+    }
+
+    public func deleteMailRule(id: String) async throws -> Bool {
+        struct P: Encodable, Sendable { let rule_id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let res: Res = try await call(method: "rules.delete", params: P(rule_id: id))
+        return res.deleted
+    }
+
+    public func previewMailRule(_ rule: MailRule, limit: Int = 8) async throws -> RulePreviewResult {
+        struct P: Encodable, Sendable {
+            let rule: MailRule
+            let limit: Int
+        }
+        return try await call(method: "rules.preview", params: P(rule: rule, limit: limit))
+    }
+
+    public func runMailRule(id: String) async throws -> RuleRunResult {
+        struct P: Encodable, Sendable { let rule_id: String }
+        return try await call(method: "rules.run", params: P(rule_id: id))
+    }
+
+    public func aiParseMailRule(
+        prompt: String,
+        accountId: String? = nil,
+        targetLanguage: String? = nil
+    ) async throws -> AiParseRuleResult {
+        struct P: Encodable, Sendable {
+            let prompt: String
+            let account_id: String?
+            let target_language: String?
+        }
+        return try await call(
+            method: "ai.parse_rule",
+            params: P(prompt: prompt, account_id: accountId, target_language: targetLanguage)
+        )
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

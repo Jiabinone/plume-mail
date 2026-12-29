@@ -3,6 +3,7 @@ pub mod needs_reply;
 pub mod otp;
 pub mod presets;
 pub mod proxy;
+pub mod rules;
 pub mod sanitize;
 pub mod secret;
 pub mod traits;
@@ -15,6 +16,11 @@ pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
 pub use otp::{ExtractedOtp, extract_verification_code};
 pub use presets::{detect_preset_for_email, preset_by_id, provider_presets};
 pub use proxy::{ProxyConfig, connect_tcp};
+pub use rules::{
+    MailRule, RuleAction, RuleActionKind, RuleAffectedMessage, RuleAppliedDelta,
+    RuleApplyMessageResult, RuleCondition, RuleConditionField, RuleConditionOp, RuleEvalInput,
+    RuleMatchMode, RulePreviewResult, RuleRunResult, evaluate_rule, normalize_rule, validate_rule,
+};
 pub use sanitize::{SanitizedHtml, sanitize_email_html};
 pub use secret::{SecretValue, Vault};
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};

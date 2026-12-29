@@ -1,11 +1,13 @@
 use crate::{ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    EmailAddress, FolderInfo, FolderPath, MailCategory, MessageDetail, MessageFlagsUpdate,
-    MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
-    SendRequest, SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse,
-    SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, classify_message,
-    sanitize_email_html,
+    EmailAddress, FolderInfo, FolderPath, MailCategory, MailRule, MessageDetail,
+    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
+    OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
+    RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult, SendRequest,
+    SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse, SubscriptionSenderSummary,
+    TempAlias, TempMessage, TriageInput, classify_message, evaluate_rule, sanitize_email_html,
+    validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -376,11 +378,11 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             list_unsubscribe_mailto = COALESCE(excluded.list_unsubscribe_mailto, messages.list_unsubscribe_mailto),
             list_unsubscribe_post = MAX(messages.list_unsubscribe_post, excluded.list_unsubscribe_post),
             mail_category = CASE
-                WHEN messages.category_source IN ('manual', 'ai') THEN messages.mail_category
+                WHEN messages.category_source IN ('manual', 'ai', 'user_rule') THEN messages.mail_category
                 ELSE excluded.mail_category
             END,
             category_source = CASE
-                WHEN messages.category_source IN ('manual', 'ai') THEN messages.category_source
+                WHEN messages.category_source IN ('manual', 'ai', 'user_rule') THEN messages.category_source
                 ELSE excluded.category_source
             END",
         params![
@@ -1378,7 +1380,7 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
                     to_json, snippet, otp_code, is_automated, list_unsubscribe_url,
                     list_unsubscribe_mailto, mail_category, category_source
              FROM messages
-             WHERE category_source IS NULL OR category_source NOT IN ('manual', 'ai')",
+             WHERE category_source IS NULL OR category_source NOT IN ('manual', 'ai', 'user_rule')",
         )?;
         stmt.query_map([], |r| {
             let unsub_url: Option<String> = r.get(11)?;
@@ -2616,6 +2618,821 @@ pub fn archive_sender_messages(
 
     tx.commit()?;
     Ok(moved)
+}
+
+pub fn message_exists(conn: &mut Connection, message_id: &MessageId) -> StoreResult<bool> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+            params![message_id.as_str()],
+            |r| r.get::<_, i32>(0),
+        )?
+        != 0;
+    Ok(exists)
+}
+
+fn rule_match_mode_str(mode: RuleMatchMode) -> &'static str {
+    match mode {
+        RuleMatchMode::All => "all",
+        RuleMatchMode::Any => "any",
+    }
+}
+
+fn parse_rule_match_mode(raw: &str) -> RuleMatchMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "any" => RuleMatchMode::Any,
+        _ => RuleMatchMode::All,
+    }
+}
+
+fn map_mail_rule(r: &Row<'_>) -> rusqlite::Result<MailRule> {
+    let account_id: Option<String> = r.get(3)?;
+    let match_mode_str: String = r.get(4)?;
+    let conditions_json: String = r.get(5)?;
+    let actions_json: String = r.get(6)?;
+    let conditions: Vec<RuleCondition> = serde_json::from_str(&conditions_json).unwrap_or_default();
+    let actions: Vec<RuleAction> = serde_json::from_str(&actions_json).unwrap_or_default();
+    Ok(MailRule {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        enabled: r.get::<_, i32>(2)? != 0,
+        account_id: account_id.filter(|s| !s.trim().is_empty()).map(AccountId::new),
+        match_mode: parse_rule_match_mode(&match_mode_str),
+        conditions,
+        actions,
+        stop_processing: r.get::<_, i32>(7)? != 0,
+        priority: r.get(8)?,
+        hit_count: r.get::<_, i64>(9)?.max(0) as u64,
+        last_hit_ts: r.get(10)?,
+        created_at_ts: r.get(11)?,
+        updated_at_ts: r.get(12)?,
+    })
+}
+
+pub fn list_mail_rules(conn: &mut Connection) -> StoreResult<Vec<MailRule>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, enabled, account_id, match_mode, conditions_json, actions_json,
+                stop_processing, priority, hit_count, last_hit_ts, created_at_ts, updated_at_ts
+         FROM mail_rules
+         ORDER BY priority ASC, created_at_ts ASC, id ASC",
+    )?;
+    let rows = stmt.query_map([], map_mail_rule)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn get_mail_rule(conn: &mut Connection, rule_id: &str) -> StoreResult<MailRule> {
+    conn.query_row(
+        "SELECT id, name, enabled, account_id, match_mode, conditions_json, actions_json,
+                stop_processing, priority, hit_count, last_hit_ts, created_at_ts, updated_at_ts
+         FROM mail_rules
+         WHERE id = ?1",
+        params![rule_id],
+        map_mail_rule,
+    )
+    .optional()?
+    .ok_or_else(|| StoreError::NotFound(format!("mail rule '{rule_id}'")))
+}
+
+pub fn upsert_mail_rule(
+    conn: &mut Connection,
+    rule: &MailRule,
+    now_ts: i64,
+) -> StoreResult<MailRule> {
+    let mut normalized = rule.clone();
+    plume_core::normalize_rule(&mut normalized);
+    validate_rule(&normalized).map_err(StoreError::InvalidState)?;
+
+    let id = {
+        let trimmed = normalized.id.trim();
+        if trimmed.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+
+    let existing: Option<(u64, Option<i64>, i64)> = conn
+        .query_row(
+            "SELECT hit_count, last_hit_ts, created_at_ts FROM mail_rules WHERE id = ?1",
+            params![&id],
+            |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+
+    let (hit_count, last_hit_ts, created_at_ts) = match existing {
+        Some((prev_hits, prev_last_hit, prev_created)) => (prev_hits, prev_last_hit, prev_created),
+        None => (
+            normalized.hit_count,
+            normalized.last_hit_ts,
+            if normalized.created_at_ts > 0 {
+                normalized.created_at_ts
+            } else {
+                now_ts
+            },
+        ),
+    };
+
+    let name = normalized.name.trim().to_owned();
+    let account_id = normalized
+        .account_id
+        .as_ref()
+        .map(|a| a.as_str().trim())
+        .filter(|s| !s.is_empty())
+        .map(AccountId::new);
+    let conditions_json = serde_json::to_string(&normalized.conditions)?;
+    let actions_json = serde_json::to_string(&normalized.actions)?;
+
+    conn.execute(
+        "INSERT INTO mail_rules (
+            id, name, enabled, account_id, match_mode, conditions_json, actions_json,
+            stop_processing, priority, hit_count, last_hit_ts, created_at_ts, updated_at_ts
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            enabled = excluded.enabled,
+            account_id = excluded.account_id,
+            match_mode = excluded.match_mode,
+            conditions_json = excluded.conditions_json,
+            actions_json = excluded.actions_json,
+            stop_processing = excluded.stop_processing,
+            priority = excluded.priority,
+            hit_count = excluded.hit_count,
+            last_hit_ts = excluded.last_hit_ts,
+            created_at_ts = excluded.created_at_ts,
+            updated_at_ts = excluded.updated_at_ts",
+        params![
+            &id,
+            &name,
+            i32::from(normalized.enabled),
+            account_id.as_ref().map(AccountId::as_str),
+            rule_match_mode_str(normalized.match_mode),
+            &conditions_json,
+            &actions_json,
+            i32::from(normalized.stop_processing),
+            normalized.priority,
+            hit_count as i64,
+            last_hit_ts,
+            created_at_ts,
+            now_ts,
+        ],
+    )?;
+
+    get_mail_rule(conn, &id)
+}
+
+pub fn delete_mail_rule(conn: &mut Connection, rule_id: &str) -> StoreResult<bool> {
+    let changed = conn.execute("DELETE FROM mail_rules WHERE id = ?1", params![rule_id])?;
+    Ok(changed > 0)
+}
+
+struct RuleCandidateRow {
+    summary: MessageSummary,
+    text_body: String,
+}
+
+fn load_inbox_rule_candidates(
+    conn: &Connection,
+    account_id: Option<&AccountId>,
+) -> StoreResult<Vec<RuleCandidateRow>> {
+    let base_select = "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
+                m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
+                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
+                COALESCE(b.text_body, '')
+         FROM messages m
+         LEFT JOIN message_bodies b
+           ON b.account_id = m.account_id
+          AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id)
+         WHERE m.is_draft = 0
+           AND m.snooze_until_ts IS NULL
+           AND (
+               lower(m.folder_path) = 'inbox'
+               OR EXISTS (
+                   SELECT 1 FROM folders f
+                   WHERE f.account_id = m.account_id
+                     AND f.path = m.folder_path
+                     AND f.special_use = 'inbox'
+               )
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM folders f
+               WHERE f.account_id = m.account_id
+                 AND f.path = m.folder_path
+                 AND f.special_use IN ('trash', 'drafts', 'sent', 'archive', 'all', 'junk')
+           )";
+
+    let map_row = |r: &Row<'_>| -> rusqlite::Result<RuleCandidateRow> {
+        let summary = map_message_summary(r)?;
+        let text_body: String = r.get(26)?;
+        Ok(RuleCandidateRow { summary, text_body })
+    };
+
+    let mut out = Vec::new();
+    if let Some(aid) = account_id {
+        let sql = format!("{base_select} AND m.account_id = ?1 ORDER BY m.date_ts DESC, m.id DESC");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![aid.as_str()], map_row)?;
+        for r in rows {
+            out.push(r?);
+        }
+    } else {
+        let sql = format!("{base_select} ORDER BY m.date_ts DESC, m.id DESC");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], map_row)?;
+        for r in rows {
+            out.push(r?);
+        }
+    }
+    Ok(out)
+}
+
+fn eval_rule_against_candidate(rule: &MailRule, candidate: &RuleCandidateRow) -> bool {
+    let to_addrs: Vec<String> = candidate
+        .summary
+        .to
+        .iter()
+        .map(|addr| addr.address.clone())
+        .collect();
+    let has_unsubscribe = candidate.summary.unsubscribe_url.is_some()
+        || candidate.summary.unsubscribe_mailto.is_some();
+    let input = RuleEvalInput {
+        account_id: candidate.summary.account_id.as_str(),
+        from_addr: &candidate.summary.from.address,
+        from_name: candidate.summary.from.name.as_deref(),
+        to_addrs: &to_addrs,
+        subject: &candidate.summary.subject,
+        snippet: &candidate.summary.snippet,
+        text_body: &candidate.text_body,
+        has_attachments: candidate.summary.has_attachments,
+        category: candidate.summary.category,
+        has_unsubscribe,
+    };
+    evaluate_rule(rule, &input)
+}
+
+pub fn preview_mail_rule(
+    conn: &mut Connection,
+    rule: &MailRule,
+    limit: usize,
+) -> StoreResult<RulePreviewResult> {
+    let mut normalized = rule.clone();
+    plume_core::normalize_rule(&mut normalized);
+    validate_rule(&normalized).map_err(StoreError::InvalidState)?;
+    let capped_limit = limit.clamp(1, 50);
+    let candidates = load_inbox_rule_candidates(conn, normalized.account_id.as_ref())?;
+
+    let mut matched_count = 0usize;
+    let mut samples = Vec::new();
+    for candidate in candidates {
+        if eval_rule_against_candidate(&normalized, &candidate) {
+            matched_count += 1;
+            if samples.len() < capped_limit {
+                samples.push(candidate.summary);
+            }
+        }
+    }
+
+    Ok(RulePreviewResult {
+        matched_count,
+        samples,
+    })
+}
+
+fn parse_rule_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn resolve_archive_folder_for_account(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    cache: &mut std::collections::HashMap<String, String>,
+) -> StoreResult<String> {
+    if let Some(cached) = cache.get(account_id) {
+        return Ok(cached.clone());
+    }
+    let resolved: Option<String> = tx
+        .query_row(
+            "SELECT path FROM folders
+             WHERE account_id = ?1 AND special_use IN ('archive', 'all')
+             ORDER BY CASE WHEN special_use = 'archive' THEN 0 ELSE 1 END
+             LIMIT 1",
+            params![account_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let resolved = match resolved {
+        Some(p) => Some(p),
+        None => tx
+            .query_row(
+                "SELECT path FROM folders
+                 WHERE account_id = ?1
+                   AND (lower(path) LIKE '%archive%'
+                        OR lower(path) LIKE '%all mail%'
+                        OR path LIKE '%归档%')
+                 ORDER BY CASE WHEN lower(path) LIKE '%archive%' THEN 0 ELSE 1 END
+                 LIMIT 1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()?,
+    };
+    let path = resolved.unwrap_or_else(|| "Archive".to_owned());
+    cache.insert(account_id.to_owned(), path.clone());
+    Ok(path)
+}
+
+fn resolve_move_target_for_account(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    requested: &str,
+    archive_cache: &mut std::collections::HashMap<String, String>,
+) -> StoreResult<String> {
+    let trimmed = requested.trim();
+    if let Some(exact) = tx
+        .query_row(
+            "SELECT path FROM folders WHERE account_id = ?1 AND path = ?2 LIMIT 1",
+            params![account_id, trimmed],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(exact);
+    }
+    if let Some(ci_match) = tx
+        .query_row(
+            "SELECT path FROM folders WHERE account_id = ?1 AND lower(path) = lower(?2) LIMIT 1",
+            params![account_id, trimmed],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    {
+        return Ok(ci_match);
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "archive" {
+        return resolve_archive_folder_for_account(tx, account_id, archive_cache);
+    }
+    if lower == "trash" {
+        let resolved: Option<String> = tx
+            .query_row(
+                "SELECT path FROM folders
+                 WHERE account_id = ?1 AND special_use = 'trash'
+                 LIMIT 1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let resolved = match resolved {
+            Some(p) => Some(p),
+            None => tx
+                .query_row(
+                    "SELECT path FROM folders
+                     WHERE account_id = ?1
+                       AND (lower(path) LIKE '%trash%'
+                            OR lower(path) LIKE '%deleted%'
+                            OR lower(path) LIKE '%bin%'
+                            OR path LIKE '%已删除%')
+                     LIMIT 1",
+                    params![account_id],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        };
+        return Ok(resolved.unwrap_or_else(|| "Trash".to_owned()));
+    }
+    if lower == "inbox" {
+        let resolved: Option<String> = tx
+            .query_row(
+                "SELECT path FROM folders
+                 WHERE account_id = ?1 AND (special_use = 'inbox' OR lower(path) = 'inbox')
+                 ORDER BY CASE WHEN special_use = 'inbox' THEN 0 ELSE 1 END
+                 LIMIT 1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        return Ok(resolved.unwrap_or_else(|| "INBOX".to_owned()));
+    }
+
+    Ok(trimmed.to_owned())
+}
+
+#[derive(Default)]
+struct CollectedRuleActions {
+    marked_read: bool,
+    starred: bool,
+    target_folder: Option<String>,
+    category_changed: Option<MailCategory>,
+    needs_reply_changed: Option<bool>,
+}
+
+fn fold_rule_actions(
+    tx: &rusqlite::Transaction<'_>,
+    account_id: &str,
+    actions: &[RuleAction],
+    current_category: &mut MailCategory,
+    current_category_source: &mut String,
+    archive_cache: &mut std::collections::HashMap<String, String>,
+    acc: &mut CollectedRuleActions,
+) -> StoreResult<()> {
+    for action in actions {
+        match action.kind {
+            RuleActionKind::MarkRead => {
+                acc.marked_read = true;
+            }
+            RuleActionKind::Star => {
+                acc.starred = true;
+            }
+            RuleActionKind::Archive => {
+                let archive_path =
+                    resolve_archive_folder_for_account(tx, account_id, archive_cache)?;
+                acc.target_folder = Some(archive_path);
+            }
+            RuleActionKind::MoveToFolder => {
+                if let Some(folder) = action
+                    .value
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let resolved =
+                        resolve_move_target_for_account(tx, account_id, folder, archive_cache)?;
+                    acc.target_folder = Some(resolved);
+                }
+            }
+            RuleActionKind::SetCategory => {
+                if let Some(cat) = action.value.as_deref().and_then(MailCategory::parse_loose)
+                    && !current_category_source.eq_ignore_ascii_case("manual")
+                {
+                    *current_category = cat;
+                    *current_category_source = "user_rule".to_owned();
+                    acc.category_changed = Some(cat);
+                }
+            }
+            RuleActionKind::MarkNeedsReply => {
+                if let Some(flag) = action.value.as_deref().and_then(parse_rule_bool) {
+                    acc.needs_reply_changed = Some(flag);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_collected_actions_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    summary: &MessageSummary,
+    acc: &CollectedRuleActions,
+) -> StoreResult<Option<FolderPath>> {
+    let msg_id = summary.id.as_str();
+    let account_id = summary.account_id.as_str();
+    let sibling_mid = summary
+        .message_id_header
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if acc.marked_read {
+        tx.execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![msg_id])?;
+        if let Some(hdr) = sibling_mid {
+            tx.execute(
+                "UPDATE messages SET is_read = 1 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![account_id, hdr],
+            )?;
+        }
+    }
+
+    if acc.starred {
+        tx.execute(
+            "UPDATE messages SET is_starred = 1 WHERE id = ?1",
+            params![msg_id],
+        )?;
+        if let Some(hdr) = sibling_mid {
+            tx.execute(
+                "UPDATE messages SET is_starred = 1 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![account_id, hdr],
+            )?;
+        }
+    }
+
+    if let Some(cat) = acc.category_changed {
+        tx.execute(
+            "UPDATE messages
+             SET mail_category = ?2, category_source = 'user_rule'
+             WHERE id = ?1 AND (category_source IS NULL OR category_source != 'manual')",
+            params![msg_id, cat.as_str()],
+        )?;
+        if let Some(hdr) = sibling_mid {
+            tx.execute(
+                "UPDATE messages
+                 SET mail_category = ?3, category_source = 'user_rule'
+                 WHERE account_id = ?1 AND message_id_header = ?2
+                   AND (category_source IS NULL OR category_source != 'manual')",
+                params![account_id, hdr, cat.as_str()],
+            )?;
+        }
+    }
+
+    if let Some(nr) = acc.needs_reply_changed {
+        tx.execute(
+            "UPDATE messages SET needs_reply = ?2 WHERE id = ?1",
+            params![msg_id, i32::from(nr)],
+        )?;
+        if let Some(hdr) = sibling_mid {
+            tx.execute(
+                "UPDATE messages SET needs_reply = ?3 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![account_id, hdr, i32::from(nr)],
+            )?;
+        }
+    }
+
+    let mut moved_to_folder = None;
+    if let Some(dest) = acc.target_folder.as_deref()
+        && !dest.eq_ignore_ascii_case(summary.folder_path.as_str())
+    {
+        let keep_needs_reply = acc.needs_reply_changed.is_some();
+        let is_true_duplicate = match sibling_mid {
+            Some(hdr) => {
+                tx.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM messages
+                        WHERE account_id = ?1 AND folder_path = ?2 AND message_id_header = ?3 AND id != ?4
+                    )",
+                    params![account_id, dest, hdr, msg_id],
+                    |r| r.get::<_, i32>(0),
+                )
+                .unwrap_or(0)
+                    != 0
+            }
+            None => false,
+        };
+
+        if is_true_duplicate {
+            tx.execute(
+                "DELETE FROM messages_fts WHERE message_id = ?1",
+                params![msg_id],
+            )?;
+            tx.execute("DELETE FROM messages WHERE id = ?1", params![msg_id])?;
+        } else {
+            let uid_collision: bool = tx
+                .query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM messages
+                        WHERE account_id = ?1 AND folder_path = ?2 AND uid = ?3 AND id != ?4
+                    )",
+                    params![account_id, dest, summary.uid.0, msg_id],
+                    |r| r.get::<_, i32>(0),
+                )
+                .unwrap_or(0)
+                != 0;
+
+            if uid_collision {
+                let max_uid: u32 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(uid), 0) FROM messages
+                         WHERE account_id = ?1 AND folder_path = ?2",
+                        params![account_id, dest],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                let new_uid = max_uid.max(0x7000_0000).saturating_add(1);
+                if keep_needs_reply {
+                    tx.execute(
+                        "UPDATE messages
+                         SET folder_path = ?2, uid = ?3, snooze_until_ts = NULL
+                         WHERE id = ?1",
+                        params![msg_id, dest, new_uid],
+                    )?;
+                } else {
+                    tx.execute(
+                        "UPDATE messages
+                         SET folder_path = ?2, uid = ?3, snooze_until_ts = NULL, needs_reply = 0
+                         WHERE id = ?1",
+                        params![msg_id, dest, new_uid],
+                    )?;
+                }
+            } else if keep_needs_reply {
+                tx.execute(
+                    "UPDATE messages
+                     SET folder_path = ?2, snooze_until_ts = NULL
+                     WHERE id = ?1",
+                    params![msg_id, dest],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE messages
+                     SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0
+                     WHERE id = ?1",
+                    params![msg_id, dest],
+                )?;
+            }
+        }
+        moved_to_folder = Some(FolderPath::new(dest));
+    }
+
+    Ok(moved_to_folder)
+}
+
+pub fn apply_mail_rule_to_existing(
+    conn: &mut Connection,
+    rule_id: &str,
+    now_ts: i64,
+) -> StoreResult<RuleRunResult> {
+    let rule = get_mail_rule(conn, rule_id)?;
+    validate_rule(&rule).map_err(StoreError::InvalidState)?;
+    let candidates = load_inbox_rule_candidates(conn, rule.account_id.as_ref())?;
+
+    let tx = conn.transaction()?;
+    let mut archive_cache: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut result = RuleRunResult::default();
+    let mut seen_accounts: std::collections::HashSet<AccountId> = std::collections::HashSet::new();
+
+    for candidate in candidates {
+        if !eval_rule_against_candidate(&rule, &candidate) {
+            continue;
+        }
+        let mut current_category = candidate.summary.category;
+        let mut current_source = candidate.summary.category_source.clone();
+        let mut acc = CollectedRuleActions::default();
+        fold_rule_actions(
+            &tx,
+            candidate.summary.account_id.as_str(),
+            &rule.actions,
+            &mut current_category,
+            &mut current_source,
+            &mut archive_cache,
+            &mut acc,
+        )?;
+        let moved_to_folder = apply_collected_actions_in_tx(&tx, &candidate.summary, &acc)?;
+
+        result.matched_count += 1;
+        result.affected_message_ids.push(candidate.summary.id.clone());
+        if seen_accounts.insert(candidate.summary.account_id.clone()) {
+            result
+                .affected_account_ids
+                .push(candidate.summary.account_id.clone());
+        }
+        result.affected_messages.push(RuleAffectedMessage {
+            message_id: candidate.summary.id,
+            account_id: candidate.summary.account_id,
+            original_folder: candidate.summary.folder_path,
+            uid: candidate.summary.uid,
+            marked_read: acc.marked_read,
+            starred: acc.starred,
+            moved_to_folder,
+            category_changed: acc.category_changed,
+        });
+    }
+
+    if result.matched_count > 0 {
+        tx.execute(
+            "UPDATE mail_rules
+             SET hit_count = hit_count + ?2, last_hit_ts = ?3
+             WHERE id = ?1",
+            params![&rule.id, result.matched_count as i64, now_ts],
+        )?;
+    }
+
+    tx.commit()?;
+    Ok(result)
+}
+
+pub fn apply_enabled_rules_to_message(
+    conn: &mut Connection,
+    message_id: &MessageId,
+    now_ts: i64,
+) -> StoreResult<RuleApplyMessageResult> {
+    let tx = conn.transaction()?;
+
+    let candidate: RuleCandidateRow = tx
+        .query_row(
+            "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
+                    m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
+                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                    m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
+                    COALESCE(b.text_body, '')
+             FROM messages m
+             LEFT JOIN message_bodies b
+               ON b.account_id = m.account_id
+              AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id)
+             WHERE m.id = ?1",
+            params![message_id.as_str()],
+            |r| {
+                let summary = map_message_summary(r)?;
+                let text_body: String = r.get(26)?;
+                Ok(RuleCandidateRow { summary, text_body })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
+
+    if candidate.summary.is_draft {
+        tx.commit()?;
+        return Ok(RuleApplyMessageResult::default());
+    }
+
+    let enabled_rules: Vec<MailRule> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, name, enabled, account_id, match_mode, conditions_json, actions_json,
+                    stop_processing, priority, hit_count, last_hit_ts, created_at_ts, updated_at_ts
+             FROM mail_rules
+             WHERE enabled = 1
+             ORDER BY priority ASC, created_at_ts ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], map_mail_rule)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        out
+    };
+
+    if enabled_rules.is_empty() {
+        tx.commit()?;
+        return Ok(RuleApplyMessageResult::default());
+    }
+
+    let to_addrs: Vec<String> = candidate
+        .summary
+        .to
+        .iter()
+        .map(|addr| addr.address.clone())
+        .collect();
+    let has_unsubscribe = candidate.summary.unsubscribe_url.is_some()
+        || candidate.summary.unsubscribe_mailto.is_some();
+
+    let mut current_category = candidate.summary.category;
+    let mut current_source = candidate.summary.category_source.clone();
+    let mut archive_cache: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut acc = CollectedRuleActions::default();
+    let mut matched_rule_ids = Vec::new();
+
+    for rule in &enabled_rules {
+        let eval_input = RuleEvalInput {
+            account_id: candidate.summary.account_id.as_str(),
+            from_addr: &candidate.summary.from.address,
+            from_name: candidate.summary.from.name.as_deref(),
+            to_addrs: &to_addrs,
+            subject: &candidate.summary.subject,
+            snippet: &candidate.summary.snippet,
+            text_body: &candidate.text_body,
+            has_attachments: candidate.summary.has_attachments,
+            category: current_category,
+            has_unsubscribe,
+        };
+        if !evaluate_rule(rule, &eval_input) {
+            continue;
+        }
+        matched_rule_ids.push(rule.id.clone());
+        fold_rule_actions(
+            &tx,
+            candidate.summary.account_id.as_str(),
+            &rule.actions,
+            &mut current_category,
+            &mut current_source,
+            &mut archive_cache,
+            &mut acc,
+        )?;
+        if rule.stop_processing {
+            break;
+        }
+    }
+
+    let target_folder = if !matched_rule_ids.is_empty() {
+        let moved = apply_collected_actions_in_tx(&tx, &candidate.summary, &acc)?;
+        for rid in &matched_rule_ids {
+            tx.execute(
+                "UPDATE mail_rules SET hit_count = hit_count + 1, last_hit_ts = ?2 WHERE id = ?1",
+                params![rid, now_ts],
+            )?;
+        }
+        moved
+    } else {
+        None
+    };
+
+    tx.commit()?;
+
+    Ok(RuleApplyMessageResult {
+        matched_rule_ids,
+        marked_read: acc.marked_read,
+        starred: acc.starred,
+        archived_or_moved: target_folder.is_some(),
+        target_folder,
+        category_changed: acc.category_changed,
+        needs_reply_changed: acc.needs_reply_changed,
+    })
 }
 
 pub fn get_message_summary(
@@ -4458,5 +5275,1308 @@ mod tests {
             infos[0].signature.as_deref(),
             Some("Best regards,\nAlice")
         );
+    }
+
+    #[tokio::test]
+    async fn mail_rules_schema_v4_crud_validation_and_message_exists() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        // Schema version 4 must be recorded and initialize_schema must remain idempotent
+        store
+            .exec(|conn| {
+                crate::schema::initialize_schema(conn)?;
+                let has_v4: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version = 4)",
+                    [],
+                    |r| r.get::<_, i32>(0),
+                )? != 0;
+                assert!(has_v4, "schema_version 4 must be recorded");
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        // message_exists returns false before insert, true after insert
+        let mid = MessageId::new("work:INBOX:501");
+        assert!(!store.message_exists(mid.clone()).await.unwrap());
+        store
+            .upsert_message(UpsertMessageInput {
+                id: mid.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(501),
+                message_id_header: Some("<m-501@example.com>".to_owned()),
+                thread_id: "t-501".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Hello".to_owned(),
+                from_name: Some("Bob".to_owned()),
+                from_addr: "bob@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_000_000,
+                snippet: "Hi".to_owned(),
+                text_body: "Hi".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 42,
+            })
+            .await
+            .unwrap();
+        assert!(store.message_exists(mid).await.unwrap());
+
+        // Invalid rule rejected by upsert_mail_rule
+        let bad_rule = MailRule {
+            id: String::new(),
+            name: "   ".to_owned(),
+            enabled: true,
+            account_id: None,
+            match_mode: RuleMatchMode::All,
+            conditions: vec![],
+            actions: vec![],
+            stop_processing: false,
+            priority: 10,
+            hit_count: 0,
+            last_hit_ts: None,
+            created_at_ts: 0,
+            updated_at_ts: 0,
+        };
+        assert!(matches!(
+            store.upsert_mail_rule(bad_rule, 1_750_000_010).await,
+            Err(StoreError::InvalidState(_))
+        ));
+
+        // Create two rules with different priorities (empty id gets generated UUID)
+        let r_low = store
+            .upsert_mail_rule(
+                MailRule {
+                    id: String::new(),
+                    name: "  Low Priority Rule  ".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::Any,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::Subject,
+                        op: plume_core::RuleConditionOp::Contains,
+                        value: "digest".to_owned(),
+                    }],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::MarkRead,
+                        value: None,
+                    }],
+                    stop_processing: false,
+                    priority: 50,
+                    hit_count: 3,
+                    last_hit_ts: Some(1_749_999_000),
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_000_010,
+            )
+            .await
+            .unwrap();
+        assert!(!r_low.id.is_empty());
+        assert_eq!(r_low.name, "Low Priority Rule");
+        assert_eq!(r_low.created_at_ts, 1_750_000_010);
+
+        let r_high = store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "vip-stripe".to_owned(),
+                    name: "VIP Stripe".to_owned(),
+                    enabled: true,
+                    account_id: Some(AccountId::new("work")),
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "stripe.com".to_owned(),
+                    }],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::Star,
+                        value: None,
+                    }],
+                    stop_processing: true,
+                    priority: 10,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_000_020,
+            )
+            .await
+            .unwrap();
+
+        // list_mail_rules returns priority ASC order
+        let listed = store.list_mail_rules().await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "vip-stripe");
+        assert_eq!(listed[1].id, r_low.id);
+
+        // Editing an existing rule preserves hit_count, last_hit_ts, and created_at_ts
+        let mut edited = r_low.clone();
+        edited.name = "Renamed Low Priority".to_owned();
+        edited.hit_count = 0;
+        edited.last_hit_ts = None;
+        edited.created_at_ts = 0;
+        let saved_edit = store
+            .upsert_mail_rule(edited, 1_750_000_099)
+            .await
+            .unwrap();
+        assert_eq!(saved_edit.name, "Renamed Low Priority");
+        assert_eq!(saved_edit.hit_count, 3);
+        assert_eq!(saved_edit.last_hit_ts, Some(1_749_999_000));
+        assert_eq!(saved_edit.created_at_ts, 1_750_000_010);
+        assert_eq!(saved_edit.updated_at_ts, 1_750_000_099);
+
+        let fetched = store.get_mail_rule(r_high.id.clone()).await.unwrap();
+        assert_eq!(fetched.account_id, Some(AccountId::new("work")));
+        assert!(fetched.stop_processing);
+
+        // Delete works and returns false on second delete
+        assert!(store.delete_mail_rule(r_high.id.clone()).await.unwrap());
+        assert!(!store.delete_mail_rule(r_high.id.clone()).await.unwrap());
+        assert!(matches!(
+            store.get_mail_rule(r_high.id).await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn preview_mail_rule_is_read_only_inbox_scoped_and_matches_body() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        let mut personal = sample_account();
+        personal.id = AccountId::new("personal");
+        personal.email = EmailAddress::new(Some("Alice".to_owned()), "alice@gmail.com");
+        store.upsert_account(personal).await.unwrap();
+
+        let mk = |account: &str,
+                  folder: &str,
+                  uid: u32,
+                  from: &str,
+                  subject: &str,
+                  snippet: &str,
+                  body: &str,
+                  date_ts: i64,
+                  is_draft: bool| UpsertMessageInput {
+            id: MessageId::new(format!("{account}:{folder}:{uid}")),
+            account_id: AccountId::new(account),
+            folder_path: FolderPath::new(folder),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<prev-{account}-{folder}-{uid}@ex.com>")),
+            thread_id: format!("t-prev-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some("Stripe".to_owned()),
+            from_addr: from.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts,
+            snippet: snippet.to_owned(),
+            text_body: body.to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size: 120,
+        };
+
+        // 2 matching work INBOX messages, 1 matching personal INBOX, plus non-Inbox & draft copies
+        store
+            .upsert_message(mk(
+                "work",
+                "INBOX",
+                1,
+                "billing@mail.stripe.com",
+                "Invoice #1",
+                "Short snippet",
+                "Detailed invoice body contains secret-token-xyz",
+                1000,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                "work",
+                "INBOX",
+                2,
+                "billing@stripe.com",
+                "Invoice #2",
+                "Short snippet",
+                "Another invoice with secret-token-xyz",
+                2000,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                "personal",
+                "INBOX",
+                3,
+                "billing@stripe.com",
+                "Personal Invoice",
+                "Short snippet",
+                "Personal secret-token-xyz",
+                3000,
+                false,
+            ))
+            .await
+            .unwrap();
+        // Excluded: Archive, Trash, Sent, Draft in INBOX, and lookalike domain
+        store
+            .upsert_message(mk(
+                "work",
+                "Archive",
+                4,
+                "billing@stripe.com",
+                "Archived Invoice",
+                "Short",
+                "secret-token-xyz",
+                4000,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                "work",
+                "Trash",
+                5,
+                "billing@stripe.com",
+                "Deleted Invoice",
+                "Short",
+                "secret-token-xyz",
+                5000,
+                false,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                "work",
+                "INBOX",
+                6,
+                "billing@stripe.com",
+                "Draft Invoice",
+                "Short",
+                "secret-token-xyz",
+                6000,
+                true,
+            ))
+            .await
+            .unwrap();
+        store
+            .upsert_message(mk(
+                "work",
+                "INBOX",
+                7,
+                "billing@evilstripe.com",
+                "Spoof Invoice",
+                "Short",
+                "secret-token-xyz",
+                7000,
+                false,
+            ))
+            .await
+            .unwrap();
+
+        let saved = store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "prev-rule".to_owned(),
+                    name: "Archive Stripe".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![
+                        RuleCondition {
+                            field: plume_core::RuleConditionField::FromDomain,
+                            op: plume_core::RuleConditionOp::Equals,
+                            value: "stripe.com".to_owned(),
+                        },
+                        RuleCondition {
+                            field: plume_core::RuleConditionField::Body,
+                            op: plume_core::RuleConditionOp::Contains,
+                            value: "secret-token-xyz".to_owned(),
+                        },
+                    ],
+                    actions: vec![
+                        RuleAction {
+                            kind: RuleActionKind::Archive,
+                            value: None,
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::MarkRead,
+                            value: None,
+                        },
+                    ],
+                    stop_processing: false,
+                    priority: 10,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_000_000,
+            )
+            .await
+            .unwrap();
+
+        // Preview across all accounts with limit = 2 -> matched_count = 3, samples = 2 newest
+        let all_preview = store.preview_mail_rule(saved.clone(), 2).await.unwrap();
+        assert_eq!(all_preview.matched_count, 3);
+        assert_eq!(all_preview.samples.len(), 2);
+        assert_eq!(all_preview.samples[0].id, MessageId::new("personal:INBOX:3"));
+        assert_eq!(all_preview.samples[1].id, MessageId::new("work:INBOX:2"));
+
+        // Account-scoped preview matches only work account (2 messages)
+        let mut work_only = saved.clone();
+        work_only.account_id = Some(AccountId::new("work"));
+        let work_preview = store.preview_mail_rule(work_only, 10).await.unwrap();
+        assert_eq!(work_preview.matched_count, 2);
+        assert_eq!(work_preview.samples.len(), 2);
+
+        // Strictly read-only: messages untouched and rule hit_count still 0
+        let m1 = store
+            .get_message_summary(MessageId::new("work:INBOX:1"))
+            .await
+            .unwrap();
+        assert_eq!(m1.folder_path, FolderPath::new("INBOX"));
+        assert!(!m1.is_read);
+        let rule_after = store.get_mail_rule("prev-rule".to_owned()).await.unwrap();
+        assert_eq!(rule_after.hit_count, 0);
+        assert_eq!(rule_after.last_hit_ts, None);
+    }
+
+    #[tokio::test]
+    async fn apply_mail_rule_to_existing_handles_uid_collision_and_user_rule_category_precedence() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("[Gmail]/All Mail"),
+                        display_name: "All Mail".to_owned(),
+                        special_use: SpecialUse::All,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let mk = |folder: &str, uid: u32, mid: &str, from: &str, subject: &str| UpsertMessageInput {
+            id: MessageId::new(format!("work:{folder}:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new(folder),
+            uid: MessageUid(uid),
+            message_id_header: Some(mid.to_owned()),
+            thread_id: format!("t-run-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some("CI Bot".to_owned()),
+            from_addr: from.to_owned(),
+            to: vec![EmailAddress::new(None, "alice@example.com")],
+            cc: vec![],
+            date_ts: 1_750_000_000 + i64::from(uid),
+            snippet: "Build notice".to_owned(),
+            text_body: "Build notice".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: true,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: true,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            raw_size: 100,
+        };
+
+        // Pre-existing UNRELATED message in [Gmail]/All Mail with UID 42!
+        store
+            .upsert_message(mk(
+                "[Gmail]/All Mail",
+                42,
+                "<unrelated-archive-42@example.com>",
+                "ceo@company.com",
+                "Board Deck — DO NOT DELETE",
+            ))
+            .await
+            .unwrap();
+
+        // Matching INBOX message ALSO has UID 42!
+        store
+            .upsert_message(mk(
+                "INBOX",
+                42,
+                "<ci-build-42@github.com>",
+                "notifications@github.com",
+                "CI Run failed: main",
+            ))
+            .await
+            .unwrap();
+
+        // Second matching INBOX message with a MANUAL category override (must keep 'manual')
+        let manual_msg_input = mk(
+            "INBOX",
+            43,
+            "<ci-build-43@github.com>",
+            "notifications@github.com",
+            "CI Run failed: release",
+        );
+        store.upsert_message(manual_msg_input.clone()).await.unwrap();
+        store
+            .set_message_category(
+                MessageId::new("work:INBOX:43"),
+                MailCategory::Primary,
+                "manual".to_owned(),
+                false,
+                1_750_000_010,
+            )
+            .await
+            .unwrap();
+
+        // Create a DISABLED rule (explicit Run Now still runs it)
+        let rule = store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "ci-cleanup".to_owned(),
+                    name: "Archive CI noise".to_owned(),
+                    enabled: false,
+                    account_id: Some(AccountId::new("work")),
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "github.com".to_owned(),
+                    }],
+                    actions: vec![
+                        RuleAction {
+                            kind: RuleActionKind::MarkRead,
+                            value: None,
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::Star,
+                            value: None,
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::SetCategory,
+                            value: Some("newsletters".to_owned()),
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::Archive,
+                            value: None,
+                        },
+                    ],
+                    stop_processing: false,
+                    priority: 20,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_000_100,
+            )
+            .await
+            .unwrap();
+
+        let res = store
+            .apply_mail_rule_to_existing(rule.id.clone(), 1_750_000_200)
+            .await
+            .unwrap();
+        assert_eq!(res.matched_count, 2);
+        assert_eq!(res.affected_message_ids.len(), 2);
+        assert_eq!(res.affected_account_ids, vec![AccountId::new("work")]);
+        assert_eq!(res.affected_messages.len(), 2);
+
+        let info_42 = res
+            .affected_messages
+            .iter()
+            .find(|m| m.message_id == MessageId::new("work:INBOX:42"))
+            .expect("affected metadata for uid 42");
+        assert_eq!(info_42.original_folder, FolderPath::new("INBOX"));
+        assert_eq!(info_42.uid, MessageUid(42));
+        assert!(info_42.marked_read);
+        assert!(info_42.starred);
+        assert_eq!(
+            info_42.moved_to_folder,
+            Some(FolderPath::new("[Gmail]/All Mail"))
+        );
+        assert_eq!(info_42.category_changed, Some(MailCategory::Newsletters));
+
+        // Unrelated archived message with UID 42 MUST still exist intact!
+        let unrelated = store
+            .get_message_summary(MessageId::new("work:[Gmail]/All Mail:42"))
+            .await
+            .unwrap();
+        assert_eq!(unrelated.subject, "Board Deck — DO NOT DELETE");
+        assert_eq!(unrelated.uid, MessageUid(42));
+
+        // Archived CI message 42 moved safely with reassigned UID, read+starred+user_rule category
+        let moved_42 = store
+            .get_message_summary(MessageId::new("work:INBOX:42"))
+            .await
+            .unwrap();
+        assert_eq!(moved_42.folder_path, FolderPath::new("[Gmail]/All Mail"));
+        assert_ne!(moved_42.uid, MessageUid(42));
+        assert!(moved_42.is_read);
+        assert!(moved_42.is_starred);
+        assert!(!moved_42.needs_reply);
+        assert_eq!(moved_42.category, MailCategory::Newsletters);
+        assert_eq!(moved_42.category_source, "user_rule");
+
+        // CI message 43 had 'manual' category -> preserved!
+        let moved_43 = store
+            .get_message_summary(MessageId::new("work:INBOX:43"))
+            .await
+            .unwrap();
+        assert_eq!(moved_43.category, MailCategory::Primary);
+        assert_eq!(moved_43.category_source, "manual");
+
+        // Rule hit_count & last_hit_ts updated
+        let updated_rule = store.get_mail_rule(rule.id).await.unwrap();
+        assert_eq!(updated_rule.hit_count, 2);
+        assert_eq!(updated_rule.last_hit_ts, Some(1_750_000_200));
+
+        // Re-upserting a message with category_source = 'user_rule' preserves 'user_rule'
+        let mut re_upsert = mk(
+            "[Gmail]/All Mail",
+            moved_42.uid.0,
+            "<ci-build-42@github.com>",
+            "notifications@github.com",
+            "CI Run failed: main",
+        );
+        re_upsert.id = moved_42.id.clone();
+        store.upsert_message(re_upsert).await.unwrap();
+        let after_upsert = store.get_message_summary(moved_42.id.clone()).await.unwrap();
+        assert_eq!(after_upsert.category, MailCategory::Newsletters);
+        assert_eq!(after_upsert.category_source, "user_rule");
+
+        // Backfill also preserves 'user_rule'
+        store.backfill_mail_categories().await.unwrap();
+        let after_backfill = store.get_message_summary(moved_42.id.clone()).await.unwrap();
+        assert_eq!(after_backfill.category, MailCategory::Newsletters);
+        assert_eq!(after_backfill.category_source, "user_rule");
+
+        // Manual reclassification still beats 'user_rule'
+        let after_manual = store
+            .set_message_category(
+                moved_42.id,
+                MailCategory::Primary,
+                "manual".to_owned(),
+                false,
+                1_750_000_300,
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_manual.category, MailCategory::Primary);
+        assert_eq!(after_manual.category_source, "manual");
+    }
+
+    #[tokio::test]
+    async fn apply_enabled_rules_to_message_respects_priority_category_chaining_and_stop_processing() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("Archive"),
+                        display_name: "Archive".to_owned(),
+                        special_use: SpecialUse::Archive,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        // Incoming Stripe invoice initially classified as Updates by default triage
+        let msg_id = MessageId::new("work:INBOX:701");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(701),
+                message_id_header: Some("<stripe-701@stripe.com>".to_owned()),
+                thread_id: "t-701".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Invoice #701 — Payment Receipt".to_owned(),
+                from_name: Some("Stripe Billing".to_owned()),
+                from_addr: "billing@stripe.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_100_000,
+                snippet: "Your receipt".to_owned(),
+                text_body: "Your Stripe invoice receipt is attached.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_message_summary(msg_id.clone()).await.unwrap().category,
+            MailCategory::Updates
+        );
+
+        // Disabled rule with highest priority (0) -> must be skipped!
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r0-disabled".to_owned(),
+                    name: "Disabled archive".to_owned(),
+                    enabled: false,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "stripe.com".to_owned(),
+                    }],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::Archive,
+                        value: None,
+                    }],
+                    stop_processing: true,
+                    priority: 0,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_100_001,
+            )
+            .await
+            .unwrap();
+
+        // Rule 1 (priority 10): promotes Stripe invoices to Primary + needs_reply = true
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r1-promote".to_owned(),
+                    name: "Promote Stripe to Primary".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "stripe.com".to_owned(),
+                    }],
+                    actions: vec![
+                        RuleAction {
+                            kind: RuleActionKind::SetCategory,
+                            value: Some("primary".to_owned()),
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::MarkNeedsReply,
+                            value: Some("true".to_owned()),
+                        },
+                    ],
+                    stop_processing: false,
+                    priority: 10,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_100_002,
+            )
+            .await
+            .unwrap();
+
+        // Rule 2 (priority 20): matches newly updated Category == Primary -> Star + stop_processing!
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r2-star-stop".to_owned(),
+                    name: "Star Primary Invoices and Stop".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![
+                        RuleCondition {
+                            field: plume_core::RuleConditionField::Category,
+                            op: plume_core::RuleConditionOp::Is,
+                            value: "primary".to_owned(),
+                        },
+                        RuleCondition {
+                            field: plume_core::RuleConditionField::Subject,
+                            op: plume_core::RuleConditionOp::Contains,
+                            value: "invoice".to_owned(),
+                        },
+                    ],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::Star,
+                        value: None,
+                    }],
+                    stop_processing: true,
+                    priority: 20,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_100_003,
+            )
+            .await
+            .unwrap();
+
+        // Rule 3 (priority 30): broad cleanup rule that MUST be stopped by Rule 2
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r3-archive".to_owned(),
+                    name: "Archive all receipts".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::Subject,
+                        op: plume_core::RuleConditionOp::Contains,
+                        value: "receipt".to_owned(),
+                    }],
+                    actions: vec![
+                        RuleAction {
+                            kind: RuleActionKind::MarkRead,
+                            value: None,
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::Archive,
+                            value: None,
+                        },
+                    ],
+                    stop_processing: false,
+                    priority: 30,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_100_004,
+            )
+            .await
+            .unwrap();
+
+        let res = store
+            .apply_enabled_rules_to_message(msg_id.clone(), 1_750_100_500)
+            .await
+            .unwrap();
+        assert_eq!(res.matched_rule_ids, vec!["r1-promote", "r2-star-stop"]);
+        assert!(res.starred);
+        assert!(!res.marked_read);
+        assert!(!res.archived_or_moved);
+        assert_eq!(res.target_folder, None);
+        assert_eq!(res.category_changed, Some(MailCategory::Primary));
+        assert_eq!(res.needs_reply_changed, Some(true));
+        assert!(res.applied_delta().starred);
+
+        let updated = store.get_message_summary(msg_id).await.unwrap();
+        assert_eq!(updated.folder_path, FolderPath::new("INBOX"));
+        assert!(updated.is_starred);
+        assert!(!updated.is_read);
+        assert!(updated.needs_reply);
+        assert_eq!(updated.category, MailCategory::Primary);
+        assert_eq!(updated.category_source, "user_rule");
+
+        // Hit counters updated only on matched rules
+        assert_eq!(store.get_mail_rule("r0-disabled".to_owned()).await.unwrap().hit_count, 0);
+        assert_eq!(store.get_mail_rule("r1-promote".to_owned()).await.unwrap().hit_count, 1);
+        assert_eq!(
+            store.get_mail_rule("r1-promote".to_owned()).await.unwrap().last_hit_ts,
+            Some(1_750_100_500)
+        );
+        assert_eq!(store.get_mail_rule("r2-star-stop".to_owned()).await.unwrap().hit_count, 1);
+        assert_eq!(store.get_mail_rule("r3-archive".to_owned()).await.unwrap().hit_count, 0);
+
+        // A non-Stripe receipt skips r1 & r2 and matches r3 (Archive + MarkRead)
+        let msg2_id = MessageId::new("work:INBOX:702");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg2_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(702),
+                message_id_header: Some("<other-702@shop.io>".to_owned()),
+                thread_id: "t-702".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Your Receipt #99".to_owned(),
+                from_name: Some("Shop".to_owned()),
+                from_addr: "billing@shop.io".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_100_600,
+                snippet: "Receipt".to_owned(),
+                text_body: "Receipt".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 64,
+            })
+            .await
+            .unwrap();
+
+        let res2 = store
+            .apply_enabled_rules_to_message(msg2_id.clone(), 1_750_100_700)
+            .await
+            .unwrap();
+        assert_eq!(res2.matched_rule_ids, vec!["r3-archive"]);
+        assert!(res2.marked_read);
+        assert!(res2.archived_or_moved);
+        assert_eq!(res2.target_folder, Some(FolderPath::new("Archive")));
+
+        let msg2_after = store.get_message_summary(msg2_id).await.unwrap();
+        assert_eq!(msg2_after.folder_path, FolderPath::new("Archive"));
+        assert!(msg2_after.is_read);
+        assert_eq!(store.get_mail_rule("r3-archive".to_owned()).await.unwrap().hit_count, 1);
+
+        // Missing message returns NotFound
+        assert!(matches!(
+            store
+                .apply_enabled_rules_to_message(MessageId::new("work:INBOX:9999"), 1_750_100_800)
+                .await,
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn move_to_folder_resolves_special_use_and_treats_inbox_case_alias_as_noop() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("[Gmail]/All Mail"),
+                        display_name: "All Mail".to_owned(),
+                        special_use: SpecialUse::All,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let msg_archive = MessageId::new("work:INBOX:801");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_archive.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(801),
+                message_id_header: Some("<gmail-801@stripe.com>".to_owned()),
+                thread_id: "t-801".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Archive me via MoveToFolder".to_owned(),
+                from_name: Some("Stripe".to_owned()),
+                from_addr: "billing@stripe.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_200_000,
+                snippet: "receipt".to_owned(),
+                text_body: "receipt".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 100,
+            })
+            .await
+            .unwrap();
+
+        // Rule uses MoveToFolder("Archive") -> must resolve to "[Gmail]/All Mail" locally!
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r-move-archive".to_owned(),
+                    name: "Move Stripe to Archive".to_owned(),
+                    enabled: true,
+                    account_id: Some(AccountId::new("work")),
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "stripe.com".to_owned(),
+                    }],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::MoveToFolder,
+                        value: Some("Archive".to_owned()),
+                    }],
+                    stop_processing: false,
+                    priority: 1,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_200_001,
+            )
+            .await
+            .unwrap();
+
+        let res = store
+            .apply_enabled_rules_to_message(msg_archive.clone(), 1_750_200_010)
+            .await
+            .unwrap();
+        assert!(res.archived_or_moved);
+        assert_eq!(res.target_folder, Some(FolderPath::new("[Gmail]/All Mail")));
+        let after = store.get_message_summary(msg_archive).await.unwrap();
+        assert_eq!(after.folder_path, FolderPath::new("[Gmail]/All Mail"));
+
+        // Now test MoveToFolder("inbox") on an "INBOX" message -> MUST be treated as a no-op!
+        let msg_noop = MessageId::new("work:INBOX:802");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_noop.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(802),
+                message_id_header: Some("<noop-802@acme.io>".to_owned()),
+                thread_id: "t-802".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Stay in Inbox".to_owned(),
+                from_name: Some("Acme".to_owned()),
+                from_addr: "hello@acme.io".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_200_005,
+                snippet: "hello".to_owned(),
+                text_body: "hello".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 100,
+            })
+            .await
+            .unwrap();
+
+        store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r-move-inbox".to_owned(),
+                    name: "Move Acme to lowercase inbox".to_owned(),
+                    enabled: true,
+                    account_id: Some(AccountId::new("work")),
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::FromDomain,
+                        op: plume_core::RuleConditionOp::Equals,
+                        value: "acme.io".to_owned(),
+                    }],
+                    actions: vec![RuleAction {
+                        kind: RuleActionKind::MoveToFolder,
+                        value: Some("inbox".to_owned()),
+                    }],
+                    stop_processing: false,
+                    priority: 2,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_200_002,
+            )
+            .await
+            .unwrap();
+
+        let noop_res = store
+            .apply_enabled_rules_to_message(msg_noop.clone(), 1_750_200_020)
+            .await
+            .unwrap();
+        assert_eq!(noop_res.matched_rule_ids, vec!["r-move-inbox"]);
+        assert!(
+            !noop_res.archived_or_moved,
+            "moving INBOX -> inbox must be a no-op"
+        );
+        assert_eq!(noop_res.target_folder, None);
+        let noop_after = store.get_message_summary(msg_noop).await.unwrap();
+        assert_eq!(noop_after.folder_path, FolderPath::new("INBOX"));
+    }
+
+    #[tokio::test]
+    async fn rules_skip_drafts_and_snoozed_inbox_messages() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store
+            .upsert_folders(
+                AccountId::new("work"),
+                vec![
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: AccountId::new("work"),
+                        path: FolderPath::new("Archive"),
+                        display_name: "Archive".to_owned(),
+                        special_use: SpecialUse::Archive,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        // Draft message in INBOX (is_draft = true)
+        let draft_id = MessageId::new("work:INBOX:810");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: draft_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(810),
+                message_id_header: Some("<draft-810@work.io>".to_owned()),
+                thread_id: "t-810".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Draft Invoice Note".to_owned(),
+                from_name: Some("Me".to_owned()),
+                from_addr: "alice@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "bob@example.com")],
+                cc: vec![],
+                date_ts: 1_750_300_000,
+                snippet: "draft".to_owned(),
+                text_body: "draft".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: true,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 64,
+            })
+            .await
+            .unwrap();
+
+        // Snoozed message in INBOX (snooze_until_ts = Some(...))
+        let snoozed_id = MessageId::new("work:INBOX:811");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: snoozed_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(811),
+                message_id_header: Some("<snoozed-811@work.io>".to_owned()),
+                thread_id: "t-811".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Snoozed Invoice Reminder".to_owned(),
+                from_name: Some("Billing".to_owned()),
+                from_addr: "billing@vendor.io".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_300_005,
+                snippet: "snoozed".to_owned(),
+                text_body: "snoozed".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: Some(1_750_900_000),
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 64,
+            })
+            .await
+            .unwrap();
+
+        let rule = store
+            .upsert_mail_rule(
+                MailRule {
+                    id: "r-invoice-archive".to_owned(),
+                    name: "Archive all invoices".to_owned(),
+                    enabled: true,
+                    account_id: None,
+                    match_mode: RuleMatchMode::All,
+                    conditions: vec![RuleCondition {
+                        field: plume_core::RuleConditionField::Subject,
+                        op: plume_core::RuleConditionOp::Contains,
+                        value: "Invoice".to_owned(),
+                    }],
+                    actions: vec![
+                        RuleAction {
+                            kind: RuleActionKind::Star,
+                            value: None,
+                        },
+                        RuleAction {
+                            kind: RuleActionKind::Archive,
+                            value: None,
+                        },
+                    ],
+                    stop_processing: false,
+                    priority: 1,
+                    hit_count: 0,
+                    last_hit_ts: None,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_750_300_010,
+            )
+            .await
+            .unwrap();
+
+        // 1. Draft in INBOX must be ignored by apply_enabled_rules_to_message
+        let draft_res = store
+            .apply_enabled_rules_to_message(draft_id.clone(), 1_750_300_020)
+            .await
+            .unwrap();
+        assert!(draft_res.matched_rule_ids.is_empty());
+        assert!(!draft_res.archived_or_moved);
+        let draft_after = store.get_message_summary(draft_id).await.unwrap();
+        assert_eq!(draft_after.folder_path, FolderPath::new("INBOX"));
+        assert!(!draft_after.is_starred);
+
+        // 2. Snoozed message in INBOX must be excluded from preview and retroactive apply
+        let preview = store.preview_mail_rule(rule.clone(), 10).await.unwrap();
+        assert_eq!(preview.matched_count, 0);
+        let run_res = store
+            .apply_mail_rule_to_existing(rule.id.clone(), 1_750_300_030)
+            .await
+            .unwrap();
+        assert_eq!(run_res.matched_count, 0);
+        let snoozed_after = store.get_message_summary(snoozed_id).await.unwrap();
+        assert_eq!(snoozed_after.folder_path, FolderPath::new("INBOX"));
+        assert_eq!(snoozed_after.snooze_until_ts, Some(1_750_900_000));
+        assert!(!snoozed_after.is_starred);
+        assert_eq!(store.get_mail_rule(rule.id).await.unwrap().hit_count, 0);
     }
 }

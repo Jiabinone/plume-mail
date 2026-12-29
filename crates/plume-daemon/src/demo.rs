@@ -1,15 +1,101 @@
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountProtocol, AttachmentMeta, EmailAddress,
-    FolderInfo, FolderPath, MessageId, MessageUid, SendRequest, SpecialUse,
+    FolderInfo, FolderPath, MailRule, MessageId, MessageUid, RuleAction, RuleActionKind,
+    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, SendRequest, SpecialUse,
 };
 use plume_store::{Store, UpsertMessageInput};
 
-pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError> {
-    if !store.list_account_configs().await?.is_empty() {
+async fn seed_demo_rules_if_empty(store: &Store, now: i64) -> Result<(), plume_store::StoreError> {
+    if !store.list_mail_rules().await?.is_empty() {
         return Ok(());
     }
 
+    let rules = vec![
+        MailRule {
+            id: "demo-rule-github-security".to_owned(),
+            name: "GitHub 安全提醒自动标星".to_owned(),
+            enabled: true,
+            account_id: None,
+            match_mode: RuleMatchMode::All,
+            conditions: vec![
+                RuleCondition {
+                    field: RuleConditionField::FromDomain,
+                    op: RuleConditionOp::Equals,
+                    value: "github.com".to_owned(),
+                },
+                RuleCondition {
+                    field: RuleConditionField::Subject,
+                    op: RuleConditionOp::Contains,
+                    value: "security".to_owned(),
+                },
+            ],
+            actions: vec![
+                RuleAction {
+                    kind: RuleActionKind::Star,
+                    value: None,
+                },
+                RuleAction {
+                    kind: RuleActionKind::SetCategory,
+                    value: Some("primary".to_owned()),
+                },
+            ],
+            stop_processing: true,
+            priority: 0,
+            hit_count: 0,
+            last_hit_ts: None,
+            created_at_ts: now - 3600,
+            updated_at_ts: now - 3600,
+        },
+        MailRule {
+            id: "demo-rule-promo-archive".to_owned(),
+            name: "推广促销自动归档".to_owned(),
+            enabled: false,
+            account_id: None,
+            match_mode: RuleMatchMode::All,
+            conditions: vec![
+                RuleCondition {
+                    field: RuleConditionField::Category,
+                    op: RuleConditionOp::Is,
+                    value: "promotions".to_owned(),
+                },
+                RuleCondition {
+                    field: RuleConditionField::HasUnsubscribe,
+                    op: RuleConditionOp::Is,
+                    value: "true".to_owned(),
+                },
+            ],
+            actions: vec![
+                RuleAction {
+                    kind: RuleActionKind::MarkRead,
+                    value: None,
+                },
+                RuleAction {
+                    kind: RuleActionKind::Archive,
+                    value: None,
+                },
+            ],
+            stop_processing: false,
+            priority: 10,
+            hit_count: 0,
+            last_hit_ts: None,
+            created_at_ts: now - 1800,
+            updated_at_ts: now - 1800,
+        },
+    ];
+
+    for rule in rules {
+        store.upsert_mail_rule(rule, now).await?;
+    }
+    Ok(())
+}
+
+pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    if !store.list_account_configs().await?.is_empty() {
+        seed_demo_rules_if_empty(store, now).await?;
+        return Ok(());
+    }
 
     let accounts = vec![
         AccountConfig {
@@ -744,6 +830,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             now - 180,
         )
         .await;
+
+    seed_demo_rules_if_empty(store, now).await?;
 
     Ok(())
 }

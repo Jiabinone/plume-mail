@@ -6,8 +6,9 @@ use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use plume_core::{
-    AiBackend, AiCliInfo, AiCliPreset, AiCliProtocol, AiConfig, AiModelInfo, AiSummaryResult,
-    AiTestResult, AiTodoItem, CoreError, MailCategory, OpenAiProtocol, Result, SecretValue,
+    AccountId, AiBackend, AiCliInfo, AiCliPreset, AiCliProtocol, AiConfig, AiModelInfo,
+    AiSummaryResult, AiTestResult, AiTodoItem, CoreError, MailCategory, MailRule, OpenAiProtocol,
+    Result, RuleAction, RuleCondition, RuleMatchMode, SecretValue, validate_rule,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,6 +47,26 @@ pub struct AiSubscriptionDigestOutput {
     pub headline: String,
     #[serde(default)]
     pub items: Vec<AiSubscriptionDigestOutputItem>,
+}
+
+/// Structured mail rule draft emitted by the AI model prior to validation and [`MailRule`] construction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiParsedRuleDraft {
+    /// Short, user-facing display name for the proposed rule.
+    pub name: String,
+    /// Logical combinator (`all` or `any`) across all rule conditions.
+    #[serde(default)]
+    pub match_mode: RuleMatchMode,
+    /// Non-empty list of deterministic matching predicates (1..=10).
+    pub conditions: Vec<RuleCondition>,
+    /// Non-empty list of non-destructive actions to execute when matched (1..=6).
+    pub actions: Vec<RuleAction>,
+    /// Whether lower-priority rules should stop executing after this rule matches.
+    #[serde(default)]
+    pub stop_processing: bool,
+    /// Concise explanation describing what the proposed rule matches and does.
+    #[serde(default)]
+    pub explanation: String,
 }
 
 #[derive(Clone)]
@@ -1448,6 +1469,105 @@ impl AiClient {
             headline: fallback_headline,
             items: fallback_items,
         })
+    }
+
+    /// Translates a natural-language Chinese or English mail automation request into a validated
+    /// [`MailRule`] draft and concise user-facing explanation without persisting anything.
+    pub async fn parse_mail_rule(
+        &self,
+        prompt: &str,
+        account_id: Option<AccountId>,
+        available_folders: &[String],
+        target_language: Option<&str>,
+    ) -> Result<(MailRule, String)> {
+        let trimmed_prompt = prompt.trim();
+        if trimmed_prompt.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "rule prompt must not be empty".to_owned(),
+            ));
+        }
+
+        let lang_instruction = match target_language.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(code) => format!(
+                "Write `name` (concise, <= 60 chars) and `explanation` (1 concise sentence) strictly in {}.",
+                describe_language(code)
+            ),
+            None => "Write `name` (concise, <= 60 chars) and `explanation` (1 concise sentence) in the same language as the user's request.".to_owned(),
+        };
+
+        let system = format!(
+            "You are a deterministic email rule compiler for Plume Mail. Translate the user's request into a single JSON object matching:\n\
+             {{\"name\":\"...\",\"match_mode\":\"all|any\",\"conditions\":[{{\"field\":\"...\",\"op\":\"...\",\"value\":\"...\"}}],\"actions\":[{{\"kind\":\"...\",\"value\":null|\"...\"}}],\"stop_processing\":false,\"explanation\":\"...\"}}\n\
+             STRICT SCHEMA RULES:\n\
+             - match_mode: ONLY \"all\" or \"any\".\n\
+             - conditions (1 to 10 items):\n\
+               - field: ONLY one of \"from\", \"from_domain\", \"to\", \"subject\", \"body\", \"has_attachment\", \"category\", \"has_unsubscribe\".\n\
+               - op: ONLY one of \"contains\", \"not_contains\", \"equals\", \"ends_with\", \"is\".\n\
+               - For \"from_domain\", use op \"equals\" with a bare domain like \"stripe.com\" (no @ prefix).\n\
+               - For \"has_attachment\" or \"has_unsubscribe\", use op \"is\" with value \"true\" or \"false\".\n\
+               - For \"category\", use op \"is\" with value one of \"primary\", \"promotions\", \"newsletters\", \"updates\".\n\
+             - actions (1 to 6 items):\n\
+               - kind: ONLY one of \"mark_read\", \"star\", \"archive\", \"move_to_folder\", \"set_category\", \"mark_needs_reply\".\n\
+               - \"mark_read\", \"star\", \"archive\" MUST set \"value\": null.\n\
+               - \"move_to_folder\" MUST set \"value\" to a non-empty folder path (prefer one from Available folders if relevant).\n\
+               - \"set_category\" MUST set \"value\" to one of \"primary\", \"promotions\", \"newsletters\", \"updates\".\n\
+               - \"mark_needs_reply\" MUST set \"value\" to \"true\" or \"false\".\n\
+             - SAFETY: NEVER output delete, forward, or auto_reply actions. Only non-destructive actions listed above are permitted.\n\
+             - Return ONLY strict JSON with no prose or commentary. {lang_instruction}"
+        );
+
+        let user = if available_folders.is_empty() {
+            format!("User rule request:\n{trimmed_prompt}")
+        } else {
+            format!(
+                "Available folders: {}\n\nUser rule request:\n{trimmed_prompt}",
+                available_folders.join(", ")
+            )
+        };
+
+        let raw = self.complete(&system, &user).await?;
+        let cleaned = strip_code_fences(&raw).trim();
+        let draft: AiParsedRuleDraft = serde_json::from_str(cleaned).map_err(|e| {
+            CoreError::Protocol(format!("AI produced an unsupported or malformed rule: {e}"))
+        })?;
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let name = draft.name.trim().to_owned();
+        let explanation = {
+            let trimmed = draft.explanation.trim();
+            if trimmed.is_empty() {
+                name.clone()
+            } else {
+                trimmed.to_owned()
+            }
+        };
+
+        let mut rule = MailRule {
+            id: uuid::Uuid::new_v4().to_string(),
+            name,
+            enabled: true,
+            account_id,
+            match_mode: draft.match_mode,
+            conditions: draft.conditions,
+            actions: draft.actions,
+            stop_processing: draft.stop_processing,
+            priority: 0,
+            hit_count: 0,
+            last_hit_ts: None,
+            created_at_ts: now,
+            updated_at_ts: now,
+        };
+
+        plume_core::normalize_rule(&mut rule);
+
+        validate_rule(&rule).map_err(|reason| {
+            CoreError::InvalidArgument(format!("AI generated an invalid mail rule: {reason}"))
+        })?;
+
+        Ok((rule, explanation))
     }
 }
 
@@ -2959,5 +3079,157 @@ mod tests {
         assert!(reqs[0].contains("acc:INBOX:10"));
         assert!(reqs[0].contains("TLDR Tech"));
         assert!(reqs[1].contains("English"));
+    }
+
+    #[tokio::test]
+    async fn parse_mail_rule_parses_fenced_json_and_rejects_invalid_or_destructive_rules() {
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let replies = [
+                r#"{"choices":[{"message":{"content":"```json\n{\"name\":\"Stripe 发票自动标星\",\"match_mode\":\"all\",\"conditions\":[{\"field\":\"from_domain\",\"op\":\"equals\",\"value\":\"stripe.com\"},{\"field\":\"subject\",\"op\":\"contains\",\"value\":\"Invoice\"}],\"actions\":[{\"kind\":\"star\",\"value\":null},{\"kind\":\"set_category\",\"value\":\"primary\"}],\"stop_processing\":true,\"explanation\":\"自动将来自 Stripe 且主题包含 Invoice 的邮件标星并归类为主要。\"}\n```"}}]}"#,
+                r#"{"choices":[{"message":{"content":"{\"name\":\"Delete spam\",\"match_mode\":\"all\",\"conditions\":[{\"field\":\"category\",\"op\":\"is\",\"value\":\"promotions\"}],\"actions\":[{\"kind\":\"delete\",\"value\":null}],\"stop_processing\":false,\"explanation\":\"Deletes promo emails\"}"}}]}"#,
+                r#"{"choices":[{"message":{"content":"{\"name\":\"Broken rule\",\"match_mode\":\"all\",\"conditions\":[],\"actions\":[{\"kind\":\"star\",\"value\":null}],\"stop_processing\":false,\"explanation\":\"Missing conditions\"}"}}]}"#,
+            ];
+            for body in replies {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .await
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // 0. Empty prompt is rejected before hitting the server
+        let empty_err = client
+            .parse_mail_rule("   ", None, &[], Some("zh-CN"))
+            .await
+            .unwrap_err();
+        assert!(matches!(empty_err, CoreError::InvalidArgument(_)));
+
+        // 1. Valid fenced JSON returns a validated MailRule draft + explanation
+        let folders = vec!["INBOX".to_owned(), "Archive".to_owned(), "Finance".to_owned()];
+        let (rule, explanation) = client
+            .parse_mail_rule(
+                "把所有来自 Stripe 且主题含 Invoice 的邮件标星并归类为主要",
+                Some(plume_core::AccountId::new("work")),
+                &folders,
+                Some("zh-CN"),
+            )
+            .await
+            .unwrap();
+        assert!(!rule.id.is_empty());
+        assert_eq!(rule.name, "Stripe 发票自动标星");
+        assert!(rule.enabled);
+        assert_eq!(
+            rule.account_id.as_ref().map(plume_core::AccountId::as_str),
+            Some("work")
+        );
+        assert_eq!(rule.match_mode, plume_core::RuleMatchMode::All);
+        assert_eq!(rule.conditions.len(), 2);
+        assert_eq!(rule.actions.len(), 2);
+        assert!(rule.stop_processing);
+        assert!(rule.created_at_ts > 0);
+        assert_eq!(rule.updated_at_ts, rule.created_at_ts);
+        assert_eq!(
+            explanation,
+            "自动将来自 Stripe 且主题包含 Invoice 的邮件标星并归类为主要。"
+        );
+        assert!(plume_core::validate_rule(&rule).is_ok());
+
+        // 2. Unsupported destructive action (`delete`) is rejected cleanly
+        let delete_err = client
+            .parse_mail_rule("Delete all promotions", None, &[], Some("en"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(delete_err, CoreError::Protocol(_) | CoreError::InvalidArgument(_)),
+            "expected protocol/invalid error for unsupported action, got {delete_err:?}"
+        );
+
+        // 3. Semantically invalid rule (empty conditions) is rejected by validate_rule
+        let invalid_err = client
+            .parse_mail_rule("Star everything", None, &[], Some("en"))
+            .await
+            .unwrap_err();
+        assert!(matches!(invalid_err, CoreError::InvalidArgument(_)));
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].contains("Finance"));
+        assert!(reqs[0].contains("Simplified Chinese (zh-CN)"));
+        assert!(reqs[0].contains("NEVER output delete"));
+    }
+
+    #[tokio::test]
+    async fn parse_mail_rule_normalizes_loose_ai_fields_and_values() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let body = r#"{"choices":[{"message":{"content":"{\"name\":\"  Clean promo newsletters  \",\"match_mode\":\"all\",\"conditions\":[{\"field\":\"from_domain\",\"op\":\"is\",\"value\":\"@Stripe.COM\"},{\"field\":\"has_attachment\",\"op\":\"equals\",\"value\":\"TRUE\"},{\"field\":\"category\",\"op\":\"equals\",\"value\":\"promo\"}],\"actions\":[{\"kind\":\"star\",\"value\":\"ignored\"},{\"kind\":\"set_category\",\"value\":\"newsletter\"},{\"kind\":\"mark_needs_reply\",\"value\":\" FALSE \"}],\"stop_processing\":false,\"explanation\":\"  Canonicalizes loose AI output.  \"}"}}]}"#;
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        let (rule, explanation) = client
+            .parse_mail_rule("Normalize promo newsletters", None, &[], Some("en"))
+            .await
+            .unwrap();
+
+        assert_eq!(rule.name, "Clean promo newsletters");
+        assert_eq!(explanation, "Canonicalizes loose AI output.");
+        assert_eq!(rule.conditions[0].op, plume_core::RuleConditionOp::Equals);
+        assert_eq!(rule.conditions[0].value, "stripe.com");
+        assert_eq!(rule.conditions[1].op, plume_core::RuleConditionOp::Is);
+        assert_eq!(rule.conditions[1].value, "true");
+        assert_eq!(rule.conditions[2].op, plume_core::RuleConditionOp::Is);
+        assert_eq!(rule.conditions[2].value, "promotions");
+        assert_eq!(rule.actions[0].value, None);
+        assert_eq!(rule.actions[1].value.as_deref(), Some("newsletters"));
+        assert_eq!(rule.actions[2].value.as_deref(), Some("false"));
+        assert!(plume_core::validate_rule(&rule).is_ok());
     }
 }

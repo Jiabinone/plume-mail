@@ -1,8 +1,8 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
-    AppSettings, FolderPath, MailCategory, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, SenderPreference, SmartFolder, SmartFolderCounts,
-    TempMessage,
+    AppSettings, FolderPath, MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageSummary,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, RulePreviewResult, SenderPreference, SmartFolder,
+    SmartFolderCounts, TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -395,6 +395,44 @@ pub struct AiDigestSubscriptionsResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleUpsertParams {
+    pub rule: MailRule,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleDeleteParams {
+    pub rule_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RulePreviewParams {
+    pub rule: MailRule,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuleRunParams {
+    pub rule_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiParseRuleParams {
+    pub prompt: String,
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
+    #[serde(default)]
+    pub target_language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiParseRuleResult {
+    pub rule: MailRule,
+    pub explanation: String,
+    pub preview: RulePreviewResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSummarizeStreamParams {
     pub message_id: MessageId,
     #[serde(default)]
@@ -584,9 +622,10 @@ pub use plume_core::{
     AccountInfo as ProtoAccountInfo, AiSummaryResult as ProtoAiSummaryResult,
     AiTodoItem as ProtoAiTodoItem, DraftRequest as ProtoDraftRequest,
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo,
-    MailCategory as ProtoMailCategory, MessageDetail as ProtoMessageDetail,
-    ProviderPreset as ProtoProviderPreset, SendRequest as ProtoSendRequest,
-    SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
+    MailCategory as ProtoMailCategory, MailRule as ProtoMailRule,
+    MessageDetail as ProtoMessageDetail, ProviderPreset as ProtoProviderPreset,
+    RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
+    SendRequest as ProtoSendRequest, SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
 
 fn default_limit() -> usize {
@@ -930,5 +969,90 @@ mod tests {
         assert_eq!(dig_back.items.len(), 1);
         assert_eq!(dig_back.items[0].sender_name, "TLDR Tech");
         assert_eq!(dig_back.generated_at_ts, 1_735_300_123);
+    }
+
+    #[test]
+    fn mail_rule_rpc_params_and_results_roundtrip() {
+        let rule = MailRule {
+            id: "rule-stripe".to_owned(),
+            name: "Star Stripe invoices".to_owned(),
+            enabled: true,
+            account_id: Some(AccountId::new("work")),
+            match_mode: plume_core::RuleMatchMode::All,
+            conditions: vec![plume_core::RuleCondition {
+                field: plume_core::RuleConditionField::FromDomain,
+                op: plume_core::RuleConditionOp::Equals,
+                value: "stripe.com".to_owned(),
+            }],
+            actions: vec![plume_core::RuleAction {
+                kind: plume_core::RuleActionKind::Star,
+                value: None,
+            }],
+            stop_processing: true,
+            priority: 0,
+            hit_count: 3,
+            last_hit_ts: Some(1_735_300_000),
+            created_at_ts: 1_735_200_000,
+            updated_at_ts: 1_735_300_000,
+        };
+
+        let upsert = RuleUpsertParams { rule: rule.clone() };
+        let upsert_back: RuleUpsertParams =
+            serde_json::from_value(serde_json::to_value(&upsert).unwrap()).unwrap();
+        assert_eq!(upsert_back.rule, rule);
+
+        let del: RuleDeleteParams =
+            serde_json::from_value(serde_json::json!({ "rule_id": "rule-stripe" })).unwrap();
+        assert_eq!(del.rule_id, "rule-stripe");
+
+        let prev_min: RulePreviewParams = serde_json::from_value(serde_json::json!({
+            "rule": rule
+        }))
+        .unwrap();
+        assert!(prev_min.limit.is_none());
+
+        let prev_lim: RulePreviewParams = serde_json::from_value(serde_json::json!({
+            "rule": rule,
+            "limit": 12
+        }))
+        .unwrap();
+        assert_eq!(prev_lim.limit, Some(12));
+
+        let run_p: RuleRunParams =
+            serde_json::from_value(serde_json::json!({ "rule_id": "rule-stripe" })).unwrap();
+        assert_eq!(run_p.rule_id, "rule-stripe");
+
+        let ai_min: AiParseRuleParams = serde_json::from_value(serde_json::json!({
+            "prompt": "把来自 Stripe 的发票邮件标星"
+        }))
+        .unwrap();
+        assert_eq!(ai_min.prompt, "把来自 Stripe 的发票邮件标星");
+        assert!(ai_min.account_id.is_none());
+        assert!(ai_min.target_language.is_none());
+
+        let ai_full: AiParseRuleParams = serde_json::from_value(serde_json::json!({
+            "prompt": "Star Stripe invoices",
+            "account_id": "work",
+            "target_language": "en"
+        }))
+        .unwrap();
+        assert_eq!(ai_full.account_id.as_ref().map(AccountId::as_str), Some("work"));
+        assert_eq!(ai_full.target_language.as_deref(), Some("en"));
+
+        let parse_res = AiParseRuleResult {
+            rule: rule.clone(),
+            explanation: "Matches Stripe invoices and stars them.".to_owned(),
+            preview: RulePreviewResult {
+                matched_count: 2,
+                samples: vec![],
+            },
+        };
+        let parse_val = serde_json::to_value(&parse_res).unwrap();
+        assert_eq!(parse_val["rule"]["id"], "rule-stripe");
+        assert_eq!(parse_val["preview"]["matched_count"], 2);
+        let parse_back: AiParseRuleResult = serde_json::from_value(parse_val).unwrap();
+        assert_eq!(parse_back.rule, rule);
+        assert_eq!(parse_back.explanation, "Matches Stripe invoices and stars them.");
+        assert_eq!(parse_back.preview.matched_count, 2);
     }
 }

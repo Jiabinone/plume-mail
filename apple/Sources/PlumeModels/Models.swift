@@ -96,7 +96,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             }
         }
 
-        let validTabs: Set<String> = ["general", "accounts", "connection", "privacy", "ai"]
+        let validTabs: Set<String> = ["general", "accounts", "rules", "connection", "privacy", "ai"]
         let openSettingsTab: String? = value(flag: "--open-settings", envKey: "PLUME_OPEN_SETTINGS").flatMap { raw in
             let norm = raw.lowercased()
             return validTabs.contains(norm) ? norm : nil

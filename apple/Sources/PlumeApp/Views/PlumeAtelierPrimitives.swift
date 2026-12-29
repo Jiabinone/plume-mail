@@ -110,6 +110,7 @@ struct PlumeIconButton: View {
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isActive)
         }
         .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
         .disabled(isDisabled)
         .onHover { hovering in
             isHovering = hovering

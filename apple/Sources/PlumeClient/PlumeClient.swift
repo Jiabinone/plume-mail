@@ -833,6 +833,22 @@ public actor PlumeAPIClient {
         )
     }
 
+    public func aiParseSearch(
+        query: String,
+        locale: String? = nil,
+        todayDate: String? = nil
+    ) async throws -> AiParseSearchResult {
+        struct P: Encodable, Sendable {
+            let query: String
+            let locale: String?
+            let today_date: String?
+        }
+        return try await call(
+            method: "ai.parse_search",
+            params: P(query: query, locale: locale, today_date: todayDate)
+        )
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

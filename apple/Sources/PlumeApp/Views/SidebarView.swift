@@ -106,12 +106,7 @@ struct SidebarView: View {
             if store.consumeSuppressedSelectionReload() {
                 return
             }
-            if !store.searchText.isEmpty {
-                store.searchText = ""
-            }
-            if store.remoteSearch {
-                store.remoteSearch = false
-            }
+            store.clearSearch(reload: false)
             Task { await store.loadMessages() }
         }
         .alert(

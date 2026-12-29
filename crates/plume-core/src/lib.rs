@@ -5,6 +5,7 @@ pub mod presets;
 pub mod proxy;
 pub mod rules;
 pub mod sanitize;
+pub mod search;
 pub mod secret;
 pub mod traits;
 pub mod triage;
@@ -22,6 +23,10 @@ pub use rules::{
     RuleMatchMode, RulePreviewResult, RuleRunResult, evaluate_rule, normalize_rule, validate_rule,
 };
 pub use sanitize::{SanitizedHtml, sanitize_email_html};
+pub use search::{
+    AiParseSearchResult, StructuredSearchQuery, parse_category_alias, parse_search_query,
+    parse_utc_date,
+};
 pub use secret::{SecretValue, Vault};
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};
 pub use triage::{TriageConfidence, TriageInput, TriageResult, classify_message};

@@ -2,10 +2,11 @@ use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
-    AccountConfig, AccountId, AccountProtocol, AiBackend, DraftRequest, FolderInfo, FolderPath,
-    MailBackend, MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageUid, RuleAction,
-    RuleActionKind, RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp,
-    RuleMatchMode, SecretSource, SecretValue, SendRequest, SpecialUse, provider_presets,
+    AccountConfig, AccountId, AccountProtocol, AiBackend, AiParseSearchResult, DraftRequest,
+    FolderInfo, FolderPath, MailBackend, MailCategory, MailRule, MessageFlagsUpdate, MessageId,
+    MessageSummary, MessageUid, RuleAction, RuleActionKind, RuleAffectedMessage, RuleCondition,
+    RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue, SendRequest,
+    SpecialUse, StructuredSearchQuery, parse_search_query, parse_utc_date, provider_presets,
     validate_rule,
 };
 use plume_gmail::GmailBackend;
@@ -17,7 +18,8 @@ use plume_protocol::{
     AiCancelStreamResult, AiClassifyMessageParams, AiClassifyMessageResult, AiConfigDraftParams,
     AiDigestSubscriptionsParams, AiDigestSubscriptionsResult, AiDraftReplyResult,
     AiDraftReplyStreamParams, AiDraftReplyStreamResult, AiListModelsResult, AiMessageParams,
-    AiParseRuleParams, AiParseRuleResult, AiPolishTextStreamParams, AiPolishTextStreamResult,
+    AiParseRuleParams, AiParseRuleResult, AiParseSearchParams, AiPolishTextStreamParams,
+    AiPolishTextStreamResult,
     AiSubscriptionDigestItem, AiSummarizeStreamParams, AiSummarizeStreamResult, AiTranslateResult,
     AttachmentDeleteParams, AttachmentDeleteResult, AttachmentDownloadParams,
     AttachmentDownloadResult, AttachmentUploadParams, DaemonEvent, DaemonStatus, DraftSavedResult,
@@ -718,8 +720,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            let parsed = parse_search_query(&p.query);
+            let remote_query = parsed.text_terms.join(" ");
             if p.remote
                 && !state.config.demo_mode
+                && !remote_query.trim().is_empty()
                 && let Some(aid) = &p.account_id
                 && let Ok(cfg) = state.store.get_account_config(aid.clone()).await
                 && let Ok(secret) = resolve_account_secret(state, &cfg).await
@@ -735,7 +740,17 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         .unwrap_or_default();
                     resolve_special_folder(&folders, SpecialUse::Inbox)
                 };
-                if let Ok(uids) = backend.search_remote(&folder, &p.query, p.limit).await {
+                let allowed_accounts = if let Some(acct_filter) = parsed.account.as_deref() {
+                    let configs = state
+                        .store
+                        .list_account_configs()
+                        .await
+                        .unwrap_or_default();
+                    Some(resolve_matching_account_ids(&configs, acct_filter))
+                } else {
+                    None
+                };
+                if let Ok(uids) = backend.search_remote(&folder, &remote_query, p.limit).await {
                     let mut seen = std::collections::HashSet::new();
                     let mut matched = Vec::new();
                     for uid in uids {
@@ -743,7 +758,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                             continue;
                         }
                         let msg_id = MessageId::new(format!("{}:{}:{}", aid, folder, uid.0));
-                        if let Ok(summary) = state.store.get_message_summary(msg_id).await {
+                        if let Ok(summary) = state.store.get_message_summary(msg_id).await
+                            && (!parsed.has_structured_filters()
+                                || summary_matches_structured_query(
+                                    &summary,
+                                    &parsed,
+                                    allowed_accounts.as_deref(),
+                                ))
+                        {
                             matched.push(summary);
                         }
                     }
@@ -1798,6 +1820,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "ai.classify_message" => handle_ai_classify_message(state, &id, req.params).await,
         "ai.digest_subscriptions" => handle_ai_digest_subscriptions(state, &id, req.params).await,
         "ai.parse_rule" => handle_ai_parse_rule(state, &id, req.params).await,
+        "ai.parse_search" => handle_ai_parse_search(state, &id, req.params).await,
         "ai.summarize_stream" => handle_ai_summarize_stream(state, &id, req.params).await,
         "ai.draft_reply_stream" => handle_ai_draft_reply_stream(state, &id, req.params).await,
         "ai.polish_text_stream" => handle_ai_polish_text_stream(state, &id, req.params).await,
@@ -5066,6 +5089,835 @@ async fn handle_ai_parse_rule(
         })
         .unwrap_or(Value::Null),
     )
+}
+
+pub(crate) fn resolve_matching_account_ids(configs: &[AccountConfig], filter: &str) -> Vec<AccountId> {
+    let needle = filter.trim();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let needle_lower = needle.to_lowercase();
+    configs
+        .iter()
+        .filter(|cfg| {
+            cfg.id.as_str().eq_ignore_ascii_case(needle)
+                || cfg.email.address.eq_ignore_ascii_case(needle)
+                || cfg.display_name.to_lowercase() == needle_lower
+        })
+        .map(|cfg| cfg.id.clone())
+        .collect()
+}
+
+/// Checks whether a candidate [`MessageSummary`] satisfies all structured filters in
+/// `query`. Used to post-filter remote search candidates so structured operators remain
+/// consistent between local and remote search modes.
+pub(crate) fn summary_matches_structured_query(
+    summary: &MessageSummary,
+    query: &StructuredSearchQuery,
+    allowed_accounts: Option<&[AccountId]>,
+) -> bool {
+    if let Some(allowed) = allowed_accounts
+        && !allowed.iter().any(|id| id == &summary.account_id)
+    {
+        return false;
+    }
+
+    for sender in &query.from {
+        let needle = sender.to_ascii_lowercase();
+        let addr_match = summary.from.address.to_ascii_lowercase().contains(&needle);
+        let name_match = summary
+            .from
+            .name
+            .as_deref()
+            .is_some_and(|n| n.to_ascii_lowercase().contains(&needle));
+        if !addr_match && !name_match {
+            return false;
+        }
+    }
+
+    for recipient in &query.to {
+        let needle = recipient.to_ascii_lowercase();
+        let any_to = summary.to.iter().any(|addr| {
+            addr.address.to_ascii_lowercase().contains(&needle)
+                || addr
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
+        });
+        if !any_to {
+            return false;
+        }
+    }
+
+    if let Some(has_att) = query.has_attachment
+        && summary.has_attachments != has_att
+    {
+        return false;
+    }
+
+    if let Some(is_read) = query.is_read
+        && summary.is_read != is_read
+    {
+        return false;
+    }
+
+    if let Some(is_starred) = query.is_starred
+        && summary.is_starred != is_starred
+    {
+        return false;
+    }
+
+    if let Some(category) = query.category
+        && summary.category != category
+    {
+        return false;
+    }
+
+    if let Some(after_ts) = query.after_ts
+        && summary.date_ts < after_ts
+    {
+        return false;
+    }
+
+    if let Some(before_ts) = query.before_ts
+        && summary.date_ts > before_ts
+    {
+        return false;
+    }
+
+    true
+}
+
+fn current_utc_date_string() -> String {
+    let d = time::OffsetDateTime::now_utc().date();
+    format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
+}
+
+fn shift_utc_date_days(base_date: &str, delta_days: i64) -> Option<String> {
+    let (_, start_ts, _) = parse_utc_date(base_date)?;
+    let shifted_ts = start_ts.checked_add(delta_days.checked_mul(86_400)?)?;
+    let dt = time::OffsetDateTime::from_unix_timestamp(shifted_ts).ok()?;
+    let d = dt.date();
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        d.year(),
+        u8::from(d.month()),
+        d.day()
+    ))
+}
+
+fn first_day_of_utc_month(base_date: &str) -> Option<String> {
+    let (canonical, _, _) = parse_utc_date(base_date)?;
+    let ym = canonical.get(..7)?;
+    Some(format!("{ym}-01"))
+}
+
+fn contains_ascii_word(haystack_lower: &str, word: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    let wlen = word.len();
+    let mut start = 0;
+    while let Some(rel) = haystack_lower[start..].find(word) {
+        let pos = start + rel;
+        let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let after_pos = pos + wlen;
+        let after_ok = after_pos >= bytes.len() || !bytes[after_pos].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
+fn find_ascii_phrase_positions(haystack_lower: &str, phrase_lower: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    if phrase_lower.is_empty() {
+        return positions;
+    }
+    let bytes = haystack_lower.as_bytes();
+    let plen = phrase_lower.len();
+    let mut start = 0;
+    while let Some(rel) = haystack_lower[start..].find(phrase_lower) {
+        let pos = start + rel;
+        let before_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let after_pos = pos + plen;
+        let after_ok = after_pos >= bytes.len() || !bytes[after_pos].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            positions.push(pos);
+        }
+        start = pos + 1;
+    }
+    positions
+}
+
+fn is_preceded_by_sender_or_recipient_cue(lower: &str, pos: usize) -> bool {
+    let before = lower[..pos].trim_end();
+    if before.is_empty() {
+        return false;
+    }
+    for cue in ["sent to", "from", "to"] {
+        if let Some(rest) = before.strip_suffix(cue)
+            && (rest.is_empty() || !rest.as_bytes()[rest.len() - 1].is_ascii_alphanumeric())
+        {
+            return true;
+        }
+    }
+    for zh_cue in ["来自", "发送给", "发给", "寄给", "收件人", "收件人为"] {
+        if before.ends_with(zh_cue) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_local_account_cue(lower: &str, pos: usize, len: usize) -> bool {
+    let before = lower[..pos].trim_end();
+    let after = lower[pos + len..].trim_start();
+
+    for pre in ["in", "account", "mailbox", "inbox", "账号", "账户", "邮箱"] {
+        if let Some(rest) = before.strip_suffix(pre)
+            && (!pre.is_ascii()
+                || rest.is_empty()
+                || !rest.as_bytes()[rest.len() - 1].is_ascii_alphanumeric())
+        {
+            return true;
+        }
+    }
+    for post in ["account", "mailbox", "inbox", "里", "中", "账号", "账户", "邮箱"] {
+        if let Some(rest) = after.strip_prefix(post)
+            && (!post.is_ascii()
+                || rest.is_empty()
+                || !rest.as_bytes()[0].is_ascii_alphanumeric())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_sender_after_from_en(trimmed: &str, lower: &str) -> Option<String> {
+    let stop_words = [
+        "last", "this", "yesterday", "today", "with", "in", "about", "on", "before", "after",
+        "and", "or", "the", "my", "all", "emails", "email", "mail", "mails", "messages",
+    ];
+    let mut start = 0;
+    while let Some(rel) = lower[start..].find("from ") {
+        let pos = start + rel;
+        let before_ok = pos == 0 || !lower.as_bytes()[pos - 1].is_ascii_alphanumeric();
+        if before_ok {
+            let tail_orig = trimmed[pos + 5..].trim_start();
+            let raw_tok = tail_orig
+                .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '?' | '!' | ')'))
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| c == '"' || c == '\'' || c == '.');
+            let tok_lower = raw_tok.to_ascii_lowercase();
+            if !raw_tok.is_empty() && !stop_words.contains(&tok_lower.as_str()) {
+                return Some(raw_tok.to_owned());
+            }
+        }
+        start = pos + 5;
+    }
+    None
+}
+
+fn extract_recipient_after_to_en(trimmed: &str, lower: &str) -> Option<String> {
+    let stop_words = [
+        "read", "reply", "check", "do", "be", "the", "my", "a", "an", "this", "that", "all",
+        "find", "show", "get", "me", "last", "yesterday", "today", "with", "in", "about", "emails",
+        "email", "mail", "mails", "messages",
+    ];
+    for prefix in ["sent to ", "to "] {
+        let mut start = 0;
+        while let Some(rel) = lower[start..].find(prefix) {
+            let pos = start + rel;
+            let before_ok = pos == 0 || !lower.as_bytes()[pos - 1].is_ascii_alphanumeric();
+            if before_ok {
+                let tail_orig = trimmed[pos + prefix.len()..].trim_start();
+                let raw_tok = tail_orig
+                    .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '?' | '!' | ')'))
+                    .next()
+                    .unwrap_or("")
+                    .trim_matches(|c: char| c == '"' || c == '\'' || c == '.');
+                let tok_lower = raw_tok.to_ascii_lowercase();
+                if !raw_tok.is_empty() && !stop_words.contains(&tok_lower.as_str()) {
+                    return Some(raw_tok.to_owned());
+                }
+            }
+            start = pos + prefix.len();
+        }
+    }
+    None
+}
+
+fn trim_zh_entity_tail(raw: &str) -> String {
+    let stop_markers = [
+        "的", "发来", "发送", "发给", "寄给", "未读", "已读", "星标", "标星", "加星", "带附件",
+        "有附件", "含附件", "附件", "邮件", "合同", "发票", "账单", "验证码", "上周", "今天",
+        "昨天", "本月", "上个月", "促销", "推广", "广告", "订阅", "简报", "主要", "更新", "动态",
+        "里", "中",
+    ];
+    let trimmed = raw
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '：' | '"' | '\''))
+        .trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    // If it starts with an ASCII token (like an email or English name), take up to whitespace/delimiter.
+    if trimmed.as_bytes()[0].is_ascii() {
+        let tok = trimmed
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, ',' | ';' | '，' | '。' | '、' | '?' | '!' | ')' | '）')
+                    || !c.is_ascii()
+            })
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c: char| c == '"' || c == '\'' || c == '.');
+        return tok.to_owned();
+    }
+    // Otherwise slice up to the earliest punctuation/whitespace or ZH stop marker.
+    let mut end = trimmed.len();
+    for (idx, ch) in trimmed.char_indices() {
+        if ch.is_whitespace() || matches!(ch, ',' | ';' | '，' | '。' | '、' | '?' | '!' | ')' | '）')
+        {
+            end = end.min(idx);
+            break;
+        }
+    }
+    for marker in stop_markers {
+        if let Some(idx) = trimmed[..end].find(marker) {
+            end = end.min(idx);
+        }
+    }
+    trimmed[..end].trim().to_owned()
+}
+
+fn extract_recipient_zh(trimmed: &str) -> Option<String> {
+    for prefix in ["发送给", "发给", "寄给", "收件人为", "收件人"] {
+        if let Some(pos) = trimmed.find(prefix) {
+            let candidate = trim_zh_entity_tail(&trimmed[pos + prefix.len()..]);
+            if !candidate.is_empty() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn extract_sender_zh(trimmed: &str) -> Option<String> {
+    if let Some(pos) = trimmed.find("来自") {
+        let candidate = trim_zh_entity_tail(&trimmed[pos + "来自".len()..]);
+        if !candidate.is_empty() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn extract_leftover_keywords(
+    trimmed: &str,
+    consumed_entities: &[String],
+    existing_terms: &[String],
+) -> Vec<String> {
+    let mut residual = trimmed.to_owned();
+
+    // Remove consumed entity strings case-insensitively (longest first).
+    let mut sorted_entities: Vec<&String> = consumed_entities.iter().collect();
+    sorted_entities.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    for ent in sorted_entities {
+        if ent.is_empty() {
+            continue;
+        }
+        let ent_lower = ent.to_lowercase();
+        while let Some(pos) = residual.to_lowercase().find(&ent_lower) {
+            // Only remove ASCII entities at ASCII word boundaries.
+            if ent.is_ascii() {
+                let r_bytes = residual.as_bytes();
+                let before_ok = pos == 0 || !r_bytes[pos - 1].is_ascii_alphanumeric();
+                let after_pos = pos + ent.len();
+                let after_ok =
+                    after_pos >= r_bytes.len() || !r_bytes[after_pos].is_ascii_alphanumeric();
+                if !(before_ok && after_ok) {
+                    break;
+                }
+            }
+            let end = pos + ent.len();
+            if residual.is_char_boundary(pos) && residual.is_char_boundary(end) {
+                residual.replace_range(pos..end, " ");
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Remove multi-word EN date/filter phrases first.
+    for phrase in [
+        "last 30 days",
+        "past 30 days",
+        "last 7 days",
+        "past 7 days",
+        "last week",
+        "past week",
+        "this month",
+        "last month",
+        "sent to",
+    ] {
+        let mut r_lower = residual.to_ascii_lowercase();
+        while let Some(pos) = r_lower.find(phrase) {
+            let end = pos + phrase.len();
+            if residual.is_char_boundary(pos) && residual.is_char_boundary(end) {
+                residual.replace_range(pos..end, " ");
+                r_lower = residual.to_ascii_lowercase();
+            } else {
+                break;
+            }
+        }
+    }
+
+    // Remove known ZH filter/connector phrases.
+    for zh_phrase in [
+        "最近一周", "过去一周", "最近30天", "近30天", "最近7天", "近7天", "上个月", "上周", "本月",
+        "今天", "昨天", "未读", "已读", "星标", "标星", "加星", "带附件", "有附件", "含附件",
+        "附件", "促销", "推广", "广告", "订阅", "简报", "资讯", "主要", "聚焦", "动态", "更新",
+        "发来的", "发来", "发送给", "发给", "寄给", "来自", "收件人为", "收件人", "账号", "账户",
+        "邮箱", "邮件", "信息", "消息", "里面", "里的", "关于", "有关", "包含", "帮我", "查找",
+        "搜索", "列出", "所有", "全部", "里", "中", "的",
+    ] {
+        residual = residual.replace(zh_phrase, " ");
+    }
+
+    let en_stopwords = [
+        "unread", "read", "starred", "flagged", "attachment", "attachments", "attached",
+        "promotion", "promotions", "promo", "ads", "newsletter", "newsletters", "primary",
+        "updates", "update", "today", "yesterday", "account", "mailbox", "inbox", "sent", "from",
+        "to", "with", "without", "in", "on", "at", "of", "for", "about", "regarding", "mentioning",
+        "containing", "by", "my", "the", "a", "an", "all", "any", "and", "or", "is", "are", "be",
+        "has", "have", "emails", "email", "mail", "mails", "messages", "message", "files", "file",
+        "please", "show", "find", "search", "list", "get", "me",
+    ];
+
+    let mut out = Vec::new();
+    for raw_tok in residual.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | '?' | '!' | '(' | ')' | '[' | ']' | '，' | '。' | '、' | '（' | '）'
+            )
+    }) {
+        let tok = raw_tok.trim_matches(|c: char| c == '"' || c == '\'' || c == '.');
+        if tok.is_empty() {
+            continue;
+        }
+        let tok_lower = tok.to_ascii_lowercase();
+        if en_stopwords.contains(&tok_lower.as_str()) {
+            continue;
+        }
+        // Skip single-character stray tokens.
+        if tok.chars().count() < 2 {
+            continue;
+        }
+        if existing_terms
+            .iter()
+            .chain(out.iter())
+            .any(|t| t.eq_ignore_ascii_case(tok))
+        {
+            continue;
+        }
+        out.push(tok.to_owned());
+    }
+    out
+}
+
+fn demo_parse_search_query(
+    query: &str,
+    today_date: &str,
+    account_hints: &[(String, String, String)],
+    locale: Option<&str>,
+) -> AiParseSearchResult {
+    let trimmed = query.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let is_cjk = is_cjk_output(locale, trimmed, "");
+
+    let mut parsed = StructuredSearchQuery::default();
+    let mut consumed_entities: Vec<String> = Vec::new();
+
+    // 1. Read / unread state (check unread before read to avoid substring overlap)
+    if trimmed.contains("未读") || contains_ascii_word(&lower, "unread") {
+        parsed.is_read = Some(false);
+    } else if trimmed.contains("已读") || contains_ascii_word(&lower, "read") {
+        parsed.is_read = Some(true);
+    }
+
+    // 2. Starred state
+    if trimmed.contains("星标")
+        || trimmed.contains("标星")
+        || trimmed.contains("加星")
+        || contains_ascii_word(&lower, "starred")
+        || contains_ascii_word(&lower, "flagged")
+    {
+        parsed.is_starred = Some(true);
+    }
+
+    // 3. Attachments
+    if trimmed.contains("附件")
+        || lower.contains("attachment")
+        || contains_ascii_word(&lower, "attached")
+    {
+        parsed.has_attachment = Some(true);
+    }
+
+    // 4. Category
+    if trimmed.contains("促销")
+        || trimmed.contains("推广")
+        || trimmed.contains("广告")
+        || lower.contains("promotion")
+        || contains_ascii_word(&lower, "promo")
+    {
+        parsed.category = Some(MailCategory::Promotions);
+    } else if trimmed.contains("订阅")
+        || trimmed.contains("简报")
+        || trimmed.contains("资讯")
+        || lower.contains("newsletter")
+    {
+        parsed.category = Some(MailCategory::Newsletters);
+    } else if trimmed.contains("主要")
+        || trimmed.contains("聚焦")
+        || contains_ascii_word(&lower, "primary")
+    {
+        parsed.category = Some(MailCategory::Primary);
+    } else if trimmed.contains("动态")
+        || trimmed.contains("更新")
+        || contains_ascii_word(&lower, "updates")
+    {
+        parsed.category = Some(MailCategory::Updates);
+    }
+
+    // 5. Relative UTC dates
+    if trimmed.contains("今天") || contains_ascii_word(&lower, "today") {
+        parsed.after_date = Some(today_date.to_owned());
+        parsed.before_date = Some(today_date.to_owned());
+    } else if trimmed.contains("昨天") || contains_ascii_word(&lower, "yesterday") {
+        if let Some(d) = shift_utc_date_days(today_date, -1) {
+            parsed.after_date = Some(d.clone());
+            parsed.before_date = Some(d);
+        }
+    } else if trimmed.contains("上周")
+        || trimmed.contains("最近一周")
+        || trimmed.contains("过去一周")
+        || trimmed.contains("近7天")
+        || trimmed.contains("最近7天")
+        || lower.contains("last week")
+        || lower.contains("past week")
+        || lower.contains("last 7 days")
+        || lower.contains("past 7 days")
+    {
+        parsed.after_date = shift_utc_date_days(today_date, -7);
+    } else if trimmed.contains("本月") || lower.contains("this month") {
+        parsed.after_date = first_day_of_utc_month(today_date);
+    } else if trimmed.contains("上个月")
+        || trimmed.contains("近30天")
+        || trimmed.contains("最近30天")
+        || lower.contains("last month")
+        || lower.contains("last 30 days")
+        || lower.contains("past 30 days")
+    {
+        parsed.after_date = shift_utc_date_days(today_date, -30);
+    }
+
+    // 6. Account hint matching (prefer longest display_name first; guard against from:/to: and generic words)
+    let mut sorted_accounts: Vec<&(String, String, String)> = account_hints.iter().collect();
+    sorted_accounts.sort_by_key(|(_, name, _)| std::cmp::Reverse(name.len()));
+    let mut matched_account_email: Option<String> = None;
+    for (id, name, email) in &sorted_accounts {
+        let name_lower = name.to_ascii_lowercase();
+        let email_lower = email.to_ascii_lowercase();
+        let id_lower = id.to_ascii_lowercase();
+        let is_multi_word_name = name_lower.contains(char::is_whitespace);
+
+        if !name_lower.is_empty() {
+            let name_matched = find_ascii_phrase_positions(&lower, &name_lower)
+                .into_iter()
+                .any(|pos| {
+                    !is_preceded_by_sender_or_recipient_cue(&lower, pos)
+                        && (is_multi_word_name
+                            || has_local_account_cue(&lower, pos, name_lower.len()))
+                });
+            if name_matched {
+                parsed.account = Some(name.clone());
+                matched_account_email = Some(email_lower);
+                consumed_entities.push(name.clone());
+                break;
+            }
+        }
+        if !email_lower.is_empty() {
+            let email_matched = find_ascii_phrase_positions(&lower, &email_lower)
+                .into_iter()
+                .any(|pos| !is_preceded_by_sender_or_recipient_cue(&lower, pos));
+            if email_matched {
+                parsed.account = Some(email.clone());
+                matched_account_email = Some(email_lower);
+                consumed_entities.push(email.clone());
+                break;
+            }
+        }
+        if !id_lower.is_empty() {
+            let id_matched = find_ascii_phrase_positions(&lower, &id_lower)
+                .into_iter()
+                .any(|pos| {
+                    !is_preceded_by_sender_or_recipient_cue(&lower, pos)
+                        && has_local_account_cue(&lower, pos, id_lower.len())
+                });
+            if id_matched {
+                parsed.account = Some(name.clone());
+                matched_account_email = Some(email_lower);
+                consumed_entities.push(id.clone());
+                break;
+            }
+        }
+    }
+
+    // 7. Recipient hints (`to <email/name>` or `发给 <email/name>`)
+    if let Some(recipient) = extract_recipient_zh(trimmed)
+        .or_else(|| extract_recipient_after_to_en(trimmed, &lower))
+        && matched_account_email.as_deref() != Some(recipient.to_ascii_lowercase().as_str())
+    {
+        consumed_entities.push(recipient.clone());
+        parsed.to.push(recipient);
+    }
+
+    // 8. Sender hints
+    let (email_opt, domain_opt) = extract_ascii_email_or_domain(trimmed);
+    let already_recipient = |candidate: &str| {
+        parsed
+            .to
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(candidate))
+    };
+    if let Some(email) = email_opt {
+        if matched_account_email.as_deref() != Some(email.as_str()) && !already_recipient(&email) {
+            consumed_entities.push(email.clone());
+            parsed.from.push(email);
+        }
+    } else if let Some(domain) = domain_opt {
+        if !already_recipient(&domain) {
+            consumed_entities.push(domain.clone());
+            parsed.from.push(domain);
+        }
+    } else if let Some(sender) = extract_sender_after_from_en(trimmed, &lower) {
+        if !already_recipient(&sender) {
+            consumed_entities.push(sender.clone());
+            parsed.from.push(sender);
+        }
+    } else if let Some(sender) = extract_sender_zh(trimmed) {
+        if !already_recipient(&sender) {
+            consumed_entities.push(sender.clone());
+            parsed.from.push(sender);
+        }
+    } else {
+        for (needle, canonical) in [
+            ("cloud weekly", "Cloud Weekly"),
+            ("github", "github"),
+            ("stripe", "stripe"),
+            ("aliyun", "aliyun"),
+            ("阿里云", "aliyun"),
+            ("navicat", "navicat"),
+            ("apple", "apple"),
+            ("figma", "figma"),
+            ("linear", "linear"),
+            ("vercel", "vercel"),
+            ("studio", "studio"),
+        ] {
+            if lower.contains(needle) || trimmed.contains(needle) {
+                consumed_entities.push(needle.to_owned());
+                consumed_entities.push(canonical.to_owned());
+                parsed.from.push(canonical.to_owned());
+                break;
+            }
+        }
+    }
+
+    // 9. Topic keywords (known + meaningful leftover non-stopword keywords)
+    for (needle, term) in [
+        ("发票", "发票"),
+        ("invoice", "invoice"),
+        ("账单", "账单"),
+        ("receipt", "receipt"),
+        ("验证码", "验证码"),
+        ("合同", "合同"),
+        ("contract", "contract"),
+    ] {
+        if lower.contains(needle) || trimmed.contains(needle) {
+            consumed_entities.push(needle.to_owned());
+            parsed.text_terms.push(term.to_owned());
+            break;
+        }
+    }
+
+    for kw in extract_leftover_keywords(trimmed, &consumed_entities, &parsed.text_terms) {
+        parsed.text_terms.push(kw);
+    }
+
+    parsed.normalize();
+    if parsed.is_empty() {
+        parsed.text_terms.push(trimmed.to_owned());
+    }
+
+    let structured_query = parsed.to_query_string();
+    let mut parts: Vec<String> = Vec::new();
+    for sender in &parsed.from {
+        parts.push(if is_cjk {
+            format!("发件人含 {sender}")
+        } else {
+            format!("from {sender}")
+        });
+    }
+    for recip in &parsed.to {
+        parts.push(if is_cjk {
+            format!("收件人含 {recip}")
+        } else {
+            format!("to {recip}")
+        });
+    }
+    if parsed.has_attachment == Some(true) {
+        parts.push(if is_cjk { "含附件" } else { "with attachments" }.to_owned());
+    }
+    match parsed.is_read {
+        Some(false) => parts.push(if is_cjk { "未读" } else { "unread" }.to_owned()),
+        Some(true) => parts.push(if is_cjk { "已读" } else { "read" }.to_owned()),
+        None => {}
+    }
+    if parsed.is_starred == Some(true) {
+        parts.push(if is_cjk { "已星标" } else { "starred" }.to_owned());
+    }
+    if let Some(cat) = parsed.category {
+        parts.push(if is_cjk {
+            match cat {
+                MailCategory::Primary => "主要邮件",
+                MailCategory::Promotions => "推广促销",
+                MailCategory::Newsletters => "订阅通讯",
+                MailCategory::Updates => "动态通知",
+            }
+            .to_owned()
+        } else {
+            cat.as_str().to_owned()
+        });
+    }
+    if let Some(after) = &parsed.after_date {
+        parts.push(if is_cjk {
+            format!("{after} 起")
+        } else {
+            format!("since {after}")
+        });
+    }
+    if let Some(before) = &parsed.before_date {
+        parts.push(if is_cjk {
+            format!("{before} 前")
+        } else {
+            format!("until {before}")
+        });
+    }
+    if let Some(acct) = &parsed.account {
+        parts.push(if is_cjk {
+            format!("账号 {acct}")
+        } else {
+            format!("account {acct}")
+        });
+    }
+    if !parsed.text_terms.is_empty() {
+        let joined = parsed.text_terms.join(" ");
+        parts.push(if is_cjk {
+            format!("关键词「{joined}」")
+        } else {
+            format!("matching \"{joined}\"")
+        });
+    }
+
+    let explanation = if parts.is_empty() {
+        if is_cjk {
+            format!("已解析搜索条件：{structured_query}")
+        } else {
+            format!("Translated search: {structured_query}")
+        }
+    } else if is_cjk {
+        format!("已解析：{}", parts.join(" · "))
+    } else {
+        format!("Filtered by: {}", parts.join(" · "))
+    };
+
+    AiParseSearchResult {
+        structured_query,
+        parsed,
+        explanation,
+    }
+}
+
+async fn handle_ai_parse_search(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiParseSearchParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let query = p.query.trim();
+    if query.is_empty() {
+        return RpcResponse::err(id, ERR_INVALID_PARAMS, "query must not be empty");
+    }
+
+    let today_date = p
+        .today_date
+        .as_deref()
+        .and_then(parse_utc_date)
+        .map(|(canonical, _, _)| canonical)
+        .unwrap_or_else(current_utc_date_string);
+
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    let output_lang = settings
+        .ai
+        .resolved_output_language(p.locale.as_deref());
+
+    let account_hints: Vec<(String, String, String)> = state
+        .store
+        .list_account_configs()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|cfg| (cfg.id.0, cfg.display_name, cfg.email.address))
+        .collect();
+
+    let result = if settings.ai.is_configured() {
+        let api_key = settings
+            .ai
+            .api_key_vault_id
+            .as_deref()
+            .and_then(|k| state.vault.get(k).ok());
+        let client = match AiClient::new(settings.ai.clone(), api_key) {
+            Ok(c) => c,
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        };
+        match client
+            .parse_search_query(query, &today_date, &account_hints, output_lang.as_deref())
+            .await
+        {
+            Ok(res) => res,
+            Err(plume_core::CoreError::InvalidArgument(msg)) => {
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, msg);
+            }
+            Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+        }
+    } else if state.config.demo_mode {
+        demo_parse_search_query(query, &today_date, &account_hints, output_lang.as_deref())
+    } else {
+        return RpcResponse::err(
+            id,
+            ERR_INVALID_PARAMS,
+            "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+        );
+    };
+
+    RpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
 }
 
 async fn handle_demo_simulate_incoming(

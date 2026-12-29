@@ -104,6 +104,9 @@ struct MainSplitView: View {
                 openWindow(id: "main")
             }
             await store.bootstrap()
+            if store.isDemoMode && store.launchDemoTriggerAiSearch && !store.searchText.isEmpty {
+                await store.parseSearchWithAI()
+            }
             if store.pendingOpenSettingsOnLaunch {
                 store.pendingOpenSettingsOnLaunch = false
                 openSettings()
@@ -126,6 +129,11 @@ struct MainSplitView: View {
                         : "Hi Alex,\n\nThanks for sharing the latest progress on yesterday's call. We have finalized the agenda for Tuesday's 10:00 AM product launch review along with the release checklist.\n\nPlease let us know if that time still works for you, or if Wednesday afternoon is better.\n\nBest regards,\nJiabin"
                 }
                 openWindow(id: "compose")
+            }
+            if store.isDemoMode, let snapshotPath = store.launchSnapshotOutPath {
+                try? await Task.sleep(for: .milliseconds(1600))
+                Self.captureDemoWindowSnapshot(to: snapshotPath)
+                NSApplication.shared.terminate(nil)
             }
         }
         .onAppear {
@@ -401,5 +409,31 @@ struct MainSplitView: View {
         .animation(toastAnimation, value: store.actionError)
         .animation(toastAnimation, value: store.copiedToastLabel)
         .animation(toastAnimation, value: store.activeUndoToast)
+    }
+
+    /// Captures the active demo window's view hierarchy directly to PNG for headless/locked-screen UI QA.
+    @MainActor
+    private static func captureDemoWindowSnapshot(to path: String) {
+        let windows = NSApplication.shared.windows.filter { w in
+            w.frame.width >= 360 && w.frame.height >= 260
+        }
+        guard let mainWindow = windows.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) }) else {
+            return
+        }
+        let targetWindow = mainWindow.attachedSheet ?? mainWindow
+        guard let view = targetWindow.contentView?.superview ?? targetWindow.contentView else {
+            return
+        }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? png.write(to: url)
     }
 }

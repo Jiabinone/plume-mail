@@ -8,6 +8,8 @@ struct MessageListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @FocusState private var isSearchFocused: Bool
+    @State private var showQuickFilterPopover: Bool = false
+    @State private var quickFilterFromDraft: String = ""
 
     private var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -97,16 +99,18 @@ struct MessageListView: View {
                         Task { await store.loadMessages() }
                     }
                     .onChange(of: store.searchText) { oldValue, newValue in
-                        if !oldValue.isEmpty && newValue.isEmpty {
-                            Task { await store.loadMessages() }
-                        }
+                        store.handleSearchTextChanged(from: oldValue, to: newValue)
                     }
 
-                if store.isLoadingMessages {
+                if store.isLoadingMessages && !store.isParsingAiSearch {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.68)
                         .frame(width: 14, height: 14)
+                }
+
+                if !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    aiSearchParseButton
                 }
 
                 if !store.searchText.isEmpty {
@@ -117,7 +121,7 @@ struct MessageListView: View {
                         helpText: store.l("list.search.clear"),
                         accessibilityLabelText: store.l("list.search.clear")
                     ) {
-                        store.searchText = ""
+                        store.clearSearch()
                     }
                 }
             }
@@ -138,13 +142,26 @@ struct MessageListView: View {
             )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSearchFocused)
 
-            if store.selection == .smart(.unifiedInbox) {
+            let activeChips = store.parsedSearchChips
+            if !activeChips.isEmpty {
+                activeSearchChipsBar(activeChips)
+            }
+
+            if let explanation = store.aiSearchExplanation, !explanation.isEmpty {
+                aiSearchExplanationPill(explanation)
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if store.selection == .smart(.unifiedInbox)
+                && store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 inboxTriageFilterBar
             }
 
             // Compact filter & metadata row
             HStack(spacing: PlumeMetrics.space2) {
                 unreadFilterPill
+
+                quickFilterMenuButton
 
                 if !store.searchText.isEmpty {
                     searchScopePill
@@ -320,6 +337,300 @@ struct MessageListView: View {
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: store.unreadOnly)
         }
         .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+    }
+
+    private var aiSearchParseButton: some View {
+        Button {
+            Task { await store.parseSearchWithAI() }
+        } label: {
+            Group {
+                if store.isParsingAiSearch {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.62)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(palette.accentAi)
+                }
+            }
+            .frame(width: 22, height: 20)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.accentAiSoft)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .strokeBorder(
+                        palette.accentAi.opacity(palette.isDark ? 0.36 : 0.24),
+                        lineWidth: 0.75
+                    )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .disabled(store.isParsingAiSearch)
+        .help(store.l(store.isParsingAiSearch ? "search.ai.parsing" : "search.ai.parse_help"))
+        .accessibilityLabel(store.l(store.isParsingAiSearch ? "search.ai.parsing" : "search.ai.parse_help"))
+    }
+
+    private func activeSearchChipsBar(_ chips: [SearchFilterChip]) -> some View {
+        PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+            ForEach(chips) { chip in
+                SearchFilterChipView(
+                    chip: chip,
+                    store: store
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 1)
+    }
+
+    private func aiSearchExplanationPill(_ explanation: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(palette.accentAi)
+
+            Text(explanation)
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button {
+                store.dismissAiSearchExplanation()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(palette.inkTertiary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .help(store.l("search.ai.dismiss_explanation"))
+            .accessibilityLabel(store.l("search.ai.dismiss_explanation"))
+        }
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 5)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .fill(palette.accentAiSoft)
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .strokeBorder(
+                    palette.accentAi.opacity(palette.isDark ? 0.34 : 0.22),
+                    lineWidth: 0.75
+                )
+        )
+    }
+
+    private var quickFilterMenuButton: some View {
+        let hasChips = !store.parsedSearchChips.isEmpty
+        return Button {
+            showQuickFilterPopover.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10.5, weight: hasChips ? .semibold : .medium))
+                Text(store.l("search.filter.menu_button"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(hasChips ? .semibold : .medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(hasChips ? palette.accentPrimary : palette.inkSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule().fill(hasChips ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    hasChips
+                        ? palette.accentPrimary.opacity(palette.isDark ? 0.38 : 0.26)
+                        : (palette.increasedContrast ? palette.borderStrong : palette.borderSubtle),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(store.l("search.filter.menu_help"))
+        .popover(isPresented: $showQuickFilterPopover, arrowEdge: .bottom) {
+            quickFilterPopoverContent
+        }
+    }
+
+    private var quickFilterPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                quickFilterRowButton(
+                    icon: "paperclip",
+                    title: store.l("search.filter.quick.has_attachment")
+                ) {
+                    store.applySearchChip(SearchFilterChip(kind: .hasAttachment, value: "true"))
+                    showQuickFilterPopover = false
+                }
+                quickFilterRowButton(
+                    icon: "star.fill",
+                    title: store.l("search.filter.quick.starred")
+                ) {
+                    store.applySearchChip(SearchFilterChip(kind: .starred, value: "true"))
+                    showQuickFilterPopover = false
+                }
+                quickFilterRowButton(
+                    icon: "calendar",
+                    title: store.l("search.filter.quick.last_7_days")
+                ) {
+                    let dateStr = SearchQueryParser.utcDateString(daysAgo: 7)
+                    store.applySearchChip(SearchFilterChip(kind: .after, value: dateStr))
+                    showQuickFilterPopover = false
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(store.l("search.filter.quick.categories"))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+                    .padding(.horizontal, 4)
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 6),
+                        GridItem(.flexible(), spacing: 6),
+                    ],
+                    spacing: 6
+                ) {
+                    ForEach(MailCategory.allCases) { cat in
+                        Button {
+                            store.applySearchChip(SearchFilterChip(kind: .category, value: cat.rawValue))
+                            showQuickFilterPopover = false
+                        } label: {
+                            Text(cat.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(palette.surfaceSubtle))
+                                .overlay(
+                                    Capsule().strokeBorder(palette.borderSubtle, lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(store.l("search.filter.quick.from"))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+                    .padding(.horizontal, 4)
+
+                HStack(spacing: 6) {
+                    TextField(store.l("search.filter.quick.from_prompt"), text: $quickFilterFromDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .plumeFont(PlumeTypography.caption)
+                        .onSubmit {
+                            applyQuickFromFilter()
+                        }
+
+                    Button {
+                        applyQuickFromFilter()
+                    } label: {
+                        Text(store.l("search.chip.edit.apply"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.accentPrimarySoft)
+                            )
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                    .focusEffectDisabled()
+                    .disabled(quickFilterFromDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            if store.accounts.count > 1 {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.l("search.filter.quick.accounts"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, 2)
+
+                    ForEach(store.accounts) { account in
+                        quickFilterRowButton(
+                            icon: "at",
+                            title: account.displayName
+                        ) {
+                            store.applySearchChip(SearchFilterChip(kind: .account, value: account.id))
+                            showQuickFilterPopover = false
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 236)
+    }
+
+    private func quickFilterRowButton(
+        icon: String,
+        title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 14)
+                Text(title)
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.surfaceSubtle.opacity(0.65))
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+    }
+
+    private func applyQuickFromFilter() {
+        let trimmed = quickFilterFromDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.applySearchChip(SearchFilterChip(kind: .from, value: trimmed))
+        quickFilterFromDraft = ""
+        showQuickFilterPopover = false
     }
 
     private var searchScopePill: some View {
@@ -362,6 +673,7 @@ struct MessageListView: View {
                 )
         }
         .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
     }
 
     // MARK: - Main Content Body
@@ -388,7 +700,7 @@ struct MessageListView: View {
                 title: store.l("list.search_empty.title"),
                 subtitle: store.l("list.search_empty.description"),
                 actionTitle: store.l("list.search.clear"),
-                action: { store.searchText = "" }
+                action: { store.clearSearch() }
             )
         }
         switch store.selection {
@@ -1375,5 +1687,396 @@ private struct PlumeListEmptyState: View {
         }
         .padding(PlumeMetrics.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct SearchFilterChipView: View {
+    let chip: SearchFilterChip
+    @Bindable var store: AppStore
+
+    @Environment(\.plumePalette) private var palette
+    @State private var showEditPopover: Bool = false
+    @State private var draftValue: String = ""
+    @State private var dateError: Bool = false
+
+    private var chipLabel: String {
+        let accountName = chip.kind == .account ? store.accountDisplayName(forSearchToken: chip.value) : nil
+        return chip.localizedLabel(localeCode: store.effectiveLocaleCode, accountDisplayName: accountName)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button {
+                draftValue = chip.value
+                dateError = false
+                showEditPopover = true
+            } label: {
+                HStack(spacing: 4.5) {
+                    Image(systemName: chip.systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
+                    Text(chipLabel)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 5)
+                .padding(.vertical, 3.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .popover(isPresented: $showEditPopover, arrowEdge: .bottom) {
+                chipEditPopoverContent
+            }
+
+            Button {
+                store.removeSearchChip(chip)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 18, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .help(store.l("search.chip.remove"))
+            .accessibilityLabel(store.l("search.chip.remove"))
+            .padding(.trailing, 3)
+        }
+        .background(
+            Capsule().fill(palette.accentPrimarySoft)
+        )
+        .overlay(
+            Capsule().strokeBorder(
+                palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.25),
+                lineWidth: 1
+            )
+        )
+    }
+
+    @ViewBuilder
+    private var chipEditPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: chip.systemImage)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(store.l("search.chip.edit.title"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer(minLength: 4)
+            }
+
+            switch chip.kind {
+            case .from, .to:
+                let placeholderKey = chip.kind == .from
+                    ? "search.chip.edit.placeholder.sender"
+                    : "search.chip.edit.placeholder.recipient"
+                textEditorRow(placeholder: store.l(placeholderKey))
+
+            case .readState:
+                HStack(spacing: 6) {
+                    readStateOptionButton(value: "unread", labelKey: "search.chip.unread")
+                    readStateOptionButton(value: "read", labelKey: "search.chip.read")
+                }
+
+            case .category:
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(MailCategory.allCases) { cat in
+                        let isSelected = chip.value == cat.rawValue
+                        Button {
+                            store.updateSearchChip(chip, newValue: cat.rawValue)
+                            showEditPopover = false
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(cat.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(isSelected ? .semibold : .medium)
+                                    .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkPrimary)
+                                Spacer(minLength: 4)
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(palette.accentPrimary)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                    }
+                }
+
+            case .after, .before:
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        TextField(store.l("search.chip.edit.placeholder.date"), text: $draftValue)
+                            .textFieldStyle(.roundedBorder)
+                            .plumeFont(PlumeTypography.caption)
+                            .onSubmit {
+                                commitDateEdit()
+                            }
+
+                        Button {
+                            commitDateEdit()
+                        } label: {
+                            Text(store.l("search.chip.edit.apply"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(palette.accentPrimary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.accentPrimarySoft)
+                                )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                    }
+
+                    if dateError {
+                        Text(store.l("search.chip.edit.invalid_date"))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.accentDanger)
+                    }
+
+                    HStack(spacing: 5) {
+                        datePresetButton(titleKey: "search.chip.edit.preset.today", daysAgo: 0)
+                        datePresetButton(titleKey: "search.chip.edit.preset.7d", daysAgo: 7)
+                        datePresetButton(titleKey: "search.chip.edit.preset.30d", daysAgo: 30)
+                    }
+                }
+
+            case .account:
+                VStack(alignment: .leading, spacing: 6) {
+                    if !store.accounts.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(store.accounts) { account in
+                                let isSelected = chip.value.caseInsensitiveCompare(account.id) == .orderedSame
+                                    || chip.value.caseInsensitiveCompare(account.displayName) == .orderedSame
+                                    || chip.value.caseInsensitiveCompare(account.email.address) == .orderedSame
+                                Button {
+                                    store.updateSearchChip(chip, newValue: account.id)
+                                    showEditPopover = false
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(account.displayName)
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(isSelected ? .semibold : .medium)
+                                            .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(palette.accentPrimary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                                    )
+                                }
+                                .buttonStyle(PlumePressButtonStyle())
+                                .focusEffectDisabled()
+                            }
+                        }
+                    }
+                    textEditorRow(placeholder: store.l("search.chip.edit.placeholder.account"))
+                }
+
+            case .hasAttachment, .starred:
+                Button(role: .destructive) {
+                    store.removeSearchChip(chip)
+                    showEditPopover = false
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "xmark.circle")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(store.l("search.chip.remove"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                    }
+                    .foregroundStyle(palette.accentDanger)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentDangerSoft)
+                    )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .focusEffectDisabled()
+            }
+        }
+        .padding(10)
+        .frame(width: 224)
+    }
+
+    private func textEditorRow(placeholder: String) -> some View {
+        HStack(spacing: 6) {
+            TextField(placeholder, text: $draftValue)
+                .textFieldStyle(.roundedBorder)
+                .plumeFont(PlumeTypography.caption)
+                .onSubmit {
+                    store.updateSearchChip(chip, newValue: draftValue)
+                    showEditPopover = false
+                }
+
+            Button {
+                store.updateSearchChip(chip, newValue: draftValue)
+                showEditPopover = false
+            } label: {
+                Text(store.l("search.chip.edit.apply"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentPrimarySoft)
+                    )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+        }
+    }
+
+    private func readStateOptionButton(value: String, labelKey: String) -> some View {
+        let isSelected = chip.value == value
+        return Button {
+            store.updateSearchChip(chip, newValue: value)
+            showEditPopover = false
+        } label: {
+            Text(store.l(labelKey))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(isSelected ? .semibold : .medium)
+                .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                )
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .strokeBorder(
+                            isSelected ? palette.accentPrimary.opacity(0.35) : palette.borderSubtle,
+                            lineWidth: 0.75
+                        )
+                )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+    }
+
+    private func datePresetButton(titleKey: String, daysAgo: Int) -> some View {
+        Button {
+            let dateStr = SearchQueryParser.utcDateString(daysAgo: daysAgo)
+            store.updateSearchChip(chip, newValue: dateStr)
+            showEditPopover = false
+        } label: {
+            Text(store.l(titleKey))
+                .plumeFont(PlumeTypography.timestamp)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(palette.surfaceSubtle))
+                .overlay(Capsule().strokeBorder(palette.borderSubtle, lineWidth: 0.75))
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+    }
+
+    private func commitDateEdit() {
+        let trimmed = draftValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            store.removeSearchChip(chip)
+            showEditPopover = false
+            return
+        }
+        guard SearchQueryParser.parseUTCDate(trimmed) != nil else {
+            dateError = true
+            return
+        }
+        dateError = false
+        store.updateSearchChip(chip, newValue: trimmed)
+        showEditPopover = false
+    }
+}
+
+/// Wrapping left-aligned horizontal flow layout for compact filter chips without right-edge clipping.
+private struct PlumeFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var maxUsedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            maxUsedWidth = max(maxUsedWidth, currentX + size.width)
+            currentX += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
+
+        return CGSize(
+            width: proposal.width ?? maxUsedWidth,
+            height: subviews.isEmpty ? 0 : currentY + lineHeight
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
+            )
+            currentX += size.width + horizontalSpacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }

@@ -261,6 +261,19 @@ final class AppStore {
     var inboxTriageFilter: InboxTriageFilter = .focused
     var isClassifyingMessage: Bool = false
     var isLoadingMessages: Bool = false
+    var aiSearchExplanation: String? = nil
+    var aiExplainedQuery: String? = nil
+    var aiParseGeneration: UInt64 = 0
+    var isParsingAiSearch: Bool = false
+
+    var parsedSearchChips: [SearchFilterChip] {
+        SearchQueryParser.extractChips(from: searchText)
+    }
+
+    /// True when the active list/search view filters strictly to unread messages (`unreadOnly` or `is:unread`).
+    var isUnreadFilterActive: Bool {
+        unreadOnly || SearchQueryParser.parse(searchText).isRead == false
+    }
 
     // AI Panel
     var showAiPanel: Bool = false
@@ -323,6 +336,8 @@ final class AppStore {
     var selectedSettingsTab: SettingsTab = .general
     var pendingOpenSettingsOnLaunch: Bool = false
     var launchOpenCompose: Bool = false
+    let launchDemoTriggerAiSearch: Bool
+    let launchSnapshotOutPath: String?
     var activeUndoToast: UndoToast? = nil
     var copiedToastLabel: String? = nil
     var copiedToastValue: String? = nil
@@ -443,7 +458,12 @@ final class AppStore {
             self.selectedSettingsTab = tab
             self.pendingOpenSettingsOnLaunch = true
         }
+        if let initialSearch = launchOptions.initialSearchQuery {
+            self.searchText = initialSearch
+        }
         self.launchOpenCompose = launchOptions.openCompose
+        self.launchDemoTriggerAiSearch = launchOptions.demoTriggerAiSearch
+        self.launchSnapshotOutPath = launchOptions.snapshotOutPath
 
         let initialConfig: ConnectionConfig
         if mode == "remote", let url = URL(string: baseURL) {
@@ -581,6 +601,7 @@ final class AppStore {
         pinnedMessageIdForNextLoad = nil
         searchText = ""
         remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
         if shouldResetUnreadFilter(for: newSelection) {
             unreadOnly = false
         }
@@ -743,6 +764,7 @@ final class AppStore {
         unreadOnly = false
         searchText = ""
         remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
         pinnedMessageIdForNextLoad = messageId
         if selection != targetSelection {
             suppressNextSelectionReload = true
@@ -762,6 +784,7 @@ final class AppStore {
     func openMessageInInbox(id: String) {
         searchText = ""
         remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
         unreadOnly = false
         pinnedMessageIdForNextLoad = id
         selection = .smart(.unifiedInbox)
@@ -3787,9 +3810,16 @@ final class AppStore {
                 await refreshCounts()
                 await loadMessages(preservingMessageId: selectedMessageId)
             }
-        case .messageUpdated:
+        case .messageUpdated(let messageId, _):
             Task {
                 await refreshCounts()
+                // When viewing an unread-only list or `is:unread` search, avoid reloading
+                // in response to our own read-state update on the currently open message —
+                // otherwise the message vanishes mid-read and auto-selection cascades
+                // through every unread email in the list.
+                if isUnreadFilterActive && messageId == selectedMessageId {
+                    return
+                }
                 await loadMessages()
             }
         case .aiStreamDelta(let streamId, let messageId, let kind, let delta):
@@ -4095,6 +4125,121 @@ final class AppStore {
             )
         } catch {
             ruleErrorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Search 2.0 (Structured Filter Chips & AI Parse)
+
+    func accountDisplayName(forSearchToken token: String) -> String? {
+        let needle = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        return accounts.first(where: {
+            $0.id.caseInsensitiveCompare(needle) == .orderedSame
+                || $0.email.address.caseInsensitiveCompare(needle) == .orderedSame
+                || $0.displayName.caseInsensitiveCompare(needle) == .orderedSame
+        })?.displayName
+    }
+
+    func invalidateAiSearchExplanation(bumpGeneration: Bool = true) {
+        if bumpGeneration {
+            aiParseGeneration &+= 1
+            isParsingAiSearch = false
+        }
+        aiSearchExplanation = nil
+        aiExplainedQuery = nil
+    }
+
+    func handleSearchTextChanged(from oldValue: String, to newValue: String) {
+        let trimmedNew = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if aiExplainedQuery != trimmedNew {
+            invalidateAiSearchExplanation(bumpGeneration: true)
+        }
+        if !oldValue.isEmpty && newValue.isEmpty {
+            Task { await loadMessages() }
+        }
+    }
+
+    func clearSearch(reload: Bool = false) {
+        let hadSearch = !searchText.isEmpty || remoteSearch
+        searchText = ""
+        remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        if reload && hadSearch {
+            Task { await loadMessages() }
+        }
+    }
+
+    func applySearchChip(_ chip: SearchFilterChip) {
+        let updated = SearchQueryParser.applyingChip(chip, to: searchText)
+        guard updated != searchText else { return }
+        searchText = updated
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        Task { await loadMessages() }
+    }
+
+    func updateSearchChip(_ chip: SearchFilterChip, newValue: String) {
+        let updated = SearchQueryParser.updatingChip(chip, newValue: newValue, in: searchText)
+        searchText = updated
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        Task { await loadMessages() }
+    }
+
+    func removeSearchChip(_ chip: SearchFilterChip) {
+        let updated = SearchQueryParser.removingChip(chip, from: searchText)
+        searchText = updated
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        Task { await loadMessages() }
+    }
+
+    func dismissAiSearchExplanation() {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+            aiSearchExplanation = nil
+            aiExplainedQuery = nil
+        }
+    }
+
+    func parseSearchWithAI() async {
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isParsingAiSearch else { return }
+        aiParseGeneration &+= 1
+        let generation = aiParseGeneration
+        let startingSelection = selection
+        isParsingAiSearch = true
+        defer {
+            if generation == aiParseGeneration {
+                isParsingAiSearch = false
+            }
+        }
+
+        do {
+            let result = try await client.aiParseSearch(
+                query: trimmed,
+                locale: effectiveLocaleCode,
+                todayDate: SearchQueryParser.utcDateString()
+            )
+            guard generation == aiParseGeneration,
+                  selection == startingSelection,
+                  searchText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            let canonical = result.structuredQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedQuery = canonical.isEmpty ? trimmed : canonical
+            aiExplainedQuery = resolvedQuery
+            if !canonical.isEmpty {
+                searchText = canonical
+            }
+            let explanation = result.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+                aiSearchExplanation = explanation.isEmpty ? nil : explanation
+            }
+            await loadMessages()
+        } catch {
+            guard generation == aiParseGeneration,
+                  selection == startingSelection,
+                  searchText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
+                return
+            }
+            showError(error.localizedDescription)
         }
     }
 }

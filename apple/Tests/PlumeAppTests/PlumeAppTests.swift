@@ -4346,3 +4346,330 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     #expect(box.requests[4].params["target_language"] as? String == "en")
     #expect(box.requests[5].params["rule_id"] as? String == "rule-stripe-1")
 }
+
+@Test func searchQueryParserParityAndChipMutations() throws {
+    // 1. Full operator + quoted phrase + free-text parsing (parity with Rust plume-core::search)
+    let raw = #"from:github TO:alice@example.com has:attachment is:unread is:starred category:primary after:2026-03-01 before:2026-03-31 account:demo-gmail "SQLite WAL" invoice"#
+    let parsed = SearchQueryParser.parse(raw)
+    #expect(parsed.from == ["github"])
+    #expect(parsed.to == ["alice@example.com"])
+    #expect(parsed.hasAttachment == true)
+    #expect(parsed.isRead == false)
+    #expect(parsed.isStarred == true)
+    #expect(parsed.category == .primary)
+    #expect(parsed.afterDate == "2026-03-01")
+    #expect(parsed.afterTs == 1_772_323_200)
+    #expect(parsed.beforeDate == "2026-03-31")
+    #expect(parsed.beforeTs == 1_775_001_599)
+    #expect(parsed.account == "demo-gmail")
+    #expect(parsed.textTerms == ["SQLite WAL", "invoice"])
+    #expect(!parsed.isEmpty)
+    #expect(parsed.hasStructuredFilters)
+
+    // 2. Quoted values with spaces & aliases (including ZH category aliases)
+    let quoted = SearchQueryParser.parse(#"from:"Cloud Weekly" account:"Personal Gmail" has:attachments is:read category:推广 after:2024/02/29"#)
+    #expect(quoted.from == ["Cloud Weekly"])
+    #expect(quoted.account == "Personal Gmail")
+    #expect(quoted.hasAttachment == true)
+    #expect(quoted.isRead == true)
+    #expect(quoted.category == .promotions)
+    #expect(quoted.afterDate == "2024-02-29")
+    #expect(quoted.afterTs == 1_709_164_800)
+
+    // 3. Invalid dates, URLs, and unrecognized colons preserved as text_terms
+    let fallback = SearchQueryParser.parse("Re: invoice https://example.com/a:b after:2023-02-29 before:2026-13-01 is:unknown from:")
+    #expect(!fallback.hasStructuredFilters)
+    #expect(fallback.textTerms == [
+        "Re:",
+        "invoice",
+        "https://example.com/a:b",
+        "after:2023-02-29",
+        "before:2026-13-01",
+        "is:unknown",
+        "from:",
+    ])
+
+    // 4. Canonical serialization round-trip idempotence
+    let messy = #"invoice account:"Personal Gmail" from:"Cloud Weekly" from:stripe is:unread is:starred has:attachment category:promotions after:2026/01/05 before:2026-01-12 "SQLite WAL" 发票"#
+    let p1 = SearchQueryParser.parse(messy)
+    let serialized = p1.toQueryString()
+    #expect(serialized == #"from:"Cloud Weekly" from:stripe has:attachment is:unread is:starred category:promotions after:2026-01-05 before:2026-01-12 account:"Personal Gmail" invoice "SQLite WAL" 发票"#)
+    let p2 = SearchQueryParser.parse(serialized)
+    #expect(p2 == p1)
+    #expect(p2.toQueryString() == serialized)
+
+    // 5. Chip extraction, add, update, and remove
+    let chips = SearchQueryParser.extractChips(from: #"from:github from:"Cloud Weekly" has:attachment is:unread category:promotions after:2026-12-23 invoice"#)
+    #expect(chips.count == 6)
+    #expect(chips[0].kind == .from && chips[0].value == "github")
+    #expect(chips[1].kind == .from && chips[1].value == "Cloud Weekly")
+    #expect(chips[2].kind == .hasAttachment)
+    #expect(chips[3].kind == .readState && chips[3].value == "unread")
+    #expect(chips[4].kind == .category && chips[4].value == "promotions")
+    #expect(chips[5].kind == .after && chips[5].value == "2026-12-23")
+
+    // Remove second from chip -> keeps first from + all other chips + text term
+    let afterRemove = SearchQueryParser.removingChip(chips[1], from: #"from:github from:"Cloud Weekly" has:attachment is:unread category:promotions after:2026-12-23 invoice"#)
+    #expect(afterRemove == "from:github has:attachment is:unread category:promotions after:2026-12-23 invoice")
+
+    // Update category chip from promotions -> primary
+    let afterUpdate = SearchQueryParser.updatingChip(chips[4], newValue: "primary", in: afterRemove)
+    #expect(afterUpdate == "from:github has:attachment is:unread category:primary after:2026-12-23 invoice")
+
+    // Update readState chip unread -> read
+    let readChip = SearchQueryParser.extractChips(from: afterUpdate).first { $0.kind == .readState }!
+    let afterReadToggle = SearchQueryParser.updatingChip(readChip, newValue: "read", in: afterUpdate)
+    #expect(afterReadToggle == "from:github has:attachment is:read category:primary after:2026-12-23 invoice")
+
+    // Add starred chip
+    let withStar = SearchQueryParser.applyingChip(SearchFilterChip(kind: .starred, value: "true"), to: afterReadToggle)
+    #expect(withStar == "from:github has:attachment is:read is:starred category:primary after:2026-12-23 invoice")
+
+    // 6. AiParseSearchResult Codable decoding
+    let aiJson = """
+    {
+      "structured_query": "from:github has:attachment is:unread after:2026-12-23",
+      "parsed": {
+        "from": ["github"],
+        "to": [],
+        "has_attachment": true,
+        "is_read": false,
+        "is_starred": null,
+        "category": null,
+        "after_date": "2026-12-23",
+        "after_ts": 1766448000,
+        "before_date": null,
+        "before_ts": null,
+        "account": null,
+        "text_terms": []
+      },
+      "explanation": "Matched unread GitHub emails with attachments since 2026-12-23."
+    }
+    """.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(AiParseSearchResult.self, from: aiJson)
+    #expect(decoded.structuredQuery == "from:github has:attachment is:unread after:2026-12-23")
+    #expect(decoded.parsed.from == ["github"])
+    #expect(decoded.parsed.hasAttachment == true)
+    #expect(decoded.parsed.isRead == false)
+    #expect(decoded.parsed.afterDate == "2026-12-23")
+    #expect(decoded.parsed.afterTs == 1_766_448_000)
+    #expect(decoded.explanation.contains("GitHub"))
+
+    // 7. Launch options --search & PLUME_SEARCH
+    let cliSearch = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--demo", "--search", "from:github has:attachment is:unread"],
+        environment: [:]
+    )
+    #expect(cliSearch.initialSearchQuery == "from:github has:attachment is:unread")
+
+    let envSearch = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp"],
+        environment: ["PLUME_SEARCH": "category:promotions is:starred"]
+    )
+    #expect(envSearch.initialSearchQuery == "category:promotions is:starred")
+
+    // 8. Localized chip labels resolve cleanly in EN & ZH
+    let allSampleChips: [SearchFilterChip] = [
+        SearchFilterChip(kind: .from, value: "github"),
+        SearchFilterChip(kind: .to, value: "alice@example.com"),
+        SearchFilterChip(kind: .hasAttachment, value: "true"),
+        SearchFilterChip(kind: .readState, value: "unread"),
+        SearchFilterChip(kind: .readState, value: "read"),
+        SearchFilterChip(kind: .starred, value: "true"),
+        SearchFilterChip(kind: .category, value: "primary"),
+        SearchFilterChip(kind: .after, value: "2026-12-23"),
+        SearchFilterChip(kind: .before, value: "2026-12-30"),
+        SearchFilterChip(kind: .account, value: "demo-gmail"),
+    ]
+    for locale in AppLanguage.supportedLocaleCodes {
+        for chip in allSampleChips {
+            let label = chip.localizedLabel(localeCode: locale, accountDisplayName: "Personal Gmail")
+            #expect(!label.hasPrefix("search.chip."), "Unresolved chip label for \(chip.kind) in \(locale): \(label)")
+            #expect(!label.isEmpty)
+        }
+    }
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsAiParseSearchContract() async throws {
+    let sockPath = "/tmp/plume-search-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 4) == 0)
+
+    final class CaptureBox: @unchecked Sendable {
+        let lock = NSLock()
+        var method: String?
+        var params: [String: Any] = [:]
+        var completion: (() -> Void)?
+        var finished = false
+
+        func record(method: String, params: [String: Any]) {
+            lock.lock()
+            self.method = method
+            self.params = params
+            lock.unlock()
+        }
+
+        func markFinished() {
+            lock.lock()
+            finished = true
+            let cb = completion
+            completion = nil
+            lock.unlock()
+            cb?()
+        }
+
+        func waitFinished() async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    cont.resume()
+                    return
+                }
+                completion = { cont.resume() }
+                lock.unlock()
+            }
+        }
+    }
+    let box = CaptureBox()
+
+    DispatchQueue.global(qos: .userInitiated).async {
+        defer { box.markFinished() }
+        var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
+        guard Darwin.poll(&pfd, 1, 30_000) > 0 else { return }
+
+        let conn = Darwin.accept(listenFd, nil, nil)
+        guard conn >= 0 else { return }
+        defer { Darwin.close(conn) }
+
+        var raw = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            var rpfd = pollfd(fd: conn, events: Int16(POLLIN), revents: 0)
+            guard Darwin.poll(&rpfd, 1, 10_000) > 0 else { break }
+            let n = Darwin.read(conn, &chunk, chunk.count)
+            if n <= 0 { break }
+            raw.append(contentsOf: chunk[0..<n])
+            if raw.contains(0x0A) { break }
+        }
+        guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+              let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+              let id = reqObj["id"] as? String,
+              let method = reqObj["method"] as? String else {
+            return
+        }
+        let params = reqObj["params"] as? [String: Any] ?? [:]
+        box.record(method: method, params: params)
+
+        let resultObj: [String: Any] = [
+            "structured_query": "from:github has:attachment is:unread after:2026-12-23",
+            "parsed": [
+                "from": ["github"],
+                "to": [],
+                "has_attachment": true,
+                "is_read": false,
+                "is_starred": NSNull(),
+                "category": NSNull(),
+                "after_date": "2026-12-23",
+                "after_ts": 1_766_448_000,
+                "before_date": NSNull(),
+                "before_ts": NSNull(),
+                "account": NSNull(),
+                "text_terms": [],
+            ],
+            "explanation": "解析为：GitHub 发来、含附件、未读、2026-12-23 之后的邮件",
+        ]
+        let respObj: [String: Any] = ["id": id, "result": resultObj]
+        if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+            respData.append(0x0A)
+            _ = respData.withUnsafeBytes { ptr in
+                Darwin.write(conn, ptr.baseAddress, respData.count)
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let result = try await client.aiParseSearch(
+        query: "上周 GitHub 发来的带附件未读邮件",
+        locale: "zh-Hans",
+        todayDate: "2026-12-30"
+    )
+    await box.waitFinished()
+
+    #expect(box.method == "ai.parse_search")
+    #expect(box.params["query"] as? String == "上周 GitHub 发来的带附件未读邮件")
+    #expect(box.params["locale"] as? String == "zh-Hans")
+    #expect(box.params["today_date"] as? String == "2026-12-30")
+    #expect(result.structuredQuery == "from:github has:attachment is:unread after:2026-12-23")
+    #expect(result.parsed.from == ["github"])
+    #expect(result.parsed.hasAttachment == true)
+    #expect(result.parsed.isRead == false)
+    #expect(result.parsed.afterDate == "2026-12-23")
+    #expect(result.explanation.contains("GitHub"))
+}
+
+@Test func searchCategoryAliasParityOperatorQuotingAndChipIdUniqueness() {
+    // 1. Unified category alias table (exact parity with Rust plume-core & plume-ai)
+    let expectedAliases: [(MailCategory, [String])] = [
+        (.primary, ["primary", "MAIN", "important", "主要", "重要"]),
+        (.promotions, ["promotions", "promotion", "promo", "ads", "ad", "推广", "促销", "广告"]),
+        (.newsletters, ["newsletters", "newsletter", "subscriptions", "subscription", "订阅", "通讯", "简报"]),
+        (.updates, ["updates", "update", "notifications", "notification", "更新", "通知", "动态"]),
+    ]
+    for (expected, aliases) in expectedAliases {
+        for raw in aliases {
+            let parsed = SearchQueryParser.parse("category:\(raw)")
+            #expect(parsed.category == expected, "Expected \(expected) for alias \(raw)")
+        }
+    }
+
+    // 2. Operator-like textTerms are quoted by toQueryString() so parse(toQueryString(q)) == q
+    let q = StructuredSearchQuery(textTerms: [
+        "from:github",
+        "TO:alice@example.com",
+        "has:attachment",
+        "IS:unread",
+        "category:primary",
+        "after:2026-03-01",
+        "before:2026-03-31",
+        "account:work",
+        "from:",
+        "foo:bar",
+        "plain",
+    ])
+    let serialized = q.toQueryString()
+    #expect(
+        serialized
+            == #""from:github" "TO:alice@example.com" "has:attachment" "IS:unread" "category:primary" "after:2026-03-01" "before:2026-03-31" "account:work" from: foo:bar plain"#
+    )
+    let reparsed = SearchQueryParser.parse(serialized)
+    #expect(reparsed == q)
+    #expect(reparsed.toQueryString() == serialized)
+
+    // 3. SearchFilterChip.id includes value for .from and .to so edits produce fresh identities
+    let fromChipA = SearchFilterChip(kind: .from, value: "github", occurrenceIndex: 0)
+    let fromChipB = SearchFilterChip(kind: .from, value: "stripe", occurrenceIndex: 0)
+    let toChip = SearchFilterChip(kind: .to, value: "bob@example.com", occurrenceIndex: 1)
+    #expect(fromChipA.id == "from:0:github")
+    #expect(fromChipB.id == "from:0:stripe")
+    #expect(fromChipA.id != fromChipB.id)
+    #expect(toChip.id == "to:1:bob@example.com")
+}

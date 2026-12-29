@@ -32,6 +32,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var openTranslation: Bool
     public var openAi: Bool
     public var listDensity: ListDensity?
+    public var initialSearchQuery: String?
+    public var demoTriggerAiSearch: Bool
+    public var snapshotOutPath: String?
 
     public init(
         language: AppLanguage? = nil,
@@ -44,7 +47,10 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         openPalette: Bool = false,
         openTranslation: Bool = false,
         openAi: Bool = false,
-        listDensity: ListDensity? = nil
+        listDensity: ListDensity? = nil,
+        initialSearchQuery: String? = nil,
+        demoTriggerAiSearch: Bool = false,
+        snapshotOutPath: String? = nil
     ) {
         self.language = language
         self.appearance = appearance
@@ -57,6 +63,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.openTranslation = openTranslation
         self.openAi = openAi
         self.listDensity = listDensity
+        self.initialSearchQuery = initialSearchQuery
+        self.demoTriggerAiSearch = demoTriggerAiSearch
+        self.snapshotOutPath = snapshotOutPath
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -109,6 +118,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let openTranslation = boolFlag("--open-translation", envKey: "PLUME_OPEN_TRANSLATION")
         let openAi = boolFlag("--open-ai", envKey: "PLUME_OPEN_AI")
         let listDensity = value(flag: "--density", envKey: "PLUME_DENSITY").flatMap { ListDensity.parseStrict(code: $0) }
+        let initialSearchQuery = value(flag: "--search", envKey: "PLUME_SEARCH")
+        let demoTriggerAiSearch = boolFlag("--demo-ai-search", envKey: "PLUME_DEMO_AI_SEARCH")
+        let snapshotOutPath = value(flag: "--snapshot-out", envKey: "PLUME_SNAPSHOT_OUT")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -121,7 +133,10 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             openPalette: openPalette,
             openTranslation: openTranslation,
             openAi: openAi,
-            listDensity: listDensity
+            listDensity: listDensity,
+            initialSearchQuery: initialSearchQuery,
+            demoTriggerAiSearch: demoTriggerAiSearch,
+            snapshotOutPath: snapshotOutPath
         )
     }
 }

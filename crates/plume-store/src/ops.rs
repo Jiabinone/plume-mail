@@ -6,8 +6,8 @@ use plume_core::{
     OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
     RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult, SendRequest,
     SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse, SubscriptionSenderSummary,
-    TempAlias, TempMessage, TriageInput, classify_message, evaluate_rule, sanitize_email_html,
-    validate_rule,
+    TempAlias, TempMessage, TriageInput, classify_message, evaluate_rule, parse_search_query,
+    sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -784,92 +784,184 @@ pub fn get_thread(
     Ok(out)
 }
 
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn resolve_account_filter(conn: &mut Connection, filter: &str) -> StoreResult<Vec<String>> {
+    let needle = filter.trim();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    let needle_lower = needle.to_lowercase();
+    let mut stmt = conn.prepare("SELECT id, config_json FROM accounts")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut matched = Vec::new();
+    for row in rows {
+        let (id, cfg_json) = row?;
+        if id.eq_ignore_ascii_case(needle) {
+            matched.push(id);
+            continue;
+        }
+        if let Ok(cfg) = serde_json::from_str::<AccountConfig>(&cfg_json)
+            && (cfg.display_name.to_lowercase() == needle_lower
+                || cfg.email.address.eq_ignore_ascii_case(needle))
+        {
+            matched.push(id);
+        }
+    }
+    Ok(matched)
+}
+
+/// Searches messages using Search 2.0 structured operators, FTS5 trigram matching
+/// (for terms with `>= 3` characters), and escaped `LIKE` fallback (for `1–2`
+/// character terms and `from:`/`to:` filters).
 pub fn search_messages(
     conn: &mut Connection,
     query: &str,
     account_id: Option<&AccountId>,
     limit: usize,
 ) -> StoreResult<Vec<MessageSummary>> {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
+    let parsed = parse_search_query(query);
+    if parsed.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
 
-    // FTS5 trigram requires >= 3 chars; fall back to LIKE for 1-2 char queries.
-    if trimmed.chars().count() < 3 {
-        let like = format!("%{trimmed}%");
-        let sql = if account_id.is_some() {
-            "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
-                    m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
-                    m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
-             FROM messages m
-             WHERE m.account_id = ?2 AND (m.subject LIKE ?1 OR m.from_name LIKE ?1 OR m.from_addr LIKE ?1 OR m.snippet LIKE ?1)
-             ORDER BY m.date_ts DESC LIMIT ?3"
-        } else {
-            "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
-                    m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                    m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
-                    m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
-             FROM messages m
-             WHERE m.subject LIKE ?1 OR m.from_name LIKE ?1 OR m.from_addr LIKE ?1 OR m.snippet LIKE ?1
-             ORDER BY m.date_ts DESC LIMIT ?2"
-        };
-        let mut stmt = conn.prepare(sql)?;
-        let mut out = Vec::new();
-        if let Some(aid) = account_id {
-            let rows = stmt.query_map(
-                params![like, aid.as_str(), limit as i64],
-                map_message_summary,
-            )?;
-            for r in rows {
-                out.push(r?);
-            }
-        } else {
-            let rows = stmt.query_map(params![like, limit as i64], map_message_summary)?;
-            for r in rows {
-                out.push(r?);
-            }
+    let mut clauses: Vec<String> = Vec::new();
+    let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+
+    if let Some(acct_filter) = parsed.account.as_deref() {
+        let mut matched_ids = resolve_account_filter(conn, acct_filter)?;
+        if let Some(explicit_aid) = account_id {
+            matched_ids.retain(|id| id == explicit_aid.as_str());
         }
-        return Ok(out);
+        if matched_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if matched_ids.len() == 1 {
+            bind_vals.push(rusqlite::types::Value::Text(matched_ids.remove(0)));
+            clauses.push(format!("m.account_id = ?{}", bind_vals.len()));
+        } else {
+            let mut placeholders = Vec::with_capacity(matched_ids.len());
+            for id in matched_ids {
+                bind_vals.push(rusqlite::types::Value::Text(id));
+                placeholders.push(format!("?{}", bind_vals.len()));
+            }
+            clauses.push(format!("m.account_id IN ({})", placeholders.join(", ")));
+        }
+    } else if let Some(explicit_aid) = account_id {
+        bind_vals.push(rusqlite::types::Value::Text(explicit_aid.0.clone()));
+        clauses.push(format!("m.account_id = ?{}", bind_vals.len()));
     }
 
-    let escaped = trimmed.replace('"', "\"\"");
-    let fts_query = format!("\"{escaped}\"");
-    let sql = if account_id.is_some() {
-        "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
-                m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
-                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
-         FROM messages_fts f
-         JOIN messages m ON m.id = f.message_id
-         WHERE messages_fts MATCH ?1 AND m.account_id = ?2
-         ORDER BY m.date_ts DESC LIMIT ?3"
+    for sender in &parsed.from {
+        let pat = format!("%{}%", escape_like(&sender.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        clauses.push(format!(
+            "(lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR lower(m.from_addr) LIKE ?{idx} ESCAPE '\\')"
+        ));
+    }
+
+    for recipient in &parsed.to {
+        let pat = format!("%{}%", escape_like(&recipient.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        clauses.push(format!(
+            "(EXISTS (SELECT 1 FROM json_each(m.to_json) AS je WHERE lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\') OR EXISTS (SELECT 1 FROM json_each(m.cc_json) AS je WHERE lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\'))"
+        ));
+    }
+
+    if let Some(has_att) = parsed.has_attachment {
+        clauses.push(format!("m.has_attachments = {}", i32::from(has_att)));
+    }
+    if let Some(is_read) = parsed.is_read {
+        clauses.push(format!("m.is_read = {}", i32::from(is_read)));
+    }
+    if let Some(is_starred) = parsed.is_starred {
+        clauses.push(format!("m.is_starred = {}", i32::from(is_starred)));
+    }
+    if let Some(category) = parsed.category {
+        bind_vals.push(rusqlite::types::Value::Text(category.as_str().to_owned()));
+        clauses.push(format!("m.mail_category = ?{}", bind_vals.len()));
+    }
+    if let Some(after_ts) = parsed.after_ts {
+        bind_vals.push(rusqlite::types::Value::Integer(after_ts));
+        clauses.push(format!("m.date_ts >= ?{}", bind_vals.len()));
+    }
+    if let Some(before_ts) = parsed.before_ts {
+        bind_vals.push(rusqlite::types::Value::Integer(before_ts));
+        clauses.push(format!("m.date_ts <= ?{}", bind_vals.len()));
+    }
+
+    let mut fts_terms = Vec::new();
+    let mut short_terms = Vec::new();
+    for term in &parsed.text_terms {
+        let char_count = term.chars().count();
+        if char_count >= 3 {
+            fts_terms.push(term.as_str());
+        } else if char_count > 0 {
+            short_terms.push(term.as_str());
+        }
+    }
+
+    let from_clause = if !fts_terms.is_empty() {
+        let fts_query = fts_terms
+            .iter()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        bind_vals.push(rusqlite::types::Value::Text(fts_query));
+        clauses.push(format!("messages_fts MATCH ?{}", bind_vals.len()));
+        "FROM messages_fts f JOIN messages m ON m.id = f.message_id"
     } else {
-        "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
-                m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
-                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
-                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
-         FROM messages_fts f
-         JOIN messages m ON m.id = f.message_id
-         WHERE messages_fts MATCH ?1
-         ORDER BY m.date_ts DESC LIMIT ?2"
+        "FROM messages m"
     };
-    let mut stmt = conn.prepare(sql)?;
-    let mut out = Vec::new();
-    if let Some(aid) = account_id {
-        let rows = stmt.query_map(
-            params![fts_query, aid.as_str(), limit as i64],
-            map_message_summary,
-        )?;
-        for r in rows {
-            out.push(r?);
-        }
+
+    for short in short_terms {
+        let pat = format!("%{}%", escape_like(&short.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        clauses.push(format!(
+            "(lower(m.subject) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' OR lower(m.snippet) LIKE ?{idx} ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages_fts f_s WHERE f_s.message_id = m.id AND lower(f_s.text_body) LIKE ?{idx} ESCAPE '\\'))"
+        ));
+    }
+
+    let where_clause = if clauses.is_empty() {
+        "1=1".to_owned()
     } else {
-        let rows = stmt.query_map(params![fts_query, limit as i64], map_message_summary)?;
-        for r in rows {
-            out.push(r?);
-        }
+        clauses.join(" AND ")
+    };
+
+    bind_vals.push(rusqlite::types::Value::Integer(limit as i64));
+    let limit_idx = bind_vals.len();
+
+    let sql = format!(
+        "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
+                m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
+                m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
+                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
+         {from_clause}
+         WHERE {where_clause}
+         ORDER BY m.date_ts DESC
+         LIMIT ?{limit_idx}"
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), map_message_summary)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
     }
     Ok(out)
 }
@@ -6578,5 +6670,652 @@ mod tests {
         assert_eq!(snoozed_after.snooze_until_ts, Some(1_750_900_000));
         assert!(!snoozed_after.is_starred);
         assert_eq!(store.get_mail_rule(rule.id).await.unwrap().hit_count, 0);
+    }
+
+    fn personal_account() -> AccountConfig {
+        AccountConfig {
+            id: AccountId::new("personal"),
+            display_name: "Personal Gmail".to_owned(),
+            email: EmailAddress::new(Some("Alice Personal".to_owned()), "me.personal@gmail.com"),
+            color: AccountColor::Green,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn structured_search_pure_operators_and_date_boundaries() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        // 2026-03-10T00:00:00Z = 1_773_100_800
+        // 2026-03-10T23:59:59Z = 1_773_187_199
+        let msg_start_boundary = MessageId::new("work:INBOX:901");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_start_boundary.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(901),
+                message_id_header: Some("<s-901@github.com>".to_owned()),
+                thread_id: "t-901".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "PR review requested".to_owned(),
+                from_name: Some("GitHub".to_owned()),
+                from_addr: "notifications@github.com".to_owned(),
+                to: vec![EmailAddress::new(
+                    Some("Alice".to_owned()),
+                    "alice@example.com",
+                )],
+                cc: vec![],
+                date_ts: 1_773_100_800, // exactly 2026-03-10 00:00:00 UTC
+                snippet: "Please review PR #42".to_owned(),
+                text_body: "Please review PR #42".to_owned(),
+                html_body: None,
+                attachments: vec![AttachmentMeta {
+                    part_id: "1".to_owned(),
+                    filename: "patch.diff".to_owned(),
+                    content_type: "text/plain".to_owned(),
+                    size_bytes: 512,
+                    content_id: None,
+                    is_inline: false,
+                }],
+                is_read: false,
+                is_starred: true,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 512,
+            })
+            .await
+            .unwrap();
+
+        let msg_before_boundary = MessageId::new("work:INBOX:902");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_before_boundary.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(902),
+                message_id_header: Some("<s-902@shop.io>".to_owned()),
+                thread_id: "t-902".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Weekend Flash Sale 50% off".to_owned(),
+                from_name: Some("Cloud Weekly".to_owned()),
+                from_addr: "deals@shop.io".to_owned(),
+                to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+                cc: vec![],
+                date_ts: 1_773_100_799, // 2026-03-09 23:59:59 UTC (1s before Mar 10)
+                snippet: "Limited time discount".to_owned(),
+                text_body: "Limited time discount".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://shop.io/unsub".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 256,
+            })
+            .await
+            .unwrap();
+
+        // Force category on msg_before_boundary to Promotions explicitly
+        store
+            .set_message_category(
+                msg_before_boundary.clone(),
+                MailCategory::Promotions,
+                "manual".to_owned(),
+                false,
+                1_773_100_900,
+            )
+            .await
+            .unwrap();
+
+        let msg_after_boundary = MessageId::new("work:INBOX:903");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_after_boundary.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(903),
+                message_id_header: Some("<s-903@github.com>".to_owned()),
+                thread_id: "t-903".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Late night deploy".to_owned(),
+                from_name: Some("GitHub".to_owned()),
+                from_addr: "notifications@github.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_773_187_200, // 2026-03-11 00:00:00 UTC (1s after Mar 10 23:59:59)
+                snippet: "Deploy succeeded".to_owned(),
+                text_body: "Deploy succeeded".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 200,
+            })
+            .await
+            .unwrap();
+
+        // Pure structured: has:attachment + is:unread + is:starred + from:github
+        let hits = store
+            .search_messages(
+                "from:github has:attachment is:unread is:starred".to_owned(),
+                None,
+                20,
+            )
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, msg_start_boundary);
+
+        // Inclusive UTC single-day window: after:2026-03-10 before:2026-03-10
+        let day_hits = store
+            .search_messages("after:2026-03-10 before:2026-03-10".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(day_hits.len(), 1);
+        assert_eq!(day_hits[0].id, msg_start_boundary);
+
+        // Quoted from + to + category + is:read
+        let promo_hits = store
+            .search_messages(
+                r#"from:"Cloud Weekly" to:bob@example.com category:promotions is:read"#.to_owned(),
+                None,
+                20,
+            )
+            .await
+            .unwrap();
+        assert_eq!(promo_hits.len(), 1);
+        assert_eq!(promo_hits[0].id, msg_before_boundary);
+    }
+
+    #[tokio::test]
+    async fn structured_search_account_resolution_and_intersection() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+        store.upsert_account(personal_account()).await.unwrap();
+
+        let work_msg = MessageId::new("work:INBOX:910");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: work_msg.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(910),
+                message_id_header: None,
+                thread_id: "t-910".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Quarterly roadmap".to_owned(),
+                from_name: Some("Boss".to_owned()),
+                from_addr: "boss@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_773_200_000,
+                snippet: "Q2 priorities".to_owned(),
+                text_body: "Q2 priorities".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 120,
+            })
+            .await
+            .unwrap();
+
+        let personal_msg = MessageId::new("personal:INBOX:911");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: personal_msg.clone(),
+                account_id: AccountId::new("personal"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(911),
+                message_id_header: None,
+                thread_id: "t-911".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Flight confirmation".to_owned(),
+                from_name: Some("Airline".to_owned()),
+                from_addr: "booking@airline.com".to_owned(),
+                to: vec![EmailAddress::new(None, "me.personal@gmail.com")],
+                cc: vec![],
+                date_ts: 1_773_200_100,
+                snippet: "Your boarding pass".to_owned(),
+                text_body: "Your boarding pass".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 120,
+            })
+            .await
+            .unwrap();
+
+        // By exact ID
+        let by_id = store
+            .search_messages("account:personal".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_id.len(), 1);
+        assert_eq!(by_id[0].id, personal_msg);
+
+        // By case-insensitive display name
+        let by_name = store
+            .search_messages(r#"account:"personal gmail""#.to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_name.len(), 1);
+        assert_eq!(by_name[0].id, personal_msg);
+
+        // By case-insensitive email address
+        let by_email = store
+            .search_messages("account:ME.PERSONAL@GMAIL.COM".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_email.len(), 1);
+        assert_eq!(by_email[0].id, personal_msg);
+
+        // Unknown account returns empty Vec (never leaks)
+        let unknown = store
+            .search_messages("account:does-not-exist".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert!(unknown.is_empty());
+
+        // Intersection with explicit account_id: disjoint -> empty
+        let disjoint = store
+            .search_messages(
+                r#"account:"Personal Gmail""#.to_owned(),
+                Some(AccountId::new("work")),
+                20,
+            )
+            .await
+            .unwrap();
+        assert!(disjoint.is_empty());
+
+        // Intersection with explicit account_id: matching -> returns message
+        let matched = store
+            .search_messages(
+                r#"account:"Personal Gmail""#.to_owned(),
+                Some(AccountId::new("personal")),
+                20,
+            )
+            .await
+            .unwrap();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].id, personal_msg);
+    }
+
+    #[tokio::test]
+    async fn structured_search_combined_fts5_short_like_and_wildcard_escaping() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let msg_stripe = MessageId::new("work:INBOX:920");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_stripe.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(920),
+                message_id_header: None,
+                thread_id: "t-920".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Stripe 发票 receipt for SQLite WAL cluster".to_owned(),
+                from_name: Some("Stripe Billing".to_owned()),
+                from_addr: "billing@stripe.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_773_300_000,
+                snippet: "Your monthly 发票 is attached".to_owned(),
+                text_body: "Detailed invoice body mentioning SQLite WAL storage.".to_owned(),
+                html_body: None,
+                attachments: vec![AttachmentMeta {
+                    part_id: "1".to_owned(),
+                    filename: "invoice.pdf".to_owned(),
+                    content_type: "application/pdf".to_owned(),
+                    size_bytes: 1024,
+                    content_id: None,
+                    is_inline: false,
+                }],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 1024,
+            })
+            .await
+            .unwrap();
+
+        let msg_literal_wildcards = MessageId::new("work:INBOX:921");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_literal_wildcards.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(921),
+                message_id_header: None,
+                thread_id: "t-921".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Special %_\\ token".to_owned(),
+                from_name: Some("Promo_Team".to_owned()),
+                from_addr: "promo_team@shop.io".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_773_300_100,
+                snippet: "Contains %_ literally".to_owned(),
+                text_body: "Contains %_ literally".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 200,
+            })
+            .await
+            .unwrap();
+
+        let msg_decoy = MessageId::new("work:INBOX:922");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_decoy.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(922),
+                message_id_header: None,
+                thread_id: "t-922".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Special XXZ token".to_owned(),
+                from_name: Some("PromoXTeam".to_owned()),
+                from_addr: "promoxteam@shop.io".to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_773_300_200,
+                snippet: "Contains XX literally".to_owned(),
+                text_body: "Contains XX literally".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 200,
+            })
+            .await
+            .unwrap();
+
+        // Combined: structured + multi-term FTS5 (>= 3 chars) + short CJK LIKE (2 chars)
+        let combined = store
+            .search_messages(
+                r#"from:stripe has:attachment "SQLite WAL" receipt 发票"#.to_owned(),
+                None,
+                20,
+            )
+            .await
+            .unwrap();
+        assert_eq!(combined.len(), 1);
+        assert_eq!(combined[0].id, msg_stripe);
+
+        // Short 2-char LIKE wildcard escaping: "%_" must match only literal "%_", not "XX"
+        let escaped_short = store
+            .search_messages("%_".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(escaped_short.len(), 1);
+        assert_eq!(escaped_short[0].id, msg_literal_wildcards);
+
+        // Operator LIKE wildcard escaping: "from:promo_team" must NOT match "promoxteam"
+        let escaped_from = store
+            .search_messages("from:promo_team".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(escaped_from.len(), 1);
+        assert_eq!(escaped_from[0].id, msg_literal_wildcards);
+    }
+
+    #[tokio::test]
+    async fn structured_search_to_json_no_key_false_positives_and_matches_cc() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let msg_id = MessageId::new("work:INBOX:930");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(930),
+                message_id_header: None,
+                thread_id: "t-930".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Design review".to_owned(),
+                from_name: Some("Alice".to_owned()),
+                from_addr: "alice@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "bob@example.com")],
+                cc: vec![EmailAddress::new(
+                    Some("Charlie CC".to_owned()),
+                    "charlie@example.com",
+                )],
+                date_ts: 1_773_400_000,
+                snippet: "Please review".to_owned(),
+                text_body: "Please review".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 120,
+            })
+            .await
+            .unwrap();
+
+        // JSON field names and null values must NOT false-match unrelated emails
+        for bogus in ["to:name", "to:address", "to:null"] {
+            let hits = store
+                .search_messages(bogus.to_owned(), None, 20)
+                .await
+                .unwrap();
+            assert!(
+                hits.is_empty(),
+                "expected no matches for `{bogus}`, got {}",
+                hits.len()
+            );
+        }
+
+        // Real to and cc values must match
+        let by_to = store
+            .search_messages("to:bob@example.com".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_to.len(), 1);
+        assert_eq!(by_to[0].id, msg_id);
+
+        let by_cc_name = store
+            .search_messages(r#"to:"charlie cc""#.to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_cc_name.len(), 1);
+        assert_eq!(by_cc_name[0].id, msg_id);
+
+        let by_cc_addr = store
+            .search_messages("to:CHARLIE@example.com".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(by_cc_addr.len(), 1);
+        assert_eq!(by_cc_addr[0].id, msg_id);
+    }
+
+    #[tokio::test]
+    async fn structured_search_non_ascii_uppercase_account_id_and_short_body_cjk() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let msg_id = MessageId::new("work:INBOX:931");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(931),
+                message_id_header: None,
+                thread_id: "t-931".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Quarterly report".to_owned(),
+                from_name: Some("Émilie Laurent".to_owned()),
+                from_addr: "emilie@paris.fr".to_owned(),
+                to: vec![EmailAddress::new(
+                    Some("François".to_owned()),
+                    "francois@lyon.fr",
+                )],
+                cc: vec![],
+                date_ts: 1_773_400_100,
+                snippet: "Summary attached".to_owned(),
+                text_body: "Detailed 税务 compliance checklist inside.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                raw_size: 180,
+            })
+            .await
+            .unwrap();
+
+        // Non-ASCII uppercase must match SQLite ASCII lower() reliably
+        let from_non_ascii = store
+            .search_messages("from:Émilie".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(from_non_ascii.len(), 1);
+        assert_eq!(from_non_ascii[0].id, msg_id);
+
+        let to_non_ascii = store
+            .search_messages("to:François".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(to_non_ascii.len(), 1);
+        assert_eq!(to_non_ascii[0].id, msg_id);
+
+        // Case-insensitive account ID
+        let acct_upper = store
+            .search_messages("account:WORK".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(acct_upper.len(), 1);
+        assert_eq!(acct_upper[0].id, msg_id);
+
+        // 2-char CJK term appearing ONLY in text_body (not subject or snippet)
+        let body_cjk = store
+            .search_messages("税务".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(body_cjk.len(), 1);
+        assert_eq!(body_cjk[0].id, msg_id);
     }
 }

@@ -432,6 +432,19 @@ pub struct AiParseRuleResult {
     pub preview: RulePreviewResult,
 }
 
+/// Parameters for the `ai.parse_search` RPC method.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiParseSearchParams {
+    /// Natural-language search sentence in Chinese or English.
+    pub query: String,
+    /// Optional BCP-47 locale hint (e.g. `"zh-Hans"`, `"en"`) for the explanation text.
+    #[serde(default)]
+    pub locale: Option<String>,
+    /// Optional reference UTC date (`YYYY-MM-DD`); defaults to current UTC date on the daemon.
+    #[serde(default)]
+    pub today_date: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiSummarizeStreamParams {
     pub message_id: MessageId,
@@ -619,13 +632,16 @@ pub enum DaemonEvent {
 // Re-export key domain types for convenience.
 pub use plume_core::{
     AccountColor as ProtoAccountColor, AccountConfig as ProtoAccountConfig,
-    AccountInfo as ProtoAccountInfo, AiSummaryResult as ProtoAiSummaryResult,
+    AccountInfo as ProtoAccountInfo, AiParseSearchResult,
+    AiParseSearchResult as ProtoAiParseSearchResult, AiSummaryResult as ProtoAiSummaryResult,
     AiTodoItem as ProtoAiTodoItem, DraftRequest as ProtoDraftRequest,
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo,
     MailCategory as ProtoMailCategory, MailRule as ProtoMailRule,
     MessageDetail as ProtoMessageDetail, ProviderPreset as ProtoProviderPreset,
     RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
-    SendRequest as ProtoSendRequest, SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
+    SendRequest as ProtoSendRequest, StructuredSearchQuery,
+    StructuredSearchQuery as ProtoStructuredSearchQuery,
+    SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
 
 fn default_limit() -> usize {
@@ -1054,5 +1070,51 @@ mod tests {
         assert_eq!(parse_back.rule, rule);
         assert_eq!(parse_back.explanation, "Matches Stripe invoices and stars them.");
         assert_eq!(parse_back.preview.matched_count, 2);
+    }
+
+    #[test]
+    fn ai_parse_search_params_and_result_roundtrip() {
+        let min: AiParseSearchParams = serde_json::from_value(serde_json::json!({
+            "query": "上周 GitHub 发来的带附件未读邮件"
+        }))
+        .unwrap();
+        assert_eq!(min.query, "上周 GitHub 发来的带附件未读邮件");
+        assert!(min.locale.is_none());
+        assert!(min.today_date.is_none());
+
+        let full: AiParseSearchParams = serde_json::from_value(serde_json::json!({
+            "query": "unread emails from github last week",
+            "locale": "en",
+            "today_date": "2026-03-15"
+        }))
+        .unwrap();
+        assert_eq!(full.query, "unread emails from github last week");
+        assert_eq!(full.locale.as_deref(), Some("en"));
+        assert_eq!(full.today_date.as_deref(), Some("2026-03-15"));
+
+        let mut parsed = StructuredSearchQuery {
+            from: vec!["github".to_owned()],
+            has_attachment: Some(true),
+            is_read: Some(false),
+            after_date: Some("2026-03-08".to_owned()),
+            ..Default::default()
+        };
+        parsed.normalize();
+
+        let res = AiParseSearchResult {
+            structured_query: parsed.to_query_string(),
+            parsed: parsed.clone(),
+            explanation: "已转换为 GitHub、带附件、未读、最近 7 天筛选条件。".to_owned(),
+        };
+        let val = serde_json::to_value(&res).unwrap();
+        assert_eq!(
+            val["structured_query"],
+            "from:github has:attachment is:unread after:2026-03-08"
+        );
+        assert_eq!(val["parsed"]["from"][0], "github");
+        assert_eq!(val["parsed"]["has_attachment"], true);
+        assert_eq!(val["parsed"]["is_read"], false);
+        let back: AiParseSearchResult = serde_json::from_value(val).unwrap();
+        assert_eq!(back, res);
     }
 }

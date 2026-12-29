@@ -7,8 +7,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use plume_core::{
     AccountId, AiBackend, AiCliInfo, AiCliPreset, AiCliProtocol, AiConfig, AiModelInfo,
-    AiSummaryResult, AiTestResult, AiTodoItem, CoreError, MailCategory, MailRule, OpenAiProtocol,
-    Result, RuleAction, RuleCondition, RuleMatchMode, SecretValue, validate_rule,
+    AiParseSearchResult, AiSummaryResult, AiTestResult, AiTodoItem, CoreError, MailCategory,
+    MailRule, OpenAiProtocol, Result, RuleAction, RuleCondition, RuleMatchMode, SecretValue,
+    StructuredSearchQuery, parse_category_alias, validate_rule,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -67,6 +68,53 @@ pub struct AiParsedRuleDraft {
     /// Concise explanation describing what the proposed rule matches and does.
     #[serde(default)]
     pub explanation: String,
+}
+
+fn deserialize_null_or_string_or_vec<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrVec {
+        Single(String),
+        List(Vec<Option<String>>),
+    }
+
+    match Option::<StringOrVec>::deserialize(deserializer)? {
+        None => Ok(Vec::new()),
+        Some(StringOrVec::Single(s)) => Ok(vec![s]),
+        Some(StringOrVec::List(list)) => Ok(list.into_iter().flatten().collect()),
+    }
+}
+
+/// Intermediate JSON payload returned by an LLM for natural-language search parsing.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct AiParsedSearchDraft {
+    #[serde(default, deserialize_with = "deserialize_null_or_string_or_vec")]
+    from: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_or_string_or_vec")]
+    to: Vec<String>,
+    #[serde(default)]
+    has_attachment: Option<bool>,
+    #[serde(default)]
+    is_read: Option<bool>,
+    #[serde(default)]
+    is_starred: Option<bool>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default, alias = "after")]
+    after_date: Option<String>,
+    #[serde(default, alias = "before")]
+    before_date: Option<String>,
+    #[serde(default)]
+    account: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_null_or_string_or_vec")]
+    text_terms: Vec<String>,
+    #[serde(default)]
+    explanation: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1569,6 +1617,123 @@ impl AiClient {
 
         Ok((rule, explanation))
     }
+
+    /// Translates a Chinese or English natural-language search sentence into a validated
+    /// [`AiParseSearchResult`] containing canonical operator syntax, normalized structured
+    /// filters, and a concise user-facing explanation.
+    pub async fn parse_search_query(
+        &self,
+        natural_query: &str,
+        today_date: &str,
+        account_hints: &[(String, String, String)],
+        locale: Option<&str>,
+    ) -> Result<AiParseSearchResult> {
+        let trimmed_query = natural_query.trim();
+        if trimmed_query.is_empty() {
+            return Err(CoreError::InvalidArgument(
+                "search query must not be empty".to_owned(),
+            ));
+        }
+
+        let lang_instruction = match locale.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(code) => format!(
+                "Write `explanation` (1 concise sentence, <= 120 chars) strictly in {}.",
+                describe_language(code)
+            ),
+            None => "Write `explanation` (1 concise sentence, <= 120 chars) in the same language as the user's search query.".to_owned(),
+        };
+
+        let system = format!(
+            "You are a deterministic email search query compiler for Plume Mail. Translate the user's natural-language search sentence into a single strict JSON object matching:\n\
+             {{\"from\":[],\"to\":[],\"has_attachment\":null,\"is_read\":null,\"is_starred\":null,\"category\":null,\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":[],\"explanation\":\"...\"}}\n\
+             STRICT SCHEMA RULES:\n\
+             - from / to: arrays of sender or recipient names, domains, or email addresses.\n\
+             - has_attachment: true or null (use null if not requested).\n\
+             - is_read: false for unread, true for read, or null if unspecified.\n\
+             - is_starred: true or null (use null if not requested).\n\
+             - category: ONLY one of \"primary\", \"promotions\", \"newsletters\", \"updates\", or null.\n\
+             - after_date / before_date: inclusive UTC calendar dates formatted as \"YYYY-MM-DD\", or null. Resolve relative dates (today, yesterday, last week, this month) against the provided Today (UTC) date.\n\
+             - account: account display name, email, or id from Available accounts if the user scoped the search to a specific account, otherwise null.\n\
+             - text_terms: remaining subject/body keywords or exact phrases not covered by structured filters.\n\
+             - Return ONLY strict JSON with no markdown prose or commentary. {lang_instruction}"
+        );
+
+        let mut user_parts = vec![format!("Today (UTC): {}", today_date.trim())];
+        if !account_hints.is_empty() {
+            let formatted_accounts: Vec<String> = account_hints
+                .iter()
+                .map(|(id, name, email)| format!("{name} (id: {id}, email: {email})"))
+                .collect();
+            user_parts.push(format!(
+                "Available accounts: {}",
+                formatted_accounts.join("; ")
+            ));
+        }
+        user_parts.push(format!("User search query:\n{trimmed_query}"));
+        let user = user_parts.join("\n");
+
+        let raw = self.complete(&system, &user).await?;
+        let cleaned = extract_json_object(&raw);
+        let draft: AiParsedSearchDraft = serde_json::from_str(cleaned).map_err(|e| {
+            CoreError::Protocol(format!(
+                "AI produced a malformed search query JSON payload: {e}"
+            ))
+        })?;
+
+        let category = draft
+            .category
+            .as_deref()
+            .and_then(parse_category_alias);
+
+        let mut parsed = StructuredSearchQuery {
+            from: draft.from,
+            to: draft.to,
+            has_attachment: draft.has_attachment.filter(|&v| v),
+            is_read: draft.is_read,
+            is_starred: draft.is_starred.filter(|&v| v),
+            category,
+            after_date: draft.after_date,
+            after_ts: None,
+            before_date: draft.before_date,
+            before_ts: None,
+            account: draft.account,
+            text_terms: draft.text_terms,
+        };
+        parsed.normalize();
+
+        if parsed.is_empty() {
+            parsed.text_terms.push(trimmed_query.to_owned());
+        }
+
+        let structured_query = parsed.to_query_string();
+        let explanation = {
+            let trimmed = draft.explanation.as_deref().unwrap_or("").trim();
+            if trimmed.is_empty() {
+                structured_query.clone()
+            } else {
+                trimmed.to_owned()
+            }
+        };
+
+        Ok(AiParseSearchResult {
+            structured_query,
+            parsed,
+            explanation,
+        })
+    }
+}
+
+fn extract_json_object(raw: &str) -> &str {
+    let cleaned = strip_code_fences(raw).trim();
+    if cleaned.starts_with('{') && cleaned.ends_with('}') {
+        return cleaned;
+    }
+    if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}'))
+        && start < end
+    {
+        return &cleaned[start..=end];
+    }
+    cleaned
 }
 
 /// Parses optional `SUBJECT: ...\n---\n<body>` formatting produced by `polish_text_stream`.
@@ -3231,5 +3396,227 @@ mod tests {
         assert_eq!(rule.actions[1].value.as_deref(), Some("newsletters"));
         assert_eq!(rule.actions[2].value.as_deref(), Some("false"));
         assert!(plume_core::validate_rule(&rule).is_ok());
+    }
+
+    #[tokio::test]
+    async fn parse_search_query_parses_strict_and_fenced_json_and_rejects_empty() {
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let replies = [
+                r#"{"choices":[{"message":{"content":"{\"from\":[\"github\"],\"to\":[],\"has_attachment\":true,\"is_read\":false,\"is_starred\":null,\"category\":null,\"after_date\":\"2026-03-08\",\"before_date\":null,\"account\":\"Personal Gmail\",\"text_terms\":[\"release\"],\"explanation\":\"筛选 Personal Gmail 中最近 7 天来自 GitHub 的带附件未读邮件。\"}"}}]}"#,
+                r#"{"choices":[{"message":{"content":"```json\n{\"from\":[\"stripe\"],\"to\":[\"finance@company.com\"],\"has_attachment\":true,\"is_read\":null,\"is_starred\":true,\"category\":\"promo\",\"after\":\"2026/03/01\",\"before\":\"2026-03-15\",\"account\":null,\"text_terms\":[\"invoice\"],\"explanation\":\"Filters starred Stripe promotional emails with attachments in early March.\"}\n```"}}]}"#,
+            ];
+            for body in replies {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                captured_srv
+                    .lock()
+                    .await
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        // 0. Empty query rejected before hitting server
+        let empty_err = client
+            .parse_search_query("   ", "2026-03-15", &[], Some("zh-CN"))
+            .await
+            .unwrap_err();
+        assert!(matches!(empty_err, CoreError::InvalidArgument(_)));
+
+        // 1. Strict JSON with account hints and locale
+        let accounts = vec![(
+            "gmail".to_owned(),
+            "Personal Gmail".to_owned(),
+            "me@gmail.com".to_owned(),
+        )];
+        let res1 = client
+            .parse_search_query(
+                "上周 Personal Gmail 里 GitHub 发来的带附件未读 release 邮件",
+                "2026-03-15",
+                &accounts,
+                Some("zh-CN"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res1.parsed.from, vec!["github"]);
+        assert_eq!(res1.parsed.has_attachment, Some(true));
+        assert_eq!(res1.parsed.is_read, Some(false));
+        assert_eq!(res1.parsed.after_date.as_deref(), Some("2026-03-08"));
+        assert_eq!(res1.parsed.after_ts, Some(1_772_928_000)); // 2026-03-08T00:00:00Z
+        assert_eq!(res1.parsed.account.as_deref(), Some("Personal Gmail"));
+        assert_eq!(res1.parsed.text_terms, vec!["release"]);
+        assert_eq!(
+            res1.structured_query,
+            r#"from:github has:attachment is:unread after:2026-03-08 account:"Personal Gmail" release"#
+        );
+        assert_eq!(
+            res1.explanation,
+            "筛选 Personal Gmail 中最近 7 天来自 GitHub 的带附件未读邮件。"
+        );
+
+        // 2. Markdown-fenced JSON with after/before aliases and loose category
+        let res2 = client
+            .parse_search_query(
+                "starred stripe promo invoices with attachment in early March",
+                "2026-03-15",
+                &accounts,
+                Some("en"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res2.parsed.from, vec!["stripe"]);
+        assert_eq!(res2.parsed.to, vec!["finance@company.com"]);
+        assert_eq!(res2.parsed.has_attachment, Some(true));
+        assert_eq!(res2.parsed.is_starred, Some(true));
+        assert_eq!(res2.parsed.category, Some(MailCategory::Promotions));
+        assert_eq!(res2.parsed.after_date.as_deref(), Some("2026-03-01"));
+        assert_eq!(res2.parsed.before_date.as_deref(), Some("2026-03-15"));
+        assert_eq!(res2.parsed.before_ts, Some(1_773_619_199)); // 2026-03-15T23:59:59Z
+        assert_eq!(
+            res2.structured_query,
+            "from:stripe to:finance@company.com has:attachment is:starred category:promotions after:2026-03-01 before:2026-03-15 invoice"
+        );
+
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs[0].contains("2026-03-15"));
+        assert!(reqs[0].contains("Personal Gmail"));
+        assert!(reqs[0].contains("me@gmail.com"));
+        assert!(reqs[0].contains("Simplified Chinese (zh-CN)"));
+    }
+
+    #[tokio::test]
+    async fn parse_search_query_sanitizes_invalid_dates_categories_and_blank_fields() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let body = r#"{"choices":[{"message":{"content":"{\"from\":[\"  github  \",\" \"],\"to\":[\"\"],\"has_attachment\":false,\"is_read\":null,\"is_starred\":false,\"category\":\"unknown-cat\",\"after_date\":\"2023-02-29\",\"before_date\":\"not-a-date\",\"account\":\"   \",\"text_terms\":[\"  WAL  \",\"\"],\"explanation\":\"   \"}"}}]}"#;
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        let res = client
+            .parse_search_query("github WAL", "2026-03-15", &[], Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(res.parsed.from, vec!["github"]);
+        assert!(res.parsed.to.is_empty());
+        assert_eq!(res.parsed.has_attachment, None);
+        assert_eq!(res.parsed.is_starred, None);
+        assert_eq!(res.parsed.category, None);
+        assert_eq!(res.parsed.after_date, None);
+        assert_eq!(res.parsed.after_ts, None);
+        assert_eq!(res.parsed.before_date, None);
+        assert_eq!(res.parsed.before_ts, None);
+        assert_eq!(res.parsed.account, None);
+        assert_eq!(res.parsed.text_terms, vec!["WAL"]);
+        assert_eq!(res.structured_query, "from:github WAL");
+        assert!(!res.explanation.is_empty());
+    }
+
+    #[tokio::test]
+    async fn parse_search_query_tolerates_null_fields_scalar_strings_and_surrounding_prose() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let replies = [
+                r#"{"choices":[{"message":{"content":"Sure, here is the structured search:\n{\"from\":\"github\",\"to\":null,\"has_attachment\":true,\"is_read\":false,\"is_starred\":null,\"category\":\"subscriptions\",\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":\"invoice\",\"explanation\":null}\nHope that helps!"}}]}"#,
+                r#"{"choices":[{"message":{"content":"Here is the JSON:\n```json\n{\"from\":null,\"to\":\"alice@example.com\",\"text_terms\":null,\"category\":\"notification\",\"explanation\":\"Matches updates sent to Alice.\"}\n```\nDone."}}]}"#,
+            ];
+            for body in replies {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = sock.read(&mut buf).await.unwrap();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = AiClient::new(
+            AiConfig {
+                enabled: true,
+                api_protocol: OpenAiProtocol::ChatCompletions,
+                base_url: format!("http://{addr}/v1"),
+                model: "gpt-4o-mini".to_owned(),
+                ..AiConfig::default()
+            },
+            None,
+        )
+        .unwrap();
+
+        let res1 = client
+            .parse_search_query("github unread invoice", "2026-03-15", &[], Some("en"))
+            .await
+            .unwrap();
+        assert_eq!(res1.parsed.from, vec!["github"]);
+        assert!(res1.parsed.to.is_empty());
+        assert_eq!(res1.parsed.has_attachment, Some(true));
+        assert_eq!(res1.parsed.is_read, Some(false));
+        assert_eq!(res1.parsed.category, Some(MailCategory::Newsletters));
+        assert_eq!(res1.parsed.text_terms, vec!["invoice"]);
+        assert_eq!(
+            res1.structured_query,
+            "from:github has:attachment is:unread category:newsletters invoice"
+        );
+        assert_eq!(res1.explanation, res1.structured_query);
+
+        let res2 = client
+            .parse_search_query("updates to alice", "2026-03-15", &[], Some("en"))
+            .await
+            .unwrap();
+        assert!(res2.parsed.from.is_empty());
+        assert_eq!(res2.parsed.to, vec!["alice@example.com"]);
+        assert!(res2.parsed.text_terms.is_empty());
+        assert_eq!(res2.parsed.category, Some(MailCategory::Updates));
+        assert_eq!(res2.structured_query, "to:alice@example.com category:updates");
+        assert_eq!(res2.explanation, "Matches updates sent to Alice.");
     }
 }

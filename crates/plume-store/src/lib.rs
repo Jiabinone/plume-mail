@@ -4,8 +4,8 @@ pub mod schema;
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
     FolderInfo, FolderPath, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest, SmartFolder,
-    SmartFolderCounts, TempAlias, TempMessage,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest, SenderPreference,
+    SmartFolder, SmartFolderCounts, TempAlias, TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -250,6 +250,27 @@ impl Store {
             .await
     }
 
+    pub async fn clear_needs_reply_for_reply(
+        &self,
+        account_id: AccountId,
+        in_reply_to: Option<String>,
+        references: Vec<String>,
+    ) -> StoreResult<Vec<MessageId>> {
+        self.exec(move |conn| {
+            ops::clear_needs_reply_for_reply(conn, &account_id, in_reply_to.as_deref(), &references)
+        })
+        .await
+    }
+
+    pub async fn reclassify_historical_needs_reply(&self) -> StoreResult<usize> {
+        self.exec(ops::reclassify_historical_needs_reply).await
+    }
+
+    pub async fn get_message_summary(&self, message_id: MessageId) -> StoreResult<MessageSummary> {
+        self.exec(move |conn| ops::get_message_summary(conn, &message_id))
+            .await
+    }
+
     pub async fn move_message(
         &self,
         message_id: MessageId,
@@ -360,6 +381,31 @@ impl Store {
 
     pub async fn list_trusted_senders(&self) -> StoreResult<Vec<String>> {
         self.exec(ops::list_trusted_senders).await
+    }
+
+    pub async fn get_sender_preference(
+        &self,
+        sender_addr: String,
+    ) -> StoreResult<Option<SenderPreference>> {
+        self.exec(move |conn| ops::get_sender_preference(conn, &sender_addr))
+            .await
+    }
+
+    pub async fn list_sender_preferences(&self) -> StoreResult<Vec<SenderPreference>> {
+        self.exec(ops::list_sender_preferences).await
+    }
+
+    pub async fn upsert_sender_preference(
+        &self,
+        preference: SenderPreference,
+    ) -> StoreResult<Option<SenderPreference>> {
+        self.exec(move |conn| ops::upsert_sender_preference(conn, &preference))
+            .await
+    }
+
+    pub async fn delete_sender_preference(&self, sender_addr: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_sender_preference(conn, &sender_addr))
+            .await
     }
 
     pub async fn create_temp_alias(

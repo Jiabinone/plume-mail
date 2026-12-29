@@ -1,3 +1,4 @@
+import AppKit
 import PlumeModels
 import SwiftUI
 
@@ -5,146 +6,387 @@ struct MainSplitView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var keyDownMonitor: Any? = nil
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack {
             VStack(spacing: 0) {
                 if !store.isConnected, let err = store.statusError {
-                    HStack(spacing: 10) {
-                        Image(systemName: "wifi.slash")
-                            .foregroundStyle(.orange)
-                        Text(err)
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer()
-                        Button(store.l("offline.banner.retry")) {
-                            Task { await store.refreshAll() }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        Button(store.l("offline.banner.settings")) {
-                            store.selectedSettingsTab = .connection
-                            openSettings()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.orange.opacity(0.14))
-                    Divider()
+                    offlineBanner(message: err)
                 }
 
                 NavigationSplitView {
                     SidebarView(store: store)
-                        .navigationSplitViewColumnWidth(min: 220, ideal: 244, max: 285)
+                        .navigationSplitViewColumnWidth(min: 212, ideal: 232, max: 268)
                 } content: {
-                    if case .smart(.tempMail) = store.selection {
-                        TempMailAliasListView(store: store)
-                            .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
-                    } else {
-                        MessageListView(store: store)
-                            .navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
+                    Group {
+                        if case .smart(.tempMail) = store.selection {
+                            TempMailAliasListView(store: store)
+                        } else {
+                            MessageListView(store: store)
+                        }
                     }
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background(palette.canvasList.ignoresSafeArea(.container, edges: .top))
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 440)
                 } detail: {
                     MessageDetailView(store: store)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .background(palette.canvasDetail.ignoresSafeArea(.container, edges: .top))
+                        .overlay(alignment: .bottom) {
+                            floatingToastsOverlay
+                        }
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
-                        Button {
-                            Task { await store.refreshAll() }
-                        } label: {
-                            Label(store.l("toolbar.sync"), systemImage: "arrow.clockwise")
+                        PlumeIconButton(
+                            systemImage: "command",
+                            isActive: store.showCommandPalette,
+                            size: PlumeMetrics.iconButtonSize,
+                            iconSize: 13,
+                            helpText: store.l("toolbar.command_palette_help"),
+                            accessibilityLabelText: store.l("toolbar.command_palette")
+                        ) {
+                            store.showCommandPalette.toggle()
                         }
-                        .help(store.l("toolbar.sync_help"))
-
-                        Button {
-                            withAnimation(PlumeMotion.snappy) {
-                                store.showCommandPalette.toggle()
-                            }
-                        } label: {
-                            Label(store.l("toolbar.command_palette"), systemImage: "command")
-                        }
-                        .help(store.l("toolbar.command_palette_help"))
                     }
 
                     ToolbarItem(placement: .primaryAction) {
-                        Button {
+                        PlumeIconButton(
+                            systemImage: "square.and.pencil",
+                            size: PlumeMetrics.iconButtonSize,
+                            iconSize: 13.5,
+                            helpText: store.l("toolbar.compose_help"),
+                            accessibilityLabelText: store.l("toolbar.compose")
+                        ) {
+                            store.prepareNewCompose()
                             openWindow(id: "compose")
-                        } label: {
-                            Label(store.l("toolbar.compose"), systemImage: "square.and.pencil")
                         }
-                        .help(store.l("toolbar.compose_help"))
                     }
                 }
             }
             .disabled(store.showCommandPalette)
 
-            // Floating Copied Toast Pill
-            if let label = store.copiedToastLabel, let value = store.copiedToastValue {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.teal)
-                    Text(label)
-                        .font(.callout)
-                    Text(value)
-                        .font(.callout.monospaced().weight(.bold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.ultraThickMaterial)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.16), radius: 12, y: 6)
-                .padding(.bottom, 22)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // Floating Undo Send Toast
-            if let toast = store.activeUndoToast {
-                HStack(spacing: 12) {
-                    Image(systemName: "paperplane.fill")
-                        .foregroundStyle(.blue)
-                    Text(store.lf("toast.sending_subject", toast.subject.isEmpty ? store.l("common.no_subject") : toast.subject))
-                        .font(.callout)
-                        .lineLimit(1)
-                    Button(store.l("action.undo")) {
-                        Task { await store.undoSend(outboxId: toast.id) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.ultraThickMaterial)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-                .padding(.bottom, 22)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // Command Palette Modal Overlay
+            // Command Palette Modal Overlay — strictly 0ms open/close, no transition
             if store.showCommandPalette {
-                Color.black.opacity(0.36)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(PlumeMotion.snappy) {
+                ZStack {
+                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                        .ignoresSafeArea()
+                        .onTapGesture {
                             store.showCommandPalette = false
                         }
+                    VStack {
+                        CommandPaletteView(store: store)
+                            .padding(.top, 52)
+                        Spacer()
                     }
-                VStack {
-                    CommandPaletteView(store: store)
-                        .padding(.top, 72)
-                    Spacer()
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .frame(minWidth: 1020, minHeight: 660)
+        .frame(minWidth: 960, minHeight: 620)
         .task {
+            store.onRestoreComposeWindow = {
+                openWindow(id: "compose")
+            }
+            NotificationService.shared.onOpenMessage = { messageId in
+                store.openMessageInInbox(id: messageId)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
             await store.bootstrap()
+            if store.pendingOpenSettingsOnLaunch {
+                store.pendingOpenSettingsOnLaunch = false
+                openSettings()
+            }
+            if store.launchOpenCompose {
+                store.launchOpenCompose = false
+                if store.isDemoMode,
+                   store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let isZh = store.effectiveLocaleCode.hasPrefix("zh")
+                    if store.composeState.to.isEmpty {
+                        store.composeState.to = "alex.chen@acme-partner.com"
+                    }
+                    if store.composeState.subject.isEmpty {
+                        store.composeState.subject = isZh
+                            ? "关于下周产品发布会议的时间确认"
+                            : "Confirming Next Week's Product Launch Sync"
+                    }
+                    store.composeState.body = isZh
+                        ? "Alex 你好，\n\n感谢昨天在电话里同步最新进度。我们已整理好下周二上午 10:00 的产品发布评审议程，并附上了最终版测试清单。\n\n如果你这边时间方便，请回复确认；如需调整到周三下午，我们也可以配合。\n\n祝好，\nJiabin"
+                        : "Hi Alex,\n\nThanks for sharing the latest progress on yesterday's call. We have finalized the agenda for Tuesday's 10:00 AM product launch review along with the release checklist.\n\nPlease let us know if that time still works for you, or if Wednesday afternoon is better.\n\nBest regards,\nJiabin"
+                }
+                openWindow(id: "compose")
+            }
         }
+        .onAppear {
+            installKeyboardMonitorIfNeeded()
+        }
+        .onDisappear {
+            removeKeyboardMonitor()
+        }
+    }
+
+    private func installKeyboardMonitorIfNeeded() {
+        guard keyDownMonitor == nil else { return }
+        let appStore = store
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let disallowed: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+            guard event.modifierFlags.intersection(disallowed).isEmpty else {
+                return event
+            }
+            let isEscape = event.keyCode == 53
+            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            let isNavKey = keyChar == "j" || keyChar == "k"
+            let isReadingKey = keyChar == "t" || keyChar == "s"
+            guard isNavKey || isReadingKey || isEscape else {
+                return event
+            }
+            guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm else {
+                return event
+            }
+            guard let keyWindow = NSApp.keyWindow,
+                  keyWindow.sheetParent == nil,
+                  keyWindow.attachedSheet == nil else {
+                return event
+            }
+            if let rawId = keyWindow.identifier?.rawValue {
+                let isMain = rawId == "main" || rawId.hasPrefix("main-")
+                guard isMain else { return event }
+            }
+            if let responder = keyWindow.firstResponder,
+               responder is NSText || responder is NSTextView || responder is NSTextField {
+                return event
+            }
+            if isEscape {
+                return appStore.handleEscapeShortcut() ? nil : event
+            }
+            if case .smart(.tempMail) = appStore.selection { return event }
+            if case .smart(.scheduled) = appStore.selection { return event }
+            if isNavKey {
+                appStore.selectNextMessage(delta: keyChar == "j" ? 1 : -1)
+                return nil
+            }
+            guard appStore.selectedDetail != nil else { return event }
+            if keyChar == "t" {
+                appStore.handleTranslateCycleShortcut()
+                return nil
+            }
+            if keyChar == "s" {
+                appStore.triggerAiSummarizeShortcut()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeKeyboardMonitor() {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyDownMonitor = nil
+        }
+    }
+
+    @ViewBuilder
+    private func offlineBanner(message: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: PlumeMetrics.space3) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.accentWarning)
+                Text(message)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: PlumeMetrics.space2)
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    Text(store.l("offline.banner.retry"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, PlumeMetrics.space2 + 2)
+                        .padding(.vertical, PlumeMetrics.space1)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+
+                Button {
+                    store.selectedSettingsTab = .connection
+                    openSettings()
+                } label: {
+                    Text(store.l("offline.banner.settings"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkOnAccent)
+                        .padding(.horizontal, PlumeMetrics.space2 + 2)
+                        .padding(.vertical, PlumeMetrics.space1)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.accentPrimary)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+            }
+            .padding(.horizontal, PlumeMetrics.space4)
+            .padding(.vertical, PlumeMetrics.space2)
+            .background(palette.accentWarningSoft)
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+        }
+    }
+
+    private var floatingToastsOverlay: some View {
+        let toastTransition = PlumeMotion.scaleRevealTransition(anchor: .bottom, reduceMotion: reduceMotion)
+        let toastAnimation = PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion)
+
+        return VStack(spacing: PlumeMetrics.space2) {
+            if let err = store.actionError {
+                PlumeFloatingBar(
+                    shape: .capsule,
+                    borderColor: palette.accentDanger.opacity(palette.isDark ? 0.48 : 0.34)
+                ) {
+                    HStack(spacing: PlumeMetrics.space2 + 2) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.accentDanger)
+                        Text(err)
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(2)
+                        PlumeIconButton(
+                            systemImage: "xmark",
+                            size: 22,
+                            iconSize: 10,
+                            accessibilityLabelText: store.l("compose.translate.preview.close")
+                        ) {
+                            store.dismissError()
+                        }
+                    }
+                }
+                .transition(toastTransition)
+            }
+
+            if let label = store.copiedToastLabel {
+                PlumeFloatingBar(shape: .capsule) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(palette.accentOtp)
+                        Text(label)
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkPrimary)
+                        if let value = store.copiedToastValue, !value.isEmpty {
+                            Text(value)
+                                .plumeFont(PlumeTypography.otpPill)
+                                .foregroundStyle(palette.accentOtp)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                .transition(toastTransition)
+            }
+
+            if let toast = store.activeUndoToast {
+                let isFailed: Bool = {
+                    if case .failed = toast.phase { return true }
+                    return false
+                }()
+                PlumeFloatingBar(
+                    shape: .capsule,
+                    borderColor: isFailed ? palette.accentDanger.opacity(palette.isDark ? 0.48 : 0.34) : nil
+                ) {
+                    HStack(spacing: PlumeMetrics.space2 + 2) {
+                        switch toast.phase {
+                        case .undoWindow:
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(palette.accentPrimary)
+                            Text(store.lf("toast.sending_subject", toast.subject.isEmpty ? store.l("common.no_subject") : toast.subject))
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                            Button {
+                                Task { await store.undoSend(outboxId: toast.id) }
+                            } label: {
+                                Text(store.l("action.undo"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(palette.inkOnAccent)
+                                    .padding(.horizontal, PlumeMetrics.space2 + 2)
+                                    .padding(.vertical, PlumeMetrics.space1)
+                                    .background(
+                                        Capsule().fill(palette.accentPrimary)
+                                    )
+                            }
+                            .buttonStyle(PlumePressButtonStyle())
+                            .disabled(store.cancelingOutboxIds.contains(toast.id))
+
+                        case .sending:
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(store.lf("toast.sending_subject", toast.subject.isEmpty ? store.l("common.no_subject") : toast.subject))
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+
+                        case .sent:
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(palette.accentSuccess)
+                            Text(store.l("toast.sent"))
+                                .plumeFont(PlumeTypography.callout)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+
+                        case .scheduled:
+                            Image(systemName: "calendar.badge.checkmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.accentOtp)
+                            Text(store.l("toast.scheduled"))
+                                .plumeFont(PlumeTypography.callout)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+
+                        case .failed(let message):
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.accentDanger)
+                            Text(message.isEmpty ? store.l("toast.send_failed_generic") : store.lf("toast.send_failed", message))
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(2)
+                            PlumeIconButton(
+                                systemImage: "xmark",
+                                size: 22,
+                                iconSize: 10,
+                                accessibilityLabelText: store.l("compose.translate.preview.close")
+                            ) {
+                                store.dismissUndoToast()
+                            }
+                        }
+                    }
+                }
+                .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: toast.phase)
+                .transition(toastTransition)
+            }
+        }
+        .padding(.horizontal, PlumeMetrics.space4)
+        .padding(.bottom, PlumeMetrics.space5)
+        .animation(toastAnimation, value: store.actionError)
+        .animation(toastAnimation, value: store.copiedToastLabel)
+        .animation(toastAnimation, value: store.activeUndoToast)
     }
 }

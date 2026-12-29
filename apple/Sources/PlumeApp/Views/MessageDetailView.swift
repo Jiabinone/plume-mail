@@ -5,7 +5,24 @@ import Translation
 struct MessageDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private enum TopBarCapsule: Equatable {
+        case translation
+        case ai
+    }
+
     @State private var translationConfiguration: TranslationSession.Configuration? = nil
+    @State private var manualLightPaperOverride: (messageId: String, value: Bool)? = nil
+    @State private var copiedOtpCode: String? = nil
+    @State private var copiedOtpResetTask: Task<Void, Never>? = nil
+    @State private var showAllRecipients: Bool = false
+    @State private var expandedTopCapsule: TopBarCapsule? = nil
+    @State private var showDraftReplyPopover: Bool = false
+    @State private var draftReplyInstruction: String = ""
+    @FocusState private var draftReplyFieldFocused: Bool
 
     var body: some View {
         Group {
@@ -15,99 +32,47 @@ struct MessageDetailView: View {
                 if let item = store.outboxItems.first(where: { $0.id == store.selectedOutboxId }) {
                     scheduledDetailView(item)
                 } else {
-                    ContentUnavailableView(
-                        store.l("scheduled.empty_detail.title"),
-                        systemImage: "calendar.badge.clock",
-                        description: Text(store.l("scheduled.empty_detail.description"))
-                    )
+                    emptyScheduledDetailView
                 }
+            } else if store.selectedMessageIds.count > 1 {
+                multiSelectionDetailView(store.selectedMessages)
             } else if let detail = store.selectedDetail {
-                VStack(spacing: 0) {
-                    detailHeader(detail)
-                    Divider()
-
-                    // Verification Code Hero Banner
-                    if let code = detail.summary.otpCode {
-                        otpBanner(code: code, service: detail.summary.otpService)
-                    }
-
-                    // Remote Content / Tracker Privacy Banner
-                    if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
-                        privacyBanner(detail)
-                    }
-
-                    // Native Translation Control Bar
-                    if store.showTranslationBar {
-                        translationBar(detail)
-                        Divider()
-                    }
-
-                    // Collapsible AI Assistant Drawer
-                    if store.showAiPanel {
-                        aiDrawer(detail)
-                        Divider()
-                    }
-
-                    // Attachments Strip
-                    if !detail.attachments.isEmpty {
-                        attachmentsStrip(detail)
-                        Divider()
-                    }
-
-                    // Thread History Bar
-                    if store.threadMessages.count > 1 {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.025))
-                        Divider()
-                    }
-
-                    // Body Renderer: Bilingual / Translated Reader, or Original (Sandboxed WKWebView / plain text)
-                    if let translation = store.activeTranslation,
-                       translation.messageId == detail.summary.id,
-                       store.translationDisplayMode != .original {
-                        if store.translationDisplayMode == .bilingual {
-                            bilingualBodyView(detail: detail, translation: translation)
-                        } else {
-                            translatedBodyView(translation: translation)
-                        }
-                    } else if let html = detail.sanitizedHtml, !html.isEmpty {
-                        EmailWebView(html: html, allowRemote: detail.remoteAllowed)
-                            .padding(.horizontal, 16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            Text(detail.textBody)
-                                .font(.body)
-                                .textSelection(.enabled)
-                                .lineSpacing(5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(22)
-                        }
-                    }
-                }
+                messageReadingCanvas(detail)
             } else {
-                ContentUnavailableView(
-                    store.l("detail.empty.title"),
-                    systemImage: "envelope.open",
-                    description: Text(store.l("detail.empty.description"))
-                )
+                emptyDetailView
+            }
+        }
+        .background(palette.canvasDetail)
+        .onChange(of: store.selectedDetail?.summary.id) { _, _ in
+            showAllRecipients = false
+            expandedTopCapsule = nil
+            showDraftReplyPopover = false
+            draftReplyInstruction = ""
+            copiedOtpResetTask?.cancel()
+            copiedOtpResetTask = nil
+            copiedOtpCode = nil
+            manualLightPaperOverride = nil
+        }
+        .onChange(of: store.showTranslationBar) { _, isShown in
+            if isShown {
+                expandedTopCapsule = .translation
+            } else if expandedTopCapsule == .translation {
+                expandedTopCapsule = nil
+            }
+        }
+        .onChange(of: store.showAiPanel) { _, isShown in
+            if !isShown && expandedTopCapsule == .ai {
+                expandedTopCapsule = nil
             }
         }
         .onChange(of: store.systemTranslationRequestNonce) { _, _ in
             guard let pending = store.pendingSystemTranslation else { return }
             let targetLang = pending.target.localeLanguage
-            if translationConfiguration == nil || translationConfiguration?.target != targetLang {
-                translationConfiguration = TranslationSession.Configuration(source: nil, target: targetLang)
+            let sourceLang = pending.sourceLanguageIdentifier.map { Locale.Language(identifier: $0) }
+            if translationConfiguration == nil
+                || translationConfiguration?.source != sourceLang
+                || translationConfiguration?.target != targetLang {
+                translationConfiguration = TranslationSession.Configuration(source: sourceLang, target: targetLang)
             } else {
                 translationConfiguration?.invalidate()
             }
@@ -120,14 +85,21 @@ struct MessageDetailView: View {
             if !pending.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 requests.append(TranslationSession.Request(sourceText: pending.subject, clientIdentifier: "subject"))
             }
-            for (idx, paragraph) in pending.paragraphs.enumerated() {
-                requests.append(TranslationSession.Request(sourceText: paragraph, clientIdentifier: "p-\(idx)"))
+            if let htmlDoc = pending.htmlDocument {
+                for (idx, segment) in htmlDoc.uniqueTexts.enumerated() {
+                    requests.append(TranslationSession.Request(sourceText: segment, clientIdentifier: "h-\(idx)"))
+                }
+            } else {
+                for (idx, paragraph) in pending.paragraphs.enumerated() {
+                    requests.append(TranslationSession.Request(sourceText: paragraph, clientIdentifier: "p-\(idx)"))
+                }
             }
 
             do {
                 let responses = try await Self.performTranslations(nonIsolatedSession, requests: requests)
                 var translatedSubject = pending.subject
-                var translatedMap: [Int: String] = [:]
+                var translatedParagraphMap: [Int: String] = [:]
+                var translatedHtmlMap: [Int: String] = [:]
                 var detectedSource: String? = nil
 
                 for resp in responses {
@@ -136,22 +108,31 @@ struct MessageDetailView: View {
                     }
                     if resp.clientIdentifier == "subject" {
                         translatedSubject = resp.targetText
+                    } else if let cid = resp.clientIdentifier, cid.hasPrefix("h-"),
+                              let idx = Int(cid.dropFirst(2)) {
+                        translatedHtmlMap[idx] = resp.targetText
                     } else if let cid = resp.clientIdentifier, cid.hasPrefix("p-"),
                               let idx = Int(cid.dropFirst(2)) {
-                        translatedMap[idx] = resp.targetText
+                        translatedParagraphMap[idx] = resp.targetText
                     }
                 }
 
-                let paired = pending.paragraphs.enumerated().map { idx, orig in
-                    TranslatedParagraph(id: idx, original: orig, translated: translatedMap[idx] ?? orig)
-                }
+                let translatedHtml = pending.htmlDocument?.renderTranslatedHtml(translations: translatedHtmlMap)
+                let bilingualHtml = pending.htmlDocument?.renderBilingualHtml(translations: translatedHtmlMap)
+                let paired = pending.htmlDocument == nil
+                    ? pending.paragraphs.enumerated().map { idx, orig in
+                        TranslatedParagraph(id: idx, original: orig, translated: translatedParagraphMap[idx] ?? orig)
+                    }
+                    : []
                 let result = EmailTranslationResult(
                     messageId: pending.messageId,
                     engine: .system,
                     sourceLanguageCode: detectedSource,
                     targetLanguage: pending.target,
                     translatedSubject: translatedSubject,
-                    paragraphs: paired
+                    paragraphs: paired,
+                    translatedHtml: translatedHtml,
+                    bilingualHtml: bilingualHtml
                 )
                 store.completeSystemTranslation(result)
             } catch {
@@ -163,221 +144,693 @@ struct MessageDetailView: View {
         }
     }
 
-    private struct SendableSessionBox: @unchecked Sendable {
-        let session: TranslationSession
-    }
+    // MARK: - Reading Canvas
 
-    nonisolated private static func performTranslations(
-        _ session: TranslationSession,
-        requests: [TranslationSession.Request]
-    ) async throws -> [TranslationSession.Response] {
-        let box = SendableSessionBox(session: session)
-        nonisolated(unsafe) let reqs = requests
-        return try await box.session.translations(from: reqs)
-    }
+    private func messageReadingCanvas(_ detail: MessageDetail) -> some View {
+        let activeTranslation = (store.activeTranslation?.messageId == detail.summary.id)
+            ? store.activeTranslation
+            : nil
+        let activeTranslatedHtml: String? = {
+            guard let translation = activeTranslation,
+                  store.translationDisplayMode != .original else {
+                return nil
+            }
+            return store.translationDisplayMode == .bilingual
+                ? translation.bilingualHtml
+                : translation.translatedHtml
+        }()
+        let showingHtmlBody: Bool = {
+            if let renderedHtml = activeTranslatedHtml, !renderedHtml.isEmpty {
+                return true
+            }
+            if activeTranslation != nil && store.translationDisplayMode != .original {
+                return false
+            }
+            if let html = detail.sanitizedHtml, !html.isEmpty {
+                return true
+            }
+            return false
+        }()
+        let effectiveForceLightPaper = (manualLightPaperOverride?.messageId == detail.summary.id)
+            ? manualLightPaperOverride!.value
+            : store.resolvedLightPaperDefault(for: detail.summary.from.address)
 
-    private func scheduledDetailView(_ item: OutboxItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                        .font(.title3.weight(.semibold))
-                        .textSelection(.enabled)
+        return VStack(spacing: 0) {
+            // 1. Decoupled Translucent Borderless Action Bar
+            detailActionBar(detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper)
+
+            // 2. Editorial Subject & Sender Header
+            detailHeader(detail)
+
+            // 3. Cohesive Atelier Cards Stack (OTP, Privacy, Translation, AI, Attachments)
+            let showAiCard = shouldShowAiResultCard
+            let hasCards = detail.summary.otpCode != nil
+                || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
+                || (store.showTranslationBar && store.translationError != nil)
+                || showAiCard
+                || !detail.attachments.isEmpty
+
+            if hasCards {
+                VStack(spacing: PlumeMetrics.space2 + 2) {
+                    if let code = detail.summary.otpCode {
+                        otpBanner(code: code, service: detail.summary.otpService)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
+                        privacyBanner(detail)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if store.showTranslationBar, let err = store.translationError {
+                        translationErrorBanner(detail, error: err)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
+                    if showAiCard {
+                        aiResultCard(detail)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
+                    if !detail.attachments.isEmpty {
+                        attachmentsStrip(detail)
+                    }
+                }
+                .padding(.bottom, PlumeMetrics.space3)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
+            }
+
+            // Hairline separator between editorial header/cards and body canvas
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
+            // Thread History Bar
+            if store.threadMessages.count > 1 {
+                HStack(spacing: PlumeMetrics.space2 - 2) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.inkTertiary)
+                    Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkSecondary)
                     Spacer()
-                    Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.blue.opacity(0.15))
-                        .foregroundStyle(.blue)
-                        .clipShape(Capsule())
+                }
+                .padding(.horizontal, PlumeMetrics.space6)
+                .padding(.vertical, PlumeMetrics.space2)
+                .background(palette.surfaceSubtle.opacity(0.6))
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+            }
+
+            // 4. Body Renderer: HTML layout-preserving translation, plain-text translation, or original
+            if activeTranslation != nil,
+               store.translationDisplayMode != .original,
+               let renderedHtml = activeTranslatedHtml,
+               !renderedHtml.isEmpty {
+                EmailWebView(
+                    html: renderedHtml,
+                    allowRemote: detail.remoteAllowed,
+                    forceLightPaper: effectiveForceLightPaper
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            } else if let translation = activeTranslation,
+                      store.translationDisplayMode != .original {
+                if store.translationDisplayMode == .bilingual {
+                    bilingualBodyView(translation: translation)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                } else {
+                    translatedBodyView(translation: translation)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                }
+            } else if let html = detail.sanitizedHtml, !html.isEmpty {
+                EmailWebView(
+                    html: html,
+                    allowRemote: detail.remoteAllowed,
+                    forceLightPaper: effectiveForceLightPaper
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    Text(detail.textBody)
+                        .plumeFont(PlumeTypography.body)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineSpacing(5)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PlumeMetrics.space6)
+                        .padding(.vertical, PlumeMetrics.space5)
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .background(palette.canvasDetail)
+    }
+
+    // MARK: - Top Decoupled Action Bar
+
+    private func detailActionBar(_ detail: MessageDetail, showingHtmlBody: Bool, effectiveForceLightPaper: Bool) -> some View {
+        HStack(spacing: PlumeMetrics.space1) {
+            // Cluster 1: Reply / Draft
+            if isDraftDetail(detail) {
+                Button {
+                    store.prepareEditDraft(detail: detail)
+                    openWindow(id: "compose")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(store.l("action.edit_draft"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(palette.inkOnAccent)
+                    .padding(.horizontal, PlumeMetrics.space3 - 2)
+                    .frame(height: PlumeMetrics.iconButtonSize)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentPrimary)
+                    )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .fixedSize()
+            } else {
+                PlumeIconButton(
+                    systemImage: "arrowshape.turn.up.left",
+                    helpText: store.l("action.reply_help")
+                ) {
+                    store.prepareReply(detail: detail, replyAll: false)
+                    openWindow(id: "compose")
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    if let sendAt = item.sendAtTs {
-                        let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                        )
-                        Label(store.lf("scheduled.send_at", formatted), systemImage: "calendar.badge.clock")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                    }
-                    if let err = item.lastError, !err.isEmpty {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+                PlumeIconButton(
+                    systemImage: "arrowshape.turn.up.left.2",
+                    helpText: store.l("action.reply_all")
+                ) {
+                    store.prepareReply(detail: detail, replyAll: true)
+                    openWindow(id: "compose")
                 }
 
-                if item.status == .scheduled || item.status == .undoWindow {
-                    HStack {
-                        Button(role: .destructive) {
-                            Task { await store.undoSend(outboxId: item.id) }
-                        } label: {
-                            Label(store.l("action.cancel_send"), systemImage: "xmark.circle")
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
-                        Spacer()
-                    }
-                    .padding(.top, 4)
+                PlumeIconButton(
+                    systemImage: "arrowshape.turn.up.right",
+                    helpText: store.l("action.forward")
+                ) {
+                    store.prepareForward(detail: detail)
+                    openWindow(id: "compose")
                 }
             }
-            .padding(24)
 
-            Divider()
-            Spacer()
+            actionBarDivider
+
+            // Cluster 2: Triage
+            if !isDraftDetail(detail) {
+                ActionBarSnoozeMenu(helpText: store.l("action.snooze")) {
+                    Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
+                    Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
+                    Button(store.l("snooze.tomorrow_9am")) { Task { await store.snoozeMessage(detail.summary, until: tomorrowNineAm()) } }
+                    Button(store.l("snooze.next_week_short")) { Task { await store.snoozeMessage(detail.summary, hours: 168) } }
+                }
+            }
+
+            PlumeIconButton(
+                systemImage: detail.summary.isStarred ? "star.fill" : "star",
+                isActive: detail.summary.isStarred,
+                activeTint: palette.accentStar,
+                helpText: store.l(detail.summary.isStarred ? "action.remove_star" : "action.star")
+            ) {
+                Task { await store.toggleStar(detail.summary) }
+            }
+
+            if !isDraftDetail(detail) {
+                PlumeIconButton(
+                    systemImage: detail.summary.needsReply
+                        ? "arrowshape.turn.up.left.circle.fill"
+                        : "arrowshape.turn.up.left.circle",
+                    isActive: detail.summary.needsReply,
+                    activeTint: palette.accentPrimary,
+                    helpText: store.l(
+                        detail.summary.needsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"
+                    )
+                ) {
+                    Task { await store.toggleNeedsReply(detail.summary) }
+                }
+            }
+
+            if store.isMessageInTrash(detail.summary) || store.isMessageInArchive(detail.summary) {
+                PlumeIconButton(
+                    systemImage: "tray.and.arrow.down",
+                    helpText: store.l("action.move_to_inbox")
+                ) {
+                    Task { await store.moveToInbox(detail.summary) }
+                }
+            } else {
+                PlumeIconButton(
+                    systemImage: "archivebox",
+                    helpText: store.l("action.archive_help")
+                ) {
+                    Task { await store.archiveMessage(detail.summary) }
+                }
+            }
+
+            PlumeIconButton(
+                systemImage: "trash",
+                isDestructive: true,
+                helpText: "\(store.l(store.isMessageInTrash(detail.summary) ? "action.delete_permanently" : "action.delete")) (⌫ / ⌘⌫)"
+            ) {
+                Task { await store.deleteMessage(detail.summary) }
+            }
+
+            Spacer(minLength: PlumeMetrics.space2)
+
+            // Cluster 3: Intelligence & View (Twin Morphing Capsules)
+            let isTranslationExpanded = store.showTranslationBar && expandedTopCapsule != .ai
+            let isAiExpanded = expandedTopCapsule == .ai
+                || (store.showAiPanel && !store.showTranslationBar && expandedTopCapsule == nil)
+
+            if isTranslationExpanded {
+                inlineTranslationCapsule(detail)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing))
+                    )
+            } else {
+                PlumeIconButton(
+                    systemImage: "translate",
+                    isActive: store.showTranslationBar,
+                    activeTint: palette.accentPrimary,
+                    helpText: store.l("translation.button_help")
+                ) {
+                    if store.showTranslationBar {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            expandedTopCapsule = .translation
+                        }
+                    } else {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            expandedTopCapsule = .translation
+                        }
+                        Task { await store.requestTranslation(for: detail) }
+                    }
+                }
+            }
+
+            if isAiExpanded {
+                inlineAiCapsule(detail)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing))
+                    )
+            } else {
+                PlumeIconButton(
+                    systemImage: "sparkles",
+                    isActive: shouldShowAiResultCard || store.aiLoading,
+                    activeTint: palette.accentAi,
+                    helpText: store.l("ai.button_help")
+                ) {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        expandedTopCapsule = .ai
+                    }
+                }
+            }
+
+            if palette.isDark && showingHtmlBody {
+                PlumeIconButton(
+                    systemImage: effectiveForceLightPaper ? "moon.stars" : "doc.plaintext",
+                    label: store.l(effectiveForceLightPaper ? "detail.html.adaptive_dark" : "detail.html.light_paper"),
+                    isActive: effectiveForceLightPaper,
+                    activeTint: palette.accentPrimary,
+                    iconSize: 12,
+                    helpText: store.l("detail.html.paper_toggle_help")
+                ) {
+                    let newLightPaper = !effectiveForceLightPaper
+                    manualLightPaperOverride = (detail.summary.id, newLightPaper)
+                    let senderAddr = detail.summary.from.address
+                    Task {
+                        await store.saveSenderLightPaperPreference(
+                            for: senderAddr,
+                            forceLightPaper: newLightPaper
+                        )
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showTranslationBar)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: expandedTopCapsule)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showAiPanel)
+        .padding(.horizontal, PlumeMetrics.space5)
+        .padding(.vertical, PlumeMetrics.space2)
+        .background {
+            if reduceTransparency {
+                palette.canvasDetail
+            } else {
+                Rectangle()
+                    .fill(.bar)
+                    .overlay(palette.canvasDetail.opacity(palette.isDark ? 0.65 : 0.72))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+        }
     }
+
+    private var actionBarDivider: some View {
+        Rectangle()
+            .fill(palette.borderSubtle)
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, PlumeMetrics.space1)
+    }
+
+    // MARK: - Editorial Subject & Sender Header
 
     private func detailHeader(_ detail: MessageDetail) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                Text(detail.summary.subject)
-                    .font(.title3.weight(.semibold))
-                    .textSelection(.enabled)
-                Spacer()
-                HStack(spacing: 5) {
-                    // Reply cluster
-                    Button {
-                        store.prepareReply(detail: detail, replyAll: false)
-                        openWindow(id: "compose")
-                    } label: {
-                        Image(systemName: "arrowshape.turn.up.left")
+        let subjectText = detail.summary.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? store.l("common.no_subject")
+            : detail.summary.subject
+        let translatedSubjectText: String? = {
+            guard store.showTranslationBar,
+                  store.translationDisplayMode != .original,
+                  let tr = store.activeTranslation,
+                  tr.messageId == detail.summary.id else {
+                return nil
+            }
+            let cleaned = tr.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, cleaned != subjectText else { return nil }
+            return cleaned
+        }()
+        let recipients = detail.summary.to
+
+        return VStack(alignment: .leading, spacing: PlumeMetrics.space3 + 2) {
+            VStack(alignment: .leading, spacing: store.translationDisplayMode == .bilingual ? 6 : 4) {
+                if let translatedSubj = translatedSubjectText,
+                   store.translationDisplayMode == .translated {
+                    // Translated mode: display translated subject as primary headline + quiet muted original below
+                    Text(translatedSubj)
+                        .plumeFont(PlumeTypography.detailSubject)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Text(subjectText)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(subjectText)
+                        .plumeFont(PlumeTypography.detailSubject)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let translatedSubj = translatedSubjectText,
+                       store.translationDisplayMode == .bilingual {
+                        // Bilingual mode: paired translated subtitle directly beneath original subject
+                        Text(translatedSubj)
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.inkPrimary.opacity(0.90))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 10)
+                            .padding(.vertical, 1)
+                            .overlay(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(palette.accentPrimary.opacity(0.80))
+                                    .frame(width: 2.5)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .help(store.l("action.reply_help"))
-
-                    Button {
-                        store.prepareReply(detail: detail, replyAll: true)
-                        openWindow(id: "compose")
-                    } label: {
-                        Image(systemName: "arrowshape.turn.up.left.2")
-                    }
-                    .help(store.l("action.reply_all"))
-
-                    Divider()
-                        .frame(height: 14)
-                        .padding(.horizontal, 2)
-
-                    // Triage cluster
-                    Menu {
-                        Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(detail.summary, hours: 1) } }
-                        Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(detail.summary, hours: 4) } }
-                        Button(store.l("snooze.tomorrow_9am")) { Task { await store.snoozeMessage(detail.summary, hours: 18) } }
-                        Button(store.l("snooze.next_week_short")) { Task { await store.snoozeMessage(detail.summary, hours: 168) } }
-                    } label: {
-                        Image(systemName: "clock")
-                    }
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help(store.l("action.snooze"))
-
-                    Button {
-                        Task { await store.toggleStar(detail.summary) }
-                    } label: {
-                        Image(systemName: detail.summary.isStarred ? "star.fill" : "star")
-                            .foregroundStyle(detail.summary.isStarred ? .orange : .primary)
-                    }
-                    .help(store.l("action.star"))
-
-                    Button {
-                        Task { await store.archiveMessage(detail.summary) }
-                    } label: {
-                        Image(systemName: "archivebox")
-                    }
-                    .help(store.l("action.archive_help"))
-
-                    Divider()
-                        .frame(height: 14)
-                        .padding(.horizontal, 2)
-
-                    // Intelligence cluster
-                    Button {
-                        if store.showTranslationBar {
-                            store.dismissTranslation()
-                        } else {
-                            Task { await store.requestTranslation(for: detail) }
-                        }
-                    } label: {
-                        Image(systemName: "translate")
-                            .foregroundStyle(store.showTranslationBar ? .blue : .primary)
-                    }
-                    .tint(store.showTranslationBar ? .blue : nil)
-                    .help(store.l("translation.button_help"))
-
-                    Button {
-                        withAnimation(PlumeMotion.standard) {
-                            store.showAiPanel.toggle()
-                        }
-                    } label: {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(store.showAiPanel ? .indigo : .primary)
-                    }
-                    .tint(store.showAiPanel ? .indigo : nil)
-                    .help(store.l("ai.title"))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(deterministicAvatarColor(for: detail.summary.from.address).gradient)
-                    .frame(width: 36, height: 36)
-                    .overlay(
-                        Text(initials(for: detail.summary.from.displayLabel))
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                    )
+            HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                PlumeAvatarBadge(
+                    name: detail.summary.from.displayLabel,
+                    color: deterministicAvatarColor(for: detail.summary.from.address),
+                    size: 38,
+                    shape: .circle
+                )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(detail.summary.from.displayLabel)
-                            .font(.subheadline.weight(.semibold))
+                            .plumeFont(PlumeTypography.cardTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+
                         Text("<\(detail.summary.from.address)>")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    let toStr = detail.summary.to.map(\.displayLabel).joined(separator: ", ")
-                    Text(store.lf("common.to_prefix", toStr.isEmpty ? store.l("common.me") : toStr))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+
+                    recipientSummaryView(recipients)
                 }
 
-                Spacer()
+                Spacer(minLength: PlumeMetrics.space3)
 
-                Text(detail.summary.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Text(
+                    detail.summary.date.formatted(
+                        Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                    )
+                )
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkTertiary)
+                .fixedSize()
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.horizontal, PlumeMetrics.space6)
+        .padding(.top, PlumeMetrics.space5)
+        .padding(.bottom, PlumeMetrics.space4)
     }
 
-    private func translationBar(_ detail: MessageDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: "translate")
-                    .foregroundStyle(.blue)
+    @ViewBuilder
+    private func recipientSummaryView(_ recipients: [EmailAddress]) -> some View {
+        if recipients.count > 2 && !showAllRecipients {
+            let visible = recipients.prefix(2).map(\.displayLabel).joined(separator: ", ")
+            let remaining = recipients.count - 2
+            HStack(spacing: 6) {
+                Text(store.lf("common.to_prefix", visible))
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
 
-                Picker("", selection: $store.translationDisplayMode) {
-                    ForEach(TranslationDisplayMode.allCases) { mode in
-                        Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(mode)
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        showAllRecipients = true
+                    }
+                } label: {
+                    Text(store.lf("detail.recipients.more", Int64(remaining)))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                .fill(palette.accentPrimarySoft)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+            }
+        } else {
+            let toStr = recipients.map(\.displayLabel).joined(separator: ", ")
+            Text(store.lf("common.to_prefix", toStr.isEmpty ? store.l("common.me") : toStr))
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(showAllRecipients ? 3 : 1)
+                .onTapGesture {
+                    if recipients.count > 2 {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            showAllRecipients = false
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .frame(maxWidth: 220)
+        }
+    }
 
-                Spacer(minLength: 8)
+    // MARK: - Cohesive Atelier Cards
 
-                Menu {
+    private func otpBanner(code: String, service: String?) -> some View {
+        let isCopied = copiedOtpCode == code
+
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14),
+            elevation: .card,
+            accentBarColor: palette.accentOtp,
+            tint: palette.accentOtp
+        ) {
+            HStack(spacing: PlumeMetrics.space3) {
+                ZStack {
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                        .fill(palette.accentOtpSoft)
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accentOtp)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(service.map { store.lf("otp.banner_service", $0) } ?? store.l("otp.banner_detected"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkSecondary)
+
+                    Text(code)
+                        .plumeFont(PlumeTypography.otpCode)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                }
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                Button {
+                    store.copyOtp(code)
+                    triggerOtpCopiedFeedback(for: code)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(store.l(isCopied ? "action.copied" : "action.copy_code"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(palette.inkOnAccent)
+                    .padding(.horizontal, PlumeMetrics.space3)
+                    .padding(.vertical, 6)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(
+                                isCopied
+                                    ? palette.accentSuccess
+                                    : (palette.isDark ? Color(red: 0.055, green: 0.580, blue: 0.518) : palette.accentOtp)
+                            )
+                    )
+                    .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: isCopied)
+                }
+                .buttonStyle(PlumePressButtonStyle())
+            }
+        }
+    }
+
+    private func triggerOtpCopiedFeedback(for code: String) {
+        copiedOtpResetTask?.cancel()
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            copiedOtpCode = code
+        }
+        copiedOtpResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                if copiedOtpCode == code {
+                    copiedOtpCode = nil
+                }
+            }
+        }
+    }
+
+    private func privacyBanner(_ detail: MessageDetail) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+            elevation: .flat,
+            accentBarColor: palette.accentWarning,
+            tint: palette.accentWarning
+        ) {
+            HStack(spacing: PlumeMetrics.space3 - 2) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.accentWarning)
+
+                Text(store.lf("privacy.blocked_banner", Int64(detail.blockedRemoteCount)))
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                HStack(spacing: 6) {
+                    PlumeSubtlePillButton(title: store.l("privacy.load_once")) {
+                        Task { await store.loadMessageDetail(id: detail.summary.id, allowRemote: true) }
+                    }
+                    PlumeSubtlePillButton(title: store.l("privacy.trust_sender")) {
+                        Task { await store.trustSenderAndReload(detail.summary.from.address) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func inlineTranslationCapsule(_ detail: MessageDetail) -> some View {
+        let capsuleShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let loadingHelp = store.activeTranslationEngine == .system
+            ? store.l("translation.loading_system")
+            : store.l("translation.loading_ai")
+        let senderPref = store.senderPreference(for: detail.summary.from.address)
+        let hasSenderPref = senderPref != nil
+        let baseTooltip = "\(store.l("translation.target_label")): \(store.activeTranslationTarget.nativeName) · \(store.l("translation.engine_label")): \(store.activeTranslationEngine.localizedTitle(localeCode: store.effectiveLocaleCode))"
+        let settingsTooltip = hasSenderPref
+            ? "\(baseTooltip) · \(store.l("translation.sender_pref.active_hint"))"
+            : baseTooltip
+
+        return HStack(spacing: 2) {
+            if store.translationLoading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.8)
+                    .frame(width: 18, height: 18)
+                    .padding(.leading, 2)
+                    .help(loadingHelp)
+                    .accessibilityLabel(loadingHelp)
+            }
+
+            HStack(spacing: 2) {
+                ForEach(TranslationDisplayMode.allCases) { mode in
+                    let isSelected = store.translationDisplayMode == mode
+                    Button {
+                        PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
+                            store.translationDisplayMode = mode
+                        }
+                    } label: {
+                        Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(isSelected ? .semibold : .medium)
+                            .foregroundStyle(isSelected ? palette.inkOnAccent : palette.inkSecondary)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(isSelected ? palette.accentPrimary : Color.clear)
+                            )
+                            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                    }
+                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                    .fixedSize()
+                }
+            }
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(width: 1, height: 13)
+                .padding(.horizontal, 3)
+
+            Menu {
+                Section(store.l("translation.target_label")) {
                     ForEach(TranslationTargetLanguage.allCases) { lang in
                         Button {
                             Task {
@@ -396,17 +849,9 @@ struct MessageDetailView: View {
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(store.activeTranslationTarget.nativeName)
-                            .font(.caption.weight(.medium))
-                    }
                 }
-                .fixedSize()
-                .controlSize(.small)
-                .help(store.l("translation.target_label"))
 
-                Menu {
+                Section(store.l("translation.engine_label")) {
                     ForEach(TranslationEngine.allCases) { engine in
                         Button {
                             Task {
@@ -425,297 +870,1286 @@ struct MessageDetailView: View {
                             }
                         }
                     }
-                } label: {
-                    Text(store.activeTranslationEngine.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .font(.caption.weight(.medium))
                 }
+
+                Section(store.l("translation.sender_pref.section")) {
+                    let preferredMode: TranslationDisplayMode = store.translationDisplayMode == .bilingual ? .bilingual : .translated
+                    let isRememberedAuto = senderPref?.autoTranslate == true
+                        && senderPref?.parsedDisplayMode == preferredMode
+                        && senderPref?.parsedEngine == store.activeTranslationEngine
+                    Button {
+                        Task {
+                            await store.rememberSenderTranslationPreference(
+                                for: detail.summary.from.address,
+                                autoTranslate: true,
+                                displayMode: preferredMode,
+                                engine: store.activeTranslationEngine
+                            )
+                        }
+                    } label: {
+                        HStack {
+                            Text(store.l("translation.sender_pref.remember_current"))
+                            if isRememberedAuto {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            await store.rememberSenderTranslationPreference(
+                                for: detail.summary.from.address,
+                                autoTranslate: false,
+                                displayMode: nil,
+                                engine: nil
+                            )
+                        }
+                    } label: {
+                        HStack {
+                            Text(store.l("translation.sender_pref.never_auto"))
+                            if senderPref?.autoTranslate == false {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    if hasSenderPref {
+                        Button(role: .destructive) {
+                            Task {
+                                await store.resetSenderPreference(for: detail.summary.from.address)
+                            }
+                        } label: {
+                            Label(store.l("translation.sender_pref.reset"), systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                }
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(hasSenderPref ? palette.accentPrimary : palette.inkSecondary)
+                        .frame(width: 22, height: 22)
+                    if hasSenderPref {
+                        Circle()
+                            .fill(palette.accentPrimary)
+                            .frame(width: 5, height: 5)
+                            .offset(x: -2, y: 2)
+                    }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(settingsTooltip)
+            .accessibilityLabel(settingsTooltip)
+
+            PlumeIconButton(
+                systemImage: "xmark",
+                size: 22,
+                iconSize: 10,
+                helpText: store.l("translation.close"),
+                accessibilityLabelText: store.l("translation.close")
+            ) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    expandedTopCapsule = nil
+                    store.dismissTranslation()
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: PlumeMetrics.iconButtonSize)
+        .background(
+            capsuleShape.fill(palette.isDark ? palette.surfaceCard : palette.surfaceSubtle)
+        )
+        .overlay(
+            capsuleShape.strokeBorder(
+                palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.24),
+                lineWidth: 1
+            )
+        )
+    }
+
+    private func inlineAiCapsule(_ detail: MessageDetail) -> some View {
+        let capsuleShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let activeOutputLang = AiOutputLanguage.from(code: store.settings.ai.outputLanguage)
+        let langTooltip = "\(store.l("ai.output_language_help")): \(activeOutputLang.localizedTitle(localeCode: store.effectiveLocaleCode))"
+        let hasSummary = store.aiSummary != nil
+        let hasTodos = !store.aiTodos.isEmpty
+
+        return HStack(spacing: 2) {
+            if store.aiLoading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.8)
+                    .frame(width: 18, height: 18)
+                    .padding(.leading, 2)
+                    .help(store.l("ai.analyzing"))
+                    .accessibilityLabel(store.l("ai.analyzing"))
+            }
+
+            HStack(spacing: 2) {
+                Button {
+                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                        store.showAiPanel = true
+                    }
+                    Task { await store.runAiSummarize() }
+                } label: {
+                    Text(store.l("ai.summarize"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(hasSummary ? .semibold : .medium)
+                        .foregroundStyle(hasSummary ? palette.inkOnAccent : palette.inkSecondary)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(hasSummary ? palette.accentAi : Color.clear)
+                        )
+                        .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .disabled(store.aiLoading)
                 .fixedSize()
-                .controlSize(.small)
-                .help(store.l("translation.engine_label"))
 
                 Button {
-                    store.dismissTranslation()
+                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                        store.showAiPanel = true
+                    }
+                    Task { await store.runAiTodos() }
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Text(store.l("ai.extract_todos"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(hasTodos ? .semibold : .medium)
+                        .foregroundStyle(hasTodos ? palette.accentAi : palette.inkSecondary)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(hasTodos ? palette.accentAiSoft : Color.clear)
+                        )
+                        .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
                 }
-                .buttonStyle(.plain)
-                .help(store.l("translation.close"))
-            }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .disabled(store.aiLoading)
+                .fixedSize()
 
-            if store.translationLoading {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(
-                        store.activeTranslationEngine == .system
-                            ? store.l("translation.loading_system")
-                            : store.l("translation.loading_ai")
+                Button {
+                    showDraftReplyPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(store.l("ai.draft_reply"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(palette.accentAi)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentAiSoft.opacity(palette.isDark ? 0.72 : 0.85))
                     )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .disabled(store.aiLoading && !store.isStreamingSummary)
+                .fixedSize()
+                .help("\(store.l("ai.draft_reply")) (⌥⌘R)")
+                .popover(isPresented: $showDraftReplyPopover, arrowEdge: .bottom) {
+                    draftReplyIntentPopover(detail)
                 }
             }
 
-            if let err = store.translationError {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer()
-                    Button(store.l("translation.retry")) {
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(width: 1, height: 13)
+                .padding(.horizontal, 3)
+
+            Menu {
+                Section(store.l("ai.output_language_help")) {
+                    ForEach(AiOutputLanguage.allCases) { lang in
+                        Button {
+                            Task {
+                                await store.setAiOutputLanguage(lang)
+                                if store.aiSummary != nil {
+                                    await store.runAiSummarize()
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text(lang.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                if lang == activeOutputLang {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "globe")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 22, height: 22)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(langTooltip)
+            .accessibilityLabel(langTooltip)
+
+            PlumeIconButton(
+                systemImage: "xmark",
+                size: 22,
+                iconSize: 10,
+                helpText: store.l("compose.translate.preview.close"),
+                accessibilityLabelText: store.l("compose.translate.preview.close")
+            ) {
+                store.cancelActiveSummaryStream()
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    expandedTopCapsule = nil
+                    store.showAiPanel = false
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: PlumeMetrics.iconButtonSize)
+        .background(
+            capsuleShape.fill(palette.isDark ? palette.surfaceCard : palette.surfaceSubtle)
+        )
+        .overlay(
+            capsuleShape.strokeBorder(
+                palette.accentAi.opacity(palette.isDark ? 0.36 : 0.26),
+                lineWidth: 1
+            )
+        )
+    }
+
+    private func draftReplyIntentPopover(_ detail: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+                Text(store.l("ai.draft_intent.title"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                PlumeKeycapBadge(text: "⌥⌘R")
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: PlumeMetrics.space2),
+                    GridItem(.flexible(), spacing: PlumeMetrics.space2),
+                ],
+                spacing: PlumeMetrics.space2
+            ) {
+                ForEach(AiDraftIntentPreset.allCases) { preset in
+                    Button {
+                        submitDraftReply(detail: detail, instruction: preset.instructionPrompt)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: preset.iconName)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.accentAi)
+                            Text(preset.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, PlumeMetrics.space2 + 2)
+                        .padding(.vertical, 7)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
+                }
+            }
+
+            HStack(spacing: PlumeMetrics.space2) {
+                ZStack(alignment: .leading) {
+                    if draftReplyInstruction.isEmpty {
+                        Text(store.l("ai.draft_intent.placeholder"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: $draftReplyInstruction)
+                        .textFieldStyle(.plain)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .focused($draftReplyFieldFocused)
+                        .onSubmit {
+                            submitDraftReply(detail: detail, instruction: draftReplyInstruction)
+                        }
+                }
+
+                Button {
+                    submitDraftReply(detail: detail, instruction: draftReplyInstruction)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.accentAi)
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .help(store.l("ai.draft_intent.submit_help"))
+                .accessibilityLabel(store.l("ai.draft_intent.submit_help"))
+            }
+            .padding(.horizontal, PlumeMetrics.space3 - 2)
+            .padding(.vertical, 8)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.surfaceSubtle)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .strokeBorder(
+                        draftReplyFieldFocused ? palette.accentAi.opacity(0.65) : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .padding(PlumeMetrics.space3 + 2)
+        .frame(width: 316)
+        .presentationBackground(palette.surfaceCard)
+        .onAppear {
+            draftReplyFieldFocused = true
+        }
+    }
+
+    private func submitDraftReply(detail: MessageDetail, instruction: String?) {
+        let cleaned = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        showDraftReplyPopover = false
+        draftReplyInstruction = ""
+        openWindow(id: "compose")
+        Task {
+            await store.startAiDraftReplyStream(detail: detail, instruction: cleaned)
+        }
+    }
+
+    private func translationErrorBanner(_ detail: MessageDetail, error err: String) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 12),
+            elevation: .flat,
+            accentBarColor: palette.accentWarning,
+            tint: palette.accentWarning
+        ) {
+            HStack(spacing: PlumeMetrics.space2 + 2) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.accentWarning)
+                Text(err)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(2)
+                Spacer()
+                PlumeSubtlePillButton(title: store.l("translation.retry")) {
+                    Task {
+                        await store.requestTranslation(
+                            for: detail,
+                            target: store.activeTranslationTarget,
+                            engine: store.activeTranslationEngine
+                        )
+                    }
+                }
+                if store.activeTranslationEngine == .system {
+                    PlumeSubtlePillButton(
+                        title: store.l("translation.try_ai"),
+                        prominentTint: palette.accentPrimary
+                    ) {
                         Task {
                             await store.requestTranslation(
                                 for: detail,
                                 target: store.activeTranslationTarget,
-                                engine: store.activeTranslationEngine
+                                engine: .ai
                             )
                         }
-                    }
-                    .controlSize(.small)
-                    if store.activeTranslationEngine == .system {
-                        Button(store.l("translation.try_ai")) {
-                            Task {
-                                await store.requestTranslation(
-                                    for: detail,
-                                    target: store.activeTranslationTarget,
-                                    engine: .ai
-                                )
-                            }
-                        }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 9)
-        .background(Color.blue.opacity(0.07))
     }
 
-    private func bilingualBodyView(detail: MessageDetail, translation: EmailTranslationResult) -> some View {
+    private func bilingualBodyView(translation: EmailTranslationResult) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(detail.summary.subject)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    Text(translation.translatedSubject)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
+            LazyVStack(alignment: .leading, spacing: PlumeMetrics.space4 + 2) {
                 ForEach(translation.paragraphs) { paragraph in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 7) {
                         if !paragraph.original.isEmpty {
                             Text(paragraph.original)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkSecondary)
                                 .lineSpacing(4)
                                 .textSelection(.enabled)
                         }
                         if !paragraph.translated.isEmpty {
-                            HStack(alignment: .top, spacing: 10) {
-                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.75))
-                                    .frame(width: 2.5)
-                                Text(paragraph.translated)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                    .lineSpacing(5)
-                                    .textSelection(.enabled)
-                            }
+                            Text(paragraph.translated)
+                                .plumeFont(PlumeTypography.body)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .padding(.leading, 12.5)
+                                .padding(.vertical, 2)
+                                .overlay(alignment: .leading) {
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .fill(palette.accentPrimary.opacity(0.75))
+                                        .frame(width: 2.5)
+                                }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(22)
+            .padding(.horizontal, PlumeMetrics.space6)
+            .padding(.vertical, PlumeMetrics.space5)
         }
     }
 
     private func translatedBodyView(translation: EmailTranslationResult) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(translation.translatedSubject)
-                    .font(.title3.weight(.semibold))
-                    .textSelection(.enabled)
-
+            VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                 ForEach(translation.paragraphs) { paragraph in
                     if !paragraph.translated.isEmpty {
                         Text(paragraph.translated)
-                            .font(.body)
+                            .plumeFont(PlumeTypography.body)
+                            .foregroundStyle(palette.inkPrimary)
                             .lineSpacing(6)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            .padding(22)
+            .padding(.horizontal, PlumeMetrics.space6)
+            .padding(.vertical, PlumeMetrics.space5)
         }
-    }
-
-    private func otpBanner(code: String, service: String?) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "key.fill")
-                .foregroundStyle(.teal)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(service.map { store.lf("otp.banner_service", $0) } ?? store.l("otp.banner_detected"))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(code)
-                    .font(.title3.monospaced().weight(.bold))
-                    .textSelection(.enabled)
-            }
-            Spacer()
-            Button {
-                store.copyOtp(code)
-            } label: {
-                Label(store.l("action.copy_code"), systemImage: "doc.on.doc")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.teal)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(Color.teal.opacity(0.10))
-    }
-
-    private func privacyBanner(_ detail: MessageDetail) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "shield.lefthalf.filled")
-                .foregroundStyle(.orange)
-            Text(store.lf("privacy.blocked_banner", Int64(detail.blockedRemoteCount)))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button(store.l("privacy.load_once")) {
-                Task { await store.loadMessageDetail(id: detail.summary.id, allowRemote: true) }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Button(store.l("privacy.trust_sender")) {
-                Task { await store.trustSenderAndReload(detail.summary.from.address) }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.09))
     }
 
     private func attachmentsStrip(_ detail: MessageDetail) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: PlumeMetrics.space2) {
                 ForEach(detail.attachments) { att in
-                    Button {
+                    let key = "\(detail.summary.id):\(att.partId)"
+                    AttachmentChipButton(
+                        filename: att.filename,
+                        sizeText: ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file),
+                        isDownloading: store.downloadingAttachmentKeys.contains(key),
+                        helpText: store.l("detail.attachment_open_help")
+                    ) {
                         Task { await store.downloadAndPreviewAttachment(messageId: detail.summary.id, partId: att.partId) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.fill")
-                                .foregroundStyle(.blue)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(att.filename)
-                                    .font(.caption.weight(.medium))
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.primary.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
+            .padding(.horizontal, PlumeMetrics.space6)
+            .padding(.vertical, 2)
         }
     }
 
-    private func aiDrawer(_ detail: MessageDetail) -> some View {
-        let targetLang = store.preferredAiTargetLanguage
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label(store.l("ai.title"), systemImage: "sparkles")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.indigo)
-                Spacer()
-                Button(store.l("ai.summarize")) { Task { await store.runAiSummarize() } }
-                Button(store.l("ai.translate")) {
-                    Task {
-                        let mapped = TranslationTargetLanguage.from(code: targetLang)
-                        await store.requestTranslation(for: detail, target: mapped, engine: .ai)
-                    }
-                }
-                Button(store.l("ai.extract_todos")) { Task { await store.runAiTodos() } }
-                Button(store.l("ai.draft_reply")) {
-                    Task {
-                        if let draft = await store.runAiDraftReply() {
-                            store.composeState = ComposeDraftState(
-                                accountId: detail.summary.accountId,
-                                to: detail.summary.from.address,
-                                subject: draft.subject,
-                                body: draft.body,
-                                inReplyTo: detail.summary.messageIdHeader
-                            )
-                            openWindow(id: "compose")
+    private var shouldShowAiResultCard: Bool {
+        store.showAiPanel
+            && (store.aiLoading
+                || store.aiError != nil
+                || store.aiSummary != nil
+                || !store.aiTodos.isEmpty)
+    }
+
+    private func aiResultCard(_ detail: MessageDetail) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 11, leading: 14, bottom: 12, trailing: 12),
+            elevation: .card,
+            accentBarColor: palette.accentAi,
+            tint: palette.accentAi
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(palette.accentAi)
+                        Text(store.l("ai.title"))
+                            .plumeFont(PlumeTypography.sectionHeader)
+                            .foregroundStyle(palette.accentAi)
+                        if store.isStreamingSummary {
+                            HStack(spacing: 4) {
+                                if reduceMotion {
+                                    Circle()
+                                        .fill(palette.accentAi)
+                                        .frame(width: 5, height: 5)
+                                } else {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .scaleEffect(0.68)
+                                        .frame(width: 12, height: 12)
+                                }
+                                Text(store.l("ai.stream.generating"))
+                                    .plumeFont(PlumeTypography.timestamp)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .padding(.leading, 4)
                         }
                     }
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
 
-            if store.aiLoading {
-                ProgressView(store.l("ai.analyzing"))
-                    .controlSize(.small)
-            }
-            if let err = store.aiError {
-                Text(err).font(.caption).foregroundStyle(.red)
-            }
-            if let sum = store.aiSummary {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(sum.tldr).font(.callout.weight(.medium))
-                    ForEach(sum.bulletPoints, id: \.self) { bp in
-                        Text("• \(bp)").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            if !store.aiTodos.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.l("ai.action_items")).font(.caption.weight(.semibold))
-                    ForEach(store.aiTodos) { todo in
-                        HStack {
-                            Image(systemName: "checklist")
-                            Text(todo.task)
-                            if let due = todo.dueHint {
-                                Text("(\(due))").foregroundStyle(.secondary)
+                    Spacer(minLength: PlumeMetrics.space2)
+
+                    HStack(spacing: 4) {
+                        if store.isStreamingSummary {
+                            Button {
+                                store.cancelActiveSummaryStream()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "stop.fill")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                    Text(store.l("ai.stream.stop"))
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .fontWeight(.medium)
+                                }
+                                .foregroundStyle(palette.accentAi)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.accentAiSoft)
+                                )
+                            }
+                            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                            .help(store.l("ai.stream.stop_help"))
+                            .accessibilityLabel(store.l("ai.stream.stop_help"))
+                        }
+
+                        if !store.aiLoading && (store.aiSummary != nil || !store.aiTodos.isEmpty) {
+                            PlumeIconButton(
+                                systemImage: "arrow.clockwise",
+                                size: 22,
+                                iconSize: 10.5,
+                                helpText: store.l("ai.summarize"),
+                                accessibilityLabelText: store.l("ai.summarize")
+                            ) {
+                                Task { await store.runAiSummarize() }
                             }
                         }
-                        .font(.caption)
+
+                        PlumeIconButton(
+                            systemImage: "square.and.pencil",
+                            isDisabled: store.aiLoading && !store.isStreamingSummary,
+                            size: 22,
+                            iconSize: 11,
+                            helpText: "\(store.l("ai.draft_reply")) (⌥⌘R)",
+                            accessibilityLabelText: store.l("ai.draft_reply")
+                        ) {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                expandedTopCapsule = .ai
+                            }
+                            showDraftReplyPopover = true
+                        }
+
+                        PlumeIconButton(
+                            systemImage: "xmark",
+                            size: 22,
+                            iconSize: 10,
+                            helpText: store.l("compose.translate.preview.close"),
+                            accessibilityLabelText: store.l("compose.translate.preview.close")
+                        ) {
+                            store.cancelActiveSummaryStream()
+                            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                                store.showAiPanel = false
+                            }
+                        }
+                    }
+                }
+
+                if store.aiLoading && !store.isStreamingSummary {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        if reduceMotion {
+                            Circle()
+                                .fill(palette.accentAi)
+                                .frame(width: 6, height: 6)
+                        } else {
+                            ProgressView()
+                                .controlSize(.small)
+                                .scaleEffect(0.8)
+                        }
+                        Text(store.l("ai.analyzing"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                } else if store.isStreamingSummary && store.aiSummary == nil {
+                    Text(store.l("ai.analyzing"))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkTertiary)
+                }
+
+                if let err = store.aiError {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.accentDanger)
+                        Text(err)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.accentDanger)
+                            .lineLimit(3)
+                        Spacer(minLength: PlumeMetrics.space2)
+                        PlumeSubtlePillButton(title: store.l("translation.retry")) {
+                            Task { await store.runAiSummarize() }
+                        }
+                        PlumeIconButton(
+                            systemImage: "xmark",
+                            size: 22,
+                            iconSize: 10,
+                            helpText: store.l("compose.translate.preview.close"),
+                            accessibilityLabelText: store.l("compose.translate.preview.close")
+                        ) {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                store.aiError = nil
+                            }
+                        }
+                    }
+                    .padding(.horizontal, PlumeMetrics.space3 - 2)
+                    .padding(.vertical, PlumeMetrics.space2)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentDangerSoft)
+                    )
+                }
+
+                if let sum = store.aiSummary {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(sum.tldr)
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textSelection(.enabled)
+
+                        if !sum.bulletPoints.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(sum.bulletPoints.enumerated()), id: \.offset) { _, bp in
+                                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                        Circle()
+                                            .fill(palette.accentAi.opacity(0.75))
+                                            .frame(width: 4, height: 4)
+                                            .offset(y: -2)
+                                        Text(bp)
+                                            .plumeFont(PlumeTypography.caption)
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !store.aiTodos.isEmpty {
+                    if store.aiSummary != nil {
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(store.l("ai.action_items"))
+                            .plumeFont(PlumeTypography.sectionHeader)
+                            .foregroundStyle(palette.inkTertiary)
+
+                        ForEach(store.aiTodos) { todo in
+                            HStack(alignment: .center, spacing: 7) {
+                                Image(systemName: "checklist")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(palette.accentAi)
+                                Text(todo.task)
+                                    .plumeFont(PlumeTypography.caption)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let due = todo.dueHint, !due.isEmpty {
+                                    Text(due)
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .foregroundStyle(palette.accentAi)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(
+                                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                                .fill(palette.accentAiSoft)
+                                        )
+                                        .fixedSize()
+                                }
+                                Spacer(minLength: 4)
+                                HStack(spacing: 2) {
+                                    PlumeIconButton(
+                                        systemImage: "clock",
+                                        size: 20,
+                                        iconSize: 10,
+                                        helpText: store.l("ai.todo.snooze_help"),
+                                        accessibilityLabelText: store.l("ai.todo.snooze_help")
+                                    ) {
+                                        let snoozeUntil = AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: todo.dueHint)
+                                        Task { await store.snoozeMessage(detail.summary, until: snoozeUntil) }
+                                    }
+                                    PlumeIconButton(
+                                        systemImage: "doc.on.doc",
+                                        size: 20,
+                                        iconSize: 10,
+                                        helpText: store.l("ai.todo.copy_help"),
+                                        accessibilityLabelText: store.l("ai.todo.copy_help")
+                                    ) {
+                                        let copiedText = (todo.dueHint.map { !$0.isEmpty } == true)
+                                            ? "\(todo.task) (\(todo.dueHint!))"
+                                            : todo.task
+                                        store.copyWithToast(value: copiedText, label: store.l("toast.copied_todo"))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color.indigo.opacity(0.06))
+    }
+
+    // MARK: - Bespoke Empty, Scheduled & Multi-Selection States
+
+    private var emptyDetailView: some View {
+        VStack(spacing: PlumeMetrics.space5) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                palette.accentPrimary.opacity(palette.isDark ? 0.22 : 0.13),
+                                palette.accentPrimary.opacity(0.02),
+                            ],
+                            center: .center,
+                            startRadius: 6,
+                            endRadius: 42
+                        )
+                    )
+                    .frame(width: 76, height: 76)
+
+                Circle()
+                    .strokeBorder(
+                        palette.isDark ? palette.specularRimGradient : LinearGradient(
+                            colors: [palette.borderSubtle, palette.borderSubtle],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+                    .frame(width: 64, height: 64)
+
+                Image(systemName: "envelope.open")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(palette.accentPrimary)
+            }
+
+            VStack(spacing: 6) {
+                Text(store.l("detail.empty.title"))
+                    .plumeFont(PlumeTypography.windowTitle)
+                    .foregroundStyle(palette.inkPrimary)
+
+                Text(store.l("detail.empty.subtitle"))
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            PlumeGlassCard(
+                cornerRadius: PlumeMetrics.radiusMd,
+                padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16),
+                elevation: .flat
+            ) {
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+                    Text(store.l("detail.empty.shortcuts_title"))
+                        .plumeFont(PlumeTypography.sectionHeader)
+                        .foregroundStyle(palette.inkTertiary)
+
+                    VStack(spacing: PlumeMetrics.space2) {
+                        emptyShortcutRow(label: store.l("toolbar.command_palette"), keycap: "⌘K")
+                        emptyShortcutRow(label: store.l("toolbar.compose"), keycap: "⌘N")
+                        emptyShortcutRow(label: store.l("menu.translate"), keycap: "T")
+                        emptyShortcutRow(label: store.l("menu.ai_summarize"), keycap: "S")
+                        emptyShortcutRow(label: store.l("toolbar.sync"), keycap: "⇧⌘N")
+                    }
+                }
+                .frame(width: 244)
+            }
+        }
+        .padding(PlumeMetrics.space8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvasDetail)
+    }
+
+    private func emptyShortcutRow(label: String, keycap: String) -> some View {
+        HStack {
+            Text(label)
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+            PlumeKeycapBadge(text: keycap)
+        }
+    }
+
+    private var emptyScheduledDetailView: some View {
+        VStack(spacing: PlumeMetrics.space3) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(palette.inkTertiary)
+            Text(store.l("scheduled.empty_detail.title"))
+                .plumeFont(PlumeTypography.windowTitle)
+                .foregroundStyle(palette.inkPrimary)
+            Text(store.l("scheduled.empty_detail.description"))
+                .plumeFont(PlumeTypography.callout)
+                .foregroundStyle(palette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+        }
+        .padding(PlumeMetrics.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvasDetail)
+    }
+
+    private func scheduledDetailView(_ item: OutboxItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+                HStack(alignment: .top, spacing: PlumeMetrics.space3) {
+                    Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
+                        .plumeFont(PlumeTypography.detailSubject)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(palette.accentPrimarySoft)
+                        .foregroundStyle(palette.accentPrimary)
+                        .clipShape(Capsule())
+                }
+
+                PlumeGlassCard(
+                    cornerRadius: PlumeMetrics.radiusMd,
+                    padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14),
+                    elevation: .flat
+                ) {
+                    VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                        Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkSecondary)
+                        if let sendAt = item.sendAtTs {
+                            let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
+                                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                            )
+                            Label(store.lf("scheduled.send_at", formatted), systemImage: "calendar.badge.clock")
+                                .plumeFont(PlumeTypography.callout)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                        }
+                        if let err = item.lastError, !err.isEmpty {
+                            Label(err, systemImage: "exclamationmark.triangle.fill")
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.accentDanger)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if item.status == .scheduled || item.status == .undoWindow {
+                    let isCanceling = store.cancelingOutboxIds.contains(item.id)
+                    HStack {
+                        Button(role: .destructive) {
+                            Task { await store.undoSend(outboxId: item.id) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isCanceling {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .scaleEffect(0.8)
+                                } else {
+                                    Image(systemName: "xmark.circle")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                Text(store.l("action.cancel_send"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.semibold)
+                            }
+                            .foregroundStyle(palette.accentDanger)
+                            .padding(.horizontal, PlumeMetrics.space3)
+                            .padding(.vertical, 7)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.accentDangerSoft)
+                            )
+                            .overlay(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .strokeBorder(palette.accentDanger.opacity(0.28), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .disabled(isCanceling)
+                        Spacer()
+                    }
+                }
+            }
+            .padding(PlumeMetrics.space6)
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvasDetail)
+    }
+
+    @ViewBuilder
+    private func multiSelectionDetailView(_ targets: [MessageSummary]) -> some View {
+        let count = targets.count
+        let allInTrash = !targets.isEmpty && targets.allSatisfy { store.isMessageInTrash($0) }
+        let allInTrashOrArchive = !targets.isEmpty && targets.allSatisfy {
+            store.isMessageInTrash($0) || store.isMessageInArchive($0)
+        }
+        let shouldMarkRead = targets.contains { !$0.isRead }
+
+        VStack(spacing: PlumeMetrics.space4) {
+            ZStack {
+                Circle()
+                    .fill(palette.accentPrimarySoft)
+                    .frame(width: 60, height: 60)
+                Image(systemName: "tray.2")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(palette.accentPrimary)
+            }
+
+            VStack(spacing: 6) {
+                Text(store.lf("multiselect.title", Int64(count)))
+                    .plumeFont(PlumeTypography.windowTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Text(store.l("multiselect.subtitle"))
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+
+            HStack(spacing: PlumeMetrics.space2 + 2) {
+                PlumeSubtlePillButton(
+                    title: store.l(shouldMarkRead ? "action.mark_read" : "action.mark_unread"),
+                    systemImage: shouldMarkRead ? "envelope.open" : "envelope.badge"
+                ) {
+                    Task { await store.setMessagesRead(targets, isRead: shouldMarkRead) }
+                }
+
+                if allInTrashOrArchive {
+                    PlumeSubtlePillButton(
+                        title: store.l("action.move_to_inbox"),
+                        systemImage: "tray.and.arrow.down"
+                    ) {
+                        Task { await store.moveMessagesToInbox(targets) }
+                    }
+                } else {
+                    PlumeSubtlePillButton(
+                        title: store.l("action.archive"),
+                        systemImage: "archivebox"
+                    ) {
+                        Task { await store.archiveMessages(targets) }
+                    }
+                }
+
+                PlumeSubtlePillButton(
+                    title: store.l(allInTrash ? "action.delete_permanently" : "action.delete"),
+                    systemImage: "trash",
+                    prominentTint: palette.accentDanger
+                ) {
+                    Task { await store.deleteMessages(targets) }
+                }
+            }
+
+            Button(store.l("multiselect.clear")) {
+                store.selectSingleMessage(targets.first?.id)
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .plumeFont(PlumeTypography.caption)
+            .foregroundStyle(palette.inkTertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvasDetail)
+    }
+
+    // MARK: - Helpers & Apple Translation Pipeline (Preserved Verbatim)
+
+    private struct SendableSessionBox: @unchecked Sendable {
+        let session: TranslationSession
+    }
+
+    nonisolated private static func performTranslations(
+        _ session: TranslationSession,
+        requests: [TranslationSession.Request]
+    ) async throws -> [TranslationSession.Response] {
+        let box = SendableSessionBox(session: session)
+        let chunkSize = 60
+        var allResponses: [TranslationSession.Response] = []
+        allResponses.reserveCapacity(requests.count)
+        var firstError: Error? = nil
+
+        var start = 0
+        while start < requests.count {
+            let end = min(start + chunkSize, requests.count)
+            nonisolated(unsafe) let batch = Array(requests[start..<end])
+            do {
+                let batchResponses = try await box.session.translations(from: batch)
+                allResponses.append(contentsOf: batchResponses)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+                // Mixed-script / brand-token segments can cause Apple's batch call to throw
+                // `unableToTranslate` for the whole chunk; degrade gracefully per segment so
+                // translatable prose still succeeds while untranslatable tokens stay intact.
+                for req in batch {
+                    nonisolated(unsafe) let single = [req]
+                    if let one = try? await box.session.translations(from: single) {
+                        allResponses.append(contentsOf: one)
+                    }
+                }
+            }
+            start = end
+        }
+
+        if allResponses.isEmpty, let firstError {
+            throw firstError
+        }
+        return allResponses
+    }
+
+    private func isDraftDetail(_ detail: MessageDetail) -> Bool {
+        if detail.summary.isDraft { return true }
+        switch store.selection {
+        case .smart(.drafts):
+            return true
+        case .folder(let accountId, let path, _):
+            if let folder = store.folders.first(where: { $0.accountId == accountId && $0.path == path }),
+               folder.specialUse == .drafts {
+                return true
+            }
+            return path.lowercased().contains("draft")
+        default:
+            return false
+        }
+    }
+
+    private func tomorrowNineAm() -> Date {
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86400)
+        return Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+    }
+}
+
+// MARK: - Private Atelier Controls
+
+private struct ActionBarSnoozeMenu<MenuContent: View>: View {
+    let helpText: String
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Menu {
+            menuContent()
+        } label: {
+            Image(systemName: "clock")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isHovering ? palette.inkPrimary : palette.inkSecondary)
+                .frame(width: PlumeMetrics.iconButtonSize, height: PlumeMetrics.iconButtonSize)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(isHovering ? palette.surfaceHover : .clear)
+                )
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .strokeBorder(
+                            palette.increasedContrast && isHovering ? palette.borderStrong : .clear,
+                            lineWidth: 1
+                        )
+                )
+                .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { isHovering = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
+struct PlumeSubtlePillButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var prominentTint: Color? = nil
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(title)
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(backgroundColor)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .strokeBorder(borderColor, lineWidth: 1)
+            )
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.55 : 1)
+        .onHover { isHovering = $0 }
+    }
+
+    private var foregroundColor: Color {
+        if prominentTint != nil {
+            return palette.inkOnAccent
+        }
+        return isHovering ? palette.inkPrimary : palette.inkSecondary
+    }
+
+    private var backgroundColor: Color {
+        if let prominentTint {
+            return isHovering ? prominentTint.opacity(0.90) : prominentTint
+        }
+        return isHovering ? palette.surfaceHover : palette.surfaceSubtle
+    }
+
+    private var borderColor: Color {
+        if prominentTint != nil {
+            return .clear
+        }
+        return isHovering ? palette.borderStrong : palette.borderSubtle
+    }
+}
+
+private struct AttachmentChipButton: View {
+    let filename: String
+    let sizeText: String
+    let isDownloading: Bool
+    let helpText: String
+    let action: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered: Bool = false
+
+    private var fileIcon: String {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        switch ext {
+        case "pdf":
+            return "doc.richtext.fill"
+        case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg":
+            return "photo.fill"
+        case "zip", "tar", "gz", "7z", "rar":
+            return "doc.zipper"
+        case "xls", "xlsx", "csv", "numbers":
+            return "tablecells.fill"
+        case "mp3", "wav", "m4a", "aac", "flac":
+            return "waveform"
+        case "mp4", "mov", "webm", "mkv":
+            return "film.fill"
+        case "swift", "rs", "ts", "js", "py", "json", "md", "html", "css":
+            return "chevron.left.forwardslash.chevron.right"
+        default:
+            return "doc.fill"
+        }
+    }
+
+    var body: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        Button(action: action) {
+            HStack(spacing: 8) {
+                ZStack {
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(palette.accentPrimarySoft)
+                        .frame(width: 28, height: 28)
+
+                    if isDownloading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.72)
+                    } else {
+                        Image(systemName: fileIcon)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(palette.accentPrimary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(filename)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(sizeText)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                }
+
+                if !isDownloading {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isHovered ? palette.accentPrimary : palette.inkTertiary)
+                        .padding(.leading, 2)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                shape.fill(isHovered && !isDownloading ? palette.surfaceCardElevated : palette.surfaceCard)
+            )
+            .overlay {
+                if isHovered && !isDownloading {
+                    shape.strokeBorder(palette.borderStrong, lineWidth: 1)
+                } else if palette.isDark {
+                    shape.strokeBorder(palette.specularRimGradient, lineWidth: 1)
+                } else {
+                    shape.strokeBorder(palette.borderSubtle, lineWidth: 1)
+                }
+            }
+            .contentShape(shape)
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .disabled(isDownloading)
+        .opacity(isDownloading ? 0.72 : 1)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }

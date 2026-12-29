@@ -107,6 +107,15 @@ CREATE TABLE IF NOT EXISTS trusted_senders (
     added_at_ts INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS sender_preferences (
+    sender_addr TEXT PRIMARY KEY,
+    auto_translate INTEGER,
+    display_mode TEXT,
+    engine TEXT,
+    force_light_paper INTEGER,
+    updated_at_ts INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS temp_aliases (
     id TEXT PRIMARY KEY,
     address TEXT NOT NULL UNIQUE,

@@ -1,10 +1,16 @@
 /* App & Windows */
-"app.name" = "Plume";
+"app.name" = "Plume Mail";
 "window.compose" = "新建邮件";
 
-/* Language Settings */
+/* Appearance & Language Settings */
+"appearance.section" = "外观与语言";
+"appearance.picker" = "界面外观";
+"appearance.system" = "跟随系统";
+"appearance.light" = "浅色";
+"appearance.dark" = "深色";
+"appearance.toggle_dark" = "切换为深色模式";
+"appearance.toggle_light" = "切换为浅色模式";
 "language.system" = "跟随系统";
-"language.section" = "语言";
 "language.picker" = "界面语言";
 "language.hint" = "默认跟随 macOS 系统语言，当前生效：%@（切换后立即生效，无需重启）。";
 
@@ -12,9 +18,11 @@
 "menu.new_message" = "新建邮件";
 "menu.mail" = "邮件";
 "menu.go" = "前往";
+"menu.appearance" = "外观";
 "menu.command_palette" = "命令面板";
 "menu.reply" = "回复";
 "menu.reply_all" = "回复全部";
+"menu.forward" = "转发";
 "menu.next_message" = "下一封邮件";
 "menu.previous_message" = "上一封邮件";
 "menu.archive" = "归档";
@@ -22,11 +30,14 @@
 "menu.toggle_read" = "切换已读状态";
 "menu.toggle_star" = "切换星标";
 "menu.translate" = "翻译邮件";
+"menu.ai_summarize" = "AI 生成摘要";
+"menu.ai_todos" = "AI 提取待办";
+"menu.ai_draft_reply" = "AI 起草回复";
 "menu.sync_all" = "同步全部账户";
 
 /* Toolbar */
-"toolbar.sync" = "同步";
-"toolbar.sync_help" = "刷新并同步";
+"toolbar.sync" = "同步全部";
+"toolbar.sync_help" = "同步全部账户 (⇧⌘N)";
 "toolbar.compose" = "写邮件";
 "toolbar.compose_help" = "新建邮件 (⌘N)";
 "toolbar.command_palette" = "命令面板";
@@ -42,38 +53,75 @@
 "action.undo" = "撤销";
 "action.copy" = "复制";
 "action.copy_code" = "复制验证码";
+"action.paste_code" = "一键填入";
 "action.archive" = "归档";
 "action.archive_help" = "归档 (⌘E)";
+"action.move_to_inbox" = "移回收件箱";
 "action.delete" = "删除";
+"action.delete_permanently" = "彻底删除";
+"action.empty_trash" = "清空废纸篓";
+"trash.empty_confirm.title" = "确定清空废纸篓？";
+"trash.empty_confirm.message" = "将永久删除废纸篓中的 %lld 封邮件，此操作不可撤销。";
+"trash.empty_confirm.confirm" = "永久清空";
+"multiselect.title" = "已选择 %lld 封邮件";
+"multiselect.subtitle" = "可直接点击下方批量操作，或按 ⌫ 一键删除。";
+"multiselect.clear" = "取消选择";
 "action.unread" = "未读";
 "action.read" = "已读";
 "action.mark_unread" = "标为未读";
 "action.mark_read" = "标为已读";
+"action.mark_needs_reply" = "标记为待回复";
+"action.clear_needs_reply" = "取消待回复";
 "action.remove_star" = "取消星标";
 "action.star" = "加星标";
 "action.snooze" = "稍后提醒";
 "action.cancel_send" = "取消发送";
 "action.reply_help" = "回复 (⌘R)";
 "action.reply_all" = "回复全部";
+"action.forward" = "转发";
+"action.cancel" = "取消";
+"action.edit_draft" = "继续编辑草稿";
+"action.edit_account" = "编辑账户…";
+"action.remove_account" = "移除账户…";
+"action.edit" = "编辑";
 "action.remove" = "移除";
 
 /* Toasts & Banners */
 "toast.copied_otp" = "已复制验证码";
 "toast.copied_alias" = "已复制临时邮箱地址";
+"toast.archived" = "已归档";
+"toast.moved_to_trash" = "已移至废纸篓";
+"toast.deleted_permanently" = "已彻底删除";
+"toast.emptied_trash" = "已清空废纸篓";
+"toast.marked_read" = "已标为已读";
+"toast.marked_unread" = "已标为未读";
+"toast.batch_deleted" = "已将 %lld 封邮件移至废纸篓";
+"toast.batch_deleted_permanently" = "已彻底删除 %lld 封邮件";
+"toast.batch_archived" = "已归档 %lld 封邮件";
+"toast.batch_moved_to_inbox" = "已将 %lld 封邮件移回收件箱";
+"toast.moved_to_inbox" = "已移回收件箱";
+"toast.starred" = "已加星标";
+"toast.unstarred" = "已取消星标";
 "toast.sending_subject" = "正在发送「%@」...";
+"toast.sent" = "已发送";
+"toast.scheduled" = "已排入定时发送";
+"toast.send_failed" = "发送失败：%@";
+"toast.send_failed_generic" = "邮件发送失败";
+"toast.snoozed" = "已设稍后提醒";
+"toast.send_canceled" = "已撤销发送，已恢复到写信窗口";
+"toast.sender_trusted" = "已信任该发件人";
+"toast.alias_deleted" = "已删除临时邮箱";
+"toast.account_deleted" = "已移除邮箱账户";
 "offline.banner.retry" = "重连";
 "offline.banner.settings" = "连接设置";
 
 /* Sidebar */
-"sidebar.section.smart_views" = "智能视图";
 "sidebar.section.focus" = "聚焦";
 "sidebar.section.tools" = "智能工具";
 "sidebar.section.mailboxes" = "发件与常规";
 "sidebar.section.accounts" = "邮箱账户";
-"sidebar.settings_help" = "添加账户或打开设置 (⌘,)";
 "sidebar.account.open_inbox" = "打开收件箱";
 "sidebar.account.sync_now" = "立即同步";
-"sidebar.account.manage" = "管理账户...";
 "status.demo_engine" = "演示引擎";
 "status.remote_node" = "远程节点";
 "status.local_daemon" = "本机引擎";
@@ -134,7 +182,7 @@
 
 /* Provider Presets */
 "preset.gmail.name" = "Gmail / Google Workspace";
-"preset.gmail.hint" = "推荐使用 Google OAuth2 或应用专用密码（App Password）。";
+"preset.gmail.hint" = "请先开启 Google 两步验证，再点击右侧「前往获取」生成 16 位应用专用密码。";
 "preset.outlook.name" = "Outlook / Microsoft 365";
 "preset.outlook.hint" = "推荐使用 Microsoft OAuth2（Graph API 或 XOAUTH2）。";
 "preset.icloud.name" = "苹果邮箱 (iCloud)";
@@ -195,8 +243,8 @@
 
 /* Message Detail */
 "detail.empty.title" = "选择一封邮件";
-"detail.empty.description" = "从列表中选择一封邮件，或按 ⌘N 新建邮件。";
 "detail.conversation_count" = "会话 · 共 %lld 封邮件";
+"detail.attachment_open_help" = "点击下载并打开";
 "otp.title" = "验证码";
 "otp.banner_service" = "%@ 验证码";
 "otp.banner_detected" = "已识别验证码";
@@ -206,16 +254,26 @@
 
 /* AI Assistant */
 "ai.title" = "AI 助手";
+"ai.button_help" = "AI 助手 (S / ⇧⌘S)";
 "ai.summarize" = "生成摘要";
-"ai.translate" = "翻译";
 "ai.extract_todos" = "提取待办";
 "ai.draft_reply" = "起草回复";
+"ai.draft_intent.title" = "起草回复意图";
+"ai.draft_intent.confirm" = "确认收到";
+"ai.draft_intent.reschedule" = "改期协商";
+"ai.draft_intent.decline" = "礼貌婉拒";
+"ai.draft_intent.auto" = "直接起草";
+"ai.draft_intent.placeholder" = "一句话要点（如：接受邀请并询问议程）...";
+"ai.draft_intent.submit_help" = "生成 AI 回复草稿";
 "ai.analyzing" = "正在分析邮件...";
-"ai.translation_header" = "译文（%@）：%@";
 "ai.action_items" = "待办事项";
+"ai.todo.snooze_help" = "按截止时间稍后提醒此邮件";
+"ai.todo.copy_help" = "复制待办事项";
+"toast.copied_todo" = "已复制待办事项";
+"ai.output_language_help" = "AI 摘要、待办与起草回复的回答语言";
 
 /* Translation */
-"translation.button_help" = "翻译邮件 (⌘⇧T)";
+"translation.button_help" = "翻译邮件 (T / ⇧⌘T)";
 "translation.engine.system" = "系统离线";
 "translation.engine.ai" = "AI 模型";
 "translation.mode.original" = "原文";
@@ -228,10 +286,10 @@
 "translation.retry" = "重试";
 "translation.try_ai" = "改用 AI 翻译";
 "translation.close" = "关闭翻译";
-"translation.subject_label" = "主题";
 "translation.empty_content" = "该邮件没有可翻译的文本内容。";
 "settings.translation.section" = "邮件翻译引擎";
 "settings.translation.engine" = "默认翻译引擎";
+"settings.translation.auto_foreign" = "打开外文邮件时自动离线翻译";
 "settings.translation.hint" = "默认使用 macOS 15+ 系统离线翻译，无需 API Key；也可切换为自定义 AI 模型翻译。";
 
 /* Compose Window */
@@ -251,7 +309,48 @@
 "compose.pick_custom_time" = "选择自定义时间...";
 "compose.schedule" = "定时发送";
 "compose.send" = "发送";
+"compose.sending" = "正在发送…";
+"compose.error.invalid_recipient" = "请填写至少一个有效的收件人邮箱地址。";
 "compose.reply_quote_header" = "--- 在 %@，%@ 写道 ---";
+"compose.forward_header" = "---------- 转发邮件 ----------\n发件人：%@\n时间：%@\n主题：%@";
+
+/* Compose Translation */
+"compose.translate.button" = "翻译";
+"compose.translate.button_help" = "翻译草稿正文与主题";
+"compose.translate.menu.target_section" = "目标语言";
+"compose.translate.menu.engine_section" = "翻译引擎";
+"compose.translate.menu.suggested_badge" = "推荐";
+"compose.translate.menu.system_offline" = "macOS 本机离线翻译";
+"compose.translate.menu.ai_local" = "本地 AI（%@）";
+"compose.translate.menu.ai_cloud" = "云端 AI（%@）";
+"compose.translate.menu.ai_disabled" = "AI 助手（未在设置中启用）";
+"compose.translate.menu.ai_blocked_local_only" = "云端 AI（已被隐私设置禁用）";
+"compose.translate.menu.include_subject" = "同时翻译主题";
+"compose.translate.menu.translate_now" = "立即翻译草稿";
+"compose.translate.badge.offline" = "本机离线";
+"compose.translate.badge.local_ai" = "本地 AI · %@";
+"compose.translate.badge.cloud_ai" = "云端 · %@";
+"compose.translate.cloud_alert.title" = "发送草稿至云端 AI 翻译？";
+"compose.translate.cloud_alert.message" = "仅将当前草稿的主题和正文发送至 %@ 进行翻译，收件人、邮件头与附件绝不会上传。";
+"compose.translate.cloud_alert.confirm_once" = "仅本次翻译";
+"compose.translate.cloud_alert.confirm_remember" = "翻译并记住选择";
+"compose.translate.cloud_alert.cancel" = "取消";
+"compose.translate.preview.title" = "翻译预览 · %@";
+"compose.translate.preview.subject_prefix" = "主题：%@";
+"compose.translate.preview.replace" = "替换正文";
+"compose.translate.preview.insert_bilingual" = "插入双语对照";
+"compose.translate.preview.copy" = "复制译文";
+"compose.translate.preview.copied" = "已复制";
+"compose.translate.preview.close" = "关闭";
+"compose.translate.undo.applied_replace" = "已将草稿替换为%@译文。";
+"compose.translate.undo.applied_bilingual" = "已插入%@双语对照译文。";
+"compose.translate.undo.restore" = "恢复原文";
+"compose.translate.loading_offline" = "正在本机离线翻译...";
+"compose.translate.loading_ai" = "正在使用 AI（%@）翻译...";
+"compose.translate.error.empty" = "请先输入邮件主题或正文再翻译。";
+"compose.translate.error.local_only_blocked" = "已在隐私设置中禁止使用云端 AI 翻译草稿。";
+"compose.translate.error.ai_not_enabled" = "请先在设置中启用 AI 助手以使用 AI 翻译。";
+"compose.translate.error.failed" = "翻译失败：%@";
 
 /* Settings Tabs */
 "settings.tab.general" = "通用";
@@ -264,31 +363,72 @@
 "settings.otp.section" = "验证码与通知";
 "settings.otp.notifications" = "启用 macOS 系统通知";
 "settings.otp.auto_copy" = "收到验证码时自动复制到剪贴板";
-"settings.undo.section" = "撤销发送窗口";
+"settings.notifications.status.authorized" = "已允许";
+"settings.notifications.status.denied" = "系统设置中已关闭";
+"settings.notifications.status.not_determined" = "尚未授权";
+"settings.notifications.test_button" = "发送测试通知";
+"settings.notifications.open_system_settings" = "打开系统设置…";
+"settings.notifications.test_title" = "Plume Mail 测试通知";
+"settings.notifications.test_body" = "macOS 系统通知已正常工作。";
+"settings.notifications.test_sent" = "测试通知已发送。";
+"settings.notifications.test_denied" = "macOS 系统设置中已禁止 Plume Mail 发送通知，请在系统设置中开启。";
+"settings.notifications.test_failed" = "发送通知失败：%@";
+"settings.notifications.needs_permission" = "macOS 系统通知未开启，新邮件与验证码横幅将无法显示";
+"settings.otp.quick_paste_toggle" = "快捷键一键填入最新验证码";
+"settings.otp.quick_paste_hint" = "在任意应用输入框按 %@ 或点击验证码通知的「一键填入」，自动粘贴并还原原剪贴板。";
+"settings.otp.shortcut_recording" = "请按下快捷键…";
+"settings.otp.shortcut_help" = "点击自定义快捷键（需包含 ⌘、⌃ 或 ⌥ 修饰键）";
+"settings.otp.shortcut_reset_help" = "恢复默认快捷键（⌃⌥V）";
+"settings.otp.accessibility.granted" = "已允许";
+"settings.otp.accessibility.denied" = "未授权（一键填入需要）";
+"settings.otp.accessibility.needs_permission" = "需要开启辅助功能权限，才能向其他应用输入框一键填入";
+"settings.otp.accessibility.grant_button" = "请求授权";
+"settings.otp.accessibility.open_settings" = "打开系统设置…";
+"settings.sending_tempmail.section" = "发信与临时邮箱";
 "settings.undo.delay" = "发送前延迟时间";
 "settings.undo.disabled" = "关闭（0 秒）";
 "settings.undo.seconds" = "%lld 秒";
-"settings.tempmail.section" = "临时邮箱";
 "settings.tempmail.domain" = "默认临时邮箱域名";
+"settings.tempmail.hint" = "生成临时邮箱别名时默认使用该域名。";
 "settings.autosave_hint" = "所有修改将自动保存。";
 
 /* Settings: Accounts */
 "settings.accounts.title" = "已连接的邮箱账户";
 "settings.accounts.add" = "添加账户";
 "settings.accounts.back" = "返回列表";
-"settings.accounts.preset" = "服务商预设";
-"settings.accounts.account_id" = "账户 ID（如 work）";
 "settings.accounts.display_name" = "显示名称";
 "settings.accounts.email" = "邮箱地址";
-"settings.accounts.secret" = "应用专用密码 / 授权码 / Token";
 "settings.accounts.proxy" = "独立代理（选填，如 socks5h://127.0.0.1:7890）";
 "settings.accounts.imap_host" = "IMAP 服务器";
 "settings.accounts.smtp_host" = "SMTP 服务器";
 "settings.accounts.port" = "端口";
 "settings.accounts.color" = "标识颜色";
 "settings.accounts.test" = "测试连接";
-"settings.accounts.save" = "保存账户";
 "settings.accounts.proxy_prefix" = "代理：%@";
+"settings.accounts.edit.title" = "编辑账户";
+"settings.accounts.edit.basic" = "基本信息与外观";
+"settings.accounts.edit.enabled" = "启用该账户";
+"settings.accounts.edit.proxy_section" = "独立代理";
+"settings.accounts.edit.proxy_label" = "代理地址";
+"settings.accounts.edit.proxy_placeholder" = "留空直连（如 socks5h://127.0.0.1:7890）";
+"settings.accounts.edit.proxy_hint" = "留空表示直连；支持 socks5h://、socks5://、http://、https://，仅对该邮箱单独生效。";
+"settings.accounts.edit.auth_section" = "认证凭据";
+"settings.accounts.edit.secret_label" = "更新密码 / 授权码";
+"settings.accounts.edit.secret_placeholder" = "留空则保持原加密凭据不变";
+"settings.accounts.edit.server_section" = "服务器配置";
+"settings.accounts.edit.imap_port" = "IMAP 端口";
+"settings.accounts.edit.smtp_port" = "SMTP 端口";
+"settings.accounts.edit.use_tls" = "启用 TLS 加密";
+"settings.accounts.edit.jmap_url" = "JMAP 会话地址";
+"settings.accounts.edit.save" = "保存修改";
+"settings.accounts.edit.testing" = "正在测试连接...";
+"settings.accounts.edit.test_ok" = "连接成功（发现 %lld 个文件夹）";
+"settings.accounts.edit.loading" = "正在加载账户配置...";
+"settings.accounts.delete_confirm.title" = "确定移除邮箱账户？";
+"settings.accounts.delete_confirm.message" = "将从 Plume Mail 中移除「%@」，不会删除邮箱服务器上的邮件。";
+"settings.accounts.delete_confirm.confirm" = "移除";
+"settings.accounts.saving" = "正在保存…";
+"settings.accounts.load_failed" = "加载账户配置失败：%@";
 
 /* Account Onboarding Wizard */
 "onboarding.step1.title" = "添加邮箱账户";
@@ -310,6 +450,20 @@
 "onboarding.secret.custom" = "邮箱密码 / 授权码";
 "onboarding.secret.placeholder" = "请输入或粘贴密码 / 授权码";
 "onboarding.open_guide" = "前往获取";
+"onboarding.auth_mode.oauth" = "浏览器登录 (OAuth2)";
+"onboarding.auth_mode.password" = "密码 / 令牌";
+"onboarding.oauth.client_id" = "Microsoft 应用 (Client) ID";
+"onboarding.oauth.client_id_placeholder" = "粘贴 Azure 公共客户端 ID（UUID）";
+"onboarding.oauth.hint" = "在 Azure Entra ID 免费创建公共客户端应用（重定向 URI 设为 http://127.0.0.1），填入 Client ID 后即可通过浏览器授权登录并自动续期。";
+"onboarding.oauth.azure_guide" = "前往创建";
+"onboarding.oauth.sign_in_btn" = "前往浏览器登录授权";
+"onboarding.oauth.waiting" = "正在等待浏览器完成授权...";
+"onboarding.oauth.reopen" = "重新打开浏览器";
+"onboarding.oauth.cancel" = "取消授权";
+"onboarding.oauth.missing_client_id" = "请填写 Microsoft Azure 应用的 Client ID。";
+"onboarding.oauth.success_verifying" = "授权成功，正在验证邮箱连接...";
+"onboarding.oauth.error_no_token" = "OAuth 授权完成但未返回令牌文件。";
+"onboarding.oauth.error_failed" = "OAuth 授权失败。";
 "onboarding.advanced.title" = "高级选项（服务器、代理与标识）";
 "onboarding.advanced.proxy_hint" = "选填。若直连 Gmail / Outlook 超时，可填写本地代理，如 socks5h://127.0.0.1:7890。";
 "onboarding.display_name.placeholder" = "留空则自动使用邮箱前缀";
@@ -330,26 +484,91 @@
 
 /* Settings: Connection */
 "settings.connection.mode" = "引擎运行模式";
-"settings.connection.local" = "本机常驻引擎（Unix Socket）";
-"settings.connection.remote" = "远程自托管节点（HTTP + SSE）";
+"settings.connection.params" = "连接参数";
+"settings.connection.status_section" = "当前引擎状态";
+"settings.connection.local_title" = "本机常驻引擎";
+"settings.connection.local_desc" = "本机离线运行，零网络暴露（默认推荐）。";
+"settings.connection.remote_title" = "远程自托管节点";
+"settings.connection.remote_desc" = "连接自建服务器，多设备共享邮件引擎。";
 "settings.connection.socket_path" = "Unix Socket 路径";
-"settings.connection.remote_url" = "远程节点地址（如 https://mail.example.com）";
+"settings.connection.remote_url_short" = "远程节点地址";
 "settings.connection.token" = "API Bearer Token";
+"settings.connection.token_placeholder" = "输入 API Bearer Token";
+"settings.connection.active_mode" = "当前模式";
+"settings.connection.active_endpoint" = "连接地址";
+"settings.connection.status_label" = "连接状态";
 "settings.connection.apply" = "应用并重连";
 
 /* Settings: Privacy */
 "settings.privacy.section" = "远程内容与追踪拦截";
 "settings.privacy.block_remote" = "默认拦截远程图片与追踪像素";
+"settings.privacy.block_remote_hint" = "自动拦截外链图片与隐藏追踪像素，防止发件人获知您的阅读时间与 IP 地址。";
+"settings.privacy.compose_translate_section" = "写信翻译隐私";
+"settings.privacy.compose_translate_local_only" = "写信翻译仅允许使用本机 / 本地引擎";
+"settings.privacy.compose_translate_local_only_hint" = "开启后，写信窗口仅允许使用 macOS 本机离线翻译和本地 AI 接口（localhost / .local），禁止上传草稿至云端 AI。";
 "settings.privacy.trusted_section" = "已信任的发件人（%lld）";
-"settings.privacy.trusted_empty" = "暂无信任的发件人，所有邮件的远程图片将默认保持拦截。";
+"settings.privacy.trusted_empty_title" = "暂无信任的发件人";
+"settings.privacy.trusted_empty_desc" = "在邮件详情页的隐私横幅中点击「始终信任发件人」，即可将其加入白名单。";
 
 /* Settings: AI */
-"settings.ai.enable" = "启用 AI 助手（OpenAI 兼容接口）";
+"settings.ai.enable" = "启用 AI 助手";
+"settings.ai.disabled_hint" = "开启后可使用邮件摘要、待办提取、智能起草回复与 AI 模型翻译。";
+"settings.ai.backend.api" = "API 接口";
+"settings.ai.backend.api_desc" = "支持 OpenAI Chat 与 Responses 双协议自动回退。";
+"settings.ai.backend.cli" = "本机 CLI";
+"settings.ai.backend.cli_desc" = "优先走 ACP 协议（agy / codex-acp），支持自动回退无头 CLI，无需 API Key。";
+"settings.ai.protocol_label" = "接口协议";
+"settings.ai.protocol.auto" = "自动（双协议回退）";
+"settings.ai.protocol.chat_completions" = "Chat Completions (/chat/completions)";
+"settings.ai.protocol.responses" = "Responses API (/responses)";
 "settings.ai.base_url" = "接口地址 (Base URL)";
 "settings.ai.model" = "模型名称";
-"settings.ai.api_key" = "API Key（加密存储于引擎凭据库）";
+"settings.ai.fetch_models" = "获取模型";
+"settings.ai.models_count" = "%lld 个模型";
+"settings.ai.reasoning_effort" = "思考难度";
+"settings.ai.reasoning.default" = "默认（由模型决定）";
+"settings.ai.reasoning.none" = "关闭 (none)";
+"settings.ai.reasoning.low" = "低 (low)";
+"settings.ai.reasoning.medium" = "中 (medium)";
+"settings.ai.reasoning.high" = "高 (high)";
+"settings.ai.reasoning.xhigh" = "极高 (xhigh)";
+"settings.ai.api_key_short" = "API Key";
+"settings.ai.api_key_placeholder" = "加密存储于引擎凭据库";
+"settings.ai.api_key_configured" = "已配置";
+"settings.ai.cli_preset_label" = "CLI 工具";
+"settings.ai.cli_preset.agy" = "Antigravity CLI (agy)";
+"settings.ai.cli_preset.codex" = "OpenAI Codex CLI (codex)";
+"settings.ai.cli_preset.custom" = "自定义命令";
+"settings.ai.cli_protocol_label" = "CLI 协议";
+"settings.ai.cli_protocol.acp_first" = "ACP 优先（自动回退无头）";
+"settings.ai.cli_protocol.acp" = "仅 ACP (JSON-RPC stdio)";
+"settings.ai.cli_protocol.headless" = "仅无头单次 CLI";
+"settings.ai.cli_status_acp_ready" = "ACP 就绪 · %@";
+"settings.ai.cli_status_headless_only" = "仅无头可用（安装 codex-acp 可启用 ACP）· %@";
+"settings.ai.cli_status_missing" = "未在 PATH 中检测到";
+"settings.ai.cli_detect_refresh" = "重新检测本机 CLI";
+"settings.ai.cli_model" = "CLI 模型（可选）";
+"settings.ai.cli_model_placeholder" = "留空使用 CLI 默认模型";
+"settings.ai.cli_path" = "可执行文件路径（可选）";
+"settings.ai.cli_path_placeholder" = "留空自动从 PATH 探测";
+"settings.ai.cli_custom_cmd" = "命令模板";
+"settings.ai.cli_custom_cmd_placeholder" = "如 my-cli --print {prompt}（省略则走 stdin）";
+"settings.ai.cli_sandbox_hint" = "默认在独立空临时目录并以只读沙箱参数运行，防止邮件正文触发本地文件修改或工具调用。";
 "settings.ai.target_language" = "默认翻译目标语言";
+"settings.ai.output_language" = "AI 摘要与回答语言";
+"settings.ai.output_language.follow_target" = "跟随翻译目标语言";
+"settings.ai.output_language.auto" = "跟随邮件原文语言";
+"settings.ai.auto_summarize" = "打开邮件时默认自动生成摘要";
+"settings.ai.test" = "测试连接";
+"settings.ai.testing" = "测试中...";
+"settings.ai.test_ok" = "连接成功（%@ · %lld ms）";
+"settings.ai.unsaved_hint" = "有未保存更改";
+"settings.ai.saved_hint" = "修改 AI 配置后请点击保存生效。";
 "settings.ai.save" = "保存 AI 设置";
+"settings.ai.saving" = "正在保存…";
+"settings.ai.save_failed" = "保存 AI 配置失败：%@";
+"settings.ai.badge.openai_dual" = "OpenAI 双协议";
+"settings.ai.badge.acp_first" = "ACP 优先";
 
 /* Command Palette */
 "palette.placeholder" = "跳转视图、账户或执行操作...";
@@ -359,11 +578,17 @@
 "palette.compose.title" = "新建邮件";
 "palette.compose.subtitle" = "快捷键 ⌘N";
 "palette.sync.title" = "刷新并同步全部";
-"palette.sync.subtitle" = "重新加载引擎状态";
+"palette.sync.subtitle" = "拉取全部邮箱最新邮件";
 "palette.settings.title" = "打开设置";
 "palette.settings.subtitle" = "通用、账户、连接、隐私与 AI";
+"palette.appearance.title" = "切换深色 / 浅色模式";
+"palette.appearance.subtitle" = "立即切换界面外观（也可在设置中恢复跟随系统）";
 "palette.smart_view" = "智能视图";
 "palette.footer_hint" = "↑↓ 移动 · ⏎ 执行 · Esc 关闭";
+"command.account_inbox" = "账户：%@";
+"command.toggle_unread" = "切换仅看未读";
+"command.empty_trash" = "清空废纸篓";
+"command.toggle_ai" = "展开/收起 AI 助手";
 
 /* Menu Bar Extra */
 "menubar.title" = "Plume 邮件";
@@ -371,15 +596,17 @@
 "menubar.recent_otps" = "最近验证码";
 "menubar.recent_unread" = "最近未读";
 "menubar.all_caught_up" = "暂无未读邮件";
-"menubar.copied" = "已复制";
 "menubar.sync" = "立即同步";
 "menubar.settings" = "设置...";
-"menubar.open" = "打开 Plume";
+"menubar.open" = "打开 Plume Mail";
 "menubar.quit" = "退出";
 
 /* Temp Mail */
 "tempmail.note_placeholder" = "别名备注（如：试用注册）...";
 "tempmail.expires" = "有效期";
+"tempmail.expires_in" = "%@后过期";
+"tempmail.expired" = "已过期";
+"tempmail.creating" = "正在生成…";
 "tempmail.ttl_15m" = "15 分钟";
 "tempmail.ttl_1h" = "1 小时";
 "tempmail.ttl_24h" = "24 小时";
@@ -401,3 +628,72 @@
 "error.connection_failed" = "连接失败：%@";
 "error.invalid_response" = "无效响应：%@";
 "error.unauthorized" = "鉴权失败（请检查 Bearer Token）";
+
+/* Sync Progress */
+"sync.status.connecting" = "正在连接…";
+"sync.status.syncing_folder" = "正在同步 %@…";
+"sync.status.syncing_account" = "正在同步 %@…";
+"sync.status.syncing_all" = "正在同步邮件…";
+"sync.status.syncing_accounts_count" = "正在同步 %lld 个账户…";
+"sync.status.done_up_to_date" = "已是最新";
+"sync.status.done_new" = "同步完成 · 新增 %lld 封";
+"sync.status.partial_failed" = "%lld/%lld 个账户失败";
+"sync.status.partial_failed_new" = "新增 %lld 封 · %lld 失败";
+"sync.status.failed" = "同步失败";
+"sync.status.retry" = "重试";
+"sidebar.account.syncing" = "正在同步…";
+"toolbar.syncing_help" = "正在同步 (%lld/%lld)";
+
+/* Background Sync Settings */
+"settings.sync.section" = "后台自动收信";
+"settings.sync.imap_idle" = "IMAP 实时推送 (IDLE)";
+"settings.sync.interval" = "后台轮询频率";
+"settings.sync.interval.manual" = "仅手动";
+"settings.sync.interval.30s" = "每 30 秒";
+"settings.sync.interval.1m" = "每 1 分钟";
+"settings.sync.interval.3m" = "每 3 分钟";
+"settings.sync.interval.5m" = "每 5 分钟";
+"settings.sync.hint" = "开启 IMAP IDLE 后，新邮件约 1–3 秒静默送达；后台轮询作为非 IMAP 账户与休眠唤醒的兜底巡检。";
+
+/* Plume Atelier UI */
+"density.picker" = "列表密度";
+"density.comfortable" = "舒适";
+"density.compact" = "紧凑";
+"date_group.today" = "今天";
+"date_group.yesterday" = "昨天";
+"date_group.this_week" = "本周";
+"date_group.earlier" = "更早";
+"action.copied" = "已复制";
+"action.clear_selection" = "取消选择";
+"list.bulk.selected_count" = "已选 %lld 封";
+"list.search.clear" = "清除搜索";
+"detail.html.light_paper" = "浅色纸面";
+"detail.html.adaptive_dark" = "深色适配";
+"detail.html.paper_toggle_help" = "切换 HTML 邮件浅色纸面背景";
+"detail.empty.subtitle" = "专注、优雅的键盘优先阅读空间";
+"detail.empty.shortcuts_title" = "常用快捷键";
+"detail.recipients.more" = "+%lld 位";
+"compose.recipient.remove" = "移除 %@";
+
+/* Per-Sender Reading Preferences */
+"toast.sender_pref_saved" = "已记住该发件人偏好";
+"toast.sender_pref_reset" = "已重置发件人偏好";
+"translation.sender_pref.section" = "此发件人";
+"translation.sender_pref.remember_current" = "记住此发件人偏好";
+"translation.sender_pref.never_auto" = "永不自动翻译此发件人";
+"translation.sender_pref.reset" = "重置此发件人偏好";
+"translation.sender_pref.active_hint" = "已为此发件人启用专属规则";
+"settings.sender_prefs.section" = "发件人阅读偏好 (%lld)";
+"settings.sender_prefs.empty_title" = "暂无发件人阅读偏好";
+"settings.sender_prefs.empty_desc" = "在深色模式下切换浅色纸面，或在翻译菜单中选择“记住此发件人偏好”即可保存专属规则。";
+"settings.sender_prefs.badge.always_translate" = "始终翻译";
+"settings.sender_prefs.badge.never_translate" = "永不自动翻译";
+"settings.sender_prefs.badge.light_paper" = "浅色纸面";
+"settings.sender_prefs.badge.dark_adaptive" = "深色适配";
+"settings.sender_prefs.reset_help" = "重置该发件人偏好";
+
+/* AI Streaming */
+"ai.stream.generating" = "正在生成…";
+"ai.stream.drafting" = "正在起草回复…";
+"ai.stream.stop" = "停止";
+"ai.stream.stop_help" = "停止生成 (Esc)";

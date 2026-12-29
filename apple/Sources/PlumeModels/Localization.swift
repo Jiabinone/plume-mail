@@ -99,13 +99,13 @@ public enum L10n {
     private static let missingSentinel = "\u{0000}__PLUME_MISSING_KEY__"
 
     private static func lprojBundle(for localeCode: String) -> Bundle? {
-        // 1. Inside bundled Plume.app: Contents/Resources/<localeCode>.lproj
+        // 1. Inside bundled Plume Mail.app: Contents/Resources/<localeCode>.lproj
         if let path = Bundle.main.path(forResource: localeCode, ofType: "lproj"),
            let bundle = Bundle(path: path) {
             return bundle
         }
 
-        // 2. Inside bundled Plume.app: Contents/Resources/PlumeApple_PlumeModels.bundle
+        // 2. Inside bundled Plume Mail.app: Contents/Resources/PlumeApple_PlumeModels.bundle
         if let resURL = Bundle.main.resourceURL?
             .appendingPathComponent("PlumeApple_PlumeModels.bundle"),
            let spmBundle = Bundle(url: resURL),

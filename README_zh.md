@@ -113,7 +113,7 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 ### 1. 构建并运行 macOS 客户端（推荐，含内置 Demo 预览模式）
 
 ```bash
-# 一键编译 Rust Release 引擎 + SwiftUI 原生客户端，打包 dist/Plume.app 并自动安装到 /Applications/Plume.app
+# 一键编译 Rust Release 引擎 + SwiftUI 原生客户端，打包 dist/Plume Mail.app 并自动安装到 /Applications/Plume Mail.app
 bash scripts/build-macos-app.sh
 # 常用参数：--no-install（仅打包到 dist/）、--install-dir <路径>、--open（完成后自动启动）
 
@@ -121,10 +121,10 @@ bash scripts/build-macos-app.sh
 bash scripts/create-local-signing-cert.sh
 
 # 方式 A：使用内置 Demo 数据立即体验全部界面与效率功能
-PLUME_DEMO=1 open /Applications/Plume.app
+PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 
 # 方式 B：正式运行（在 设置 -> 账户 中添加真实邮箱）
-open /Applications/Plume.app
+open "/Applications/Plume Mail.app"
 ```
 
 ### 2. 独立运行 Daemon 与 CLI
@@ -142,7 +142,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-随后在 `Plume.app` 的 **设置 → 连接** 中切换为 **远程自托管节点**，填入节点地址与 Bearer Token 即可远程同步。
+随后在 `Plume Mail.app` 的 **设置 → 连接** 中切换为 **远程自托管节点**，填入节点地址与 Bearer Token 即可远程同步。
 
 ---
 

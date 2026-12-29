@@ -1,5 +1,130 @@
 import Foundation
 
+public enum AppAppearance: String, Codable, Sendable, CaseIterable, Identifiable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    public var id: String { rawValue }
+
+    public static func from(code: String) -> AppAppearance {
+        switch code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "light": .light
+        case "dark": .dark
+        default: .system
+        }
+    }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("appearance.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public struct PlumeLaunchOptions: Sendable, Equatable {
+    public var language: AppLanguage?
+    public var appearance: AppAppearance?
+    public var smartFolder: SmartFolder?
+    public var openSettingsTab: String?
+    public var demoMode: Bool
+    public var demoSyncing: Bool
+    public var openCompose: Bool
+    public var openPalette: Bool
+    public var openTranslation: Bool
+    public var openAi: Bool
+    public var listDensity: ListDensity?
+
+    public init(
+        language: AppLanguage? = nil,
+        appearance: AppAppearance? = nil,
+        smartFolder: SmartFolder? = nil,
+        openSettingsTab: String? = nil,
+        demoMode: Bool = false,
+        demoSyncing: Bool = false,
+        openCompose: Bool = false,
+        openPalette: Bool = false,
+        openTranslation: Bool = false,
+        openAi: Bool = false,
+        listDensity: ListDensity? = nil
+    ) {
+        self.language = language
+        self.appearance = appearance
+        self.smartFolder = smartFolder
+        self.openSettingsTab = openSettingsTab
+        self.demoMode = demoMode
+        self.demoSyncing = demoSyncing
+        self.openCompose = openCompose
+        self.openPalette = openPalette
+        self.openTranslation = openTranslation
+        self.openAi = openAi
+        self.listDensity = listDensity
+    }
+
+    public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
+        func value(flag: String, envKey: String) -> String? {
+            if let idx = arguments.firstIndex(of: flag), idx + 1 < arguments.count {
+                let raw = arguments[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !raw.isEmpty { return raw }
+            }
+            if let raw = environment[envKey]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return raw
+            }
+            return nil
+        }
+
+        func boolFlag(_ flag: String, envKey: String) -> Bool {
+            if arguments.contains(flag) { return true }
+            if let raw = environment[envKey]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                return raw == "1" || raw == "true" || raw == "yes"
+            }
+            return false
+        }
+
+        let lang = value(flag: "--lang", envKey: "PLUME_LANG").map { AppLanguage.from(code: $0) }
+        let appearance = value(flag: "--appearance", envKey: "PLUME_APPEARANCE").map { AppAppearance.from(code: $0) }
+
+        let smartFolder: SmartFolder? = value(flag: "--view", envKey: "PLUME_VIEW").flatMap { raw in
+            let norm = raw.lowercased().replacingOccurrences(of: "-", with: "_")
+            if let direct = SmartFolder(rawValue: norm) { return direct }
+            switch norm {
+            case "inbox": return .unifiedInbox
+            case "otp", "codes": return .verificationCodes
+            case "tempmail", "temp": return .tempMail
+            case "followup", "followups": return .followUp
+            case "needsreply", "reply": return .needsReply
+            default: return nil
+            }
+        }
+
+        let validTabs: Set<String> = ["general", "accounts", "connection", "privacy", "ai"]
+        let openSettingsTab: String? = value(flag: "--open-settings", envKey: "PLUME_OPEN_SETTINGS").flatMap { raw in
+            let norm = raw.lowercased()
+            return validTabs.contains(norm) ? norm : nil
+        }
+
+        let demoMode = boolFlag("--demo", envKey: "PLUME_DEMO")
+        let demoSyncing = boolFlag("--demo-syncing", envKey: "PLUME_DEMO_SYNCING")
+        let openCompose = boolFlag("--open-compose", envKey: "PLUME_OPEN_COMPOSE")
+        let openPalette = boolFlag("--open-palette", envKey: "PLUME_OPEN_PALETTE")
+        let openTranslation = boolFlag("--open-translation", envKey: "PLUME_OPEN_TRANSLATION")
+        let openAi = boolFlag("--open-ai", envKey: "PLUME_OPEN_AI")
+        let listDensity = value(flag: "--density", envKey: "PLUME_DENSITY").flatMap { ListDensity.parseStrict(code: $0) }
+
+        return PlumeLaunchOptions(
+            language: lang,
+            appearance: appearance,
+            smartFolder: smartFolder,
+            openSettingsTab: openSettingsTab,
+            demoMode: demoMode,
+            demoSyncing: demoSyncing,
+            openCompose: openCompose,
+            openPalette: openPalette,
+            openTranslation: openTranslation,
+            openAi: openAi,
+            listDensity: listDensity
+        )
+    }
+}
+
 public enum AccountColor: String, Codable, Sendable, CaseIterable, Identifiable {
     case blue, indigo, purple, pink, orange, amber, green, teal
     public var id: String { rawValue }
@@ -139,6 +264,52 @@ public struct SmtpConfig: Codable, Sendable {
     }
 }
 
+public struct OAuthAccountConfig: Codable, Sendable, Equatable {
+    public var provider: String
+    public var clientId: String
+    public var clientSecretKey: String?
+    public var tokenFile: String
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case clientId = "client_id"
+        case clientSecretKey = "client_secret_key"
+        case tokenFile = "token_file"
+    }
+
+    public init(provider: String, clientId: String, clientSecretKey: String? = nil, tokenFile: String) {
+        self.provider = provider
+        self.clientId = clientId
+        self.clientSecretKey = clientSecretKey
+        self.tokenFile = tokenFile
+    }
+}
+
+public struct OAuthStartResult: Decodable, Sendable {
+    public var sessionId: String
+    public var authorizeUrl: String
+    public var redirectUri: String
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case authorizeUrl = "authorize_url"
+        case redirectUri = "redirect_uri"
+    }
+}
+
+public struct OAuthSessionStatus: Decodable, Sendable {
+    public var status: String
+    public var tokenFile: String?
+    public var expiresAtTs: Int64?
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status, error
+        case tokenFile = "token_file"
+        case expiresAtTs = "expires_at_ts"
+    }
+}
+
 public struct AccountConfig: Codable, Sendable {
     public var id: String
     public var displayName: String
@@ -151,9 +322,10 @@ public struct AccountConfig: Codable, Sendable {
     public var imap: ImapConfig?
     public var smtp: SmtpConfig?
     public var jmapSessionUrl: String?
+    public var oauth: OAuthAccountConfig?
 
     enum CodingKeys: String, CodingKey {
-        case id, email, color, enabled, proxy, imap, smtp
+        case id, email, color, enabled, proxy, imap, smtp, oauth
         case displayName = "display_name"
         case protocolType = "protocol"
         case syncOnStart = "sync_on_start"
@@ -171,7 +343,8 @@ public struct AccountConfig: Codable, Sendable {
         syncOnStart: Bool = true,
         imap: ImapConfig? = nil,
         smtp: SmtpConfig? = nil,
-        jmapSessionUrl: String? = nil
+        jmapSessionUrl: String? = nil,
+        oauth: OAuthAccountConfig? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -184,6 +357,7 @@ public struct AccountConfig: Codable, Sendable {
         self.imap = imap
         self.smtp = smtp
         self.jmapSessionUrl = jmapSessionUrl
+        self.oauth = oauth
     }
 }
 
@@ -496,35 +670,283 @@ public struct ProviderPreset: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
+public enum AiBackend: String, Codable, Sendable, CaseIterable, Identifiable {
+    case api = "api"
+    case cli = "cli"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("settings.ai.backend.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum OpenAiProtocol: String, Codable, Sendable, CaseIterable, Identifiable {
+    case auto = "auto"
+    case chatCompletions = "chat_completions"
+    case responses = "responses"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("settings.ai.protocol.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum ReasoningEffort: String, Codable, Sendable, CaseIterable, Identifiable {
+    case defaultValue = "default"
+    case none = "none"
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+    case xhigh = "xhigh"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("settings.ai.reasoning.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum AiCliPreset: String, Codable, Sendable, CaseIterable, Identifiable {
+    case agy = "agy"
+    case codex = "codex"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("settings.ai.cli_preset.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum AiCliProtocol: String, Codable, Sendable, CaseIterable, Identifiable {
+    case acpFirst = "acp_first"
+    case acp = "acp"
+    case headless = "headless"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        L10n.string("settings.ai.cli_protocol.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum AiOutputLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
+    case followTarget = "follow_target"
+    case auto = "auto"
+    case zhHans = "zh-CN"
+    case en = "en"
+    case ja = "ja"
+    case ko = "ko"
+    case fr = "fr"
+    case de = "de"
+    case es = "es"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        switch self {
+        case .followTarget:
+            return L10n.string("settings.ai.output_language.follow_target", localeCode: localeCode)
+        case .auto:
+            return L10n.string("settings.ai.output_language.auto", localeCode: localeCode)
+        case .zhHans: return "简体中文"
+        case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .fr: return "Français"
+        case .de: return "Deutsch"
+        case .es: return "Español"
+        }
+    }
+
+    public static func from(code: String) -> AiOutputLanguage {
+        let norm = code
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+        if norm.isEmpty || norm == "follow-target" || norm == "follow_target" {
+            return .followTarget
+        }
+        if norm == "auto" {
+            return .auto
+        }
+        if norm == "zh" || norm.hasPrefix("zh-cn") || norm.hasPrefix("zh-hans") {
+            return .zhHans
+        }
+        if norm == "en" || norm.hasPrefix("en-") {
+            return .en
+        }
+        if norm == "ja" || norm.hasPrefix("ja-") {
+            return .ja
+        }
+        if norm == "ko" || norm.hasPrefix("ko-") {
+            return .ko
+        }
+        if norm == "fr" || norm.hasPrefix("fr-") {
+            return .fr
+        }
+        if norm == "de" || norm.hasPrefix("de-") {
+            return .de
+        }
+        if norm == "es" || norm.hasPrefix("es-") {
+            return .es
+        }
+        return .followTarget
+    }
+}
+
+public struct AiModelInfo: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let ownedBy: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case ownedBy = "owned_by"
+    }
+
+    public init(id: String, ownedBy: String? = nil) {
+        self.id = id
+        self.ownedBy = ownedBy
+    }
+}
+
+public struct AiListModelsResult: Codable, Sendable, Equatable {
+    public let models: [AiModelInfo]
+}
+
+public struct AiCliInfo: Codable, Sendable, Equatable, Identifiable {
+    public let preset: AiCliPreset
+    public let name: String
+    public let binaryName: String
+    public let path: String?
+    public let available: Bool
+    public let acpAvailable: Bool
+    public let acpPath: String?
+
+    public var id: String { preset.rawValue }
+
+    enum CodingKeys: String, CodingKey {
+        case preset, name, path, available
+        case binaryName = "binary_name"
+        case acpAvailable = "acp_available"
+        case acpPath = "acp_path"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.preset = try c.decode(AiCliPreset.self, forKey: .preset)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.binaryName = try c.decode(String.self, forKey: .binaryName)
+        self.path = try c.decodeIfPresent(String.self, forKey: .path)
+        self.available = try c.decode(Bool.self, forKey: .available)
+        self.acpAvailable = try c.decodeIfPresent(Bool.self, forKey: .acpAvailable) ?? false
+        self.acpPath = try c.decodeIfPresent(String.self, forKey: .acpPath)
+    }
+}
+
+public struct AiTestResult: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let message: String
+    public let protocolUsed: String?
+    public let latencyMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case ok, message
+        case protocolUsed = "protocol_used"
+        case latencyMs = "latency_ms"
+    }
+}
+
 public struct AiConfig: Codable, Sendable, Equatable {
     public var enabled: Bool
+    public var backend: AiBackend
+    public var apiProtocol: OpenAiProtocol
+    public var reasoningEffort: ReasoningEffort
     public var baseUrl: String
     public var model: String
     public var apiKeyVaultId: String?
+    public var cliPreset: AiCliPreset
+    public var cliProtocol: AiCliProtocol
+    public var cliCommand: String
+    public var cliModel: String
+    public var cliTimeoutSecs: UInt64
     public var targetLanguage: String
+    public var outputLanguage: String
+    public var autoSummarize: Bool
     public var proxy: String?
 
     enum CodingKeys: String, CodingKey {
-        case enabled, model, proxy
+        case enabled, backend, model, proxy
+        case apiProtocol = "api_protocol"
+        case reasoningEffort = "reasoning_effort"
         case baseUrl = "base_url"
         case apiKeyVaultId = "api_key_vault_id"
+        case cliPreset = "cli_preset"
+        case cliProtocol = "cli_protocol"
+        case cliCommand = "cli_command"
+        case cliModel = "cli_model"
+        case cliTimeoutSecs = "cli_timeout_secs"
         case targetLanguage = "target_language"
+        case outputLanguage = "output_language"
+        case autoSummarize = "auto_summarize"
     }
 
     public init(
         enabled: Bool = false,
+        backend: AiBackend = .api,
+        apiProtocol: OpenAiProtocol = .auto,
+        reasoningEffort: ReasoningEffort = .defaultValue,
         baseUrl: String = "https://api.openai.com/v1",
         model: String = "gpt-4o-mini",
         apiKeyVaultId: String? = nil,
+        cliPreset: AiCliPreset = .agy,
+        cliProtocol: AiCliProtocol = .acpFirst,
+        cliCommand: String = "",
+        cliModel: String = "",
+        cliTimeoutSecs: UInt64 = 90,
         targetLanguage: String = "zh-CN",
+        outputLanguage: String = "follow_target",
+        autoSummarize: Bool = false,
         proxy: String? = nil
     ) {
         self.enabled = enabled
+        self.backend = backend
+        self.apiProtocol = apiProtocol
+        self.reasoningEffort = reasoningEffort
         self.baseUrl = baseUrl
         self.model = model
         self.apiKeyVaultId = apiKeyVaultId
+        self.cliPreset = cliPreset
+        self.cliProtocol = cliProtocol
+        self.cliCommand = cliCommand
+        self.cliModel = cliModel
+        self.cliTimeoutSecs = cliTimeoutSecs
         self.targetLanguage = targetLanguage
+        self.outputLanguage = outputLanguage
+        self.autoSummarize = autoSummarize
         self.proxy = proxy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.backend = try c.decodeIfPresent(AiBackend.self, forKey: .backend) ?? .api
+        self.apiProtocol = try c.decodeIfPresent(OpenAiProtocol.self, forKey: .apiProtocol) ?? .auto
+        self.reasoningEffort = try c.decodeIfPresent(ReasoningEffort.self, forKey: .reasoningEffort) ?? .defaultValue
+        self.baseUrl = try c.decodeIfPresent(String.self, forKey: .baseUrl) ?? "https://api.openai.com/v1"
+        self.model = try c.decodeIfPresent(String.self, forKey: .model) ?? "gpt-4o-mini"
+        self.apiKeyVaultId = try c.decodeIfPresent(String.self, forKey: .apiKeyVaultId)
+        self.cliPreset = try c.decodeIfPresent(AiCliPreset.self, forKey: .cliPreset) ?? .agy
+        self.cliProtocol = try c.decodeIfPresent(AiCliProtocol.self, forKey: .cliProtocol) ?? .acpFirst
+        self.cliCommand = try c.decodeIfPresent(String.self, forKey: .cliCommand) ?? ""
+        self.cliModel = try c.decodeIfPresent(String.self, forKey: .cliModel) ?? ""
+        self.cliTimeoutSecs = try c.decodeIfPresent(UInt64.self, forKey: .cliTimeoutSecs) ?? 90
+        self.targetLanguage = try c.decodeIfPresent(String.self, forKey: .targetLanguage) ?? "zh-CN"
+        self.outputLanguage = try c.decodeIfPresent(String.self, forKey: .outputLanguage) ?? "follow_target"
+        self.autoSummarize = try c.decodeIfPresent(Bool.self, forKey: .autoSummarize) ?? false
+        self.proxy = try c.decodeIfPresent(String.self, forKey: .proxy)
     }
 }
 
@@ -534,6 +956,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var defaultUndoWindowSecs: UInt64
     public var autoCopyOtp: Bool
     public var notificationsEnabled: Bool
+    public var imapIdleEnabled: Bool
+    public var backgroundSyncIntervalSecs: UInt64
     public var tempMailDomain: String
     public var ai: AiConfig
 
@@ -543,6 +967,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case defaultUndoWindowSecs = "default_undo_window_secs"
         case autoCopyOtp = "auto_copy_otp"
         case notificationsEnabled = "notifications_enabled"
+        case imapIdleEnabled = "imap_idle_enabled"
+        case backgroundSyncIntervalSecs = "background_sync_interval_secs"
         case tempMailDomain = "temp_mail_domain"
     }
 
@@ -552,6 +978,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         defaultUndoWindowSecs: UInt64 = 5,
         autoCopyOtp: Bool = false,
         notificationsEnabled: Bool = true,
+        imapIdleEnabled: Bool = true,
+        backgroundSyncIntervalSecs: UInt64 = 60,
         tempMailDomain: String = "temp.plume.local",
         ai: AiConfig = AiConfig()
     ) {
@@ -560,6 +988,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultUndoWindowSecs = defaultUndoWindowSecs
         self.autoCopyOtp = autoCopyOtp
         self.notificationsEnabled = notificationsEnabled
+        self.imapIdleEnabled = imapIdleEnabled
+        self.backgroundSyncIntervalSecs = backgroundSyncIntervalSecs
         self.tempMailDomain = tempMailDomain
         self.ai = ai
     }
@@ -571,6 +1001,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         self.defaultUndoWindowSecs = try c.decodeIfPresent(UInt64.self, forKey: .defaultUndoWindowSecs) ?? 5
         self.autoCopyOtp = try c.decodeIfPresent(Bool.self, forKey: .autoCopyOtp) ?? false
         self.notificationsEnabled = try c.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
+        self.imapIdleEnabled = try c.decodeIfPresent(Bool.self, forKey: .imapIdleEnabled) ?? true
+        self.backgroundSyncIntervalSecs = try c.decodeIfPresent(UInt64.self, forKey: .backgroundSyncIntervalSecs) ?? 60
         self.tempMailDomain = try c.decodeIfPresent(String.self, forKey: .tempMailDomain) ?? "temp.plume.local"
         self.ai = try c.decodeIfPresent(AiConfig.self, forKey: .ai) ?? AiConfig()
     }
@@ -625,12 +1057,155 @@ public struct DaemonStatus: Codable, Sendable {
     }
 }
 
-public struct AiSummaryResult: Codable, Sendable {
+public struct AiSummaryResult: Codable, Sendable, Equatable {
     public var tldr: String
     public var bulletPoints: [String]
     enum CodingKeys: String, CodingKey {
         case tldr
         case bulletPoints = "bullet_points"
+    }
+
+    public init(tldr: String, bulletPoints: [String]) {
+        self.tldr = tldr
+        self.bulletPoints = bulletPoints
+    }
+}
+
+public struct AiSummarizeStreamResult: Codable, Sendable, Equatable {
+    public var streamId: String
+    public var cached: AiSummaryResult?
+
+    enum CodingKeys: String, CodingKey {
+        case streamId = "stream_id"
+        case cached
+    }
+
+    public init(streamId: String, cached: AiSummaryResult? = nil) {
+        self.streamId = streamId
+        self.cached = cached
+    }
+}
+
+public struct AiDraftReplyStreamResult: Codable, Sendable, Equatable {
+    public var streamId: String
+    public var subject: String
+
+    enum CodingKeys: String, CodingKey {
+        case streamId = "stream_id"
+        case subject
+    }
+
+    public init(streamId: String, subject: String) {
+        self.streamId = streamId
+        self.subject = subject
+    }
+}
+
+public struct AiCancelStreamResult: Codable, Sendable, Equatable {
+    public var canceled: Bool
+
+    public init(canceled: Bool) {
+        self.canceled = canceled
+    }
+}
+
+public enum AiStreamingSummaryParser {
+    public static func parse(_ raw: String) -> AiSummaryResult {
+        let cleaned = stripCodeFences(raw)
+        if cleaned.hasPrefix("{"),
+           let data = cleaned.data(using: .utf8),
+           let parsed = try? JSONDecoder().decode(AiSummaryResult.self, from: data) {
+            return parsed
+        }
+
+        let lines = cleaned
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        guard let firstLine = lines.first else {
+            return AiSummaryResult(tldr: "", bulletPoints: [])
+        }
+
+        let tldr = stripTldrPrefix(firstLine)
+        var bullets: [String] = []
+        for line in lines.dropFirst() {
+            let candidate = (stripBulletPrefix(line) ?? line).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty {
+                bullets.append(candidate)
+            }
+        }
+        return AiSummaryResult(tldr: tldr, bulletPoints: bullets)
+    }
+
+    private static func stripCodeFences(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inner: String
+        if trimmed.hasPrefix("```json") {
+            inner = String(trimmed.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if trimmed.hasPrefix("```") {
+            inner = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            return trimmed
+        }
+        if inner.hasSuffix("```") {
+            return String(inner.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return inner
+    }
+
+    private static func stripTldrPrefix(_ line: String) -> String {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["摘要：", "摘要:"] {
+            if trimmed.hasPrefix(prefix) {
+                return String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let lower = trimmed.lowercased()
+        for prefix in ["tl;dr:", "tl;dr：", "tldr:", "tldr："] {
+            if lower.hasPrefix(prefix) {
+                return String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return trimmed
+    }
+
+    private static func stripBulletPrefix(_ line: String) -> String? {
+        if line.hasPrefix("- ") {
+            return String(line.dropFirst(2))
+        }
+        if line.hasPrefix("* ") {
+            return String(line.dropFirst(2))
+        }
+        if line.hasPrefix("• ") {
+            return String(line.dropFirst(2))
+        }
+        if line == "-" || line == "*" || line == "•" {
+            return ""
+        }
+        // Numbered list prefixes: `1. `, `2) `, `1、` (or partial marker-only `1.` / `2)` / `1、`)
+        var idx = line.startIndex
+        var digitCount = 0
+        while idx < line.endIndex, let ascii = line[idx].asciiValue, ascii >= 48 && ascii <= 57 {
+            idx = line.index(after: idx)
+            digitCount += 1
+        }
+        if digitCount > 0 && digitCount <= 3 {
+            let afterDigits = line[idx...]
+            if afterDigits.hasPrefix(". ") {
+                return String(afterDigits.dropFirst(2))
+            }
+            if afterDigits.hasPrefix(") ") {
+                return String(afterDigits.dropFirst(2))
+            }
+            if afterDigits.hasPrefix("、") {
+                return String(afterDigits.dropFirst(1))
+            }
+            if afterDigits == "." || afterDigits == ")" {
+                return ""
+            }
+        }
+        return nil
     }
 }
 
@@ -643,6 +1218,12 @@ public struct AiTranslateResult: Codable, Sendable {
         case translatedSubject = "translated_subject"
         case translatedBody = "translated_body"
     }
+
+    public init(targetLanguage: String, translatedSubject: String, translatedBody: String) {
+        self.targetLanguage = targetLanguage
+        self.translatedSubject = translatedSubject
+        self.translatedBody = translatedBody
+    }
 }
 
 public struct AiTodoItem: Codable, Sendable, Identifiable {
@@ -653,11 +1234,21 @@ public struct AiTodoItem: Codable, Sendable, Identifiable {
         case task
         case dueHint = "due_hint"
     }
+
+    public init(task: String, dueHint: String? = nil) {
+        self.task = task
+        self.dueHint = dueHint
+    }
 }
 
-public struct AiDraftReplyResult: Codable, Sendable {
+public struct AiDraftReplyResult: Codable, Sendable, Equatable {
     public var subject: String
     public var body: String
+
+    public init(subject: String, body: String) {
+        self.subject = subject
+        self.body = body
+    }
 }
 
 public struct AttachmentDownloadResult: Codable, Sendable {
@@ -700,6 +1291,15 @@ public struct RpcError: Codable, Sendable, Error, LocalizedError {
 
 public enum DaemonEvent: Sendable {
     case accountStateChanged(accountId: String, state: AccountSyncState, error: String?)
+    case syncProgress(
+        accountId: String,
+        folder: String,
+        synced: Int,
+        folderDisplayName: String?,
+        completedFolders: Int?,
+        totalFolders: Int?,
+        phase: String?
+    )
     case newMessage(MessageSummary)
     case verificationCodeDetected(OtpRecord)
     case messageUpdated(messageId: String, accountId: String)
@@ -708,6 +1308,15 @@ public enum DaemonEvent: Sendable {
     case followUpDue(messageId: String, accountId: String, subject: String)
     case tempMailReceived(aliasId: String, message: TempMessage)
     case countsUpdated(totalUnread: UInt64, smartCounts: SmartFolderCounts)
+    case aiStreamDelta(streamId: String, messageId: String, kind: String, delta: String)
+    case aiStreamCompleted(
+        streamId: String,
+        messageId: String,
+        kind: String,
+        summaryResult: AiSummaryResult?,
+        draftResult: AiDraftReplyResult?
+    )
+    case aiStreamError(streamId: String, messageId: String, kind: String, error: String, canceled: Bool)
     case heartbeat(Int64)
     case unknown
 
@@ -722,6 +1331,27 @@ public enum DaemonEvent: Sendable {
             struct P: Decodable { let account_id: String; let state: AccountSyncState; let error: String? }
             if let p = try? decoder.decode(P.self, from: data) {
                 return .accountStateChanged(accountId: p.account_id, state: p.state, error: p.error)
+            }
+        case "sync_progress":
+            struct P: Decodable {
+                let account_id: String
+                let folder: String
+                let synced: Int
+                let folder_display_name: String?
+                let completed_folders: Int?
+                let total_folders: Int?
+                let phase: String?
+            }
+            if let p = try? decoder.decode(P.self, from: data) {
+                return .syncProgress(
+                    accountId: p.account_id,
+                    folder: p.folder,
+                    synced: p.synced,
+                    folderDisplayName: p.folder_display_name,
+                    completedFolders: p.completed_folders,
+                    totalFolders: p.total_folders,
+                    phase: p.phase
+                )
             }
         case "new_message":
             struct P: Decodable { let message: MessageSummary }
@@ -756,6 +1386,75 @@ public enum DaemonEvent: Sendable {
             struct P: Decodable { let total_unread: UInt64; let smart_counts: SmartFolderCounts }
             if let p = try? decoder.decode(P.self, from: data) {
                 return .countsUpdated(totalUnread: p.total_unread, smartCounts: p.smart_counts)
+            }
+        case "ai_stream_delta":
+            struct P: Decodable {
+                let stream_id: String
+                let message_id: String
+                let kind: String
+                let delta: String
+            }
+            if let p = try? decoder.decode(P.self, from: data) {
+                return .aiStreamDelta(
+                    streamId: p.stream_id,
+                    messageId: p.message_id,
+                    kind: p.kind,
+                    delta: p.delta
+                )
+            }
+        case "ai_stream_completed":
+            struct Meta: Decodable {
+                let stream_id: String
+                let message_id: String
+                let kind: String
+            }
+            if let meta = try? decoder.decode(Meta.self, from: data) {
+                if meta.kind == "summarize" {
+                    struct SummaryPayload: Decodable { let result: AiSummaryResult? }
+                    let summary = (try? decoder.decode(SummaryPayload.self, from: data))?.result
+                    return .aiStreamCompleted(
+                        streamId: meta.stream_id,
+                        messageId: meta.message_id,
+                        kind: meta.kind,
+                        summaryResult: summary,
+                        draftResult: nil
+                    )
+                } else if meta.kind == "draft_reply" {
+                    struct DraftPayload: Decodable { let result: AiDraftReplyResult? }
+                    let draft = (try? decoder.decode(DraftPayload.self, from: data))?.result
+                    return .aiStreamCompleted(
+                        streamId: meta.stream_id,
+                        messageId: meta.message_id,
+                        kind: meta.kind,
+                        summaryResult: nil,
+                        draftResult: draft
+                    )
+                } else {
+                    return .aiStreamCompleted(
+                        streamId: meta.stream_id,
+                        messageId: meta.message_id,
+                        kind: meta.kind,
+                        summaryResult: nil,
+                        draftResult: nil
+                    )
+                }
+            }
+        case "ai_stream_error":
+            struct P: Decodable {
+                let stream_id: String
+                let message_id: String
+                let kind: String
+                let error: String
+                let canceled: Bool
+            }
+            if let p = try? decoder.decode(P.self, from: data) {
+                return .aiStreamError(
+                    streamId: p.stream_id,
+                    messageId: p.message_id,
+                    kind: p.kind,
+                    error: p.error,
+                    canceled: p.canceled
+                )
             }
         case "heartbeat":
             struct P: Decodable { let ts: Int64 }

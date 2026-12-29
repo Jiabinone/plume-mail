@@ -24,8 +24,19 @@ final class DaemonLauncher {
             args.append("--demo")
         }
         proc.arguments = args
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        var env = ProcessInfo.processInfo.environment
+        if env["RUST_LOG"] == nil {
+            env["RUST_LOG"] = "info"
+        }
+        proc.environment = env
+
+        if let logHandle = openDaemonLogHandle(socketPath: socketPath) {
+            proc.standardOutput = logHandle
+            proc.standardError = logHandle
+        } else {
+            proc.standardOutput = FileHandle.nullDevice
+            proc.standardError = FileHandle.nullDevice
+        }
         do {
             try proc.run()
             self.process = proc
@@ -45,6 +56,26 @@ final class DaemonLauncher {
             proc.terminate()
         }
         process = nil
+    }
+
+    private func openDaemonLogHandle(socketPath: String) -> FileHandle? {
+        let dir = URL(fileURLWithPath: socketPath).deletingLastPathComponent()
+        let logURL = dir.appendingPathComponent("daemon.log")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let attrs = try? fm.attributesOfItem(atPath: logURL.path),
+           let size = attrs[.size] as? NSNumber,
+           size.int64Value > 5 * 1024 * 1024 {
+            try? Data().write(to: logURL)
+        }
+        if !fm.fileExists(atPath: logURL.path) {
+            fm.createFile(atPath: logURL.path, contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: logURL) else {
+            return nil
+        }
+        _ = try? handle.seekToEnd()
+        return handle
     }
 
     private func locateDaemonBinary() -> URL? {

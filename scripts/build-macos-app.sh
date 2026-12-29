@@ -3,7 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-APP_DIR="$DIST_DIR/Plume.app"
+APP_NAME="Plume Mail"
+APP_DIR="$DIST_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -49,7 +50,7 @@ cargo build --release --bin plume --manifest-path "$ROOT_DIR/Cargo.toml"
 echo "[2/${TOTAL_STEPS}] Building macOS SwiftUI PlumeApp release binary..."
 swift build -c release --package-path "$ROOT_DIR/apple"
 
-echo "[3/${TOTAL_STEPS}] Assembling Plume.app bundle..."
+echo "[3/${TOTAL_STEPS}] Assembling ${APP_NAME}.app bundle..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin"
 
@@ -155,7 +156,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
         <string>zh-Hans</string>
     </array>
     <key>CFBundleDisplayName</key>
-    <string>Plume</string>
+    <string>Plume Mail</string>
     <key>CFBundleExecutable</key>
     <string>PlumeApp</string>
     <key>CFBundleIconFile</key>
@@ -165,7 +166,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Plume</string>
+    <string>Plume Mail</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -180,7 +181,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-DEFAULT_LOCAL_CERT="Plume Local Dev"
+DEFAULT_LOCAL_CERT="Plume Mail Local Dev"
 SIGN_IDENTITY="${PLUME_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
   if security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"${DEFAULT_LOCAL_CERT}\""; then
@@ -191,10 +192,10 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
-  echo "[4/${TOTAL_STEPS}] Ad-hoc signing Plume.app..."
+  echo "[4/${TOTAL_STEPS}] Ad-hoc signing ${APP_NAME}.app..."
   codesign --force --deep --sign - "$APP_DIR"
 else
-  echo "[4/${TOTAL_STEPS}] Signing Plume.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
+  echo "[4/${TOTAL_STEPS}] Signing ${APP_NAME}.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
   codesign --force --sign "$SIGN_IDENTITY" --identifier "com.plume.mail.daemon" "$RESOURCES_DIR/bin/plume"
   if [ -d "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle" ]; then
     codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle"
@@ -207,8 +208,8 @@ echo "Built successfully: $APP_DIR"
 
 if [ "$INSTALL_ENABLED" = "1" ]; then
   INSTALL_DIR="${INSTALL_DIR%/}"
-  INSTALL_APP="$INSTALL_DIR/Plume.app"
-  echo "[5/${TOTAL_STEPS}] Installing Plume.app to ${INSTALL_APP}..."
+  INSTALL_APP="$INSTALL_DIR/${APP_NAME}.app"
+  echo "[5/${TOTAL_STEPS}] Installing ${APP_NAME}.app to ${INSTALL_APP}..."
 
   if [ ! -d "$INSTALL_DIR" ]; then
     mkdir -p "$INSTALL_DIR"
@@ -218,12 +219,22 @@ if [ "$INSTALL_ENABLED" = "1" ]; then
     exit 1
   fi
 
-  # Quit an existing running instance from the target install location before replacing
+  # Quit an existing running instance (and its bundled daemon) from the target install location before replacing
   if pgrep -f "$INSTALL_APP/Contents/MacOS/PlumeApp" >/dev/null 2>&1; then
     echo "Stopping running ${INSTALL_APP}..."
     pkill -f "$INSTALL_APP/Contents/MacOS/PlumeApp" || true
     for _ in $(seq 1 20); do
       if ! pgrep -f "$INSTALL_APP/Contents/MacOS/PlumeApp" >/dev/null 2>&1; then
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+  if pgrep -f "$INSTALL_APP/Contents/Resources/bin/plume" >/dev/null 2>&1; then
+    echo "Stopping bundled daemon from ${INSTALL_APP}..."
+    pkill -f "$INSTALL_APP/Contents/Resources/bin/plume" || true
+    for _ in $(seq 1 20); do
+      if ! pgrep -f "$INSTALL_APP/Contents/Resources/bin/plume" >/dev/null 2>&1; then
         break
       fi
       sleep 0.1

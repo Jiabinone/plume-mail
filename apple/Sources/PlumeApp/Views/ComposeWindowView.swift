@@ -1,101 +1,481 @@
+import AppKit
 import PlumeModels
 import SwiftUI
+import Translation
 
 struct ComposeWindowView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var draftSaved: Bool = false
+    @State private var isSending: Bool = false
+    @State private var sendError: String? = nil
     @State private var followUpEnabled: Bool = false
     @State private var followUpDays: Int = 3
     @State private var showSchedulePicker: Bool = false
     @State private var scheduleDate: Date = Date().addingTimeInterval(3600)
     @State private var autosaveTask: Task<Void, Never>? = nil
 
+    // Compose Translation state
+    @State private var selectedEngine: TranslationEngine = .system
+    @State private var targetLanguage: TranslationTargetLanguage = .en
+    @State private var includeSubject: Bool = true
+    @State private var isTranslating: Bool = false
+    @State private var translationError: String? = nil
+    @State private var previewResult: ComposeTranslationPreview? = nil
+    @State private var copiedPreview: Bool = false
+    @State private var undoSnapshot: ComposeUndoSnapshot? = nil
+
+    // Cloud AI confirmation alert
+    @State private var showCloudConfirmAlert: Bool = false
+    @State private var pendingCloudTarget: TranslationTargetLanguage? = nil
+
+    // Apple on-device TranslationSession state
+    @State private var translationConfiguration: TranslationSession.Configuration? = nil
+    @State private var pendingSystemRequest: PendingSystemComposeTranslation? = nil
+    @State private var aiTranslationTask: Task<Void, Never>? = nil
+    @State private var translationRequestId: Int = 0
+
+    private struct ComposeTranslationPreview: Equatable {
+        let engine: TranslationEngine
+        let isLocalAI: Bool
+        let endpointHost: String
+        let targetLanguage: TranslationTargetLanguage
+        let originalSubject: String
+        let originalBody: String
+        let translatedSubject: String?
+        let translatedBody: String
+    }
+
+    private enum ApplyMode: Equatable {
+        case replace
+        case bilingual
+    }
+
+    private struct ComposeUndoSnapshot: Equatable {
+        let subject: String
+        let body: String
+        let targetLanguage: TranslationTargetLanguage
+        let mode: ApplyMode
+    }
+
+    private struct PendingSystemComposeTranslation {
+        let requestId: Int
+        let originalSubject: String
+        let body: String
+        let includeSubject: Bool
+        let target: TranslationTargetLanguage
+    }
+
+    private struct SendableSessionBox: @unchecked Sendable {
+        let session: TranslationSession
+    }
+
+    private var defaultTargetLanguage: TranslationTargetLanguage {
+        store.composeState.suggestedTranslateLanguage
+            ?? (store.effectiveLocaleCode.hasPrefix("zh") ? .en : .zhHans)
+    }
+
+    private var isLocalEndpoint: Bool {
+        store.settings.ai.isLocalEndpoint
+    }
+
+    private var endpointHost: String {
+        store.settings.ai.endpointDisplayHost
+    }
+
+    private var isAiConfigured: Bool {
+        store.settings.ai.enabled || store.isDemoMode
+    }
+
+    private var isCloudAi: Bool {
+        !isLocalEndpoint
+    }
+
+    private var isCloudBlockedByPrivacy: Bool {
+        store.composeTranslateLocalOnly && isCloudAi
+    }
+
+    private var canUseAiEngine: Bool {
+        isAiConfigured && !isCloudBlockedByPrivacy
+    }
+
+    private var hasValidRecipient: Bool {
+        let toAddrs = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.to)
+        let ccAddrs = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.cc)
+        return !toAddrs.isEmpty
+            && toAddrs.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) }
+            && ccAddrs.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) }
+    }
+
+    private var privacyAccentColor: Color {
+        let activeEngine = previewResult?.engine ?? selectedEngine
+        let activeIsLocal = previewResult?.isLocalAI ?? isLocalEndpoint
+        if activeEngine == .system {
+            return palette.accentOtp
+        } else if activeIsLocal {
+            return palette.accentSuccess
+        } else {
+            return palette.accentWarning
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Header fields
-            VStack(spacing: 8) {
-                HStack {
-                    Text(store.l("compose.from"))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 64, alignment: .trailing)
-                    Picker("", selection: $store.composeState.accountId) {
-                        ForEach(store.accounts) { acct in
-                            Text("\(acct.displayName) <\(acct.email.address)>").tag(acct.id)
+            // Header fields (Tier-1 recessed metadata studio strip)
+            VStack(spacing: 0) {
+                headerRow(label: store.l("compose.from")) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        fromAccountMenu
+
+                        Spacer(minLength: PlumeMetrics.space2)
+
+                        if draftSaved {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(palette.accentSuccess)
+                                    .frame(width: 6, height: 6)
+                                Text(store.l("compose.draft_saved"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .foregroundStyle(palette.inkTertiary)
+                            }
+                            .transition(.opacity)
                         }
                     }
-                    .labelsHidden()
-                    Spacer()
-                    if draftSaved {
-                        Text(store.l("compose.draft_saved"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                }
+
+                hairlineDivider
+
+                headerRow(label: store.l("compose.to"), topAlignLabel: true) {
+                    PlumeRecipientField(
+                        text: $store.composeState.to,
+                        placeholder: store.l("compose.to_placeholder"),
+                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                    ) {
+                        draftSaved = false
+                        scheduleDraftAutosave()
                     }
                 }
 
-                Divider()
-                HStack {
-                    Text(store.l("compose.to"))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 64, alignment: .trailing)
-                    TextField(
-                        "",
-                        text: $store.composeState.to,
-                        prompt: Text(store.l("compose.to_placeholder")).foregroundStyle(.secondary.opacity(0.8))
-                    )
-                    .textFieldStyle(.plain)
-                }
+                hairlineDivider
 
-                Divider()
-                HStack {
-                    Text(store.l("compose.cc"))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 64, alignment: .trailing)
-                    TextField(
-                        "",
+                headerRow(label: store.l("compose.cc"), topAlignLabel: true) {
+                    PlumeRecipientField(
                         text: $store.composeState.cc,
-                        prompt: Text(store.l("compose.cc_placeholder")).foregroundStyle(.secondary.opacity(0.8))
-                    )
-                    .textFieldStyle(.plain)
+                        placeholder: store.l("compose.cc_placeholder"),
+                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                    ) {
+                        draftSaved = false
+                        scheduleDraftAutosave()
+                    }
                 }
 
-                Divider()
-                HStack {
-                    Text(store.l("compose.subject"))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 64, alignment: .trailing)
+                hairlineDivider
+
+                headerRow(label: store.l("compose.subject")) {
                     TextField(
                         "",
                         text: $store.composeState.subject,
-                        prompt: Text(store.l("compose.subject_placeholder")).foregroundStyle(.secondary.opacity(0.8))
+                        prompt: Text(store.l("compose.subject_placeholder"))
+                            .foregroundStyle(palette.inkSecondary.opacity(palette.isDark ? 0.85 : 0.72))
                     )
                     .textFieldStyle(.plain)
-                    .font(.headline)
+                    .plumeFont(PlumeTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                    .onChange(of: store.composeState.subject) { _, _ in
+                        draftSaved = false
+                        scheduleDraftAutosave()
+                    }
                 }
             }
-            .padding(14)
+            .padding(.horizontal, PlumeMetrics.space5)
+            .padding(.top, PlumeMetrics.space2)
+            .padding(.bottom, PlumeMetrics.space1)
+            .background(palette.canvasList.opacity(palette.isDark ? 0.92 : 0.80))
 
-            Divider()
+            hairlineDivider
 
+            // Distraction-free body writing studio
             TextEditor(text: $store.composeState.body)
-                .font(.body)
+                .plumeFont(PlumeTypography.body)
+                .foregroundStyle(palette.inkPrimary)
                 .scrollContentBackground(.hidden)
-                .padding(14)
-                .frame(minHeight: 260)
-                .background(Color(nsColor: .textBackgroundColor))
-                .onChange(of: store.composeState.body) { _, _ in
-                    scheduleDraftAutosave()
+                .padding(.horizontal, PlumeMetrics.space5)
+                .padding(.vertical, PlumeMetrics.space4)
+                .frame(minHeight: 200)
+                .background(palette.canvasDetail)
+                .onChange(of: store.composeState.body) { _, newValue in
+                    if store.isStreamingDraft {
+                        if newValue != store.lastStreamedDraftBody {
+                            store.notifyUserEditedDraftBody()
+                            draftSaved = false
+                            scheduleDraftAutosave()
+                        }
+                    } else {
+                        draftSaved = false
+                        scheduleDraftAutosave()
+                    }
                 }
 
-            Divider()
+            // Non-destructive Translation Preview Drawer
+            if isTranslating || translationError != nil || previewResult != nil {
+                translationPreviewPanel
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space2)
+                    .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
 
-            // Footer Action Bar
-            HStack(spacing: 10) {
+            // Post-apply Undo Strip
+            if let undo = undoSnapshot, !isTranslating && previewResult == nil {
+                undoStrip(undo)
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space2)
+                    .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
+
+            // Inline AI Draft Stream Error Banner
+            if let err = store.draftStreamError {
+                draftStreamErrorBanner(err)
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space2)
+                    .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
+
+            // Inline Send Error Banner
+            if let err = sendError {
+                sendErrorBanner(err)
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space2)
+                    .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
+
+            // Floating Frosted Footer Toolbar
+            footerToolbar
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.top, PlumeMetrics.space1)
+                .padding(.bottom, PlumeMetrics.space3)
+        }
+        .background(palette.canvasDetail)
+        .frame(minWidth: 580, minHeight: 480)
+        .onAppear {
+            targetLanguage = defaultTargetLanguage
+        }
+        .onChange(of: store.composeState.sessionId) { _, _ in
+            draftSaved = false
+            sendError = nil
+            isSending = false
+            resetTranslationStateForNewSession()
+        }
+        .onChange(of: store.isStreamingDraft) { wasStreaming, isStreaming in
+            if wasStreaming && !isStreaming
+                && !store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draftSaved = false
+                scheduleDraftAutosave()
+            }
+        }
+        .onChange(of: store.composeState.suggestedTranslateLanguage) { _, newValue in
+            if let suggested = newValue {
+                targetLanguage = suggested
+            }
+        }
+        .onChange(of: store.composeTranslateLocalOnly) { _, localOnly in
+            if localOnly && selectedEngine == .ai && isCloudAi {
+                cancelInFlightTranslation()
+                selectedEngine = .system
+            }
+        }
+        .onDisappear {
+            store.cancelActiveDraftStream()
+            translationRequestId += 1
+            aiTranslationTask?.cancel()
+            aiTranslationTask = nil
+            pendingSystemRequest = nil
+            translationConfiguration = nil
+            autosaveTask?.cancel()
+        }
+        .alert(store.l("compose.translate.cloud_alert.title"), isPresented: $showCloudConfirmAlert) {
+            Button(store.l("compose.translate.cloud_alert.confirm_once")) {
+                if let target = pendingCloudTarget {
+                    pendingCloudTarget = nil
+                    runAiTranslation(target: target)
+                }
+            }
+            Button(store.l("compose.translate.cloud_alert.confirm_remember")) {
+                store.setComposeCloudTranslateConfirmed(true)
+                if let target = pendingCloudTarget {
+                    pendingCloudTarget = nil
+                    runAiTranslation(target: target)
+                }
+            }
+            Button(store.l("compose.translate.cloud_alert.cancel"), role: .cancel) {
+                pendingCloudTarget = nil
+            }
+        } message: {
+            Text(store.lf("compose.translate.cloud_alert.message", endpointHost))
+        }
+        .translationTask(translationConfiguration) { session in
+            nonisolated(unsafe) let nonIsolatedSession = session
+            guard let pending = pendingSystemRequest else { return }
+            pendingSystemRequest = nil
+            let requestId = pending.requestId
+            guard requestId == translationRequestId else { return }
+
+            let lines = pending.body.components(separatedBy: "\n")
+            var requests: [TranslationSession.Request] = []
+            let trimmedSubject = pending.originalSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            let shouldTranslateSubject = pending.includeSubject && !trimmedSubject.isEmpty
+            if shouldTranslateSubject {
+                requests.append(TranslationSession.Request(sourceText: pending.originalSubject, clientIdentifier: "subject"))
+            }
+            for (idx, line) in lines.enumerated() {
+                if !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                    requests.append(TranslationSession.Request(sourceText: line, clientIdentifier: "l-\(idx)"))
+                }
+            }
+
+            guard !requests.isEmpty else {
+                guard requestId == translationRequestId else { return }
+                isTranslating = false
+                translationError = store.l("compose.translate.error.empty")
+                return
+            }
+
+            do {
+                let responses = try await Self.performTranslations(nonIsolatedSession, requests: requests)
+                guard !Task.isCancelled, requestId == translationRequestId else { return }
+                var translatedSubject: String? = nil
+                var translatedLines = lines
+
+                for resp in responses {
+                    if resp.clientIdentifier == "subject" {
+                        translatedSubject = resp.targetText
+                    } else if let cid = resp.clientIdentifier, cid.hasPrefix("l-"),
+                              let idx = Int(cid.dropFirst(2)),
+                              translatedLines.indices.contains(idx) {
+                        translatedLines[idx] = resp.targetText
+                    }
+                }
+
+                let joinedBody = translatedLines.joined(separator: "\n")
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    translationError = nil
+                    copiedPreview = false
+                    previewResult = ComposeTranslationPreview(
+                        engine: .system,
+                        isLocalAI: false,
+                        endpointHost: "",
+                        targetLanguage: pending.target,
+                        originalSubject: pending.originalSubject,
+                        originalBody: pending.body,
+                        translatedSubject: shouldTranslateSubject ? translatedSubject : nil,
+                        translatedBody: joinedBody
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, requestId == translationRequestId else { return }
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    translationError = store.lf("compose.translate.error.failed", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    // MARK: - Header Helpers
+
+    private var selectedComposeAccount: AccountInfo? {
+        store.accounts.first(where: { $0.id == store.composeState.accountId }) ?? store.accounts.first
+    }
+
+    private var fromAccountMenu: some View {
+        let current = selectedComposeAccount
+        let displayLabel = current.map { "\($0.displayName) <\($0.email.address)>" } ?? ""
+        return HStack(spacing: 7) {
+            if let current {
+                Circle()
+                    .fill(current.color.swiftUIColor)
+                    .frame(width: 7.5, height: 7.5)
+            }
+            Menu {
+                ForEach(store.accounts) { acct in
+                    Button {
+                        store.composeState.accountId = acct.id
+                    } label: {
+                        HStack {
+                            Text("\(acct.displayName) <\(acct.email.address)>")
+                            if acct.id == store.composeState.accountId {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(displayLabel)
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                .fill(palette.surfaceCard)
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(palette.borderSubtle)
+            .frame(height: 1)
+    }
+
+    @ViewBuilder
+    private func headerRow<Content: View>(
+        label: String,
+        topAlignLabel: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: topAlignLabel ? .firstTextBaseline : .center, spacing: PlumeMetrics.space3) {
+            Text(label)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 60, alignment: .trailing)
+                .padding(.top, topAlignLabel ? 4 : 0)
+
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, PlumeMetrics.space2)
+    }
+
+    // MARK: - Floating Footer Toolbar
+
+    private var footerToolbar: some View {
+        PlumeFloatingBar(
+            shape: .rounded(PlumeMetrics.radiusMd),
+            borderColor: palette.isDark ? nil : palette.borderSubtle,
+            horizontalPadding: PlumeMetrics.space3,
+            verticalPadding: PlumeMetrics.space2
+        ) {
+            HStack(spacing: PlumeMetrics.space2) {
                 HStack(spacing: 6) {
                     Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
                         .toggleStyle(.checkbox)
-                        .font(.caption)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.84) : palette.inkSecondary)
                     if followUpEnabled {
                         Picker("", selection: $followUpDays) {
                             ForEach([1, 3, 5, 7], id: \.self) { days in
@@ -104,80 +484,923 @@ struct ComposeWindowView: View {
                         }
                         .labelsHidden()
                         .controlSize(.small)
-                        .frame(width: 68)
+                        .frame(width: 64)
                     }
                 }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: PlumeMetrics.space2)
+
+                if store.isStreamingDraft {
+                    HStack(spacing: 6) {
+                        if reduceMotion {
+                            Circle()
+                                .fill(palette.accentAi)
+                                .frame(width: 6, height: 6)
+                        } else {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.75)
+                                .frame(width: 12, height: 12)
+                        }
+                        Text(store.l("ai.stream.drafting"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.accentAi)
+                        Button {
+                            store.cancelActiveDraftStream()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text(store.l("ai.stream.stop"))
+                                    .plumeFont(PlumeTypography.timestamp)
+                                    .fontWeight(.medium)
+                            }
+                            .foregroundStyle(palette.accentAi)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                                    .fill(palette.accentAi.opacity(palette.isDark ? 0.22 : 0.14))
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                        .keyboardShortcut(.cancelAction)
+                        .help(store.l("ai.stream.stop_help"))
+                        .accessibilityLabel(store.l("ai.stream.stop_help"))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                            .fill(palette.accentAiSoft)
+                    )
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                            .strokeBorder(palette.accentAi.opacity(0.28), lineWidth: 1)
+                    )
+                    .transition(.opacity)
+                }
+
+                if isSending {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(store.l("compose.sending"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .transition(.opacity)
+                }
+
+                translateMenu
 
                 if showSchedulePicker {
                     DatePicker("", selection: $scheduleDate, in: Date()...)
                         .labelsHidden()
                         .controlSize(.small)
-                    Button(store.l("compose.confirm_schedule")) {
+
+                    Button {
                         Task {
-                            if await store.sendComposedEmail(
-                                sendAt: scheduleDate,
-                                followUpDays: followUpEnabled ? followUpDays : nil
-                            ) {
-                                dismiss()
-                            }
+                            await performSend(sendAt: scheduleDate)
                         }
+                    } label: {
+                        Text(store.l("compose.confirm_schedule"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.accentPrimarySoft)
+                            )
+                            .overlay(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .strokeBorder(palette.accentPrimary.opacity(0.28), lineWidth: 1)
+                            )
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(PlumePressButtonStyle())
+                    .disabled(isSending || !hasValidRecipient)
+                    .opacity(isSending || !hasValidRecipient ? 0.45 : 1)
                 }
 
-                Menu {
-                    Button(store.l("compose.send_in_1h")) {
-                        Task {
-                            if await store.sendComposedEmail(sendAt: Date().addingTimeInterval(3600)) {
-                                dismiss()
-                            }
-                        }
-                    }
-                    Button(store.l("compose.tomorrow_9am")) {
-                        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-                        let nineAm = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
-                        Task {
-                            if await store.sendComposedEmail(sendAt: nineAm) {
-                                dismiss()
-                            }
-                        }
-                    }
-                    Button(store.l("compose.pick_custom_time")) {
-                        showSchedulePicker.toggle()
-                    }
-                } label: {
-                    Label(store.l("compose.schedule"), systemImage: "calendar.badge.clock")
-                }
-                .buttonStyle(.bordered)
-                .fixedSize()
-                .controlSize(.regular)
+                scheduleMenu
 
                 Button {
                     Task {
-                        if await store.sendComposedEmail(
-                            sendAt: nil,
-                            followUpDays: followUpEnabled ? followUpDays : nil
-                        ) {
-                            dismiss()
-                        }
+                        await performSend(sendAt: nil)
                     }
                 } label: {
-                    Label(store.l("compose.send"), systemImage: "paperplane.fill")
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(store.l("compose.send"))
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(palette.inkOnAccent)
+                    .padding(.horizontal, PlumeMetrics.space3 + 2)
+                    .padding(.vertical, 6)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                            .fill(palette.accentPrimary)
+                    )
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                            .strokeBorder(Color.white.opacity(palette.isDark ? 0.20 : 0.14), lineWidth: 1)
+                    )
+                    .plumeShadow(palette.shadowContact)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PlumePressButtonStyle())
                 .fixedSize()
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(store.composeState.to.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(isSending || !hasValidRecipient)
+                .opacity(isSending || !hasValidRecipient ? 0.45 : 1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 640, minHeight: 480)
+    }
+
+    private var scheduleMenu: some View {
+        Menu {
+            Button(store.l("compose.send_in_1h")) {
+                Task {
+                    await performSend(sendAt: Date().addingTimeInterval(3600))
+                }
+            }
+            Button(store.l("compose.tomorrow_9am")) {
+                let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+                let nineAm = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+                Task {
+                    await performSend(sendAt: nineAm)
+                }
+            }
+            Button(store.l("compose.pick_custom_time")) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    showSchedulePicker.toggle()
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 12, weight: .medium))
+                Text(store.l("compose.schedule"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(showSchedulePicker ? palette.accentPrimary : palette.inkPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                    .fill(showSchedulePicker ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                    .strokeBorder(
+                        showSchedulePicker ? palette.accentPrimary.opacity(0.28) : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(isSending || !hasValidRecipient)
+        .opacity(isSending || !hasValidRecipient ? 0.45 : 1)
+    }
+
+    // MARK: - Translate Menu
+
+    private var translateMenu: some View {
+        let isTranslateActive = isTranslating || previewResult != nil
+        return Menu {
+            Button {
+                triggerTranslation(target: targetLanguage, engine: selectedEngine)
+            } label: {
+                Label(
+                    "\(store.l("compose.translate.menu.translate_now")) → \(targetLanguage.nativeName)",
+                    systemImage: "translate"
+                )
+            }
+
+            Divider()
+
+            Section(store.l("compose.translate.menu.target_section")) {
+                ForEach(TranslationTargetLanguage.allCases) { lang in
+                    let labelText: String = {
+                        if store.composeState.suggestedTranslateLanguage == lang {
+                            return "\(lang.nativeName) · \(store.l("compose.translate.menu.suggested_badge"))"
+                        }
+                        return lang.nativeName
+                    }()
+                    Button {
+                        targetLanguage = lang
+                        triggerTranslation(target: lang, engine: selectedEngine)
+                    } label: {
+                        if targetLanguage == lang {
+                            Label(labelText, systemImage: "checkmark")
+                        } else {
+                            Text(labelText)
+                        }
+                    }
+                }
+            }
+
+            Section(store.l("compose.translate.menu.engine_section")) {
+                Button {
+                    switchEngine(to: .system)
+                } label: {
+                    if selectedEngine == .system {
+                        Label(store.l("compose.translate.menu.system_offline"), systemImage: "checkmark")
+                    } else {
+                        Text(store.l("compose.translate.menu.system_offline"))
+                    }
+                }
+
+                Button {
+                    switchEngine(to: .ai)
+                } label: {
+                    let aiLabel: String = {
+                        if !isAiConfigured {
+                            return store.l("compose.translate.menu.ai_disabled")
+                        } else if isLocalEndpoint {
+                            return store.lf("compose.translate.menu.ai_local", endpointHost)
+                        } else if isCloudBlockedByPrivacy {
+                            return store.l("compose.translate.menu.ai_blocked_local_only")
+                        } else {
+                            return store.lf("compose.translate.menu.ai_cloud", endpointHost)
+                        }
+                    }()
+                    if selectedEngine == .ai && canUseAiEngine {
+                        Label(aiLabel, systemImage: "checkmark")
+                    } else {
+                        Text(aiLabel)
+                    }
+                }
+                .disabled(!canUseAiEngine)
+            }
+
+            Divider()
+
+            Toggle(store.l("compose.translate.menu.include_subject"), isOn: $includeSubject)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "translate")
+                    .font(.system(size: 12, weight: .medium))
+                Text(store.l("compose.translate.button"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(isTranslateActive ? palette.accentPrimary : palette.inkPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                    .fill(isTranslateActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                    .strokeBorder(
+                        isTranslateActive ? palette.accentPrimary.opacity(0.28) : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(store.l("compose.translate.button_help"))
+    }
+
+    // MARK: - Translation Preview Panel
+
+    private var translationPreviewPanel: some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(
+                top: PlumeMetrics.space3,
+                leading: PlumeMetrics.space3,
+                bottom: PlumeMetrics.space3,
+                trailing: PlumeMetrics.space3
+            ),
+            elevation: .card,
+            accentBarColor: privacyAccentColor
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    Image(systemName: "translate")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
+                    Text(store.lf(
+                        "compose.translate.preview.title",
+                        (previewResult?.targetLanguage ?? targetLanguage).nativeName
+                    ))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+
+                    privacyBadge
+
+                    Spacer()
+
+                    PlumeIconButton(
+                        systemImage: "xmark",
+                        size: 22,
+                        iconSize: 10,
+                        helpText: store.l("compose.translate.preview.close")
+                    ) {
+                        dismissTranslationPreview()
+                    }
+                }
+
+                if isTranslating {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(
+                            selectedEngine == .system
+                                ? store.l("compose.translate.loading_offline")
+                                : store.lf("compose.translate.loading_ai", endpointHost)
+                        )
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                    }
+                    .padding(.vertical, PlumeMetrics.space1)
+                } else if let err = translationError {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.accentWarning)
+                        Text(err)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(3)
+                    }
+                    .padding(.vertical, PlumeMetrics.space1)
+                } else if let preview = previewResult {
+                    if let translatedSubject = preview.translatedSubject,
+                       !translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(store.lf("compose.translate.preview.subject_prefix", translatedSubject))
+                            .plumeFont(PlumeTypography.rowSubjectUnread)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textSelection(.enabled)
+                            .lineLimit(2)
+                    }
+
+                    ScrollView {
+                        Text(preview.translatedBody)
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 132)
+                    .padding(PlumeMetrics.space2 + 2)
+                    .background(palette.canvasDetail.opacity(palette.isDark ? 0.72 : 0.90))
+                    .clipShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                    )
+
+                    HStack(spacing: PlumeMetrics.space2) {
+                        Button {
+                            applyReplacement(preview)
+                        } label: {
+                            Text(store.l("compose.translate.preview.replace"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(palette.inkOnAccent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.accentPrimary)
+                                )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+
+                        Button {
+                            applyBilingual(preview)
+                        } label: {
+                            Text(store.l("compose.translate.preview.insert_bilingual"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.surfaceSubtle)
+                                )
+                                .overlay(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+
+                        Button {
+                            copyPreviewToPasteboard(preview)
+                        } label: {
+                            HStack(spacing: 4) {
+                                if copiedPreview {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                }
+                                Text(
+                                    copiedPreview
+                                        ? store.l("compose.translate.preview.copied")
+                                        : store.l("compose.translate.preview.copy")
+                                )
+                            }
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                            .foregroundStyle(copiedPreview ? palette.accentSuccess : palette.inkSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(copiedPreview ? palette.accentSuccessSoft : palette.surfaceSubtle)
+                            )
+                            .overlay(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .strokeBorder(
+                                        copiedPreview ? palette.accentSuccess.opacity(0.32) : palette.borderSubtle,
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+
+                        Spacer()
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var privacyBadge: some View {
+        let activeEngine = previewResult?.engine ?? selectedEngine
+        let activeIsLocal = previewResult?.isLocalAI ?? isLocalEndpoint
+        let activeHost = previewResult?.endpointHost ?? endpointHost
+
+        if activeEngine == .system {
+            Label(store.l("compose.translate.badge.offline"), systemImage: "lock.shield.fill")
+                .plumeFont(PlumeTypography.sectionHeader)
+                .foregroundStyle(palette.accentOtp)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(palette.accentOtpSoft)
+                .clipShape(Capsule())
+        } else if activeIsLocal {
+            Label(store.lf("compose.translate.badge.local_ai", activeHost), systemImage: "desktopcomputer")
+                .plumeFont(PlumeTypography.sectionHeader)
+                .foregroundStyle(palette.accentSuccess)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(palette.accentSuccessSoft)
+                .clipShape(Capsule())
+        } else {
+            Label(store.lf("compose.translate.badge.cloud_ai", activeHost), systemImage: "cloud")
+                .plumeFont(PlumeTypography.sectionHeader)
+                .foregroundStyle(palette.accentWarning)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(palette.accentWarningSoft)
+                .clipShape(Capsule())
+        }
+    }
+
+    // MARK: - Post-Apply Undo Strip & Send Error Banner
+
+    private func undoStrip(_ undo: ComposeUndoSnapshot) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 10),
+            elevation: .flat,
+            accentBarColor: palette.accentPrimary,
+            tint: palette.accentPrimary
+        ) {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: "arrow.uturn.backward.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(
+                    undo.mode == .replace
+                        ? store.lf("compose.translate.undo.applied_replace", undo.targetLanguage.nativeName)
+                        : store.lf("compose.translate.undo.applied_bilingual", undo.targetLanguage.nativeName)
+                )
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkPrimary)
+                Spacer()
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        store.composeState.subject = undo.subject
+                        store.composeState.body = undo.body
+                        undoSnapshot = nil
+                    }
+                } label: {
+                    Text(store.l("compose.translate.undo.restore"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.accentPrimarySoft)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+
+                PlumeIconButton(
+                    systemImage: "xmark",
+                    size: 22,
+                    iconSize: 10,
+                    helpText: store.l("compose.translate.preview.close")
+                ) {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        undoSnapshot = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func draftStreamErrorBanner(_ err: String) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 10),
+            elevation: .flat,
+            accentBarColor: palette.accentDanger,
+            tint: palette.accentDanger
+        ) {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.accentDanger)
+                Text(err)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: PlumeMetrics.space2)
+                if store.canRetryDraftStream {
+                    PlumeSubtlePillButton(title: store.l("translation.retry")) {
+                        Task { await store.retryLastDraftReplyStream() }
+                    }
+                }
+                PlumeIconButton(
+                    systemImage: "xmark",
+                    size: 22,
+                    iconSize: 10,
+                    helpText: store.l("compose.translate.preview.close"),
+                    accessibilityLabelText: store.l("compose.translate.preview.close")
+                ) {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        store.draftStreamError = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func sendErrorBanner(_ err: String) -> some View {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 10),
+            elevation: .flat,
+            accentBarColor: palette.accentDanger,
+            tint: palette.accentDanger
+        ) {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.accentDanger)
+                Text(err)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: PlumeMetrics.space2)
+                PlumeIconButton(
+                    systemImage: "xmark",
+                    size: 22,
+                    iconSize: 10,
+                    helpText: store.l("compose.translate.preview.close")
+                ) {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        sendError = nil
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Translation Actions
+
+    private func cancelInFlightTranslation() {
+        translationRequestId += 1
+        aiTranslationTask?.cancel()
+        aiTranslationTask = nil
+        pendingSystemRequest = nil
+        translationConfiguration = nil
+        isTranslating = false
+    }
+
+    private func resetTranslationStateForNewSession() {
+        cancelInFlightTranslation()
+        pendingCloudTarget = nil
+        showCloudConfirmAlert = false
+        previewResult = nil
+        translationError = nil
+        undoSnapshot = nil
+        copiedPreview = false
+        targetLanguage = defaultTargetLanguage
+    }
+
+    private func switchEngine(to newEngine: TranslationEngine) {
+        let wasActive = isTranslating || previewResult != nil || translationError != nil
+        if isTranslating {
+            cancelInFlightTranslation()
+        }
+        selectedEngine = newEngine
+        if wasActive {
+            triggerTranslation(target: targetLanguage, engine: newEngine)
+        }
+    }
+
+    private func triggerTranslation(target: TranslationTargetLanguage, engine: TranslationEngine) {
+        let originalSubject = store.composeState.subject
+        let originalBody = store.composeState.body
+        let hasBody = !originalBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasSubject = includeSubject && !originalSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        guard hasBody || hasSubject else {
+            cancelInFlightTranslation()
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                isTranslating = false
+                previewResult = nil
+                translationError = store.l("compose.translate.error.empty")
+            }
+            return
+        }
+
+        switch engine {
+        case .system:
+            translationRequestId += 1
+            let requestId = translationRequestId
+            aiTranslationTask?.cancel()
+            aiTranslationTask = nil
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                isTranslating = true
+                translationError = nil
+                copiedPreview = false
+            }
+            pendingSystemRequest = PendingSystemComposeTranslation(
+                requestId: requestId,
+                originalSubject: originalSubject,
+                body: originalBody,
+                includeSubject: includeSubject,
+                target: target
+            )
+            let localeLang = target.localeLanguage
+            if translationConfiguration == nil || translationConfiguration?.target != localeLang {
+                translationConfiguration = TranslationSession.Configuration(source: nil, target: localeLang)
+            } else {
+                translationConfiguration?.invalidate()
+            }
+
+        case .ai:
+            if isCloudBlockedByPrivacy {
+                cancelInFlightTranslation()
+                selectedEngine = .system
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    previewResult = nil
+                    translationError = store.l("compose.translate.error.local_only_blocked")
+                }
+                return
+            }
+            if !isAiConfigured {
+                cancelInFlightTranslation()
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    previewResult = nil
+                    translationError = store.l("compose.translate.error.ai_not_enabled")
+                }
+                return
+            }
+            if isCloudAi && !store.composeCloudTranslateConfirmed {
+                cancelInFlightTranslation()
+                pendingCloudTarget = target
+                showCloudConfirmAlert = true
+                return
+            }
+            runAiTranslation(target: target)
+        }
+    }
+
+    private func runAiTranslation(target: TranslationTargetLanguage) {
+        if isCloudBlockedByPrivacy {
+            cancelInFlightTranslation()
+            selectedEngine = .system
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                isTranslating = false
+                previewResult = nil
+                translationError = store.l("compose.translate.error.local_only_blocked")
+            }
+            return
+        }
+
+        translationRequestId += 1
+        let requestId = translationRequestId
+        aiTranslationTask?.cancel()
+        pendingSystemRequest = nil
+        translationConfiguration = nil
+
+        let originalSubject = store.composeState.subject
+        let originalBody = store.composeState.body
+        let shouldTranslateSubject = includeSubject && !originalSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let subjectToSend = shouldTranslateSubject ? originalSubject : ""
+        let localAI = isLocalEndpoint
+        let host = endpointHost
+
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            isTranslating = true
+            translationError = nil
+            copiedPreview = false
+        }
+
+        aiTranslationTask = Task {
+            do {
+                let res = try await store.client.aiTranslateText(
+                    subject: subjectToSend,
+                    body: originalBody,
+                    targetLanguage: target.aiLanguageCode
+                )
+                guard !Task.isCancelled, requestId == translationRequestId else { return }
+                let translatedSubj = shouldTranslateSubject && !res.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? res.translatedSubject
+                    : nil
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    translationError = nil
+                    copiedPreview = false
+                    previewResult = ComposeTranslationPreview(
+                        engine: .ai,
+                        isLocalAI: localAI,
+                        endpointHost: host,
+                        targetLanguage: target,
+                        originalSubject: originalSubject,
+                        originalBody: originalBody,
+                        translatedSubject: translatedSubj,
+                        translatedBody: res.translatedBody
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, requestId == translationRequestId else { return }
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isTranslating = false
+                    translationError = store.lf("compose.translate.error.failed", error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func applyReplacement(_ preview: ComposeTranslationPreview) {
+        let snapshot = ComposeUndoSnapshot(
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            targetLanguage: preview.targetLanguage,
+            mode: .replace
+        )
+        if let translatedSubject = preview.translatedSubject,
+           !translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store.composeState.subject = translatedSubject
+        }
+        store.composeState.body = preview.translatedBody
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            undoSnapshot = snapshot
+            previewResult = nil
+            translationError = nil
+        }
+    }
+
+    private func applyBilingual(_ preview: ComposeTranslationPreview) {
+        let snapshot = ComposeUndoSnapshot(
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            targetLanguage: preview.targetLanguage,
+            mode: .bilingual
+        )
+        if let translatedSubject = preview.translatedSubject,
+           !translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmedCurrentSubject = store.composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedCurrentSubject.isEmpty {
+                store.composeState.subject = translatedSubject
+            } else if trimmedCurrentSubject != translatedSubject {
+                store.composeState.subject = "\(trimmedCurrentSubject) / \(translatedSubject)"
+            }
+        }
+        let trimmedOrig = store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTrans = preview.translatedBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedOrig.isEmpty {
+            store.composeState.body = trimmedTrans
+        } else {
+            store.composeState.body = "\(trimmedOrig)\n\n---\n\n\(trimmedTrans)"
+        }
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            undoSnapshot = snapshot
+            previewResult = nil
+            translationError = nil
+        }
+    }
+
+    private func copyPreviewToPasteboard(_ preview: ComposeTranslationPreview) {
+        var pieces: [String] = []
+        if let subj = preview.translatedSubject,
+           !subj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pieces.append(subj)
+        }
+        if !preview.translatedBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pieces.append(preview.translatedBody)
+        }
+        let text = pieces.joined(separator: "\n\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            copiedPreview = true
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                copiedPreview = false
+            }
+        }
+    }
+
+    private func dismissTranslationPreview() {
+        cancelInFlightTranslation()
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            isTranslating = false
+            translationError = nil
+            previewResult = nil
+            copiedPreview = false
+        }
+    }
+
+    nonisolated private static func performTranslations(
+        _ session: TranslationSession,
+        requests: [TranslationSession.Request]
+    ) async throws -> [TranslationSession.Response] {
+        let box = SendableSessionBox(session: session)
+        let chunkSize = 60
+        if requests.count <= chunkSize {
+            nonisolated(unsafe) let reqs = requests
+            return try await box.session.translations(from: reqs)
+        }
+        var allResponses: [TranslationSession.Response] = []
+        allResponses.reserveCapacity(requests.count)
+        var start = 0
+        while start < requests.count {
+            let end = min(start + chunkSize, requests.count)
+            nonisolated(unsafe) let batch = Array(requests[start..<end])
+            let batchResponses = try await box.session.translations(from: batch)
+            allResponses.append(contentsOf: batchResponses)
+            start = end
+        }
+        return allResponses
+    }
+
+    private func performSend(sendAt: Date?) async {
+        guard !isSending else { return }
+        guard hasValidRecipient else {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                sendError = store.l("compose.error.invalid_recipient")
+            }
+            return
+        }
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            isSending = true
+            sendError = nil
+        }
+        let ok = await store.sendComposedEmail(
+            sendAt: sendAt,
+            followUpDays: followUpEnabled ? followUpDays : nil
+        )
+        if ok {
+            isSending = false
+            dismiss()
+        } else {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                isSending = false
+                sendError = store.lastComposeError ?? store.l("compose.error.invalid_recipient")
+            }
+        }
     }
 
     private func scheduleDraftAutosave() {
@@ -186,9 +1409,7 @@ struct ComposeWindowView: View {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
             let acctId = store.composeState.accountId.isEmpty ? (store.accounts.first?.id ?? "work") : store.composeState.accountId
-            let toList = store.composeState.to
-                .split(separator: ",")
-                .map { EmailAddress(address: $0.trimmingCharacters(in: .whitespaces)) }
+            let toList = AccountOnboardingHelper.parseRecipientAddresses(store.composeState.to)
                 .filter { !$0.address.isEmpty }
             if let res = try? await store.client.saveDraft(
                 accountId: acctId,
@@ -199,6 +1420,284 @@ struct ComposeWindowView: View {
             ) {
                 store.composeState.draftUid = res.uid
                 draftSaved = true
+            }
+        }
+    }
+}
+
+// MARK: - Tokenized Recipient Field
+
+private struct PlumeRecipientField: View {
+    @Binding var text: String
+    let placeholder: String
+    let removeAccessibilityFormat: (String) -> String
+    let onValueChanged: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var tokens: [String] = []
+    @State private var draftInput: String = ""
+    @State private var lastSyncedRaw: String = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        PlumeRecipientFlowLayout(horizontalSpacing: 6, verticalSpacing: 5, minTrailingFieldWidth: 120) {
+            ForEach(tokens, id: \.self) { token in
+                recipientChip(token)
+            }
+
+            TextField(
+                "",
+                text: $draftInput,
+                prompt: Text(tokens.isEmpty ? placeholder : "")
+                    .foregroundStyle(palette.inkSecondary.opacity(palette.isDark ? 0.85 : 0.72))
+            )
+            .textFieldStyle(.plain)
+            .plumeFont(PlumeTypography.body)
+            .foregroundStyle(palette.inkPrimary)
+            .focused($isFocused)
+            .onSubmit {
+                commitDraftInput()
+            }
+            .onKeyPress(.delete) {
+                guard draftInput.isEmpty, !tokens.isEmpty else { return .ignored }
+                // Strictly 0ms on keyboard backspace delete
+                PlumeMotion.perform(PlumeMotion.keyboard) {
+                    _ = tokens.popLast()
+                }
+                publishCombined()
+                return .handled
+            }
+            .onChange(of: draftInput) { _, newValue in
+                if newValue.contains(",") || newValue.contains(";") {
+                    commitDelimitedDraft(newValue)
+                } else {
+                    publishCombined()
+                }
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused && !draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    commitDraftInput()
+                }
+            }
+        }
+        .frame(minHeight: 24, alignment: .leading)
+        .onAppear {
+            syncFromExternalIfNeeded(text)
+        }
+        .onChange(of: text) { _, newValue in
+            syncFromExternalIfNeeded(newValue)
+        }
+    }
+
+    @ViewBuilder
+    private func recipientChip(_ token: String) -> some View {
+        let parsed = AccountOnboardingHelper.parseRecipientAddress(token)
+        let isValid = parsed.map { AccountOnboardingHelper.isValidEmail($0.address) } ?? false
+        let bg = isValid ? palette.accentPrimarySoft : palette.accentDangerSoft
+        let border = isValid
+            ? palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.22)
+            : palette.accentDanger.opacity(palette.isDark ? 0.45 : 0.32)
+        let fg = isValid ? palette.inkPrimary : palette.accentDanger
+
+        HStack(spacing: 4) {
+            Text(token)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(fg)
+                .lineLimit(1)
+
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    tokens.removeAll { $0 == token }
+                }
+                publishCombined()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(isValid ? palette.inkSecondary : palette.accentDanger)
+                    .frame(width: 14, height: 14)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.92))
+            .accessibilityLabel(removeAccessibilityFormat(token))
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 5)
+        .padding(.vertical, 3)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusPill)
+                .fill(bg)
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusPill)
+                .strokeBorder(border, lineWidth: 1)
+        )
+    }
+
+    private func syncFromExternalIfNeeded(_ raw: String) {
+        guard raw != lastSyncedRaw else { return }
+        let parsed = parseTokens(raw)
+        tokens = parsed
+        draftInput = ""
+        lastSyncedRaw = raw
+    }
+
+    private func commitDelimitedDraft(_ raw: String) {
+        let endsWithDelimiter = raw.last == "," || raw.last == ";"
+        let parts = raw.split(whereSeparator: { $0 == "," || $0 == ";" })
+
+        if endsWithDelimiter {
+            for part in parts {
+                _ = appendTokenIfNeeded(String(part))
+            }
+            draftInput = ""
+        } else {
+            for part in parts.dropLast() {
+                _ = appendTokenIfNeeded(String(part))
+            }
+            draftInput = String(parts.last ?? "").trimmingCharacters(in: .whitespaces)
+        }
+
+        publishCombined()
+    }
+
+    private func commitDraftInput() {
+        let trimmed = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let parts = trimmed.split(whereSeparator: { $0 == "," || $0 == ";" })
+        // Strictly 0ms on keyboard Enter/Return commit
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            for part in parts {
+                _ = appendTokenIfNeeded(String(part))
+            }
+            draftInput = ""
+        }
+        publishCombined()
+    }
+
+    private func appendTokenIfNeeded(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if !tokens.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            tokens.append(trimmed)
+            return true
+        }
+        return false
+    }
+
+    private func parseTokens(_ raw: String) -> [String] {
+        var result: [String] = []
+        for part in raw.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if !result.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    private func publishCombined() {
+        var all = tokens
+        let pending = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pending.isEmpty {
+            all.append(pending)
+        }
+        let combined = all.joined(separator: ", ")
+        lastSyncedRaw = combined
+        if text != combined {
+            text = combined
+            onValueChanged()
+        }
+    }
+}
+
+private struct PlumeRecipientFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 5
+    var minTrailingFieldWidth: CGFloat = 120
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let maxWidth = max(proposal.width ?? 400, 120)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for idx in subviews.indices {
+            let isLast = idx == subviews.indices.last
+            if isLast {
+                let remaining = maxWidth - x - (x > 0 ? horizontalSpacing : 0)
+                let minNeeded = min(minTrailingFieldWidth, maxWidth)
+                if x > 0 && remaining < minNeeded {
+                    y += rowHeight + verticalSpacing
+                    x = 0
+                    rowHeight = 0
+                }
+                let fieldWidth = maxWidth - x - (x > 0 ? horizontalSpacing : 0)
+                let size = subviews[idx].sizeThatFits(ProposedViewSize(width: max(fieldWidth, minNeeded), height: nil))
+                rowHeight = max(rowHeight, size.height)
+                x = maxWidth
+            } else {
+                let measured = subviews[idx].sizeThatFits(.unspecified)
+                let itemWidth = min(measured.width, maxWidth)
+                if x > 0 && x + horizontalSpacing + itemWidth > maxWidth {
+                    y += rowHeight + verticalSpacing
+                    x = 0
+                    rowHeight = 0
+                }
+                x += (x > 0 ? horizontalSpacing : 0) + itemWidth
+                rowHeight = max(rowHeight, measured.height)
+            }
+        }
+
+        return CGSize(width: maxWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let maxWidth = max(bounds.width, 120)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+
+        for idx in subviews.indices {
+            let isLast = idx == subviews.indices.last
+            if isLast {
+                let remaining = maxWidth - x - (x > 0 ? horizontalSpacing : 0)
+                let minNeeded = min(minTrailingFieldWidth, maxWidth)
+                if x > 0 && remaining < minNeeded {
+                    y += rowHeight + verticalSpacing
+                    x = 0
+                    rowHeight = 0
+                }
+                let startX = x > 0 ? x + horizontalSpacing : 0
+                let fieldWidth = max(maxWidth - startX, minNeeded)
+                let size = subviews[idx].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
+                let effectiveRowHeight = max(rowHeight, size.height)
+                let centeredY = bounds.minY + y + max(0, (effectiveRowHeight - size.height) / 2)
+                subviews[idx].place(
+                    at: CGPoint(x: bounds.minX + startX, y: centeredY),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: fieldWidth, height: size.height)
+                )
+            } else {
+                let measured = subviews[idx].sizeThatFits(.unspecified)
+                let itemWidth = min(measured.width, maxWidth)
+                if x > 0 && x + horizontalSpacing + itemWidth > maxWidth {
+                    y += rowHeight + verticalSpacing
+                    x = 0
+                    rowHeight = 0
+                }
+                let startX = x > 0 ? x + horizontalSpacing : 0
+                subviews[idx].place(
+                    at: CGPoint(x: bounds.minX + startX, y: bounds.minY + y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: itemWidth, height: measured.height)
+                )
+                x = startX + itemWidth
+                rowHeight = max(rowHeight, measured.height)
             }
         }
     }

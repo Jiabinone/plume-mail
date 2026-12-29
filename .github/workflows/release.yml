@@ -17,12 +17,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build Plume.app & Rust CLI
+      - name: Build Plume Mail.app & Rust CLI
         run: bash scripts/build-macos-app.sh --no-install
       - name: Package macOS release archives
         run: |
           mkdir -p release-artifacts
-          ditto -c -k --sequesterRsrc --keepParent dist/Plume.app release-artifacts/Plume-macos-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent "dist/Plume Mail.app" release-artifacts/Plume-Mail-macos-arm64.zip
           tar -czf release-artifacts/plume-cli-macos-arm64.tar.gz -C target/release plume
       - uses: actions/upload-artifact@v4
         with:

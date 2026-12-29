@@ -31,12 +31,12 @@ impl OAuthProviderConfig {
             name: "microsoft".to_owned(),
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".to_owned(),
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".to_owned(),
+            // Single-resource Microsoft Graph scopes (mixing outlook.office.com causes AADSTS28000).
             scopes: vec![
                 "offline_access".to_owned(),
-                "https://graph.microsoft.com/Mail.ReadWrite".to_owned(),
-                "https://graph.microsoft.com/Mail.Send".to_owned(),
-                "https://outlook.office.com/IMAP.AccessAsUser.All".to_owned(),
-                "https://outlook.office.com/SMTP.Send".to_owned(),
+                "User.Read".to_owned(),
+                "Mail.ReadWrite".to_owned(),
+                "Mail.Send".to_owned(),
             ],
         }
     }
@@ -107,18 +107,39 @@ pub fn build_authorize_url(
     redirect_uri: &str,
     pkce: &PkceChallenge,
 ) -> Result<String> {
+    build_authorize_url_with_hint(provider, client_id, redirect_uri, pkce, None)
+}
+
+pub fn build_authorize_url_with_hint(
+    provider: &OAuthProviderConfig,
+    client_id: &str,
+    redirect_uri: &str,
+    pkce: &PkceChallenge,
+    login_hint: Option<&str>,
+) -> Result<String> {
     let mut url = Url::parse(&provider.auth_url)
         .map_err(|e| CoreError::Config(format!("invalid auth_url: {e}")))?;
-    url.query_pairs_mut()
-        .append_pair("client_id", client_id)
-        .append_pair("redirect_uri", redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", &provider.scopes.join(" "))
-        .append_pair("code_challenge", &pkce.challenge)
-        .append_pair("code_challenge_method", "S256")
-        .append_pair("state", &pkce.state)
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent");
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs
+            .append_pair("client_id", client_id)
+            .append_pair("redirect_uri", redirect_uri)
+            .append_pair("response_type", "code")
+            .append_pair("scope", &provider.scopes.join(" "))
+            .append_pair("code_challenge", &pkce.challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", &pkce.state);
+        if provider.name == "microsoft" {
+            pairs.append_pair("prompt", "select_account");
+        } else {
+            pairs
+                .append_pair("access_type", "offline")
+                .append_pair("prompt", "consent");
+        }
+        if let Some(hint) = login_hint.map(str::trim).filter(|s| !s.is_empty()) {
+            pairs.append_pair("login_hint", hint);
+        }
+    }
     Ok(url.into())
 }
 
@@ -226,10 +247,30 @@ pub async fn refresh_if_needed(
     Ok(token)
 }
 
-/// Captures a single OAuth2 redirect callback on a loopback listener (e.g. `127.0.0.1:8765`).
-pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> Result<String> {
-    let listener = TcpListener::bind(listen_addr).await?;
-    let (mut sock, _) = listener.accept().await?;
+/// Binds a loopback TCP listener on `127.0.0.1:<preferred_port>` (falling back to an ephemeral port).
+pub async fn bind_loopback_listener(preferred_port: Option<u16>) -> Result<(TcpListener, u16)> {
+    let preferred = preferred_port.unwrap_or(8765);
+    let listener = if preferred != 0 {
+        match TcpListener::bind(("127.0.0.1", preferred)).await {
+            Ok(l) => l,
+            Err(_) => TcpListener::bind(("127.0.0.1", 0)).await?,
+        }
+    } else {
+        TcpListener::bind(("127.0.0.1", 0)).await?
+    };
+    let port = listener.local_addr()?.port();
+    Ok((listener, port))
+}
+
+/// Accepts a single OAuth2 redirect callback on a pre-bound loopback listener with a timeout.
+pub async fn accept_loopback_code(
+    listener: TcpListener,
+    expected_state: &str,
+    timeout: std::time::Duration,
+) -> Result<String> {
+    let (mut sock, _) = tokio::time::timeout(timeout, listener.accept())
+        .await
+        .map_err(|_| CoreError::Auth("oauth authorization timed out waiting for browser".to_owned()))??;
     let mut buf = vec![0u8; 4096];
     let n = sock.read(&mut buf).await?;
     let req = String::from_utf8_lossy(&buf[..n]);
@@ -243,14 +284,24 @@ pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> R
 
     let mut code = None;
     let mut state = None;
+    let mut err_code = None;
+    let mut err_desc = None;
     for (k, v) in url.query_pairs() {
-        if k == "code" {
-            code = Some(v.into_owned());
-        } else if k == "state" {
-            state = Some(v.into_owned());
+        match k.as_ref() {
+            "code" => code = Some(v.into_owned()),
+            "state" => state = Some(v.into_owned()),
+            "error" => err_code = Some(v.into_owned()),
+            "error_description" => err_desc = Some(v.into_owned()),
+            _ => {}
         }
     }
-    let response_body = "<html><body style='font-family:-apple-system,sans-serif;padding:40px'><h2>Plume authorization complete</h2><p>You may close this tab and return to Plume.</p></body></html>";
+
+    let ok_html = err_code.is_none() && code.is_some();
+    let response_body = if ok_html {
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Plume Mail authorization complete</h2><p>You may close this tab and return to Plume Mail.</p></body></html>"
+    } else {
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Authorization did not complete</h2><p>You may close this tab and return to Plume Mail for details.</p></body></html>"
+    };
     let http_resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         response_body.len(),
@@ -258,10 +309,24 @@ pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> R
     );
     let _ = sock.write_all(http_resp.as_bytes()).await;
 
+    if let Some(ec) = err_code {
+        let detail = err_desc.unwrap_or_default();
+        return Err(CoreError::Auth(if detail.is_empty() {
+            format!("oauth provider rejected authorization: {ec}")
+        } else {
+            format!("oauth provider error ({ec}): {detail}")
+        }));
+    }
     if state.as_deref() != Some(expected_state) {
         return Err(CoreError::Auth("oauth state mismatch".to_owned()));
     }
     code.ok_or_else(|| CoreError::Auth("oauth callback missing code parameter".to_owned()))
+}
+
+/// Captures a single OAuth2 redirect callback on a loopback listener (e.g. `127.0.0.1:8765`).
+pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> Result<String> {
+    let listener = TcpListener::bind(listen_addr).await?;
+    accept_loopback_code(listener, expected_state, std::time::Duration::from_secs(180)).await
 }
 
 pub fn build_http_client(proxy: Option<&str>) -> Result<reqwest::Client> {
@@ -299,5 +364,41 @@ mod tests {
 
         let sasl = format_xoauth2_sasl("alice@gmail.com", "ya29.tok");
         assert_eq!(sasl, "user=alice@gmail.com\x01auth=Bearer ya29.tok\x01\x01");
+
+        let ms = OAuthProviderConfig::microsoft();
+        assert!(!ms.scopes.iter().any(|s| s.contains("outlook.office.com")));
+        assert!(ms.scopes.iter().any(|s| s == "Mail.ReadWrite"));
+        let ms_url = build_authorize_url_with_hint(
+            &ms,
+            "ms-client-id",
+            "http://127.0.0.1:8765/callback",
+            &pkce,
+            Some("user@outlook.com"),
+        )
+        .unwrap();
+        assert!(ms_url.contains("prompt=select_account"));
+        assert!(ms_url.contains("login_hint=user%40outlook.com"));
+    }
+
+    #[tokio::test]
+    async fn loopback_listener_captures_code() {
+        let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
+        let expected_state = "state-xyz";
+        let server = tokio::spawn(async move {
+            accept_loopback_code(listener, expected_state, std::time::Duration::from_secs(5)).await
+        });
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        client
+            .write_all(b"GET /callback?code=auth-code-99&state=state-xyz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut resp = vec![0u8; 512];
+        let _ = client.read(&mut resp).await;
+
+        let code = server.await.unwrap().unwrap();
+        assert_eq!(code, "auth-code-99");
     }
 }

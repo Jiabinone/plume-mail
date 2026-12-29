@@ -7,15 +7,35 @@ struct PlumeMailApp: App {
     @State private var store = AppStore()
     @Environment(\.openWindow) private var openWindow
 
+    /// True when focus is inside a text input (Search, Compose, Settings, Command Palette) or outside the main window.
+    private var isEditingTextInput: Bool {
+        if store.showCommandPalette { return true }
+        guard let keyWindow = NSApp.keyWindow else { return true }
+        if keyWindow.sheetParent != nil { return true }
+        if let rawId = keyWindow.identifier?.rawValue {
+            let isMain = rawId == "main" || rawId.hasPrefix("main-")
+            if !isMain { return true }
+        }
+        if let responder = keyWindow.firstResponder,
+           responder is NSTextView || responder is NSTextField {
+            return true
+        }
+        return false
+    }
+
     var body: some Scene {
-        WindowGroup(store.l("app.name"), id: "main") {
+        Window(store.l("app.name"), id: "main") {
             MainSplitView(store: store)
                 .environment(\.locale, store.effectiveLocale)
+                .preferredColorScheme(store.effectiveAppearance.colorScheme)
+                .plumeThemeScope()
         }
-        .defaultSize(width: 1240, height: 780)
+        .defaultSize(width: 1200, height: 740)
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(store.l("menu.new_message")) {
+                    store.prepareNewCompose()
                     openWindow(id: "compose")
                 }
                 .keyboardShortcut("n", modifiers: .command)
@@ -23,6 +43,7 @@ struct PlumeMailApp: App {
 
             CommandMenu(store.l("menu.mail")) {
                 Button(store.l("menu.reply")) {
+                    guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         store.prepareReply(detail: detail, replyAll: false)
                         openWindow(id: "compose")
@@ -32,6 +53,7 @@ struct PlumeMailApp: App {
                 .disabled(store.selectedDetail == nil)
 
                 Button(store.l("menu.reply_all")) {
+                    guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         store.prepareReply(detail: detail, replyAll: true)
                         openWindow(id: "compose")
@@ -40,58 +62,109 @@ struct PlumeMailApp: App {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(store.selectedDetail == nil)
 
+                Button(store.l("menu.forward")) {
+                    guard !isEditingTextInput else { return }
+                    if let detail = store.selectedDetail {
+                        store.prepareForward(detail: detail)
+                        openWindow(id: "compose")
+                    }
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil)
+
                 Divider()
 
                 Button(store.l("menu.toggle_read")) {
-                    if let detail = store.selectedDetail {
-                        Task { await store.toggleRead(detail.summary) }
+                    guard !isEditingTextInput else { return }
+                    let targets = store.selectedMessages
+                    if !targets.isEmpty {
+                        let markRead = targets.contains { !$0.isRead }
+                        Task { await store.setMessagesRead(targets, isRead: markRead) }
                     }
                 }
                 .keyboardShortcut("u", modifiers: .command)
-                .disabled(store.selectedDetail == nil)
+                .disabled(store.selectedMessages.isEmpty)
 
                 Button(store.l("menu.toggle_star")) {
-                    if let detail = store.selectedDetail {
-                        Task { await store.toggleStar(detail.summary) }
+                    guard !isEditingTextInput else { return }
+                    let targets = store.selectedMessages
+                    if !targets.isEmpty {
+                        Task { await store.toggleStar(targets) }
                     }
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(store.selectedDetail == nil)
+                .disabled(store.selectedMessages.isEmpty)
 
                 Button(store.l("menu.archive")) {
-                    if let detail = store.selectedDetail {
-                        Task { await store.archiveMessage(detail.summary) }
+                    guard !isEditingTextInput else { return }
+                    let targets = store.selectedMessages.filter {
+                        !store.isMessageInTrash($0) && !store.isMessageInArchive($0)
+                    }
+                    if !targets.isEmpty {
+                        Task { await store.archiveMessages(targets) }
                     }
                 }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(store.selectedDetail == nil)
+                .disabled(
+                    store.selectedMessages.isEmpty
+                        || store.selectedMessages.allSatisfy { store.isMessageInTrash($0) || store.isMessageInArchive($0) }
+                )
 
                 Button(store.l("menu.delete")) {
-                    if let detail = store.selectedDetail {
-                        Task { await store.deleteMessage(detail.summary) }
+                    if isEditingTextInput {
+                        if let tv = NSApp.keyWindow?.firstResponder as? NSTextView {
+                            tv.deleteToBeginningOfLine(nil)
+                        }
+                        return
+                    }
+                    let targets = store.selectedMessages
+                    if !targets.isEmpty {
+                        Task { await store.deleteMessages(targets) }
                     }
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(store.selectedDetail == nil)
+                .disabled(store.selectedMessages.isEmpty)
 
                 Divider()
 
                 Button(store.l("menu.translate")) {
-                    if let detail = store.selectedDetail {
-                        Task { await store.requestTranslation(for: detail) }
-                    }
+                    guard !isEditingTextInput else { return }
+                    store.handleTranslateCycleShortcut()
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(store.selectedDetail == nil)
 
+                Button(store.l("menu.ai_summarize")) {
+                    guard !isEditingTextInput else { return }
+                    store.triggerAiSummarizeShortcut()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil || store.aiLoading)
+
+                Button(store.l("menu.ai_todos")) {
+                    guard !isEditingTextInput else { return }
+                    store.triggerAiTodosShortcut()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil || store.aiLoading)
+
+                Button(store.l("menu.ai_draft_reply")) {
+                    guard !isEditingTextInput else { return }
+                    store.triggerAiDraftReplyShortcut()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+                .disabled(store.selectedDetail == nil || (store.aiLoading && !store.isStreamingSummary))
+
                 Divider()
 
                 Button(store.l("menu.next_message")) {
+                    guard !isEditingTextInput else { return }
                     store.selectNextMessage(delta: 1)
                 }
                 .keyboardShortcut(.downArrow, modifiers: [.option, .command])
 
                 Button(store.l("menu.previous_message")) {
+                    guard !isEditingTextInput else { return }
                     store.selectNextMessage(delta: -1)
                 }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
@@ -99,14 +172,20 @@ struct PlumeMailApp: App {
                 Divider()
 
                 Button(store.l("menu.sync_all")) {
-                    Task { await store.refreshAll() }
+                    Task { await store.syncAllAccounts() }
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             }
 
             CommandMenu(store.l("menu.go")) {
                 Button(store.l("menu.command_palette")) {
-                    withAnimation(PlumeMotion.snappy) {
+                    if let mainWindow = NSApp.windows.first(where: {
+                        let rawId = $0.identifier?.rawValue ?? ""
+                        return rawId == "main" || rawId.hasPrefix("main-")
+                    }), NSApp.keyWindow !== mainWindow {
+                        mainWindow.makeKeyAndOrderFront(nil)
+                        store.showCommandPalette = true
+                    } else {
                         store.showCommandPalette.toggle()
                     }
                 }
@@ -115,46 +194,73 @@ struct PlumeMailApp: App {
                 Divider()
 
                 Button(SmartFolder.unifiedInbox.localizedTitle(localeCode: store.effectiveLocaleCode)) {
-                    store.selection = .smart(.unifiedInbox)
+                    store.showCommandPalette = false
+                    store.selectSidebar(.smart(.unifiedInbox))
                 }
                 .keyboardShortcut("1", modifiers: .command)
 
                 Button(SmartFolder.needsReply.localizedTitle(localeCode: store.effectiveLocaleCode)) {
-                    store.selection = .smart(.needsReply)
+                    store.showCommandPalette = false
+                    store.selectSidebar(.smart(.needsReply))
                 }
                 .keyboardShortcut("2", modifiers: .command)
 
                 Button(SmartFolder.verificationCodes.localizedTitle(localeCode: store.effectiveLocaleCode)) {
-                    store.selection = .smart(.verificationCodes)
+                    store.showCommandPalette = false
+                    store.selectSidebar(.smart(.verificationCodes))
                 }
                 .keyboardShortcut("3", modifiers: .command)
 
                 Button(SmartFolder.starred.localizedTitle(localeCode: store.effectiveLocaleCode)) {
-                    store.selection = .smart(.starred)
+                    store.showCommandPalette = false
+                    store.selectSidebar(.smart(.starred))
                 }
                 .keyboardShortcut("4", modifiers: .command)
 
                 Button(SmartFolder.tempMail.localizedTitle(localeCode: store.effectiveLocaleCode)) {
-                    store.selection = .smart(.tempMail)
+                    store.showCommandPalette = false
+                    store.selectSidebar(.smart(.tempMail))
                 }
                 .keyboardShortcut("5", modifiers: .command)
+            }
+
+            CommandGroup(after: .toolbar) {
+                Menu(store.l("menu.appearance")) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Button {
+                            store.setAppearance(mode)
+                        } label: {
+                            if store.effectiveAppearance == mode {
+                                Label(mode.localizedTitle(localeCode: store.effectiveLocaleCode), systemImage: "checkmark")
+                            } else {
+                                Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
+                            }
+                        }
+                    }
+                }
             }
         }
 
         Window(store.l("window.compose"), id: "compose") {
             ComposeWindowView(store: store)
                 .environment(\.locale, store.effectiveLocale)
+                .preferredColorScheme(store.effectiveAppearance.colorScheme)
+                .plumeThemeScope()
         }
         .defaultSize(width: 660, height: 520)
 
         Settings {
             SettingsView(store: store)
                 .environment(\.locale, store.effectiveLocale)
+                .preferredColorScheme(store.effectiveAppearance.colorScheme)
+                .plumeThemeScope()
         }
 
         MenuBarExtra {
             MenuBarView(store: store)
                 .environment(\.locale, store.effectiveLocale)
+                .preferredColorScheme(store.effectiveAppearance.colorScheme)
+                .plumeThemeScope()
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: store.totalUnread > 0 ? "envelope.badge.fill" : "envelope.fill")

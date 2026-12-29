@@ -19,6 +19,7 @@ public enum SettingsTab: String, Hashable, Sendable {
 }
 
 public struct ComposeDraftState: Sendable {
+    public var sessionId: UUID = UUID()
     public var accountId: String = ""
     public var to: String = ""
     public var cc: String = ""
@@ -26,19 +27,73 @@ public struct ComposeDraftState: Sendable {
     public var body: String = ""
     public var inReplyTo: String? = nil
     public var draftUid: UInt32? = nil
+    public var suggestedTranslateLanguage: TranslationTargetLanguage? = nil
 }
 
-public struct UndoToast: Identifiable, Sendable {
+public struct UndoToast: Identifiable, Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        case undoWindow
+        case sending
+        case sent
+        case scheduled
+        case failed(String)
+    }
+
     public let id: String
     public let subject: String
-    public let undoUntilTs: Int64
+    public let undoUntilTs: Int64?
+    public var phase: Phase
+
+    public init(id: String, subject: String, undoUntilTs: Int64? = nil, phase: Phase = .undoWindow) {
+        self.id = id
+        self.subject = subject
+        self.undoUntilTs = undoUntilTs
+        self.phase = phase
+    }
+}
+
+public struct SyncActivityState: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case syncing
+        case completed(newCount: Int)
+        case partialFailure(newCount: Int, failedCount: Int, totalCount: Int, summary: String)
+        case failed(message: String)
+    }
+
+    public var phase: Phase
+    public var accountId: String?
+    public var accountLabel: String?
+    public var currentFolderLabel: String?
+    public var completedSteps: Int
+    public var totalSteps: Int
+    public var progressFraction: Double
+    public var newMessagesCount: Int
+    public var failedAccountIds: [String] = []
 }
 
 public struct PendingSystemTranslation: Sendable {
     public let messageId: String
     public let subject: String
     public let paragraphs: [String]
+    public let htmlDocument: PreparedHtmlTranslation?
+    public let sourceLanguageIdentifier: String?
     public let target: TranslationTargetLanguage
+
+    public init(
+        messageId: String,
+        subject: String,
+        paragraphs: [String],
+        htmlDocument: PreparedHtmlTranslation? = nil,
+        sourceLanguageIdentifier: String? = nil,
+        target: TranslationTargetLanguage
+    ) {
+        self.messageId = messageId
+        self.subject = subject
+        self.paragraphs = paragraphs
+        self.htmlDocument = htmlDocument
+        self.sourceLanguageIdentifier = sourceLanguageIdentifier
+        self.target = target
+    }
 }
 
 @Observable
@@ -74,11 +129,83 @@ final class AppStore {
     var totalUnread: UInt64 = 0
     var settings: AppSettings = AppSettings()
     var trustedSenders: [String] = []
+    var senderPreferences: [SenderPreference] = []
+    private var senderPreferencesByAddress: [String: SenderPreference] = [:]
+    private var senderPrefMutationSeq: [String: Int] = [:]
+    var recentUnreadMessages: [MessageSummary] = []
 
     var selection: SidebarSelection = .smart(.unifiedInbox)
     var messages: [MessageSummary] = []
     var selectedMessageId: String? = nil
+    var selectedMessageIds: Set<String> = []
     var selectedDetail: MessageDetail? = nil
+
+    var selectedMessages: [MessageSummary] {
+        if !selectedMessageIds.isEmpty {
+            return messages.filter { selectedMessageIds.contains($0.id) }
+        }
+        if let mid = selectedMessageId, let m = messages.first(where: { $0.id == mid }) {
+            return [m]
+        }
+        if let detail = selectedDetail {
+            return [detail.summary]
+        }
+        return []
+    }
+
+    var isViewingTrash: Bool {
+        switch selection {
+        case .smart(.trash):
+            return true
+        case .folder(let accountId, let path, _):
+            if let folder = folders.first(where: { $0.accountId == accountId && $0.path == path }),
+               folder.specialUse == .trash {
+                return true
+            }
+            let lower = path.lowercased()
+            return lower.contains("trash") || lower.contains("deleted") || lower.contains("bin")
+        default:
+            return false
+        }
+    }
+
+    var trashAccountIdForCurrentSelection: String? {
+        if case .folder(let accountId, _, _) = selection {
+            return accountId
+        }
+        return nil
+    }
+
+    var isMultiAccountUnifiedView: Bool {
+        guard accounts.count >= 2 else { return false }
+        if case .smart = selection {
+            return true
+        }
+        return false
+    }
+
+    func selectSingleMessage(_ id: String?) {
+        selectedMessageId = id
+        selectedMessageIds = id.map { [$0] } ?? []
+    }
+
+    func syncSelectionFromMultiSelect(_ ids: Set<String>) {
+        if ids.count == 1, let only = ids.first {
+            if selectedMessageId != only {
+                selectedMessageId = only
+            }
+            Task { await loadMessageDetail(id: only, allowRemote: false) }
+        } else if ids.isEmpty {
+            selectedMessageId = nil
+            selectedDetail = nil
+            threadMessages = []
+        } else {
+            // Multiple messages selected: clear single-message detail so shortcuts never target a stale hidden email.
+            selectedMessageId = nil
+            selectedDetail = nil
+            threadMessages = []
+        }
+    }
     var threadMessages: [MessageSummary] = []
     var outboxItems: [OutboxItem] = []
     var selectedOutboxId: String? = nil
@@ -96,12 +223,27 @@ final class AppStore {
     var showAiPanel: Bool = false
     var aiLoading: Bool = false
     var aiSummary: AiSummaryResult? = nil
-    var aiTranslation: AiTranslateResult? = nil
     var aiTodos: [AiTodoItem] = []
     var aiError: String? = nil
+    var activeSummaryStreamId: String? = nil
+    var streamingSummaryRawText: String = ""
+    var activeDraftStreamId: String? = nil
+    var lastStreamedDraftBody: String = ""
+    var draftStreamError: String? = nil
+    var isStreamingSummary: Bool { activeSummaryStreamId != nil }
+    var isStreamingDraft: Bool { activeDraftStreamId != nil }
+    var canRetryDraftStream: Bool { lastDraftStreamRequest != nil }
+    private var draftStreamYieldedToUser: Bool = false
+    private var lastDraftStreamRequest: (detail: MessageDetail, instruction: String?)? = nil
+    private var autoSummarizeTask: Task<Void, Never>? = nil
 
     // Translation Bar & Reader View
     var preferredTranslationEngine: TranslationEngine = .system
+    var autoTranslateForeignEmails: Bool = false
+    var composeTranslateLocalOnly: Bool = false
+    var composeCloudTranslateConfirmed: Bool = false
+    var otpQuickPasteHotkeyEnabled: Bool = true
+    var otpQuickPasteShortcut: OtpShortcut = .default
     var showTranslationBar: Bool = false
     var translationDisplayMode: TranslationDisplayMode = .original
     var activeTranslationTarget: TranslationTargetLanguage = .zhHans
@@ -112,25 +254,79 @@ final class AppStore {
     var pendingSystemTranslation: PendingSystemTranslation? = nil
     var systemTranslationRequestNonce: Int = 0
     private var translationCache: [String: EmailTranslationResult] = [:]
+    private var autoTranslateTask: Task<Void, Never>? = nil
+    private var manuallyDismissedTranslationMessageId: String? = nil
 
-    // UI Overlays
+    // UI Overlays & Preferences
+    var selectedAppearance: AppAppearance = .system
+    var listDensity: ListDensity = .comfortable
     var showCommandPalette: Bool = false
+    var showEmptyTrashConfirm: Bool = false
     var selectedSettingsTab: SettingsTab = .general
+    var pendingOpenSettingsOnLaunch: Bool = false
+    var launchOpenCompose: Bool = false
     var activeUndoToast: UndoToast? = nil
     var copiedToastLabel: String? = nil
     var copiedToastValue: String? = nil
+    var actionError: String? = nil
+    var lastComposeError: String? = nil
+    var downloadingAttachmentKeys: Set<String> = []
+    var cancelingOutboxIds: Set<String> = []
+    var onRestoreComposeWindow: (() -> Void)? = nil
     var composeState: ComposeDraftState = ComposeDraftState()
-    var quickLookURL: URL? = nil
+
+    // Sync Progress Feedback
+    var syncActivity: SyncActivityState? = nil
+    var syncingAccountIds: Set<String> = []
+    private var isBatchSyncingAll: Bool = false
+    private var batchTargetAccountIds: Set<String> = []
+    private var batchCompletedAccountIds: Set<String> = []
+    private var batchAccountProgress: [String: Double] = [:]
+    var isSyncing: Bool {
+        !syncingAccountIds.isEmpty || syncActivity?.phase == .syncing
+    }
+    private var syncDismissTask: Task<Void, Never>? = nil
+    private var errorDismissTask: Task<Void, Never>? = nil
+    private var sentDraftCache: [String: ComposeDraftState] = [:]
+    private var loadMessagesGeneration: Int = 0
+    private var pinnedMessageIdForNextLoad: String? = nil
 
     private var eventTask: Task<Void, Never>?
     private var launchLanguageOverride: AppLanguage?
+    private var launchAppearanceOverride: AppAppearance?
+    private var launchDensityOverride: ListDensity?
+    private let launchDemoMode: Bool
+    private let launchDemoSyncing: Bool
+    private let launchOpenPalette: Bool
+    private let launchOpenTranslation: Bool
+    private let launchOpenAi: Bool
+
+    var effectiveAppearance: AppAppearance {
+        launchAppearanceOverride ?? selectedAppearance
+    }
+
+    var effectiveListDensity: ListDensity {
+        launchDensityOverride ?? listDensity
+    }
 
     var selectedLanguage: AppLanguage {
         AppLanguage.from(code: settings.language)
     }
 
+    var effectiveLanguage: AppLanguage {
+        launchLanguageOverride ?? selectedLanguage
+    }
+
     var effectiveLocaleCode: String {
-        (launchLanguageOverride ?? selectedLanguage).resolveLocaleCode()
+        effectiveLanguage.resolveLocaleCode()
+    }
+
+    private var shouldPersistLanguagePreference: Bool {
+        !isDemoMode && !launchDemoMode && launchLanguageOverride == nil
+    }
+
+    private var shouldReduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     var effectiveLocale: Locale {
@@ -170,7 +366,26 @@ final class AppStore {
         self.appliedConnectionMode = mode
         self.appliedRemoteBaseURL = baseURL
         self.appliedRemoteToken = token
-        self.launchLanguageOverride = Self.parseLaunchLanguageOverride()
+        let launchOptions = PlumeLaunchOptions.parse(
+            arguments: CommandLine.arguments,
+            environment: ProcessInfo.processInfo.environment
+        )
+        self.launchLanguageOverride = launchOptions.language
+        self.launchAppearanceOverride = launchOptions.appearance
+        self.launchDensityOverride = launchOptions.listDensity
+        self.launchDemoMode = launchOptions.demoMode
+        self.launchDemoSyncing = launchOptions.demoSyncing
+        self.launchOpenPalette = launchOptions.openPalette
+        self.launchOpenTranslation = launchOptions.openTranslation
+        self.launchOpenAi = launchOptions.openAi
+        if let sf = launchOptions.smartFolder {
+            self.selection = .smart(sf)
+        }
+        if let tabRaw = launchOptions.openSettingsTab, let tab = SettingsTab(rawValue: tabRaw) {
+            self.selectedSettingsTab = tab
+            self.pendingOpenSettingsOnLaunch = true
+        }
+        self.launchOpenCompose = launchOptions.openCompose
 
         let initialConfig: ConnectionConfig
         if mode == "remote", let url = URL(string: baseURL) {
@@ -184,21 +399,176 @@ final class AppStore {
            let parsed = TranslationEngine(rawValue: savedEngine) {
             self.preferredTranslationEngine = parsed
         }
-    }
-
-    private static func parseLaunchLanguageOverride() -> AppLanguage? {
-        let args = CommandLine.arguments
-        if let idx = args.firstIndex(of: "--lang"), idx + 1 < args.count {
-            let val = args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !val.isEmpty {
-                return AppLanguage.from(code: val)
+        self.autoTranslateForeignEmails = defaults.bool(forKey: "plume.autoTranslateForeignEmails")
+        self.composeTranslateLocalOnly = defaults.bool(forKey: "plume.composeTranslateLocalOnly")
+        self.composeCloudTranslateConfirmed = defaults.bool(forKey: "plume.composeCloudTranslateConfirmed")
+        self.otpQuickPasteHotkeyEnabled = defaults.object(forKey: "plume.otpQuickPasteHotkeyEnabled") as? Bool ?? true
+        if let shortcutData = defaults.data(forKey: "plume.otpQuickPasteShortcut"),
+           let decoded = try? JSONDecoder().decode(OtpShortcut.self, from: shortcutData) {
+            self.otpQuickPasteShortcut = decoded
+        }
+        if let savedAppearance = defaults.string(forKey: "plume.appearance") {
+            self.selectedAppearance = AppAppearance.from(code: savedAppearance)
+        }
+        if let savedDensity = defaults.string(forKey: "plume.listDensity") {
+            self.listDensity = ListDensity.from(code: savedDensity)
+        }
+        NSApp?.appearance = self.effectiveAppearance.nsAppearance
+        OtpAutoPasteService.shared.onGlobalHotkeyTriggered = { [weak self] in
+            Task { @MainActor in
+                await self?.pasteLatestOtpIntoActiveApp()
             }
         }
-        if let envLang = ProcessInfo.processInfo.environment["PLUME_LANG"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !envLang.isEmpty {
-            return AppLanguage.from(code: envLang)
+        if ProcessInfo.processInfo.environment["PLUME_NO_HOTKEY"] != "1" {
+            OtpAutoPasteService.shared.configureGlobalHotkey(
+                enabled: self.otpQuickPasteHotkeyEnabled,
+                shortcut: self.otpQuickPasteShortcut
+            )
         }
-        return nil
+    }
+
+    func setOtpQuickPasteHotkeyEnabled(_ enabled: Bool) {
+        otpQuickPasteHotkeyEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "plume.otpQuickPasteHotkeyEnabled")
+        if ProcessInfo.processInfo.environment["PLUME_NO_HOTKEY"] != "1" {
+            OtpAutoPasteService.shared.configureGlobalHotkey(
+                enabled: enabled,
+                shortcut: otpQuickPasteShortcut
+            )
+        }
+    }
+
+    func setOtpQuickPasteShortcut(_ shortcut: OtpShortcut) {
+        otpQuickPasteShortcut = shortcut
+        if let data = try? JSONEncoder().encode(shortcut) {
+            UserDefaults.standard.set(data, forKey: "plume.otpQuickPasteShortcut")
+        }
+        if ProcessInfo.processInfo.environment["PLUME_NO_HOTKEY"] != "1" {
+            OtpAutoPasteService.shared.configureGlobalHotkey(
+                enabled: otpQuickPasteHotkeyEnabled,
+                shortcut: shortcut
+            )
+        }
+    }
+
+    func showError(_ message: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        errorDismissTask?.cancel()
+        withAnimation(PlumeMotion.snappy) {
+            copiedToastLabel = nil
+            copiedToastValue = nil
+            actionError = trimmed
+        }
+        errorDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, !Task.isCancelled, self.actionError == trimmed else { return }
+            withAnimation(PlumeMotion.snappy) {
+                self.actionError = nil
+            }
+        }
+    }
+
+    func dismissError() {
+        errorDismissTask?.cancel()
+        errorDismissTask = nil
+        withAnimation(PlumeMotion.snappy) {
+            actionError = nil
+        }
+    }
+
+    var preferredAccountId: String {
+        if case .folder(let accountId, _, _) = selection,
+           accounts.contains(where: { $0.id == accountId }) {
+            return accountId
+        }
+        if !composeState.accountId.isEmpty,
+           accounts.contains(where: { $0.id == composeState.accountId }) {
+            return composeState.accountId
+        }
+        return accounts.first?.id ?? ""
+    }
+
+    private func shouldResetUnreadFilter(for selection: SidebarSelection) -> Bool {
+        switch selection {
+        case .smart(let sf):
+            switch sf {
+            case .drafts, .sent, .trash, .archive, .scheduled, .tempMail:
+                return true
+            default:
+                return false
+            }
+        case .folder(let accountId, let path, _):
+            if let folder = folders.first(where: { $0.accountId == accountId && $0.path == path }) {
+                switch folder.specialUse {
+                case .drafts, .sent, .trash, .archive, .all:
+                    return true
+                default:
+                    return false
+                }
+            }
+            let lower = path.lowercased()
+            return lower.contains("draft")
+                || lower.contains("sent")
+                || lower.contains("trash")
+                || lower.contains("deleted")
+                || lower.contains("bin")
+                || lower.contains("archive")
+        }
+    }
+
+    func selectSidebar(_ newSelection: SidebarSelection) {
+        let hadSearch = !searchText.isEmpty || remoteSearch
+        let previousUnreadOnly = unreadOnly
+        pinnedMessageIdForNextLoad = nil
+        searchText = ""
+        remoteSearch = false
+        if shouldResetUnreadFilter(for: newSelection) {
+            unreadOnly = false
+        }
+        let changedSelection = selection != newSelection
+        selection = newSelection
+        if !changedSelection && (hadSearch || previousUnreadOnly != unreadOnly) {
+            Task { await loadMessages() }
+        }
+    }
+
+    func openMessageInInbox(id: String) {
+        searchText = ""
+        remoteSearch = false
+        unreadOnly = false
+        pinnedMessageIdForNextLoad = id
+        selection = .smart(.unifiedInbox)
+        selectSingleMessage(id)
+        Task {
+            await loadMessages(preservingMessageId: id)
+            if selectedMessageId == id && selectedDetail?.summary.id != id {
+                await loadMessageDetail(id: id, allowRemote: false)
+            }
+        }
+    }
+
+    func deleteAccount(id: String) async -> Bool {
+        do {
+            try await client.deleteAccount(id: id)
+            if case .folder(let aid, _, _) = selection, aid == id {
+                selection = .smart(.unifiedInbox)
+            }
+            async let accts = client.listAccounts()
+            async let flds = client.listFolders()
+            accounts = (try? await accts) ?? accounts.filter { $0.id != id }
+            folders = (try? await flds) ?? folders.filter { $0.accountId != id }
+            if composeState.accountId == id {
+                composeState.accountId = accounts.first?.id ?? ""
+            }
+            await refreshCounts()
+            await loadMessages()
+            showActionToast(l("toast.account_deleted"))
+            return true
+        } catch {
+            showError(error.localizedDescription)
+            return false
+        }
     }
 
     func setLanguage(_ language: AppLanguage) async {
@@ -206,30 +576,452 @@ final class AppStore {
         settings.language = language.rawValue
         UserDefaults.standard.set(language.rawValue, forKey: "plume.language")
         NotificationService.shared.configure(localeCode: effectiveLocaleCode)
-        _ = try? await client.updateSettings(settings)
+        do {
+            let updated = try await client.updateSettings(settings)
+            settings = updated
+        } catch {
+            showError(error.localizedDescription)
+        }
     }
 
     func persistSettings() async {
-        UserDefaults.standard.set(settings.language, forKey: "plume.language")
-        if let updated = try? await client.updateSettings(settings) {
-            settings = updated
+        if shouldPersistLanguagePreference {
+            UserDefaults.standard.set(settings.language, forKey: "plume.language")
+        }
+        do {
+            settings = try await client.updateSettings(settings)
+        } catch {
+            showError(error.localizedDescription)
         }
     }
 
     func syncAccount(_ id: String) async {
-        try? await client.syncAccount(id: id)
+        guard !isBatchSyncingAll, !syncingAccountIds.contains(id) else { return }
+        syncDismissTask?.cancel()
+        let acctLabel = accounts.first(where: { $0.id == id })?.displayName
+        withAnimation(PlumeMotion.snappy) {
+            syncingAccountIds.insert(id)
+            syncActivity = SyncActivityState(
+                phase: .syncing,
+                accountId: id,
+                accountLabel: acctLabel,
+                currentFolderLabel: nil,
+                completedSteps: 0,
+                totalSteps: 0,
+                progressFraction: 0,
+                newMessagesCount: 0
+            )
+        }
+        do {
+            let synced = try await client.syncAccount(id: id)
+            await refreshAll()
+            let finalSteps = max(syncActivity?.totalSteps ?? 1, 1)
+            withAnimation(PlumeMotion.standard) {
+                syncingAccountIds.remove(id)
+                syncActivity = SyncActivityState(
+                    phase: .completed(newCount: synced),
+                    accountId: id,
+                    accountLabel: acctLabel,
+                    currentFolderLabel: nil,
+                    completedSteps: finalSteps,
+                    totalSteps: finalSteps,
+                    progressFraction: 1.0,
+                    newMessagesCount: synced
+                )
+            }
+            scheduleSyncActivityDismiss(afterSeconds: 2.4)
+        } catch {
+            withAnimation(PlumeMotion.standard) {
+                syncingAccountIds.remove(id)
+                syncActivity = SyncActivityState(
+                    phase: .failed(message: error.localizedDescription),
+                    accountId: id,
+                    accountLabel: acctLabel,
+                    currentFolderLabel: nil,
+                    completedSteps: syncActivity?.completedSteps ?? 0,
+                    totalSteps: syncActivity?.totalSteps ?? 0,
+                    progressFraction: syncActivity?.progressFraction ?? 0,
+                    newMessagesCount: syncActivity?.newMessagesCount ?? 0
+                )
+            }
+            scheduleSyncActivityDismiss(afterSeconds: 5.0)
+        }
+    }
+
+    func syncAllAccounts() async {
+        let targetAccounts = accounts.filter(\.enabled)
+        await syncAccountsBatch(targetAccounts)
+    }
+
+    func retryFailedAccounts(_ accountIds: [String]) async {
+        let idSet = Set(accountIds)
+        let targets = accounts.filter { $0.enabled && idSet.contains($0.id) }
+        if targets.isEmpty {
+            await syncAllAccounts()
+        } else {
+            await syncAccountsBatch(targets)
+        }
+    }
+
+    private func syncAccountsBatch(_ targetAccounts: [AccountInfo]) async {
+        guard !isSyncing else { return }
+        syncDismissTask?.cancel()
+
+        if targetAccounts.isEmpty || !isConnected {
+            withAnimation(PlumeMotion.snappy) {
+                syncActivity = SyncActivityState(
+                    phase: .syncing,
+                    accountId: nil,
+                    accountLabel: l("sync.status.syncing_all"),
+                    currentFolderLabel: nil,
+                    completedSteps: 0,
+                    totalSteps: 0,
+                    progressFraction: 0,
+                    newMessagesCount: 0
+                )
+            }
+            await refreshAll()
+            withAnimation(PlumeMotion.standard) {
+                if isConnected {
+                    syncActivity = SyncActivityState(
+                        phase: .completed(newCount: 0),
+                        accountId: nil,
+                        accountLabel: nil,
+                        currentFolderLabel: nil,
+                        completedSteps: 1,
+                        totalSteps: 1,
+                        progressFraction: 1.0,
+                        newMessagesCount: 0
+                    )
+                } else {
+                    syncActivity = SyncActivityState(
+                        phase: .failed(message: statusError ?? l("status.offline")),
+                        accountId: nil,
+                        accountLabel: nil,
+                        currentFolderLabel: nil,
+                        completedSteps: 0,
+                        totalSteps: 0,
+                        progressFraction: 0,
+                        newMessagesCount: 0
+                    )
+                }
+            }
+            scheduleSyncActivityDismiss(afterSeconds: isConnected ? 2.4 : 5.0)
+            return
+        }
+
+        // Single account: preserve rich folder-by-folder progress
+        if targetAccounts.count == 1, let only = targetAccounts.first {
+            await syncAccount(only.id)
+            return
+        }
+
+        // Multiple accounts: sync concurrently with aggregated account-level progress
+        let totalCount = targetAccounts.count
+        let batchLabel = lf("sync.status.syncing_accounts_count", Int64(totalCount))
+        isBatchSyncingAll = true
+        batchTargetAccountIds = Set(targetAccounts.map(\.id))
+        batchCompletedAccountIds = []
+        batchAccountProgress = Dictionary(uniqueKeysWithValues: targetAccounts.map { ($0.id, 0.0) })
+        defer {
+            isBatchSyncingAll = false
+            batchTargetAccountIds = []
+            batchCompletedAccountIds = []
+            batchAccountProgress = [:]
+            for acct in targetAccounts {
+                syncingAccountIds.remove(acct.id)
+            }
+            if Task.isCancelled && syncActivity?.phase == .syncing {
+                syncActivity = nil
+            }
+        }
+
+        withAnimation(PlumeMotion.snappy) {
+            for acct in targetAccounts {
+                syncingAccountIds.insert(acct.id)
+            }
+            syncActivity = SyncActivityState(
+                phase: .syncing,
+                accountId: nil,
+                accountLabel: batchLabel,
+                currentFolderLabel: nil,
+                completedSteps: 0,
+                totalSteps: totalCount,
+                progressFraction: 0.06,
+                newMessagesCount: 0
+            )
+        }
+
+        struct AccountSyncOutcome: Sendable {
+            let id: String
+            let displayName: String
+            let syncedCount: Int?
+            let errorMessage: String?
+        }
+
+        let apiClient = self.client
+        var totalSynced = 0
+        var succeededCount = 0
+        var failures: [(id: String, name: String, error: String)] = []
+
+        await withTaskGroup(of: AccountSyncOutcome.self) { group in
+            for acct in targetAccounts {
+                let acctId = acct.id
+                let acctName = acct.displayName
+                group.addTask {
+                    do {
+                        let count = try await apiClient.syncAccount(id: acctId)
+                        return AccountSyncOutcome(id: acctId, displayName: acctName, syncedCount: count, errorMessage: nil)
+                    } catch {
+                        return AccountSyncOutcome(id: acctId, displayName: acctName, syncedCount: nil, errorMessage: error.localizedDescription)
+                    }
+                }
+            }
+
+            for await outcome in group {
+                if let count = outcome.syncedCount {
+                    totalSynced += count
+                    succeededCount += 1
+                } else {
+                    failures.append((
+                        id: outcome.id,
+                        name: outcome.displayName,
+                        error: outcome.errorMessage ?? l("sync.status.failed")
+                    ))
+                }
+                batchCompletedAccountIds.insert(outcome.id)
+                batchAccountProgress[outcome.id] = 1.0
+                let avgFraction = batchAccountProgress.values.reduce(0, +) / Double(max(totalCount, 1))
+                withAnimation(.easeOut(duration: 0.22)) {
+                    syncingAccountIds.remove(outcome.id)
+                    if var current = syncActivity, current.phase == .syncing {
+                        current.completedSteps = batchCompletedAccountIds.count
+                        current.progressFraction = max(current.progressFraction, min(0.98, avgFraction))
+                        current.newMessagesCount = totalSynced
+                        syncActivity = current
+                    }
+                }
+            }
+        }
+
         await refreshAll()
+        guard !Task.isCancelled else { return }
+
+        let failureSummary = failures
+            .map { "\($0.name): \($0.error)" }
+            .joined(separator: "\n")
+        let failedIds = failures.map(\.id)
+
+        withAnimation(PlumeMotion.standard) {
+            if failures.isEmpty {
+                syncActivity = SyncActivityState(
+                    phase: .completed(newCount: totalSynced),
+                    accountId: nil,
+                    accountLabel: nil,
+                    currentFolderLabel: nil,
+                    completedSteps: totalCount,
+                    totalSteps: totalCount,
+                    progressFraction: 1.0,
+                    newMessagesCount: totalSynced
+                )
+            } else if succeededCount > 0 {
+                syncActivity = SyncActivityState(
+                    phase: .partialFailure(
+                        newCount: totalSynced,
+                        failedCount: failures.count,
+                        totalCount: totalCount,
+                        summary: failureSummary
+                    ),
+                    accountId: nil,
+                    accountLabel: nil,
+                    currentFolderLabel: nil,
+                    completedSteps: succeededCount,
+                    totalSteps: totalCount,
+                    progressFraction: 1.0,
+                    newMessagesCount: totalSynced,
+                    failedAccountIds: failedIds
+                )
+            } else {
+                syncActivity = SyncActivityState(
+                    phase: .failed(message: failureSummary.isEmpty ? l("sync.status.failed") : failureSummary),
+                    accountId: nil,
+                    accountLabel: nil,
+                    currentFolderLabel: nil,
+                    completedSteps: 0,
+                    totalSteps: totalCount,
+                    progressFraction: 0,
+                    newMessagesCount: totalSynced,
+                    failedAccountIds: failedIds
+                )
+            }
+        }
+        scheduleSyncActivityDismiss(afterSeconds: failures.isEmpty ? 2.4 : 6.0)
+    }
+
+    private func scheduleSyncActivityDismiss(afterSeconds seconds: Double) {
+        syncDismissTask?.cancel()
+        let nanos = UInt64(seconds * 1_000_000_000)
+        syncDismissTask = Task {
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            if syncActivity?.phase != .syncing {
+                withAnimation(PlumeMotion.standard) {
+                    syncActivity = nil
+                }
+            }
+        }
+    }
+
+    func setAppearance(_ appearance: AppAppearance) {
+        launchAppearanceOverride = nil
+        selectedAppearance = appearance
+        UserDefaults.standard.set(appearance.rawValue, forKey: "plume.appearance")
+        NSApp?.appearance = appearance.nsAppearance
+    }
+
+    func setListDensity(_ density: ListDensity) {
+        launchDensityOverride = nil
+        listDensity = density
+        UserDefaults.standard.set(density.rawValue, forKey: "plume.listDensity")
+    }
+
+    func toggleDarkMode(currentColorScheme: ColorScheme) {
+        setAppearance(currentColorScheme == .dark ? .light : .dark)
     }
 
     func bootstrap() async {
+        NSApp?.appearance = effectiveAppearance.nsAppearance
         NotificationService.shared.configure(localeCode: effectiveLocaleCode)
-        let demoRequested = CommandLine.arguments.contains("--demo")
-            || ProcessInfo.processInfo.environment["PLUME_DEMO"] == "1"
         if connectionMode == "local" {
-            await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: demoRequested)
+            await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: launchDemoMode)
         }
         await refreshAll()
+        if launchDemoSyncing {
+            let demoAcct = accounts.first
+            if let aid = demoAcct?.id {
+                syncingAccountIds.insert(aid)
+            }
+            syncActivity = SyncActivityState(
+                phase: .syncing,
+                accountId: demoAcct?.id,
+                accountLabel: demoAcct?.displayName,
+                currentFolderLabel: SpecialUse.flagged.localizedTitle(localeCode: effectiveLocaleCode) ?? "Starred",
+                completedSteps: 3,
+                totalSteps: 8,
+                progressFraction: 0.42,
+                newMessagesCount: 2
+            )
+        }
+        await applyLaunchPreviewOverrides()
         startEventLoop()
+    }
+
+    private func applyLaunchPreviewOverrides() async {
+        let isDemo = launchDemoMode || isDemoMode
+        let isZh = effectiveLocaleCode.hasPrefix("zh")
+
+        if launchOpenTranslation, let detail = selectedDetail {
+            if manuallyDismissedTranslationMessageId == detail.summary.id {
+            manuallyDismissedTranslationMessageId = nil
+        }
+        showTranslationBar = true
+            if isDemo {
+                let target: TranslationTargetLanguage = isZh ? .zhHans : .en
+                activeTranslationTarget = target
+                activeTranslationEngine = .system
+                translationDisplayMode = .translated
+                translationLoading = false
+                translationError = nil
+
+                let sourceParagraphs = EmailTranslationHelper.extractParagraphs(
+                    textBody: detail.textBody,
+                    fallbackHTML: detail.htmlBody
+                )
+                let fallbackOriginal = sourceParagraphs.isEmpty
+                    ? [detail.summary.snippet.isEmpty ? detail.summary.subject : detail.summary.snippet]
+                    : Array(sourceParagraphs.prefix(4))
+                let zhDemoMap: [String] = [
+                    "你好 jiabinfeng！",
+                    "检测到一次新的登录尝试，由于系统未能识别当前设备，需要您进行额外验证。",
+                    "验证码：482910",
+                    "该验证码将在 15 分钟后失效。如非本人操作，请立即更新您的账户密码。"
+                ]
+                let enDemoMap: [String] = [
+                    "Hi jiabinfeng!",
+                    "A sign-in attempt requires further verification because this device was not recognized.",
+                    "Verification code: 482910",
+                    "This code expires in 15 minutes. If you did not attempt to sign in, update your password immediately."
+                ]
+                let translatedParagraphs: [TranslatedParagraph] = fallbackOriginal.enumerated().map { idx, orig in
+                    let translatedText: String
+                    if isZh {
+                        translatedText = idx < zhDemoMap.count ? zhDemoMap[idx] : "请查收以上邮件内容并根据需要及时处理。"
+                    } else {
+                        translatedText = idx < enDemoMap.count ? enDemoMap[idx] : "Please review the message details above."
+                    }
+                    return TranslatedParagraph(id: idx, original: orig, translated: translatedText)
+                }
+                let translatedSubject: String = {
+                    if isZh {
+                        if detail.summary.subject.contains("Please verify your device") {
+                            return "[GitHub] 请验证您的设备"
+                        }
+                        return "译文：\(detail.summary.subject)"
+                    } else {
+                        return "Translated: \(detail.summary.subject)"
+                    }
+                }()
+                activeTranslation = EmailTranslationResult(
+                    messageId: detail.summary.id,
+                    engine: .system,
+                    sourceLanguageCode: isZh ? "en" : "zh-Hans",
+                    targetLanguage: target,
+                    translatedSubject: translatedSubject,
+                    paragraphs: translatedParagraphs
+                )
+            } else {
+                await requestTranslation(for: detail)
+            }
+        }
+
+        if launchOpenAi {
+            showAiPanel = true
+            if isDemo && aiSummary == nil {
+                aiLoading = false
+                aiError = nil
+                if isZh {
+                    aiSummary = AiSummaryResult(
+                        tldr: "发件人希望确认下周二上午 10:00 的产品发布评审时间，并同步最终版测试清单。",
+                        bulletPoints: [
+                            "核心交付项已完成内部验收，等待最终签核。",
+                            "如周二时间冲突，可顺延至周三下午进行。",
+                            "需在周四前确认发布公告文案与回滚方案。"
+                        ]
+                    )
+                    aiTodos = [
+                        AiTodoItem(task: "确认周二 10:00 发布评审会议时间", dueHint: "今天 18:00 前"),
+                        AiTodoItem(task: "审阅并签核最终版发布测试清单", dueHint: "本周四")
+                    ]
+                } else {
+                    aiSummary = AiSummaryResult(
+                        tldr: "The sender asks to confirm Tuesday 10:00 AM for the launch review and align on the final release checklist.",
+                        bulletPoints: [
+                            "Core deliverables passed internal QA and await final sign-off.",
+                            "Wednesday afternoon is available as an alternate slot.",
+                            "Release notes and rollback checklist should be locked before Thursday."
+                        ]
+                    )
+                    aiTodos = [
+                        AiTodoItem(task: "Confirm Tuesday 10:00 AM launch review slot", dueHint: "Today 6:00 PM"),
+                        AiTodoItem(task: "Review and sign off final release checklist", dueHint: "Thursday")
+                    ]
+                }
+            }
+        }
+
+        if launchOpenPalette {
+            showCommandPalette = true
+        }
     }
 
     func applyConnectionSettings() async {
@@ -250,6 +1042,22 @@ final class AppStore {
             await client.updateConfig(.localSocket(path: localSocketPath))
         }
         await refreshAll()
+        if launchDemoSyncing {
+            let demoAcct = accounts.first
+            if let aid = demoAcct?.id {
+                syncingAccountIds.insert(aid)
+            }
+            syncActivity = SyncActivityState(
+                phase: .syncing,
+                accountId: demoAcct?.id,
+                accountLabel: demoAcct?.displayName,
+                currentFolderLabel: SpecialUse.flagged.localizedTitle(localeCode: effectiveLocaleCode) ?? "Starred",
+                completedSteps: 3,
+                totalSteps: 8,
+                progressFraction: 0.42,
+                newMessagesCount: 2
+            )
+        }
         startEventLoop()
     }
 
@@ -269,19 +1077,27 @@ final class AppStore {
             async let set = client.getSettings()
             async let otps = client.listOtps()
             async let trusted = client.listTrustedSenders()
+            async let senderPrefs = client.listSenderPreferences()
             async let aliases = client.listTempAliases()
-            async let outbox = client.listOutbox(pendingOnly: false)
+            async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
+            async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
 
             accounts = try await accts
             folders = try await flds
             presets = try await pr
             settings = try await set
-            UserDefaults.standard.set(settings.language, forKey: "plume.language")
+            if shouldPersistLanguagePreference {
+                UserDefaults.standard.set(settings.language, forKey: "plume.language")
+            }
             NotificationService.shared.configure(localeCode: effectiveLocaleCode)
             otpRecords = try await otps
             trustedSenders = try await trusted
+            if let loadedSenderPrefs = try? await senderPrefs {
+                replaceSenderPreferences(loadedSenderPrefs)
+            }
             tempAliases = try await aliases
             outboxItems = try await outbox
+            recentUnreadMessages = (try? await recentUnread) ?? recentUnreadMessages
 
             if composeState.accountId.isEmpty, let first = accounts.first {
                 composeState.accountId = first.id
@@ -297,108 +1113,299 @@ final class AppStore {
         }
     }
 
-    func loadMessages() async {
+    func loadMessages(preservingMessageId: String? = nil) async {
+        loadMessagesGeneration += 1
+        let generation = loadMessagesGeneration
+        let targetSelection = selection
+        let targetSearch = searchText
+        let targetRemoteSearch = remoteSearch
+        let targetUnreadOnly = unreadOnly
+
         isLoadingMessages = true
-        defer { isLoadingMessages = false }
+        defer {
+            if generation == loadMessagesGeneration {
+                isLoadingMessages = false
+            }
+        }
         do {
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let accountFilter: String? = if case .folder(let aid, _, _) = selection { aid } else { nil }
-                messages = try await client.searchMessages(query: searchText, accountId: accountFilter, remote: remoteSearch)
+            var fetchedMessages: [MessageSummary] = []
+            var fetchedOutbox: [OutboxItem]? = nil
+            var fetchedAliases: [TempAlias]? = nil
+            var fetchedTempMessages: [TempMessage]? = nil
+            var resolvedAliasId = selectedTempAliasId
+
+            if !targetSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let accountFilter: String? = if case .folder(let aid, _, _) = targetSelection { aid } else { nil }
+                let rawResults = try await client.searchMessages(query: targetSearch, accountId: accountFilter, remote: targetRemoteSearch)
+                fetchedMessages = MessageDateGroup.filterMessages(rawResults, unreadOnly: targetUnreadOnly)
             } else {
-                switch selection {
+                switch targetSelection {
                 case .smart(let sf):
                     if sf == .scheduled {
-                        outboxItems = try await client.listOutbox(pendingOnly: true)
-                        if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
-                            selectedOutboxId = outboxItems.first?.id
-                        } else if selectedOutboxId == nil {
-                            selectedOutboxId = outboxItems.first?.id
-                        }
-                        messages = []
+                        fetchedOutbox = try await client.listOutbox(pendingOnly: true)
                     } else if sf == .tempMail {
-                        tempAliases = try await client.listTempAliases()
-                        if let aid = selectedTempAliasId ?? tempAliases.first?.id {
-                            selectedTempAliasId = aid
-                            tempMessages = try await client.listTempMessages(aliasId: aid)
+                        let aliases = try await client.listTempAliases()
+                        fetchedAliases = aliases
+                        if let aid = resolvedAliasId ?? aliases.first?.id {
+                            resolvedAliasId = aid
+                            fetchedTempMessages = try await client.listTempMessages(aliasId: aid)
                         }
-                        messages = []
                     } else {
-                        messages = try await client.listMessages(smartFolder: sf, unreadOnly: unreadOnly, limit: 80)
+                        fetchedMessages = try await client.listMessages(smartFolder: sf, unreadOnly: targetUnreadOnly, limit: 80)
                     }
                 case .folder(let accountId, let path, _):
-                    messages = try await client.listMessages(accountId: accountId, folder: path, unreadOnly: unreadOnly, limit: 80)
+                    fetchedMessages = try await client.listMessages(accountId: accountId, folder: path, unreadOnly: targetUnreadOnly, limit: 80)
                 }
             }
 
-            if let sel = selectedMessageId, !messages.contains(where: { $0.id == sel }) {
-                selectedMessageId = messages.first?.id
-            } else if selectedMessageId == nil {
-                selectedMessageId = messages.first?.id
+            guard generation == loadMessagesGeneration else { return }
+
+            if let fetchedOutbox {
+                outboxItems = fetchedOutbox
+                if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
+                    selectedOutboxId = outboxItems.first?.id
+                } else if selectedOutboxId == nil {
+                    selectedOutboxId = outboxItems.first?.id
+                }
             }
-            if let mid = selectedMessageId {
-                await loadMessageDetail(id: mid, allowRemote: false)
+            if let fetchedAliases {
+                tempAliases = fetchedAliases
+                selectedTempAliasId = resolvedAliasId
+                if let fetchedTempMessages {
+                    tempMessages = fetchedTempMessages
+                }
+            }
+            messages = fetchedMessages
+
+            let validIds = Set(messages.map(\.id))
+            let preserveId = preservingMessageId ?? pinnedMessageIdForNextLoad
+            let pruned = selectedMessageIds.intersection(validIds)
+            if let preserveId {
+                pinnedMessageIdForNextLoad = nil
+                selectSingleMessage(preserveId)
+            } else if !pruned.isEmpty {
+                selectedMessageIds = pruned
+                if pruned.count == 1 {
+                    selectedMessageId = pruned.first
+                } else {
+                    selectedMessageId = nil
+                    selectedDetail = nil
+                    threadMessages = []
+                }
+            } else if let sel = selectedMessageId, validIds.contains(sel) {
+                selectedMessageIds = [sel]
             } else {
+                selectSingleMessage(messages.first?.id)
+            }
+
+            if let mid = selectedMessageId {
+                let keepRemote = (selectedDetail?.summary.id == mid) ? (selectedDetail?.remoteAllowed ?? false) : false
+                await loadMessageDetail(id: mid, allowRemote: keepRemote)
+            } else if selectedMessageIds.isEmpty {
                 selectedDetail = nil
                 threadMessages = []
             }
         } catch {
-            statusError = error.localizedDescription
+            if generation == loadMessagesGeneration {
+                statusError = error.localizedDescription
+                if isConnected {
+                    showError(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func applyOptimisticRead(for summary: MessageSummary) {
+        var readSummary = summary
+        readSummary.isRead = true
+        replaceMessage(readSummary)
+        recentUnreadMessages.removeAll { $0.id == summary.id }
+        if let fIdx = folders.firstIndex(where: { $0.accountId == summary.accountId && $0.path == summary.folderPath }) {
+            if folders[fIdx].unreadCount > 0 {
+                folders[fIdx].unreadCount -= 1
+            }
+            if folders[fIdx].specialUse == .inbox && smartCounts.unifiedInbox > 0 {
+                smartCounts.unifiedInbox -= 1
+            }
+        } else if summary.folderPath.lowercased() == "inbox", smartCounts.unifiedInbox > 0 {
+            smartCounts.unifiedInbox -= 1
+        }
+        if let aIdx = accounts.firstIndex(where: { $0.id == summary.accountId }), accounts[aIdx].unreadCount > 0 {
+            accounts[aIdx].unreadCount -= 1
+        }
+        if totalUnread > 0 {
+            totalUnread -= 1
+            updateDockBadge(totalUnread)
+        }
+    }
+
+    private func sendReadFlagInBackground(for unreadSummary: MessageSummary) {
+        let messageId = unreadSummary.id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let updated = try await self.client.setFlags(messageId: messageId, read: true)
+                self.replaceMessage(updated)
+                await self.refreshCounts()
+            } catch {
+                var reverted = unreadSummary
+                reverted.isRead = false
+                self.replaceMessage(reverted)
+                await self.refreshCounts()
+                self.showError(error.localizedDescription)
+            }
         }
     }
 
     func loadMessageDetail(id: String, allowRemote: Bool) async {
         let switchedMessage = selectedDetail?.summary.id != id
-        aiSummary = nil
-        aiTranslation = nil
-        aiTodos = []
-        aiError = nil
+        autoSummarizeTask?.cancel()
+        autoSummarizeTask = nil
+        autoTranslateTask?.cancel()
+        autoTranslateTask = nil
         if switchedMessage {
-            showTranslationBar = false
-            translationDisplayMode = .original
-            activeTranslation = nil
-            translationLoading = false
-            translationError = nil
-            pendingSystemTranslation = nil
+            cancelActiveSummaryStream()
+            manuallyDismissedTranslationMessageId = nil
+            PlumeMotion.perform(PlumeMotion.keyboard) {
+                streamingSummaryRawText = ""
+                aiSummary = nil
+                aiTodos = []
+                aiError = nil
+                aiLoading = false
+                showTranslationBar = false
+                translationDisplayMode = .original
+                activeTranslation = nil
+                translationLoading = false
+                translationError = nil
+                pendingSystemTranslation = nil
+            }
         }
+
+        let cachedUnread = messages.first(where: { $0.id == id && !$0.isRead })
+        if let unreadSummary = cachedUnread {
+            applyOptimisticRead(for: unreadSummary)
+            sendReadFlagInBackground(for: unreadSummary)
+        }
+
         do {
-            let detail = try await client.readMessage(id: id, allowRemote: allowRemote)
+            var detail = try await client.readMessage(id: id, allowRemote: allowRemote)
+            guard selectedMessageId == id else { return }
+            if cachedUnread != nil {
+                detail.summary.isRead = true
+            } else if !detail.summary.isRead {
+                let unreadSummary = detail.summary
+                detail.summary.isRead = true
+                applyOptimisticRead(for: unreadSummary)
+                sendReadFlagInBackground(for: unreadSummary)
+            }
             selectedDetail = detail
-            threadMessages = (try? await client.getThread(messageId: id)) ?? []
-            if !detail.summary.isRead {
-                let updated = try? await client.setFlags(messageId: id, read: true)
-                if let updated, let idx = messages.firstIndex(where: { $0.id == id }) {
-                    messages[idx] = updated
+            let fetchedThread = (try? await client.getThread(messageId: id)) ?? []
+            guard selectedMessageId == id else { return }
+            threadMessages = fetchedThread
+            if !detail.summary.isDraft,
+               !showTranslationBar,
+               selectedMessageId == id {
+                let sample = detail.summary.subject + "\n" + (detail.textBody.isEmpty ? (detail.sanitizedHtml ?? "") : detail.textBody)
+                let nativeTarget = defaultTranslationTarget
+                let senderPref = senderPreference(for: detail.summary.from.address)
+                let resolved = SenderPreferenceResolver.resolve(
+                    senderPreference: senderPref,
+                    globalAutoTranslateForeign: autoTranslateForeignEmails,
+                    globalEngine: preferredTranslationEngine,
+                    textSample: sample,
+                    nativeTarget: nativeTarget,
+                    sessionManualAutoTranslate: manuallyDismissedTranslationMessageId == id ? false : nil
+                )
+                if resolved.shouldAutoTranslate {
+                    autoTranslateTask = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: 180_000_000)
+                        guard let self,
+                              !Task.isCancelled,
+                              self.selectedMessageId == id,
+                              !self.showTranslationBar,
+                              let currentDetail = self.selectedDetail,
+                              currentDetail.summary.id == id else {
+                            return
+                        }
+                        self.translationDisplayMode = resolved.displayMode
+                        await self.requestTranslation(
+                            for: currentDetail,
+                            target: resolved.targetLanguage,
+                            engine: resolved.engine
+                        )
+                    }
                 }
-                if let st = try? await client.status() {
-                    totalUnread = st.totalUnread
-                    smartCounts = st.smartCounts
-                    updateDockBadge(st.totalUnread)
+            }
+            if settings.ai.enabled,
+               settings.ai.autoSummarize,
+               !detail.summary.isDraft,
+               aiSummary == nil,
+               selectedMessageId == id {
+                autoSummarizeTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let self,
+                          !Task.isCancelled,
+                          self.selectedMessageId == id,
+                          self.settings.ai.enabled,
+                          self.settings.ai.autoSummarize else {
+                        return
+                    }
+                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: self.shouldReduceMotion) {
+                        self.showAiPanel = true
+                    }
+                    await self.runAiSummarize(expectedMessageId: id)
                 }
             }
         } catch {
             statusError = error.localizedDescription
+            if isConnected {
+                showError(error.localizedDescription)
+            }
         }
     }
 
     func copyOtp(_ code: String) {
         copyWithToast(value: code, label: l("toast.copied_otp"))
+        NotificationService.shared.dismissOtpNotifications(forCode: code)
+    }
+
+    func pasteLatestOtpIntoActiveApp() async {
+        let code = otpRecords.first?.code
+            ?? tempMessages.first(where: { $0.otpCode != nil })?.otpCode
+        guard let code, !code.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let result = await OtpAutoPasteService.shared.pasteCodeIntoActiveApp(
+            code,
+            restoreClipboard: true,
+            waitForModifierRelease: true,
+            initialDelayMs: 30
+        )
+        if result == .pasted {
+            NotificationService.shared.dismissOtpNotifications(forCode: code)
+        } else if result == .needsAccessibilityPermission {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(code, forType: .string)
+            OtpAutoPasteService.shared.requestAccessibilityPrompt()
+        }
     }
 
     func copyTempAlias(_ address: String) {
         copyWithToast(value: address, label: l("toast.copied_alias"))
     }
 
-    private func copyWithToast(value: String, label: String) {
+    func copyWithToast(value: String, label: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
-        withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             copiedToastLabel = label
             copiedToastValue = value
         }
         Task {
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             if copiedToastValue == value && copiedToastLabel == label {
-                withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                     copiedToastLabel = nil
                     copiedToastValue = nil
                 }
@@ -407,77 +1414,572 @@ final class AppStore {
     }
 
     func toggleStar(_ msg: MessageSummary) async {
-        if let updated = try? await client.setFlags(messageId: msg.id, starred: !msg.isStarred) {
-            replaceMessage(updated)
+        let newStarred = !msg.isStarred
+        let viewingStarred: Bool = {
+            switch selection {
+            case .smart(.starred):
+                return true
+            case .folder(let aid, let path, _):
+                return folders.first(where: { $0.accountId == aid && $0.path == path })?.specialUse == .flagged
+            default:
+                return false
+            }
+        }()
+
+        let removedIndex = messages.firstIndex(where: { $0.id == msg.id })
+        let wasSelected = selectedMessageId == msg.id || selectedMessageIds.contains(msg.id)
+
+        if viewingStarred && !newStarred {
+            withAnimation(PlumeMotion.snappy) {
+                messages.removeAll { $0.id == msg.id }
+            }
+            if wasSelected {
+                if messages.isEmpty {
+                    selectSingleMessage(nil)
+                    selectedDetail = nil
+                    threadMessages = []
+                } else {
+                    let nextIdx = min(removedIndex ?? 0, messages.count - 1)
+                    let nextId = messages[nextIdx].id
+                    selectSingleMessage(nextId)
+                    Task { await loadMessageDetail(id: nextId, allowRemote: false) }
+                }
+            }
+        } else {
+            var optimistic = msg
+            optimistic.isStarred = newStarred
+            replaceMessage(optimistic)
+        }
+        showActionToast(l(newStarred ? "toast.starred" : "toast.unstarred"))
+
+        do {
+            let updated = try await client.setFlags(messageId: msg.id, starred: newStarred)
+            if !viewingStarred || updated.isStarred {
+                replaceMessage(updated)
+            }
             await refreshCounts()
+        } catch {
+            if viewingStarred && !newStarred {
+                withAnimation(PlumeMotion.snappy) {
+                    if !messages.contains(where: { $0.id == msg.id }) {
+                        let insertAt = min(removedIndex ?? 0, messages.count)
+                        messages.insert(msg, at: insertAt)
+                    }
+                }
+                if wasSelected {
+                    selectSingleMessage(msg.id)
+                    Task { await loadMessageDetail(id: msg.id, allowRemote: false) }
+                }
+            } else {
+                replaceMessage(msg)
+            }
+            showError(error.localizedDescription)
         }
     }
 
     func toggleRead(_ msg: MessageSummary) async {
-        if let updated = try? await client.setFlags(messageId: msg.id, read: !msg.isRead) {
-            replaceMessage(updated)
-            await refreshCounts()
+        await setMessagesRead([msg], isRead: !msg.isRead)
+    }
+
+    func toggleNeedsReply(_ msg: MessageSummary) async {
+        await setMessagesNeedsReply([msg], needsReply: !msg.needsReply)
+    }
+
+    func setMessagesNeedsReply(_ targets: [MessageSummary], needsReply: Bool) async {
+        guard !targets.isEmpty else { return }
+        let snapshots = targets
+        let targetIds = Set(targets.map(\.id))
+        let viewingNeedsReply: Bool = {
+            if case .smart(.needsReply) = selection { return true }
+            return false
+        }()
+
+        if viewingNeedsReply && !needsReply {
+            messages.removeAll { targetIds.contains($0.id) }
+            selectedMessageIds.subtract(targetIds)
+            if let sel = selectedMessageId, targetIds.contains(sel) {
+                let nextId = messages.first?.id
+                selectSingleMessage(nextId)
+                if let nextId {
+                    await loadMessageDetail(id: nextId, allowRemote: false)
+                } else {
+                    selectedDetail = nil
+                }
+            }
+        } else {
+            for target in targets {
+                var updated = target
+                updated.needsReply = needsReply
+                replaceMessage(updated)
+            }
         }
+
+        do {
+            if snapshots.count == 1, let only = snapshots.first {
+                _ = try await client.setFlags(messageId: only.id, needsReply: needsReply)
+            } else {
+                _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), needsReply: needsReply)
+            }
+        } catch {
+            if viewingNeedsReply && !needsReply {
+                await loadMessages(preservingMessageId: selectedMessageId)
+            } else {
+                for orig in snapshots {
+                    replaceMessage(orig)
+                }
+            }
+            showError(error.localizedDescription)
+        }
+        await refreshCounts()
+    }
+
+    func setMessagesRead(_ targets: [MessageSummary], isRead: Bool) async {
+        guard !targets.isEmpty else { return }
+        let snapshots = targets
+        let targetIds = Set(targets.map(\.id))
+        for target in targets {
+            var updated = target
+            updated.isRead = isRead
+            replaceMessage(updated)
+        }
+        if isRead {
+            recentUnreadMessages.removeAll { targetIds.contains($0.id) }
+        }
+        if targets.count > 1 {
+            showActionToast(l(isRead ? "toast.marked_read" : "toast.marked_unread"))
+        }
+
+        do {
+            _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), read: isRead)
+        } catch {
+            for orig in snapshots {
+                replaceMessage(orig)
+            }
+            showError(error.localizedDescription)
+        }
+        await refreshCounts()
+    }
+
+    func toggleStar(_ targets: [MessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        if targets.count == 1, let only = targets.first {
+            await toggleStar(only)
+            return
+        }
+        let targetStar = targets.contains { !$0.isStarred }
+        let snapshots = targets
+        for target in targets {
+            var updated = target
+            updated.isStarred = targetStar
+            replaceMessage(updated)
+        }
+        showActionToast(l(targetStar ? "toast.starred" : "toast.unstarred"))
+        do {
+            _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), starred: targetStar)
+        } catch {
+            for orig in snapshots {
+                replaceMessage(orig)
+            }
+            showError(error.localizedDescription)
+        }
+        await refreshCounts()
+    }
+
+    func isMessageInTrash(_ msg: MessageSummary) -> Bool {
+        if let folder = folders.first(where: { $0.accountId == msg.accountId && $0.path == msg.folderPath }) {
+            if folder.specialUse == .trash { return true }
+        }
+        let lower = msg.folderPath.lowercased()
+        return lower.contains("trash") || lower.contains("deleted") || lower.contains("bin")
+    }
+
+    func isMessageInArchive(_ msg: MessageSummary) -> Bool {
+        if let folder = folders.first(where: { $0.accountId == msg.accountId && $0.path == msg.folderPath }) {
+            if folder.specialUse == .archive || folder.specialUse == .all { return true }
+        }
+        let lower = msg.folderPath.lowercased()
+        return lower.contains("archive") || lower.contains("all mail")
+    }
+
+    func showActionToast(_ label: String) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+            copiedToastLabel = label
+            copiedToastValue = ""
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if copiedToastLabel == label && copiedToastValue == "" {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+                    copiedToastLabel = nil
+                    copiedToastValue = nil
+                }
+            }
+        }
+    }
+
+    private func optimisticallyRemove(ids: Set<String>) -> [(index: Int, message: MessageSummary)] {
+        guard !ids.isEmpty else { return [] }
+        var removed: [(index: Int, message: MessageSummary)] = []
+        for (idx, msg) in messages.enumerated() where ids.contains(msg.id) {
+            removed.append((idx, msg))
+        }
+        guard !removed.isEmpty else { return [] }
+
+        let firstRemovedIdx = removed[0].index
+        let affectedSelection = (selectedMessageId.map { ids.contains($0) } ?? false)
+            || !selectedMessageIds.isDisjoint(with: ids)
+
+        withAnimation(PlumeMotion.snappy) {
+            messages.removeAll { ids.contains($0.id) }
+            recentUnreadMessages.removeAll { ids.contains($0.id) }
+            // Optimistically decrement sidebar folder & account counts so badges react in 0ms.
+            for entry in removed {
+                let m = entry.message
+                if let idx = folders.firstIndex(where: { $0.accountId == m.accountId && $0.path == m.folderPath }) {
+                    if folders[idx].totalCount > 0 {
+                        folders[idx].totalCount -= 1
+                    }
+                    if !m.isRead && folders[idx].unreadCount > 0 {
+                        folders[idx].unreadCount -= 1
+                    }
+                }
+                if !m.isRead {
+                    if let aIdx = accounts.firstIndex(where: { $0.id == m.accountId }), accounts[aIdx].unreadCount > 0 {
+                        accounts[aIdx].unreadCount -= 1
+                    }
+                    if totalUnread > 0 {
+                        totalUnread -= 1
+                    }
+                }
+            }
+            updateDockBadge(totalUnread)
+        }
+
+        if affectedSelection {
+            if messages.isEmpty {
+                selectSingleMessage(nil)
+                selectedDetail = nil
+                threadMessages = []
+            } else {
+                let nextIdx = min(firstRemovedIdx, messages.count - 1)
+                let nextId = messages[nextIdx].id
+                selectSingleMessage(nextId)
+                Task { await loadMessageDetail(id: nextId, allowRemote: false) }
+            }
+        }
+        return removed
+    }
+
+    private func rollbackRemoved(_ removed: [(index: Int, message: MessageSummary)]) {
+        guard !removed.isEmpty else { return }
+        let sorted = removed.sorted(by: { $0.index < $1.index })
+        withAnimation(PlumeMotion.snappy) {
+            for entry in sorted {
+                if !messages.contains(where: { $0.id == entry.message.id }) {
+                    let insertAt = min(entry.index, messages.count)
+                    messages.insert(entry.message, at: insertAt)
+                }
+            }
+        }
+        if selectedMessageId == nil, let first = sorted.first?.message.id {
+            selectSingleMessage(first)
+            Task { await loadMessageDetail(id: first, allowRemote: false) }
+        }
+        Task { await refreshCounts() }
     }
 
     func archiveMessage(_ msg: MessageSummary) async {
-        if (try? await client.moveMessage(messageId: msg.id, toFolder: "Archive")) != nil {
-            messages.removeAll { $0.id == msg.id }
-            if selectedMessageId == msg.id {
-                selectedMessageId = messages.first?.id
-                if let next = selectedMessageId {
-                    await loadMessageDetail(id: next, allowRemote: false)
-                } else {
-                    selectedDetail = nil
-                }
-            }
-            await refreshCounts()
+        await archiveMessages([msg])
+    }
+
+    func archiveMessages(_ targets: [MessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        let ids = Set(targets.map(\.id))
+        let removed = optimisticallyRemove(ids: ids)
+        showActionToast(
+            targets.count == 1
+                ? l("toast.archived")
+                : lf("toast.batch_archived", Int64(targets.count))
+        )
+
+        do {
+            _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: "Archive")
+        } catch {
+            rollbackRemoved(removed)
+            showError(error.localizedDescription)
         }
+        await refreshCounts()
+    }
+
+    func moveToInbox(_ msg: MessageSummary) async {
+        await moveMessagesToInbox([msg])
+    }
+
+    func moveMessagesToInbox(_ targets: [MessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        let ids = Set(targets.map(\.id))
+        let removed = optimisticallyRemove(ids: ids)
+        showActionToast(
+            targets.count == 1
+                ? l("toast.moved_to_inbox")
+                : lf("toast.batch_moved_to_inbox", Int64(targets.count))
+        )
+
+        do {
+            _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: "INBOX")
+        } catch {
+            rollbackRemoved(removed)
+            showError(error.localizedDescription)
+        }
+        await refreshCounts()
     }
 
     func deleteMessage(_ msg: MessageSummary) async {
-        if (try? await client.deleteMessage(messageId: msg.id)) != nil {
-            messages.removeAll { $0.id == msg.id }
-            if selectedMessageId == msg.id {
-                selectedMessageId = messages.first?.id
-                if let next = selectedMessageId {
-                    await loadMessageDetail(id: next, allowRemote: false)
-                } else {
-                    selectedDetail = nil
+        await deleteMessages([msg])
+    }
+
+    func deleteMessages(_ targets: [MessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        let allInTrash = targets.allSatisfy { isMessageInTrash($0) }
+        let ids = Set(targets.map(\.id))
+        let removed = optimisticallyRemove(ids: ids)
+        if targets.count == 1 {
+            showActionToast(l(allInTrash ? "toast.deleted_permanently" : "toast.moved_to_trash"))
+        } else {
+            showActionToast(lf(allInTrash ? "toast.batch_deleted_permanently" : "toast.batch_deleted", Int64(targets.count)))
+        }
+
+        do {
+            _ = try await client.batchDeleteMessages(messageIds: targets.map(\.id))
+        } catch {
+            rollbackRemoved(removed)
+            showError(error.localizedDescription)
+        }
+        await refreshCounts()
+    }
+
+    func emptyCurrentTrash() async {
+        guard isViewingTrash else { return }
+        let accountId = trashAccountIdForCurrentSelection
+        let previousMessages = messages
+        let previousSelection = selectedMessageIds
+        let previousDetail = selectedDetail
+        let previousFolders = folders
+
+        withAnimation(PlumeMotion.snappy) {
+            messages = []
+            selectSingleMessage(nil)
+            selectedDetail = nil
+            threadMessages = []
+            for idx in folders.indices {
+                let f = folders[idx]
+                let matchesAccount = (accountId == nil || f.accountId == accountId)
+                let lower = f.path.lowercased()
+                let isTrash = f.specialUse == .trash
+                    || lower.contains("trash")
+                    || lower.contains("deleted")
+                    || lower.contains("bin")
+                    || f.path.contains("已删除")
+                    || f.path.contains("废纸篓")
+                if matchesAccount && isTrash {
+                    folders[idx].totalCount = 0
+                    folders[idx].unreadCount = 0
                 }
             }
+        }
+        showActionToast(l("toast.emptied_trash"))
+
+        do {
+            _ = try await client.emptyTrash(accountId: accountId)
             await refreshCounts()
+        } catch {
+            withAnimation(PlumeMotion.snappy) {
+                messages = previousMessages
+                selectedMessageIds = previousSelection
+                selectedMessageId = previousSelection.count == 1 ? previousSelection.first : nil
+                selectedDetail = previousDetail
+                folders = previousFolders
+            }
+            showError(error.localizedDescription)
         }
     }
 
     func snoozeMessage(_ msg: MessageSummary, hours: Int) async {
-        let until = Int64(Date().timeIntervalSince1970) + Int64(hours * 3600)
-        if (try? await client.snoozeMessage(messageId: msg.id, untilTs: until)) != nil {
-            messages.removeAll { $0.id == msg.id }
+        await snoozeMessage(msg, until: Date().addingTimeInterval(TimeInterval(hours * 3600)))
+    }
+
+    func snoozeMessage(_ msg: MessageSummary, until: Date) async {
+        let untilTs = Int64(until.timeIntervalSince1970)
+        let removed = optimisticallyRemove(ids: [msg.id])
+        showActionToast(l("toast.snoozed"))
+        do {
+            _ = try await client.snoozeMessage(messageId: msg.id, untilTs: untilTs)
             await refreshCounts()
+        } catch {
+            rollbackRemoved(removed)
+            showError(error.localizedDescription)
         }
     }
 
     func trustSenderAndReload(_ sender: String) async {
-        try? await client.trustSender(sender)
-        trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
-        if let mid = selectedMessageId {
-            await loadMessageDetail(id: mid, allowRemote: true)
+        do {
+            try await client.trustSender(sender)
+            trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
+            showActionToast(l("toast.sender_trusted"))
+            if let mid = selectedMessageId {
+                await loadMessageDetail(id: mid, allowRemote: true)
+            }
+        } catch {
+            showError(error.localizedDescription)
         }
     }
 
     func untrustSender(_ sender: String) async {
-        try? await client.untrustSender(sender)
-        trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
+        do {
+            try await client.untrustSender(sender)
+            trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Per-Sender Reading Preferences
+
+    func senderPreference(for email: String) -> SenderPreference? {
+        let norm = SenderPreference.normalizedAddress(email)
+        guard !norm.isEmpty else { return nil }
+        return senderPreferencesByAddress[norm]
+    }
+
+    func resolvedLightPaperDefault(for senderAddr: String) -> Bool {
+        SenderPreferenceResolver.resolve(
+            senderPreference: senderPreference(for: senderAddr),
+            globalAutoTranslateForeign: autoTranslateForeignEmails,
+            globalEngine: preferredTranslationEngine,
+            textSample: "",
+            nativeTarget: defaultTranslationTarget
+        ).forceLightPaper
+    }
+
+    private func replaceSenderPreferences(_ list: [SenderPreference]) {
+        senderPreferences = list
+        senderPreferencesByAddress = Dictionary(
+            list.map { (SenderPreference.normalizedAddress($0.senderAddr), $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    private func upsertLocalSenderPreference(_ pref: SenderPreference?, forNormalizedAddress norm: String) {
+        if let pref, !pref.isEmpty {
+            senderPreferencesByAddress[norm] = pref
+            if let idx = senderPreferences.firstIndex(where: { SenderPreference.normalizedAddress($0.senderAddr) == norm }) {
+                senderPreferences[idx] = pref
+            } else {
+                senderPreferences.insert(pref, at: 0)
+            }
+        } else {
+            senderPreferencesByAddress.removeValue(forKey: norm)
+            senderPreferences.removeAll { SenderPreference.normalizedAddress($0.senderAddr) == norm }
+        }
+    }
+
+    func saveSenderLightPaperPreference(for senderAddr: String, forceLightPaper: Bool) async {
+        let norm = SenderPreference.normalizedAddress(senderAddr)
+        guard !norm.isEmpty else { return }
+
+        let seq = (senderPrefMutationSeq[norm] ?? 0) + 1
+        senderPrefMutationSeq[norm] = seq
+
+        let previous = senderPreferencesByAddress[norm]
+        var updated = previous ?? SenderPreference(senderAddr: norm)
+        updated.senderAddr = norm
+        updated.forceLightPaper = forceLightPaper ? true : nil
+
+        upsertLocalSenderPreference(updated.isEmpty ? nil : updated, forNormalizedAddress: norm)
+
+        do {
+            let persisted = try await client.upsertSenderPreference(updated)
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(persisted, forNormalizedAddress: norm)
+        } catch {
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(previous, forNormalizedAddress: norm)
+            showError(error.localizedDescription)
+        }
+    }
+
+    func rememberSenderTranslationPreference(
+        for senderAddr: String,
+        autoTranslate: Bool,
+        displayMode: TranslationDisplayMode?,
+        engine: TranslationEngine?
+    ) async {
+        let norm = SenderPreference.normalizedAddress(senderAddr)
+        guard !norm.isEmpty else { return }
+
+        let seq = (senderPrefMutationSeq[norm] ?? 0) + 1
+        senderPrefMutationSeq[norm] = seq
+
+        let previous = senderPreferencesByAddress[norm]
+        var updated = previous ?? SenderPreference(senderAddr: norm)
+        updated.senderAddr = norm
+        updated.autoTranslate = autoTranslate
+        updated.displayMode = displayMode?.rawValue
+        updated.engine = engine?.rawValue
+
+        upsertLocalSenderPreference(updated.isEmpty ? nil : updated, forNormalizedAddress: norm)
+
+        do {
+            let persisted = try await client.upsertSenderPreference(updated)
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(persisted, forNormalizedAddress: norm)
+            showActionToast(l("toast.sender_pref_saved"))
+        } catch {
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(previous, forNormalizedAddress: norm)
+            showError(error.localizedDescription)
+        }
+    }
+
+    func resetSenderPreference(for senderAddr: String) async {
+        let norm = SenderPreference.normalizedAddress(senderAddr)
+        guard !norm.isEmpty else { return }
+
+        let seq = (senderPrefMutationSeq[norm] ?? 0) + 1
+        senderPrefMutationSeq[norm] = seq
+
+        let previous = senderPreferencesByAddress[norm]
+        upsertLocalSenderPreference(nil, forNormalizedAddress: norm)
+
+        do {
+            _ = try await client.deleteSenderPreference(senderAddr: norm)
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            showActionToast(l("toast.sender_pref_reset"))
+        } catch {
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(previous, forNormalizedAddress: norm)
+            showError(error.localizedDescription)
+        }
     }
 
     func sendComposedEmail(sendAt: Date? = nil, followUpDays: Int? = nil) async -> Bool {
+        lastComposeError = nil
         let toAddrs = parseAddressList(composeState.to)
-        guard !toAddrs.isEmpty else { return false }
         let ccAddrs = parseAddressList(composeState.cc)
+        let invalidTo = toAddrs.filter { !AccountOnboardingHelper.isValidEmail($0.address) }
+        let invalidCc = ccAddrs.filter { !AccountOnboardingHelper.isValidEmail($0.address) }
+        if toAddrs.isEmpty || !invalidTo.isEmpty || !invalidCc.isEmpty {
+            let errMsg = l("compose.error.invalid_recipient")
+            lastComposeError = errMsg
+            showError(errMsg)
+            return false
+        }
+
         let acctId = composeState.accountId.isEmpty ? (accounts.first?.id ?? "work") : composeState.accountId
         let sendAtTs = sendAt.map { Int64($0.timeIntervalSince1970) }
         let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
+        var draftSnapshot = composeState
+        draftSnapshot.accountId = acctId
 
         do {
             let item = try await client.enqueueSend(
@@ -491,46 +1993,181 @@ final class AppStore {
                 sendAtTs: sendAtTs,
                 followUpAfterSecs: followUpSecs
             )
-            if item.status == .undoWindow, let until = item.undoUntilTs {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.92)) {
-                    activeUndoToast = UndoToast(id: item.id, subject: item.subject, undoUntilTs: until)
+            sentDraftCache[item.id] = draftSnapshot
+            let toastId = item.id
+            let toastSubject = item.subject
+            switch item.status {
+            case .undoWindow:
+                let until = item.undoUntilTs
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: until, phase: .undoWindow)
                 }
-                let toastId = item.id
-                let waitSecs = max(1, until - Int64(Date().timeIntervalSince1970) + 1)
-                Task {
+                let waitSecs = max(1, (until ?? Int64(Date().timeIntervalSince1970)) - Int64(Date().timeIntervalSince1970) + 1)
+                Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(waitSecs) * 1_000_000_000)
-                    if activeUndoToast?.id == toastId {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 1.0)) {
-                            activeUndoToast = nil
-                        }
-                    }
+                    await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
                 }
+            case .scheduled:
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .scheduled)
+                }
+                scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 2.0)
+            case .sent, .archivedInSent:
+                sentDraftCache.removeValue(forKey: toastId)
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sent)
+                }
+                scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 1.8)
+            case .failed:
+                let err = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines)
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .failed(err ?? ""))
+                }
+            case .queued, .sending:
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sending)
+                }
+                Task { [weak self] in
+                    await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
+                }
+            case .canceled:
+                break
+            }
+            if case .smart(.scheduled) = selection, isPendingOutboxStatus(item.status) {
+                outboxItems = (try? await client.listOutbox(pendingOnly: true)) ?? outboxItems
             }
             composeState = ComposeDraftState(accountId: acctId)
             await refreshCounts()
             return true
         } catch {
-            statusError = error.localizedDescription
+            lastComposeError = error.localizedDescription
+            showError(error.localizedDescription)
             return false
         }
     }
 
+    private func isPendingOutboxStatus(_ status: OutboxStatus) -> Bool {
+        switch status {
+        case .undoWindow, .scheduled, .queued, .sending:
+            return true
+        case .sent, .archivedInSent, .canceled, .failed:
+            return false
+        }
+    }
+
+    func dismissUndoToast() {
+        PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+            activeUndoToast = nil
+        }
+    }
+
+    private func scheduleUndoToastAutoDismiss(outboxId: String, delaySeconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+            guard let self, self.activeUndoToast?.id == outboxId else { return }
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: self.shouldReduceMotion) {
+                self.activeUndoToast = nil
+            }
+        }
+    }
+
+    private func trackOutboxDeliveryAfterUndo(outboxId: String) async {
+        guard activeUndoToast?.id == outboxId else { return }
+        if activeUndoToast?.phase == .undoWindow {
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast?.phase = .sending
+            }
+        }
+
+        // Poll outbox briefly until the daemon finishes SMTP delivery (up to ~12s).
+        for _ in 0..<20 {
+            guard activeUndoToast?.id == outboxId else { return }
+            if let items = try? await client.listOutbox(pendingOnly: false) {
+                if case .smart(.scheduled) = selection {
+                    outboxItems = items.filter { isPendingOutboxStatus($0.status) }
+                } else {
+                    outboxItems = items
+                }
+                if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
+                    selectedOutboxId = outboxItems.first?.id
+                }
+                if let current = items.first(where: { $0.id == outboxId }) {
+                    switch current.status {
+                    case .sent, .archivedInSent:
+                        sentDraftCache.removeValue(forKey: outboxId)
+                        PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                            activeUndoToast?.phase = .sent
+                        }
+                        await refreshCounts()
+                        scheduleUndoToastAutoDismiss(outboxId: outboxId, delaySeconds: 1.8)
+                        return
+                    case .failed:
+                        let err = current.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                            activeUndoToast?.phase = .failed(err)
+                        }
+                        await refreshCounts()
+                        return
+                    case .canceled:
+                        dismissUndoToast()
+                        return
+                    case .undoWindow, .queued, .sending, .scheduled:
+                        break
+                    }
+                }
+            }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+
+        // Still queued/sending after polling window: dismiss quietly without falsely claiming "Sent".
+        if activeUndoToast?.id == outboxId {
+            dismissUndoToast()
+        }
+    }
+
     func undoSend(outboxId: String) async {
-        if (try? await client.cancelSend(outboxId: outboxId)) != nil {
-            withAnimation(.spring(response: 0.28, dampingFraction: 1.0)) {
+        guard !cancelingOutboxIds.contains(outboxId) else { return }
+        cancelingOutboxIds.insert(outboxId)
+        defer { cancelingOutboxIds.remove(outboxId) }
+
+        do {
+            _ = try await client.cancelSend(outboxId: outboxId)
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
                 if activeUndoToast?.id == outboxId {
                     activeUndoToast = nil
                 }
             }
-            outboxItems = (try? await client.listOutbox(pendingOnly: false)) ?? outboxItems
+            let pendingOnly = (selection == .smart(.scheduled))
+            outboxItems = (try? await client.listOutbox(pendingOnly: pendingOnly)) ?? outboxItems.filter { $0.id != outboxId }
             if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
                 selectedOutboxId = outboxItems.first?.id
             }
+            if var cached = sentDraftCache.removeValue(forKey: outboxId) {
+                cached.sessionId = UUID()
+                composeState = cached
+                lastComposeError = nil
+                onRestoreComposeWindow?()
+            }
+            showActionToast(l("toast.send_canceled"))
             await refreshCounts()
+        } catch {
+            showError(error.localizedDescription)
         }
     }
 
+    func prepareNewCompose() {
+        cancelActiveDraftStream()
+        composeState = ComposeDraftState(accountId: preferredAccountId)
+        lastStreamedDraftBody = ""
+        draftStreamError = nil
+        lastDraftStreamRequest = nil
+        lastComposeError = nil
+    }
+
     func prepareReply(detail: MessageDetail, replyAll: Bool) {
+        cancelActiveDraftStream()
+        draftStreamError = nil
+        lastDraftStreamRequest = nil
         var toList = [detail.summary.from.address]
         if replyAll {
             toList.append(contentsOf: detail.summary.to.map(\.address))
@@ -542,27 +2179,97 @@ final class AppStore {
             Date.FormatStyle(date: .abbreviated, time: .shortened, locale: effectiveLocale)
         )
         let quoteHeader = lf("compose.reply_quote_header", formattedDate, detail.summary.from.displayLabel)
+        let detectedLanguage = detectComposeTargetLanguage(
+            from: detail.summary.subject + "\n" + detail.textBody
+        )
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,
             to: Array(Set(toList)).joined(separator: ", "),
             cc: replyAll ? detail.cc.map(\.address).joined(separator: ", ") : "",
             subject: subj,
             body: "\n\n\(quoteHeader)\n\(detail.textBody)",
-            inReplyTo: detail.summary.messageIdHeader
+            inReplyTo: detail.summary.messageIdHeader,
+            suggestedTranslateLanguage: detectedLanguage
         )
+        lastComposeError = nil
+    }
+
+    func prepareForward(detail: MessageDetail) {
+        cancelActiveDraftStream()
+        draftStreamError = nil
+        lastDraftStreamRequest = nil
+        let lowerSubj = detail.summary.subject.lowercased()
+        let subj = (lowerSubj.hasPrefix("fwd:") || lowerSubj.hasPrefix("fw:"))
+            ? detail.summary.subject
+            : "Fwd: \(detail.summary.subject)"
+        let formattedDate = detail.summary.date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: effectiveLocale)
+        )
+        let forwardHeader = lf(
+            "compose.forward_header",
+            detail.summary.from.displayLabel,
+            formattedDate,
+            detail.summary.subject
+        )
+        let detectedLanguage = detectComposeTargetLanguage(
+            from: detail.summary.subject + "\n" + detail.textBody
+        )
+        composeState = ComposeDraftState(
+            accountId: detail.summary.accountId,
+            to: "",
+            cc: "",
+            subject: subj,
+            body: "\n\n\(forwardHeader)\n\(detail.textBody)",
+            inReplyTo: nil,
+            draftUid: nil,
+            suggestedTranslateLanguage: detectedLanguage
+        )
+        lastComposeError = nil
+    }
+
+    func prepareEditDraft(detail: MessageDetail) {
+        cancelActiveDraftStream()
+        draftStreamError = nil
+        lastDraftStreamRequest = nil
+        let detectedLanguage = detectComposeTargetLanguage(
+            from: detail.summary.subject + "\n" + detail.textBody
+        )
+        composeState = ComposeDraftState(
+            accountId: detail.summary.accountId,
+            to: detail.summary.to.map(\.address).joined(separator: ", "),
+            cc: detail.cc.map(\.address).joined(separator: ", "),
+            subject: detail.summary.subject,
+            body: detail.textBody,
+            inReplyTo: nil,
+            draftUid: detail.summary.uid,
+            suggestedTranslateLanguage: detectedLanguage
+        )
+        lastComposeError = nil
     }
 
     func downloadAndPreviewAttachment(messageId: String, partId: String) async {
+        let key = "\(messageId):\(partId)"
+        guard !downloadingAttachmentKeys.contains(key) else { return }
+        downloadingAttachmentKeys.insert(key)
+        defer { downloadingAttachmentKeys.remove(key) }
+
         do {
             let res = try await client.downloadAttachment(messageId: messageId, partId: partId)
-            guard let data = Data(base64Encoded: res.dataBase64) else { return }
+            guard let data = Data(base64Encoded: res.dataBase64, options: .ignoreUnknownCharacters) else {
+                showError(lf("error.invalid_response", "Invalid attachment encoding"))
+                return
+            }
             let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("plume-preview", isDirectory: true)
-            try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-            let fileURL = tmpDir.appendingPathComponent(res.filename)
+            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            let rawName = (res.filename as NSString).lastPathComponent
+            let safeName = (rawName.isEmpty || rawName == "." || rawName == "..")
+                ? "attachment-\(partId)"
+                : rawName
+            let fileURL = tmpDir.appendingPathComponent(safeName)
             try data.write(to: fileURL)
             NSWorkspace.shared.open(fileURL)
         } catch {
-            statusError = error.localizedDescription
+            showError(error.localizedDescription)
         }
     }
 
@@ -577,18 +2284,69 @@ final class AppStore {
         UserDefaults.standard.set(engine.rawValue, forKey: "plume.translationEngine")
     }
 
+    func setAutoTranslateForeignEmails(_ enabled: Bool) {
+        autoTranslateForeignEmails = enabled
+        UserDefaults.standard.set(enabled, forKey: "plume.autoTranslateForeignEmails")
+    }
+
+    func setComposeTranslateLocalOnly(_ enabled: Bool) {
+        composeTranslateLocalOnly = enabled
+        UserDefaults.standard.set(enabled, forKey: "plume.composeTranslateLocalOnly")
+    }
+
+    func setComposeCloudTranslateConfirmed(_ confirmed: Bool) {
+        composeCloudTranslateConfirmed = confirmed
+        UserDefaults.standard.set(confirmed, forKey: "plume.composeCloudTranslateConfirmed")
+    }
+
     func requestTranslation(
         for detail: MessageDetail,
         target: TranslationTargetLanguage? = nil,
         engine: TranslationEngine? = nil
     ) async {
+        let paragraphs = EmailTranslationHelper.extractParagraphs(
+            textBody: detail.textBody,
+            fallbackHTML: detail.sanitizedHtml ?? detail.htmlBody
+        )
         let resolvedEngine = engine ?? preferredTranslationEngine
+        let htmlDocument: PreparedHtmlTranslation?
+        if let sanitized = detail.sanitizedHtml,
+           !sanitized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let prepared = EmailHtmlTranslator.prepare(html: sanitized)
+            htmlDocument = prepared.hasTranslatableContent ? prepared : nil
+        } else {
+            htmlDocument = nil
+        }
+
+        let detectionSample: String
+        if let htmlDocument, !htmlDocument.uniqueTexts.isEmpty {
+            detectionSample = detail.summary.subject + "\n" + htmlDocument.uniqueTexts.prefix(12).joined(separator: "\n")
+        } else if !paragraphs.isEmpty {
+            detectionSample = detail.summary.subject + "\n" + paragraphs.prefix(8).joined(separator: "\n")
+        } else {
+            detectionSample = detail.summary.subject + "\n" + detail.textBody
+        }
+
+        let detectedSourceId = EmailTranslationHelper.detectSourceLanguageIdentifier(for: detectionSample)
         let resolvedTarget = target ?? EmailTranslationHelper.smartTargetLanguage(
-            for: detail.summary.subject + "\n" + detail.textBody,
+            for: detectionSample,
             preferredDefault: defaultTranslationTarget
         )
+        let explicitSourceId: String? = {
+            guard let src = detectedSourceId else { return nil }
+            // Avoid passing source == target into Apple's TranslationSession
+            if src == resolvedTarget.rawValue { return nil }
+            if src.hasPrefix("zh-") && resolvedTarget.rawValue.hasPrefix("zh-") { return nil }
+            return src
+        }()
 
+        if manuallyDismissedTranslationMessageId == detail.summary.id {
+            manuallyDismissedTranslationMessageId = nil
+        }
         showTranslationBar = true
+        if translationDisplayMode == .original {
+            translationDisplayMode = .translated
+        }
         activeTranslationTarget = resolvedTarget
         activeTranslationEngine = resolvedEngine
         translationError = nil
@@ -597,18 +2355,22 @@ final class AppStore {
         if let cached = translationCache[cacheKey] {
             activeTranslation = cached
             translationLoading = false
-            if translationDisplayMode == .original {
-                translationDisplayMode = .bilingual
-            }
             return
         }
 
-        let paragraphs = EmailTranslationHelper.extractParagraphs(
-            textBody: detail.textBody,
-            fallbackHTML: detail.sanitizedHtml ?? detail.htmlBody
-        )
+        // Check persistent SQLite translation cache before invoking Apple Translation or AI API
+        if let persistedJson = try? await client.getTranslationCache(key: cacheKey),
+           let data = persistedJson.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode(EmailTranslationResult.self, from: data) {
+            guard selectedMessageId == detail.summary.id else { return }
+            translationCache[cacheKey] = decoded
+            activeTranslation = decoded
+            translationLoading = false
+            return
+        }
+
         let subjectTrimmed = detail.summary.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        if paragraphs.isEmpty && subjectTrimmed.isEmpty {
+        if paragraphs.isEmpty && htmlDocument == nil && subjectTrimmed.isEmpty {
             translationLoading = false
             translationError = l("translation.empty_content")
             return
@@ -620,6 +2382,8 @@ final class AppStore {
                 messageId: detail.summary.id,
                 subject: detail.summary.subject,
                 paragraphs: paragraphs,
+                htmlDocument: htmlDocument,
+                sourceLanguageIdentifier: explicitSourceId,
                 target: resolvedTarget
             )
             systemTranslationRequestNonce += 1
@@ -627,6 +2391,55 @@ final class AppStore {
             translationLoading = true
             pendingSystemTranslation = nil
             do {
+                if let htmlDocument {
+                    let chunks = EmailHtmlTranslator.encodeAiSegmentChunks(uniqueTexts: htmlDocument.uniqueTexts)
+                    var translatedSubject = detail.summary.subject
+                    var translatedHtmlMap: [Int: String] = [:]
+
+                    for (chunkIdx, chunk) in chunks.enumerated() {
+                        let res = try await client.aiTranslateText(
+                            subject: chunkIdx == 0 ? detail.summary.subject : "",
+                            body: chunk.payload,
+                            targetLanguage: resolvedTarget.aiLanguageCode
+                        )
+                        guard selectedMessageId == detail.summary.id else { return }
+                        if chunkIdx == 0 {
+                            let s = res.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !s.isEmpty {
+                                translatedSubject = s
+                            }
+                        }
+                        let decoded = EmailHtmlTranslator.decodeAiSegmentPayload(
+                            res.translatedBody,
+                            allowedIndices: Set(chunk.indices)
+                        )
+                        for (idx, text) in decoded {
+                            translatedHtmlMap[idx] = text
+                        }
+                    }
+
+                    if !translatedHtmlMap.isEmpty {
+                        let translatedHtml = htmlDocument.renderTranslatedHtml(translations: translatedHtmlMap)
+                        let bilingualHtml = htmlDocument.renderBilingualHtml(translations: translatedHtmlMap)
+                        let result = EmailTranslationResult(
+                            messageId: detail.summary.id,
+                            engine: .ai,
+                            sourceLanguageCode: detectedSourceId,
+                            targetLanguage: resolvedTarget,
+                            translatedSubject: translatedSubject,
+                            paragraphs: [],
+                            translatedHtml: translatedHtml,
+                            bilingualHtml: bilingualHtml
+                        )
+                        translationCache[cacheKey] = result
+                        persistTranslationCache(key: cacheKey, result: result)
+                        activeTranslation = result
+                        translationLoading = false
+                        return
+                    }
+                }
+
+                // Plain-text email or fallback when segment markers weren't returned
                 let res = try await client.aiTranslate(
                     messageId: detail.summary.id,
                     targetLanguage: resolvedTarget.aiLanguageCode
@@ -639,17 +2452,15 @@ final class AppStore {
                 let result = EmailTranslationResult(
                     messageId: detail.summary.id,
                     engine: .ai,
-                    sourceLanguageCode: nil,
+                    sourceLanguageCode: detectedSourceId,
                     targetLanguage: resolvedTarget,
                     translatedSubject: res.translatedSubject,
                     paragraphs: paired
                 )
                 translationCache[cacheKey] = result
+                persistTranslationCache(key: cacheKey, result: result)
                 activeTranslation = result
                 translationLoading = false
-                if translationDisplayMode == .original {
-                    translationDisplayMode = .bilingual
-                }
             } catch {
                 guard selectedMessageId == detail.summary.id else { return }
                 translationLoading = false
@@ -661,13 +2472,21 @@ final class AppStore {
     func completeSystemTranslation(_ result: EmailTranslationResult) {
         let cacheKey = "\(result.messageId)|\(result.engine.rawValue)|\(result.targetLanguage.rawValue)"
         translationCache[cacheKey] = result
+        persistTranslationCache(key: cacheKey, result: result)
         guard selectedMessageId == result.messageId else { return }
         activeTranslation = result
         translationLoading = false
         translationError = nil
         pendingSystemTranslation = nil
-        if translationDisplayMode == .original {
-            translationDisplayMode = .bilingual
+    }
+
+    private func persistTranslationCache(key: String, result: EmailTranslationResult) {
+        guard let data = try? JSONEncoder().encode(result),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        Task { [client] in
+            try? await client.setTranslationCache(key: key, contentJson: json)
         }
     }
 
@@ -679,6 +2498,7 @@ final class AppStore {
     }
 
     func dismissTranslation() {
+        manuallyDismissedTranslationMessageId = selectedMessageId
         showTranslationBar = false
         translationDisplayMode = .original
         translationLoading = false
@@ -688,93 +2508,290 @@ final class AppStore {
 
     // MARK: - AI Actions
 
-    func runAiSummarize() async {
-        guard let mid = selectedMessageId else { return }
-        aiLoading = true
-        aiError = nil
-        defer { aiLoading = false }
+    func setAiOutputLanguage(_ lang: AiOutputLanguage) async {
+        settings.ai.outputLanguage = lang.rawValue
         do {
-            aiSummary = try await client.aiSummarize(messageId: mid)
+            settings = try await client.updateSettings(settings)
         } catch {
-            aiError = error.localizedDescription
+            showError(error.localizedDescription)
         }
     }
 
-    func runAiTranslate(lang: String) async {
-        guard let mid = selectedMessageId else { return }
-        aiLoading = true
-        aiError = nil
-        defer { aiLoading = false }
-        do {
-            aiTranslation = try await client.aiTranslate(messageId: mid, targetLanguage: lang)
-        } catch {
-            aiError = error.localizedDescription
+    func cancelActiveSummaryStream() {
+        guard let streamId = activeSummaryStreamId else { return }
+        activeSummaryStreamId = nil
+        aiLoading = false
+        Task { [client] in
+            _ = try? await client.aiCancelStream(streamId: streamId)
         }
+    }
+
+    func cancelActiveDraftStream() {
+        guard let streamId = activeDraftStreamId else { return }
+        activeDraftStreamId = nil
+        Task { [client] in
+            _ = try? await client.aiCancelStream(streamId: streamId)
+        }
+    }
+
+    func notifyUserEditedDraftBody() {
+        guard activeDraftStreamId != nil else { return }
+        draftStreamYieldedToUser = true
+        cancelActiveDraftStream()
+    }
+
+    func runAiSummarize(expectedMessageId: String? = nil) async {
+        guard let mid = expectedMessageId ?? selectedMessageId else { return }
+        cancelActiveSummaryStream()
+        let streamId = UUID().uuidString
+        activeSummaryStreamId = streamId
+        streamingSummaryRawText = ""
+        aiSummary = nil
+        aiError = nil
+        aiLoading = true
+        do {
+            let res = try await client.aiSummarizeStream(
+                messageId: mid,
+                outputLanguage: settings.ai.outputLanguage,
+                streamId: streamId
+            )
+            guard activeSummaryStreamId == streamId, selectedMessageId == mid else { return }
+            if let cached = res.cached {
+                activeSummaryStreamId = nil
+                aiSummary = cached
+                aiLoading = false
+            } else if res.streamId != streamId {
+                activeSummaryStreamId = res.streamId
+            }
+        } catch {
+            guard activeSummaryStreamId == streamId, selectedMessageId == mid else { return }
+            activeSummaryStreamId = nil
+            aiError = error.localizedDescription
+            aiLoading = false
+        }
+    }
+
+    func startAiDraftReplyStream(detail: MessageDetail, instruction: String? = nil) async {
+        cancelActiveDraftStream()
+        let trimmed = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedInstruction = (trimmed?.isEmpty == false) ? trimmed : nil
+        let replySubject = detail.summary.subject.lowercased().hasPrefix("re:")
+            ? detail.summary.subject
+            : "Re: \(detail.summary.subject)"
+        let detectedLanguage = detectComposeTargetLanguage(
+            from: detail.summary.subject + "\n" + detail.textBody
+        )
+        let streamId = UUID().uuidString
+        activeDraftStreamId = streamId
+        draftStreamYieldedToUser = false
+        lastStreamedDraftBody = ""
+        draftStreamError = nil
+        lastDraftStreamRequest = (detail: detail, instruction: normalizedInstruction)
+        aiError = nil
+        lastComposeError = nil
+
+        composeState = ComposeDraftState(
+            accountId: detail.summary.accountId,
+            to: detail.summary.from.address,
+            subject: replySubject,
+            body: "",
+            inReplyTo: detail.summary.messageIdHeader,
+            suggestedTranslateLanguage: detectedLanguage
+        )
+        onRestoreComposeWindow?()
+
+        do {
+            let res = try await client.aiDraftReplyStream(
+                messageId: detail.summary.id,
+                instruction: normalizedInstruction,
+                outputLanguage: settings.ai.outputLanguage,
+                streamId: streamId
+            )
+            guard activeDraftStreamId == streamId else { return }
+            if res.streamId != streamId {
+                activeDraftStreamId = res.streamId
+            }
+            if !res.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               composeState.subject == replySubject {
+                composeState.subject = res.subject
+            }
+        } catch {
+            guard activeDraftStreamId == streamId else { return }
+            activeDraftStreamId = nil
+            draftStreamError = error.localizedDescription
+            aiError = error.localizedDescription
+            showError(error.localizedDescription)
+        }
+    }
+
+    func retryLastDraftReplyStream() async {
+        guard let req = lastDraftStreamRequest else { return }
+        await startAiDraftReplyStream(detail: req.detail, instruction: req.instruction)
     }
 
     func runAiTodos() async {
         guard let mid = selectedMessageId else { return }
         aiLoading = true
         aiError = nil
-        defer { aiLoading = false }
         do {
-            aiTodos = try await client.aiExtractTodos(messageId: mid)
+            let res = try await client.aiExtractTodos(
+                messageId: mid,
+                outputLanguage: settings.ai.outputLanguage
+            )
+            guard selectedMessageId == mid else { return }
+            aiTodos = res
+            aiLoading = false
         } catch {
+            guard selectedMessageId == mid else { return }
             aiError = error.localizedDescription
+            aiLoading = false
         }
     }
 
-    func runAiDraftReply() async -> AiDraftReplyResult? {
+    func runAiDraftReply(instruction: String? = nil) async -> AiDraftReplyResult? {
         guard let mid = selectedMessageId else { return nil }
         aiLoading = true
         aiError = nil
         defer { aiLoading = false }
+        let trimmed = instruction?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedInstruction = (trimmed?.isEmpty == false) ? trimmed : nil
         do {
-            return try await client.aiDraftReply(messageId: mid)
+            return try await client.aiDraftReply(
+                messageId: mid,
+                instruction: normalizedInstruction,
+                outputLanguage: settings.ai.outputLanguage
+            )
         } catch {
             aiError = error.localizedDescription
             return nil
         }
     }
 
+    // MARK: - Reading Shortcuts (Translation & AI)
+
+    func handleTranslateCycleShortcut() {
+        guard let detail = selectedDetail else { return }
+        if !showTranslationBar {
+            Task { await requestTranslation(for: detail) }
+            return
+        }
+        if activeTranslation?.messageId == detail.summary.id {
+            PlumeMotion.perform(PlumeMotion.keyboard) {
+                translationDisplayMode = translationDisplayMode.nextCycledMode
+            }
+        } else if !translationLoading {
+            Task { await requestTranslation(for: detail) }
+        }
+    }
+
+    func triggerAiSummarizeShortcut() {
+        guard selectedDetail != nil, !aiLoading else { return }
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            showAiPanel = true
+        }
+        Task { await runAiSummarize() }
+    }
+
+    func triggerAiTodosShortcut() {
+        guard selectedDetail != nil, !aiLoading else { return }
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            showAiPanel = true
+        }
+        Task { await runAiTodos() }
+    }
+
+    func triggerAiDraftReplyShortcut(instruction: String? = nil) {
+        guard let detail = selectedDetail else { return }
+        Task {
+            await startAiDraftReplyStream(detail: detail, instruction: instruction)
+        }
+    }
+
+    @discardableResult
+    func handleEscapeShortcut() -> Bool {
+        if isStreamingSummary {
+            cancelActiveSummaryStream()
+            return true
+        }
+        if showAiPanel {
+            PlumeMotion.perform(PlumeMotion.keyboard) {
+                showAiPanel = false
+            }
+            return true
+        }
+        if showTranslationBar {
+            PlumeMotion.perform(PlumeMotion.keyboard) {
+                dismissTranslation()
+            }
+            return true
+        }
+        return false
+    }
+
     // MARK: - Temp Mail
 
-    func createTempAlias(note: String, ttlSecs: UInt64) async {
-        if let alias = try? await client.createTempAlias(note: note.isEmpty ? nil : note, ttlSecs: ttlSecs) {
+    @discardableResult
+    func createTempAlias(note: String, ttlMinutes: Int) async -> Bool {
+        await createTempAlias(note: note, ttlSecs: UInt64(max(1, ttlMinutes)) * 60)
+    }
+
+    @discardableResult
+    func createTempAlias(note: String, ttlSecs: UInt64) async -> Bool {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let alias = try await client.createTempAlias(
+                note: trimmedNote.isEmpty ? nil : trimmedNote,
+                ttlSecs: ttlSecs
+            )
             tempAliases.insert(alias, at: 0)
             selectedTempAliasId = alias.id
             tempMessages = []
             copyTempAlias(alias.address)
             await refreshCounts()
+            return true
+        } catch {
+            showError(error.localizedDescription)
+            return false
         }
     }
 
     func selectTempAlias(_ aliasId: String) async {
         selectedTempAliasId = aliasId
-        tempMessages = (try? await client.listTempMessages(aliasId: aliasId)) ?? []
+        do {
+            tempMessages = try await client.listTempMessages(aliasId: aliasId)
+        } catch {
+            showError(error.localizedDescription)
+        }
     }
 
     func deleteTempAlias(_ aliasId: String) async {
-        try? await client.deleteTempAlias(id: aliasId)
-        tempAliases.removeAll { $0.id == aliasId }
-        if selectedTempAliasId == aliasId {
-            selectedTempAliasId = tempAliases.first?.id
-            if let next = selectedTempAliasId {
-                tempMessages = (try? await client.listTempMessages(aliasId: next)) ?? []
-            } else {
-                tempMessages = []
+        do {
+            try await client.deleteTempAlias(id: aliasId)
+            tempAliases.removeAll { $0.id == aliasId }
+            if selectedTempAliasId == aliasId {
+                selectedTempAliasId = tempAliases.first?.id
+                if let next = selectedTempAliasId {
+                    tempMessages = (try? await client.listTempMessages(aliasId: next)) ?? []
+                } else {
+                    tempMessages = []
+                }
             }
+            showActionToast(l("toast.alias_deleted"))
+            await refreshCounts()
+        } catch {
+            showError(error.localizedDescription)
         }
-        await refreshCounts()
     }
 
     func selectNextMessage(delta: Int) {
-        guard !messages.isEmpty else { return }
-        if let cur = selectedMessageId, let idx = messages.firstIndex(where: { $0.id == cur }) {
-            let next = max(0, min(messages.count - 1, idx + delta))
-            selectedMessageId = messages[next].id
-        } else {
-            selectedMessageId = messages.first?.id
+        guard let nextId = MessageDateGroup.steppedMessageId(
+            in: messages,
+            currentId: selectedMessageId,
+            delta: delta
+        ) else { return }
+        // Strictly 0ms keyboard selection (PlumeMotion.keyboard == nil)
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            selectSingleMessage(nextId)
         }
     }
 
@@ -788,10 +2805,24 @@ final class AppStore {
     }
 
     private func refreshCounts() async {
-        if let st = try? await client.status() {
+        async let statusTask = client.status()
+        async let accountsTask = client.listAccounts()
+        async let foldersTask = client.listFolders()
+        async let recentUnreadTask = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
+
+        if let st = try? await statusTask {
             totalUnread = st.totalUnread
             smartCounts = st.smartCounts
             updateDockBadge(st.totalUnread)
+        }
+        if let updatedAccounts = try? await accountsTask {
+            accounts = updatedAccounts
+        }
+        if let updatedFolders = try? await foldersTask {
+            folders = updatedFolders
+        }
+        if let updatedRecent = try? await recentUnreadTask {
+            recentUnreadMessages = updatedRecent
         }
     }
 
@@ -829,12 +2860,25 @@ final class AppStore {
                 )
             }
         case .newMessage(let msg):
-            if settings.notificationsEnabled {
-                NotificationService.shared.notifyNewMail(from: msg.from.displayLabel, subject: msg.subject, snippet: msg.snippet)
+            if settings.notificationsEnabled && msg.otpCode == nil {
+                NotificationService.shared.notifyNewMail(
+                    messageId: msg.id,
+                    from: msg.from.displayLabel,
+                    subject: msg.subject,
+                    snippet: msg.snippet
+                )
             }
-            Task { await loadMessages() }
+            Task {
+                await refreshCounts()
+                await loadMessages()
+            }
         case .outboxUpdated(let item):
-            if let idx = outboxItems.firstIndex(where: { $0.id == item.id }) {
+            if case .smart(.scheduled) = selection, !isPendingOutboxStatus(item.status) {
+                outboxItems.removeAll { $0.id == item.id }
+                if selectedOutboxId == item.id {
+                    selectedOutboxId = outboxItems.first?.id
+                }
+            } else if let idx = outboxItems.firstIndex(where: { $0.id == item.id }) {
                 outboxItems[idx] = item
             } else {
                 outboxItems.insert(item, at: 0)
@@ -846,17 +2890,205 @@ final class AppStore {
             if let code = msg.otpCode, settings.autoCopyOtp {
                 copyOtp(code)
             }
-        case .snoozeExpired, .messageUpdated, .accountStateChanged:
-            Task { await loadMessages() }
+        case .accountStateChanged(let accountId, let state, let error):
+            if let idx = accounts.firstIndex(where: { $0.id == accountId }) {
+                accounts[idx].state = state
+                accounts[idx].lastError = error
+            }
+            if state == .syncing {
+                syncDismissTask?.cancel()
+                withAnimation(PlumeMotion.snappy) {
+                    syncingAccountIds.insert(accountId)
+                    if !isBatchSyncingAll, syncActivity == nil || syncActivity?.phase != .syncing {
+                        syncActivity = SyncActivityState(
+                            phase: .syncing,
+                            accountId: accountId,
+                            accountLabel: accounts.first(where: { $0.id == accountId })?.displayName,
+                            currentFolderLabel: nil,
+                            completedSteps: 0,
+                            totalSteps: 0,
+                            progressFraction: 0,
+                            newMessagesCount: 0
+                        )
+                    }
+                }
+            } else if state == .connected || state == .error {
+                if !isBatchSyncingAll || !batchTargetAccountIds.contains(accountId) {
+                    syncingAccountIds.remove(accountId)
+                }
+                if state == .connected && !isBatchSyncingAll {
+                    Task { await loadMessages() }
+                }
+            }
+        case .syncProgress(let accountId, let folder, let synced, let folderDisplayName, let completedFolders, let totalFolders, let phase):
+            guard phase != "finished" else { break }
+
+            if isBatchSyncingAll {
+                if batchTargetAccountIds.contains(accountId),
+                   let total = totalFolders, total > 0 {
+                    let completed = completedFolders ?? 0
+                    let computedFraction = phase == "syncing_folder"
+                        ? min(0.96, (Double(completed) + 0.3) / Double(total))
+                        : min(1.0, Double(completed) / Double(total))
+                    batchAccountProgress[accountId] = max(batchAccountProgress[accountId] ?? 0, computedFraction)
+                    let avgFraction = batchAccountProgress.values.reduce(0, +) / Double(max(batchTargetAccountIds.count, 1))
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        if var current = syncActivity, current.phase == .syncing {
+                            current.progressFraction = max(current.progressFraction, min(0.98, avgFraction))
+                            syncActivity = current
+                        }
+                    }
+                }
+                break
+            }
+
+            // Ignore late trailing folder_done events that arrive after the RPC already settled.
+            if !syncingAccountIds.contains(accountId),
+               let currentPhase = syncActivity?.phase,
+               currentPhase != .syncing {
+                break
+            }
+
+            let total = totalFolders ?? syncActivity?.totalSteps ?? 0
+            let completed = completedFolders ?? syncActivity?.completedSteps ?? 0
+            let computedFraction: Double
+            if total > 0 {
+                if phase == "syncing_folder" {
+                    computedFraction = min(0.96, (Double(completed) + 0.3) / Double(total))
+                } else {
+                    computedFraction = min(1.0, Double(completed) / Double(total))
+                }
+            } else {
+                computedFraction = 0
+            }
+
+            let acctLabel = accounts.first(where: { $0.id == accountId })?.displayName
+            let folderLabel = resolvedSyncFolderLabel(
+                accountId: accountId,
+                folderPath: folder,
+                fallbackDisplayName: folderDisplayName
+            )
+            let sameAccount = syncActivity?.accountId == accountId && syncActivity?.phase == .syncing
+            let nextFraction = sameAccount ? max(syncActivity?.progressFraction ?? 0, computedFraction) : computedFraction
+            syncDismissTask?.cancel()
+            withAnimation(.easeOut(duration: 0.22)) {
+                syncingAccountIds.insert(accountId)
+                syncActivity = SyncActivityState(
+                    phase: .syncing,
+                    accountId: accountId,
+                    accountLabel: acctLabel,
+                    currentFolderLabel: folderLabel,
+                    completedSteps: completed,
+                    totalSteps: total,
+                    progressFraction: nextFraction,
+                    newMessagesCount: max(sameAccount ? (syncActivity?.newMessagesCount ?? 0) : 0, synced)
+                )
+            }
+        case .snoozeExpired:
+            Task {
+                await refreshCounts()
+                await loadMessages()
+            }
+        case .messageUpdated:
+            Task {
+                await refreshCounts()
+            }
+        case .aiStreamDelta(let streamId, let messageId, let kind, let delta):
+            if kind == "summarize" {
+                guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
+                streamingSummaryRawText.append(delta)
+                let parsed = AiStreamingSummaryParser.parse(streamingSummaryRawText)
+                if !parsed.tldr.isEmpty || !parsed.bulletPoints.isEmpty {
+                    aiSummary = parsed
+                }
+            } else if kind == "draft_reply" {
+                guard activeDraftStreamId == streamId, !draftStreamYieldedToUser else { break }
+                if composeState.body != lastStreamedDraftBody {
+                    notifyUserEditedDraftBody()
+                    break
+                }
+                composeState.body.append(delta)
+                lastStreamedDraftBody = composeState.body
+            }
+        case .aiStreamCompleted(let streamId, let messageId, let kind, let summaryResult, let draftResult):
+            if kind == "summarize" {
+                guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
+                if let summaryResult {
+                    aiSummary = summaryResult
+                } else if !streamingSummaryRawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    aiSummary = AiStreamingSummaryParser.parse(streamingSummaryRawText)
+                }
+                activeSummaryStreamId = nil
+                aiLoading = false
+            } else if kind == "draft_reply" {
+                guard activeDraftStreamId == streamId else { break }
+                if composeState.body != lastStreamedDraftBody {
+                    notifyUserEditedDraftBody()
+                    break
+                }
+                if !draftStreamYieldedToUser,
+                   let finalBody = draftResult?.body,
+                   !finalBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    composeState.body = finalBody
+                    lastStreamedDraftBody = finalBody
+                }
+                activeDraftStreamId = nil
+            }
+        case .aiStreamError(let streamId, let messageId, let kind, let error, let canceled):
+            if kind == "summarize" {
+                guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
+                activeSummaryStreamId = nil
+                aiLoading = false
+                if !canceled {
+                    aiError = error
+                }
+            } else if kind == "draft_reply" {
+                guard activeDraftStreamId == streamId else { break }
+                activeDraftStreamId = nil
+                if !canceled {
+                    draftStreamError = error
+                    aiError = error
+                    showError(error)
+                }
+            }
         default:
             break
         }
     }
 
+    private func resolvedSyncFolderLabel(accountId: String, folderPath: String, fallbackDisplayName: String?) -> String? {
+        if let matched = folders.first(where: { $0.accountId == accountId && $0.path == folderPath }) {
+            if let localized = matched.specialUse.localizedTitle(localeCode: effectiveLocaleCode) {
+                return localized
+            }
+            return stripGmailPrefix(matched.displayName)
+        }
+        let raw = (fallbackDisplayName?.isEmpty == false ? fallbackDisplayName : nil) ?? folderPath
+        let cleaned = stripGmailPrefix(raw)
+        if cleaned.isEmpty { return nil }
+        switch cleaned.lowercased() {
+        case "inbox": return SpecialUse.inbox.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        case "starred": return SpecialUse.flagged.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        case "sent": return SpecialUse.sent.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        case "drafts": return SpecialUse.drafts.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        case "trash": return SpecialUse.trash.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        case "archive": return SpecialUse.archive.localizedTitle(localeCode: effectiveLocaleCode) ?? cleaned
+        default: return cleaned
+        }
+    }
+
+    private func stripGmailPrefix(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["[Gmail]/", "[gmail]/", "[Google Mail]/", "[google mail]/"] {
+            if trimmed.hasPrefix(prefix) {
+                let rest = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty { return rest }
+            }
+        }
+        return trimmed
+    }
+
     private func parseAddressList(_ raw: String) -> [EmailAddress] {
-        raw.split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .map { EmailAddress(name: nil, address: $0) }
+        AccountOnboardingHelper.parseRecipientAddresses(raw)
     }
 }

@@ -177,6 +177,33 @@ public enum AccountOnboardingHelper {
         return true
     }
 
+    public static func parseRecipientAddress(_ raw: String) -> EmailAddress? {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return nil }
+        if let open = token.lastIndex(of: "<"),
+           let close = token.lastIndex(of: ">"),
+           open < close {
+            let trailing = token[token.index(after: close)...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trailing.isEmpty else {
+                return EmailAddress(name: nil, address: token)
+            }
+            let name = token[..<open]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let addr = token[token.index(after: open)..<close]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return EmailAddress(name: name.isEmpty ? nil : name, address: addr)
+        }
+        return EmailAddress(name: nil, address: token)
+    }
+
+    public static func parseRecipientAddresses(_ raw: String) -> [EmailAddress] {
+        raw.split(whereSeparator: { $0 == "," || $0 == ";" })
+            .compactMap { parseRecipientAddress(String($0)) }
+    }
+
     public static func detectPreset(forEmail email: String, in presets: [ProviderPreset]) -> ProviderPreset? {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let atIdx = trimmed.lastIndex(of: "@") else { return nil }

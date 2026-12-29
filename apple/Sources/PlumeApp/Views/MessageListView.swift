@@ -3,219 +3,690 @@ import SwiftUI
 
 struct MessageListView: View {
     @Bindable var store: AppStore
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @FocusState private var isSearchFocused: Bool
+
+    private var isBulkSelecting: Bool {
+        if case .smart(.scheduled) = store.selection {
+            return false
+        }
+        return store.selectedMessageIds.count > 1
+    }
+
+    private var dateSections: [MessageDateSection<MessageSummary>] {
+        MessageDateGroup.groupMessages(store.messages)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if case .smart(.scheduled) = store.selection {
-                HStack {
-                    Image(systemName: "calendar.badge.clock")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(store.lf("scheduled.count", Int64(store.outboxItems.count)))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                scheduledHeaderBar
             } else {
-                // Search & Filter Bar
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField(store.l("search.placeholder"), text: $store.searchText)
-                            .textFieldStyle(.plain)
-                            .onSubmit {
-                                Task { await store.loadMessages() }
-                            }
-                        if !store.searchText.isEmpty {
-                            Button {
-                                store.searchText = ""
-                                Task { await store.loadMessages() }
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.055))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                    HStack(spacing: 8) {
-                        Button {
-                            store.unreadOnly.toggle()
-                            Task { await store.loadMessages() }
-                        } label: {
-                            Label(store.l("filter.unread"), systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(store.unreadOnly ? .blue : .secondary)
-
-                        if !store.searchText.isEmpty {
-                            Picker("", selection: $store.remoteSearch) {
-                                Text(store.l("search.scope.local")).tag(false)
-                                Text(store.l("search.scope.remote")).tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                            .controlSize(.small)
-                            .frame(maxWidth: 130)
-                            .onChange(of: store.remoteSearch) { _, _ in
-                                Task { await store.loadMessages() }
-                            }
-                        }
-
-                        Spacer()
-                        Text(store.lf("list.item_count", Int64(visibleItemCount)))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                searchAndFilterHeader
             }
 
-            Divider()
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+                .overlay(alignment: .bottom) {
+                    HairlineSyncProgressBar(activity: store.syncActivity, isSyncing: store.isSyncing)
+                }
 
-            if case .smart(.scheduled) = store.selection {
-                scheduledOutboxList
-            } else if store.messages.isEmpty && !store.isLoadingMessages {
-                ContentUnavailableView(
-                    store.searchText.isEmpty ? store.l("list.empty.title") : store.l("list.search_empty.title"),
-                    systemImage: store.searchText.isEmpty ? "checkmark.circle" : "magnifyingglass",
-                    description: Text(store.searchText.isEmpty ? store.l("list.empty.description") : store.l("list.search_empty.description"))
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(selection: $store.selectedMessageId) {
-                    ForEach(store.messages) { msg in
-                        MessageRowView(
-                            message: msg,
-                            accountColor: accountColor(for: msg.accountId),
-                            localeCode: store.effectiveLocaleCode,
-                            onCopyOtp: { code in store.copyOtp(code) }
+            ZStack(alignment: .bottom) {
+                contentBody
+
+                if isBulkSelecting {
+                    bulkActionBar
+                        .padding(.horizontal, PlumeMetrics.space3)
+                        .padding(.bottom, PlumeMetrics.space3)
+                        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                }
+            }
+            .animation(
+                PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+                value: isBulkSelecting
+            )
+        }
+        .background(palette.canvasList)
+        .navigationTitle(headerTitle)
+        .alert(store.l("trash.empty_confirm.title"), isPresented: $store.showEmptyTrashConfirm) {
+            Button(store.l("action.cancel"), role: .cancel) {}
+            Button(store.l("trash.empty_confirm.confirm"), role: .destructive) {
+                Task { await store.emptyCurrentTrash() }
+            }
+        } message: {
+            Text(store.lf("trash.empty_confirm.message", Int64(store.messages.count)))
+        }
+    }
+
+    // MARK: - Compact Unified Header
+
+    private var scheduledHeaderBar: some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.inkTertiary)
+            Text(store.lf("scheduled.count", Int64(store.outboxItems.count)))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+        }
+        .padding(.horizontal, PlumeMetrics.space3)
+        .padding(.vertical, PlumeMetrics.space2 + 2)
+    }
+
+    private var searchAndFilterHeader: some View {
+        VStack(spacing: 6) {
+            // Refined search capsule
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isSearchFocused ? palette.accentPrimary : palette.inkTertiary)
+                    .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSearchFocused)
+
+                TextField(store.l("search.placeholder"), text: $store.searchText)
+                    .textFieldStyle(.plain)
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkPrimary)
+                    .focused($isSearchFocused)
+                    .onSubmit {
+                        Task { await store.loadMessages() }
+                    }
+                    .onChange(of: store.searchText) { oldValue, newValue in
+                        if !oldValue.isEmpty && newValue.isEmpty {
+                            Task { await store.loadMessages() }
+                        }
+                    }
+
+                if store.isLoadingMessages {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.68)
+                        .frame(width: 14, height: 14)
+                }
+
+                if !store.searchText.isEmpty {
+                    PlumeIconButton(
+                        systemImage: "xmark.circle.fill",
+                        size: 20,
+                        iconSize: 12,
+                        helpText: store.l("list.search.clear"),
+                        accessibilityLabelText: store.l("list.search.clear")
+                    ) {
+                        store.searchText = ""
+                    }
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                    .fill(palette.surfaceCard)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                    .strokeBorder(
+                        isSearchFocused
+                            ? palette.accentPrimary.opacity(palette.isDark ? 0.65 : 0.48)
+                            : (palette.increasedContrast ? palette.borderStrong : palette.borderSubtle),
+                        lineWidth: 1
+                    )
+            )
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSearchFocused)
+
+            // Compact filter & metadata row
+            HStack(spacing: PlumeMetrics.space2) {
+                unreadFilterPill
+
+                if !store.searchText.isEmpty {
+                    searchScopePill
+                }
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                if store.isViewingTrash && !store.messages.isEmpty {
+                    Button(role: .destructive) {
+                        store.showEmptyTrashConfirm = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 10.5, weight: .medium))
+                            Text(store.l("action.empty_trash"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(palette.accentDanger)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(palette.accentDangerSoft))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                palette.accentDanger.opacity(palette.isDark ? 0.34 : 0.24),
+                                lineWidth: 1
+                            )
                         )
-                        .tag(msg.id)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                }
+
+                Text(store.lf("list.item_count", Int64(visibleItemCount)))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+            }
+        }
+        .padding(.horizontal, PlumeMetrics.space3)
+        .padding(.top, PlumeMetrics.space2)
+        .padding(.bottom, PlumeMetrics.space2)
+    }
+
+    private var unreadFilterPill: some View {
+        Button {
+            store.unreadOnly.toggle()
+            Task { await store.loadMessages() }
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 11, weight: store.unreadOnly ? .semibold : .medium))
+                Text(store.l("filter.unread"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(store.unreadOnly ? .semibold : .medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(store.unreadOnly ? palette.accentPrimary : palette.inkSecondary)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule().fill(store.unreadOnly ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    store.unreadOnly
+                        ? palette.accentPrimary.opacity(palette.isDark ? 0.38 : 0.26)
+                        : (palette.increasedContrast ? palette.borderStrong : palette.borderSubtle),
+                    lineWidth: 1
+                )
+            )
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: store.unreadOnly)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+    }
+
+    private var searchScopePill: some View {
+        HStack(spacing: 2) {
+            scopeSegmentButton(title: store.l("search.scope.local"), isRemote: false)
+            scopeSegmentButton(title: store.l("search.scope.remote"), isRemote: true)
+        }
+        .padding(2)
+        .background(Capsule().fill(palette.surfaceSubtle))
+        .overlay(
+            Capsule().strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+    }
+
+    private func scopeSegmentButton(title: String, isRemote: Bool) -> some View {
+        let isActive = store.remoteSearch == isRemote
+        return Button {
+            guard store.remoteSearch != isRemote else { return }
+            store.remoteSearch = isRemote
+            Task { await store.loadMessages() }
+        } label: {
+            Text(title)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(isActive ? .semibold : .regular)
+                .foregroundStyle(isActive ? palette.inkPrimary : palette.inkSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(isActive ? palette.surfaceCardElevated : .clear)
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        isActive ? palette.borderSubtle : .clear,
+                        lineWidth: 0.75
+                    )
+                )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+    }
+
+    // MARK: - Main Content Body
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if case .smart(.scheduled) = store.selection {
+            scheduledOutboxList
+        } else if store.isLoadingMessages && store.messages.isEmpty {
+            ProgressView()
+                .controlSize(.regular)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.messages.isEmpty {
+            PlumeListEmptyState(
+                systemImage: store.searchText.isEmpty ? "tray" : "magnifyingglass",
+                title: store.searchText.isEmpty ? store.l("list.empty.title") : store.l("list.search_empty.title"),
+                subtitle: store.searchText.isEmpty ? store.l("list.empty.description") : store.l("list.search_empty.description"),
+                actionTitle: store.searchText.isEmpty ? nil : store.l("list.search.clear"),
+                action: store.searchText.isEmpty ? nil : { store.searchText = "" }
+            )
+        } else {
+            messageList
+        }
+    }
+
+    private var messageList: some View {
+        let sections = dateSections
+        let density = store.effectiveListDensity
+        let bulkMode = isBulkSelecting
+
+        return List(selection: $store.selectedMessageIds) {
+            ForEach(sections) { section in
+                PlumeDateDivider(
+                    group: section.group,
+                    localeCode: store.effectiveLocaleCode,
+                    count: section.items.count
+                )
+                .selectionDisabled(true)
+                .listRowSeparator(.hidden)
+                .listRowBackground(palette.canvasList)
+                .listRowInsets(EdgeInsets(
+                    top: section.group == sections.first?.group ? 6 : 12,
+                    leading: PlumeMetrics.space3,
+                    bottom: 2,
+                    trailing: PlumeMetrics.space3
+                ))
+
+                ForEach(section.items) { msg in
+                    let isSelected = store.selectedMessageIds.contains(msg.id)
+                    let isLastInSection = section.items.last?.id == msg.id
+                    let msgInTrash = store.isMessageInTrash(msg)
+                    let msgInTrashOrArchive = msgInTrash || store.isMessageInArchive(msg)
+                    let contextTargets: [MessageSummary] =
+                        (isSelected && store.selectedMessageIds.count > 1)
+                        ? store.selectedMessages
+                        : [msg]
+                    let contextAllInTrash = contextTargets.allSatisfy { store.isMessageInTrash($0) }
+                    let contextAllInTrashOrArchive = contextTargets.allSatisfy {
+                        store.isMessageInTrash($0) || store.isMessageInArchive($0)
+                    }
+                    let contextShouldMarkRead = contextTargets.contains { !$0.isRead }
+
+                    MessageRowView(
+                        message: msg,
+                        isSelected: isSelected,
+                        isBulkSelecting: bulkMode,
+                        isLastInSection: isLastInSection,
+                        density: density,
+                        accountColor: accountColor(for: msg.accountId),
+                        showAccountBar: store.isMultiAccountUnifiedView,
+                        isInTrashOrArchive: msgInTrashOrArchive,
+                        isInTrash: msgInTrash,
+                        localeCode: store.effectiveLocaleCode,
+                        onCopyOtp: { code in store.copyOtp(code) },
+                        onArchiveOrRestore: {
+                            Task {
+                                if msgInTrashOrArchive {
+                                    await store.moveToInbox(msg)
+                                } else {
+                                    await store.archiveMessage(msg)
+                                }
+                            }
+                        },
+                        onDelete: {
+                            Task { await store.deleteMessage(msg) }
+                        },
+                        onToggleStar: {
+                            Task { await store.toggleStar(msg) }
+                        },
+                        onToggleRead: {
+                            Task { await store.toggleRead(msg) }
+                        }
+                    )
+                    .tag(msg.id)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(palette.canvasList)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        if msgInTrashOrArchive {
+                            Button {
+                                Task { await store.moveToInbox(msg) }
+                            } label: {
+                                Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
+                            }
+                            .tint(palette.accentPrimary)
+                        } else {
                             Button {
                                 Task { await store.archiveMessage(msg) }
                             } label: {
                                 Label(store.l("action.archive"), systemImage: "archivebox")
                             }
-                            .tint(.indigo)
+                            .tint(palette.accentAi)
+                        }
 
-                            Button(role: .destructive) {
-                                Task { await store.deleteMessage(msg) }
-                            } label: {
-                                Label(store.l("action.delete"), systemImage: "trash")
+                        Button(role: .destructive) {
+                            Task { await store.deleteMessage(msg) }
+                        } label: {
+                            Label(
+                                store.l(msgInTrash ? "action.delete_permanently" : "action.delete"),
+                                systemImage: "trash"
+                            )
+                        }
+                    }
+                    .swipeActions(edge: .leading) {
+                        Button {
+                            Task { await store.toggleRead(msg) }
+                        } label: {
+                            Label(
+                                msg.isRead ? store.l("action.unread") : store.l("action.read"),
+                                systemImage: msg.isRead ? "envelope.badge" : "envelope.open"
+                            )
+                        }
+                        .tint(palette.accentPrimary)
+                    }
+                    .contextMenu {
+                        if contextTargets.count == 1 {
+                            if msg.isDraft {
+                                Button {
+                                    Task { await editDraft(for: msg) }
+                                } label: {
+                                    Label(store.l("action.edit_draft"), systemImage: "square.and.pencil")
+                                }
+                                Divider()
+                            } else {
+                                Button {
+                                    Task { await forwardMessage(for: msg) }
+                                } label: {
+                                    Label(store.l("action.forward"), systemImage: "arrowshape.turn.up.right")
+                                }
+                                Divider()
                             }
                         }
-                        .swipeActions(edge: .leading) {
-                            Button {
-                                Task { await store.toggleRead(msg) }
-                            } label: {
-                                Label(msg.isRead ? store.l("action.unread") : store.l("action.read"), systemImage: msg.isRead ? "envelope.badge" : "envelope.open")
-                            }
-                            .tint(.blue)
+                        Button {
+                            Task { await store.setMessagesRead(contextTargets, isRead: contextShouldMarkRead) }
+                        } label: {
+                            Label(
+                                store.l(contextShouldMarkRead ? "action.mark_read" : "action.mark_unread"),
+                                systemImage: "envelope"
+                            )
                         }
-                        .contextMenu {
-                            Button { Task { await store.toggleRead(msg) } } label: {
-                                Label(msg.isRead ? store.l("action.mark_unread") : store.l("action.mark_read"), systemImage: "envelope")
-                            }
-                            Button { Task { await store.toggleStar(msg) } } label: {
-                                Label(msg.isStarred ? store.l("action.remove_star") : store.l("action.star"), systemImage: "star")
-                            }
+                        Button {
+                            Task { await store.toggleStar(contextTargets) }
+                        } label: {
+                            Label(
+                                store.l(contextTargets.allSatisfy(\.isStarred) ? "action.remove_star" : "action.star"),
+                                systemImage: "star"
+                            )
+                        }
+                        let allNeedsReply = contextTargets.allSatisfy(\.needsReply)
+                        Button {
+                            Task { await store.setMessagesNeedsReply(contextTargets, needsReply: !allNeedsReply) }
+                        } label: {
+                            Label(
+                                store.l(allNeedsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"),
+                                systemImage: allNeedsReply ? "checkmark.circle" : "arrowshape.turn.up.left.circle"
+                            )
+                        }
+                        if contextTargets.count == 1 {
                             Menu {
                                 Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
                                 Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
-                                Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, hours: 18) } }
+                                Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, until: tomorrowNineAm()) } }
                                 Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
                             } label: {
                                 Label(store.l("action.snooze"), systemImage: "clock")
                             }
-                            Divider()
-                            Button { Task { await store.archiveMessage(msg) } } label: {
+                        }
+                        Divider()
+                        if contextAllInTrashOrArchive {
+                            Button { Task { await store.moveMessagesToInbox(contextTargets) } } label: {
+                                Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
+                            }
+                        } else {
+                            Button { Task { await store.archiveMessages(contextTargets) } } label: {
                                 Label(store.l("action.archive"), systemImage: "archivebox")
                             }
-                            Button(role: .destructive) { Task { await store.deleteMessage(msg) } } label: {
-                                Label(store.l("action.delete"), systemImage: "trash")
-                            }
+                        }
+                        Button(role: .destructive) {
+                            Task { await store.deleteMessages(contextTargets) }
+                        } label: {
+                            Label(
+                                store.l(contextAllInTrash ? "action.delete_permanently" : "action.delete"),
+                                systemImage: "trash"
+                            )
                         }
                     }
                 }
-                .listStyle(.inset)
-                .onChange(of: store.selectedMessageId) { _, newId in
-                    if let newId {
-                        Task { await store.loadMessageDetail(id: newId, allowRemote: false) }
+            }
+
+            if bulkMode {
+                Color.clear
+                    .frame(height: 54)
+                    .selectionDisabled(true)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(palette.canvasList)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(palette.canvasList)
+        .onDeleteCommand {
+            let targets = store.selectedMessages
+            if !targets.isEmpty {
+                Task { await store.deleteMessages(targets) }
+            }
+        }
+        .onChange(of: store.selectedMessageIds) { _, newIds in
+            store.syncSelectionFromMultiSelect(newIds)
+        }
+    }
+
+    // MARK: - Floating Multi-Select Bulk-Action Bar
+
+    private var bulkActionBar: some View {
+        let targets = store.selectedMessages
+        let shouldMarkRead = targets.contains { !$0.isRead }
+        let allStarred = !targets.isEmpty && targets.allSatisfy(\.isStarred)
+        let allInTrashOrArchive = !targets.isEmpty && targets.allSatisfy {
+            store.isMessageInTrash($0) || store.isMessageInArchive($0)
+        }
+        let allInTrash = !targets.isEmpty && targets.allSatisfy { store.isMessageInTrash($0) }
+
+        return PlumeFloatingBar(
+            shape: .capsule,
+            horizontalPadding: 10,
+            verticalPadding: 6
+        ) {
+            HStack(spacing: 4) {
+                Text(store.lf("list.bulk.selected_count", Int64(store.selectedMessageIds.count)))
+                    .plumeFont(PlumeTypography.badgeCount)
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(palette.accentPrimarySoft))
+                    .lineLimit(1)
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 2)
+
+                PlumeIconButton(
+                    systemImage: shouldMarkRead ? "envelope.open" : "envelope.badge",
+                    size: 26,
+                    iconSize: 12.5,
+                    helpText: store.l(shouldMarkRead ? "action.mark_read" : "action.mark_unread")
+                ) {
+                    Task { await store.setMessagesRead(targets, isRead: shouldMarkRead) }
+                }
+
+                PlumeIconButton(
+                    systemImage: allStarred ? "star.fill" : "star",
+                    isActive: allStarred,
+                    activeTint: palette.accentStar,
+                    size: 26,
+                    iconSize: 12.5,
+                    helpText: store.l(allStarred ? "action.remove_star" : "action.star")
+                ) {
+                    Task { await store.toggleStar(targets) }
+                }
+
+                PlumeIconButton(
+                    systemImage: allInTrashOrArchive ? "tray.and.arrow.down" : "archivebox",
+                    size: 26,
+                    iconSize: 12.5,
+                    helpText: store.l(allInTrashOrArchive ? "action.move_to_inbox" : "action.archive")
+                ) {
+                    Task {
+                        if allInTrashOrArchive {
+                            await store.moveMessagesToInbox(targets)
+                        } else {
+                            await store.archiveMessages(targets)
+                        }
                     }
+                }
+
+                PlumeIconButton(
+                    systemImage: "trash",
+                    isDestructive: true,
+                    size: 26,
+                    iconSize: 12.5,
+                    helpText: store.l(allInTrash ? "action.delete_permanently" : "action.delete")
+                ) {
+                    Task { await store.deleteMessages(targets) }
+                }
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 2)
+
+                PlumeIconButton(
+                    systemImage: "xmark",
+                    size: 24,
+                    iconSize: 11,
+                    helpText: store.l("action.clear_selection"),
+                    accessibilityLabelText: store.l("action.clear_selection")
+                ) {
+                    store.selectSingleMessage(nil)
                 }
             }
         }
-        .navigationTitle(headerTitle)
     }
 
-    private var visibleItemCount: Int {
-        if case .smart(.scheduled) = store.selection {
-            return store.outboxItems.count
-        }
-        return store.messages.count
-    }
+    // MARK: - Scheduled Outbox List
 
     private var scheduledOutboxList: some View {
         Group {
             if store.outboxItems.isEmpty {
-                ContentUnavailableView(store.l("scheduled.empty"), systemImage: "calendar.badge.clock")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PlumeListEmptyState(
+                    systemImage: "calendar.badge.clock",
+                    title: store.l("scheduled.empty"),
+                    subtitle: nil,
+                    actionTitle: nil,
+                    action: nil
+                )
             } else {
                 List(selection: $store.selectedOutboxId) {
                     ForEach(store.outboxItems) { item in
+                        let isSelected = store.selectedOutboxId == item.id
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            HStack(spacing: PlumeMetrics.space2) {
                                 Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                                    .font(.headline)
+                                    .plumeFont(PlumeTypography.cardTitle)
+                                    .foregroundStyle(palette.inkPrimary)
                                     .lineLimit(1)
                                 Spacer()
                                 Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .font(.caption2.weight(.semibold))
+                                    .plumeFont(PlumeTypography.badgeCount)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(Color.blue.opacity(0.15))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(Capsule())
+                                    .background(Capsule().fill(palette.accentPrimarySoft))
+                                    .foregroundStyle(palette.accentPrimary)
                             }
                             Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
                                 .lineLimit(1)
                             if let sendAt = item.sendAtTs {
                                 let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
                                     Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
                                 )
                                 Text(store.lf("scheduled.send_at", formatted))
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .plumeFont(PlumeTypography.timestamp)
+                                    .foregroundStyle(palette.inkTertiary)
                             }
                             if item.status == .scheduled || item.status == .undoWindow {
-                                Button(store.l("action.cancel_send"), role: .destructive) {
+                                let isCanceling = store.cancelingOutboxIds.contains(item.id)
+                                Button(role: .destructive) {
                                     Task { await store.undoSend(outboxId: item.id) }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if isCanceling {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .scaleEffect(0.7)
+                                                .frame(width: 12, height: 12)
+                                        }
+                                        Text(store.l("action.cancel_send"))
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(.medium)
+                                    }
+                                    .foregroundStyle(palette.accentDanger)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .fill(palette.accentDangerSoft)
+                                    )
                                 }
-                                .buttonStyle(.bordered)
-                                .tint(.red)
-                                .controlSize(.small)
+                                .buttonStyle(PlumePressButtonStyle())
+                                .disabled(isCanceling)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                                .fill(isSelected ? palette.surfaceSelection : Color.clear)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                                .strokeBorder(
+                                    isSelected
+                                        ? (palette.isDark || palette.increasedContrast
+                                            ? palette.surfaceSelectionBorder
+                                            : palette.accentPrimary.opacity(0.18))
+                                        : Color.clear,
+                                    lineWidth: 1
+                                )
+                        )
                         .tag(item.id)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.canvasList)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                     }
                 }
-                .listStyle(.inset)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(palette.canvasList)
             }
         }
+    }
+
+    // MARK: - Helpers
+
+    private var visibleItemCount: Int {
+        if case .smart(.scheduled) = store.selection {
+            return store.outboxItems.count
+        }
+        return store.messages.count
     }
 
     private var headerTitle: String {
@@ -232,101 +703,455 @@ struct MessageListView: View {
     }
 
     private func accountColor(for accountId: String) -> Color {
-        store.accounts.first(where: { $0.id == accountId })?.color.swiftUIColor ?? .blue
+        store.accounts.first(where: { $0.id == accountId })?.color.swiftUIColor ?? palette.accentPrimary
+    }
+
+    private func tomorrowNineAm() -> Date {
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86400)
+        return Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+    }
+
+    private func fetchDetail(for msg: MessageSummary) async -> MessageDetail? {
+        if let existing = store.selectedDetail, existing.summary.id == msg.id {
+            return existing
+        }
+        do {
+            return try await store.client.readMessage(id: msg.id, allowRemote: false)
+        } catch {
+            store.showError(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func editDraft(for msg: MessageSummary) async {
+        guard let detail = await fetchDetail(for: msg) else { return }
+        store.prepareEditDraft(detail: detail)
+        openWindow(id: "compose")
+    }
+
+    private func forwardMessage(for msg: MessageSummary) async {
+        guard let detail = await fetchDetail(for: msg) else { return }
+        store.prepareForward(detail: detail)
+        openWindow(id: "compose")
     }
 }
 
+// MARK: - Editorial Message Row
+
 private struct MessageRowView: View {
     let message: MessageSummary
+    let isSelected: Bool
+    let isBulkSelecting: Bool
+    let isLastInSection: Bool
+    let density: ListDensity
     let accountColor: Color
+    let showAccountBar: Bool
+    let isInTrashOrArchive: Bool
+    let isInTrash: Bool
     let localeCode: String
     let onCopyOtp: (String) -> Void
+    let onArchiveOrRestore: () -> Void
+    let onDelete: () -> Void
+    let onToggleStar: () -> Void
+    let onToggleRead: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @State private var isHovered: Bool = false
+    @State private var otpCopied: Bool = false
+    @State private var otpResetTask: Task<Void, Never>? = nil
+
+    private var verticalPadding: CGFloat {
+        density == .compact
+            ? PlumeMetrics.rowVerticalPaddingCompact
+            : PlumeMetrics.rowVerticalPaddingComfortable
+    }
+
+    private var snippetLineLimit: Int {
+        density == .compact ? 1 : 2
+    }
+
+    private var contentSpacing: CGFloat {
+        density == .compact ? 2.5 : 4
+    }
+
+    private var showHoverRail: Bool {
+        isHovered && !isBulkSelecting
+    }
+
+    private var hasBadges: Bool {
+        message.otpCode != nil || message.needsReply || message.snoozeUntilTs != nil
+    }
+
+    private var hasSnippet: Bool {
+        !message.snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 6) {
-                Circle()
-                    .fill(message.isRead ? Color.clear : Color.blue)
-                    .frame(width: 8, height: 8)
-                    .padding(.top, 5)
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(accountColor.opacity(0.75))
-                    .frame(width: 3, height: 28)
+        let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+
+        HStack(alignment: .top, spacing: 8) {
+            // Unread indicator dot
+            Circle()
+                .fill(message.isRead ? Color.clear : palette.accentPrimary)
+                .frame(width: 7, height: 7)
+                .padding(.top, 5)
+
+            // 3-step editorial typography stack
+            VStack(alignment: .leading, spacing: contentSpacing) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(message.from.displayLabel)
+                        .plumeFont(message.isRead ? PlumeTypography.rowSenderRead : PlumeTypography.rowSenderUnread)
+                        .foregroundStyle(message.isRead ? palette.inkSecondary : palette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 6)
+
+                    // Trailing metadata recedes cleanly under the frosted hover rail
+                    HStack(spacing: 5) {
+                        if message.hasAttachments {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.inkTertiary)
+                        }
+                        if message.isStarred {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.accentStar)
+                        }
+                        Text(relativeTimeString(for: message.date, localeCode: localeCode))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.inkTertiary)
+                    }
+                    .opacity(showHoverRail ? 0 : 1)
+                    .animation(
+                        PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
+                        value: showHoverRail
+                    )
+                }
+
+                Text(message.subject.isEmpty ? L10n.string("common.no_subject", localeCode: localeCode) : message.subject)
+                    .plumeFont(message.isRead ? PlumeTypography.rowSubjectRead : PlumeTypography.rowSubjectUnread)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                if hasSnippet {
+                    Text(message.snippet)
+                        .plumeFont(PlumeTypography.rowSnippet)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(snippetLineLimit)
+                        .truncationMode(.tail)
+                }
+
+                if hasBadges {
+                    HStack(spacing: 6) {
+                        if let code = message.otpCode {
+                            otpPill(code: code)
+                        }
+
+                        if message.needsReply {
+                            Text(L10n.string("badge.needs_reply", localeCode: localeCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.accentPrimary)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(palette.accentPrimarySoft))
+                                .lineLimit(1)
+                        }
+
+                        if message.snoozeUntilTs != nil {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                Text(L10n.string("badge.snoozed", localeCode: localeCode))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                            }
+                            .foregroundStyle(palette.accentAi)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(palette.accentAiSoft))
+                            .lineLimit(1)
+                        }
+                    }
+                    .padding(.top, density == .compact ? 1 : 2.5)
+                }
+            }
+        }
+        .padding(.leading, showAccountBar ? 11 : 8)
+        .padding(.trailing, 10)
+        .padding(.vertical, verticalPadding)
+        .overlay(alignment: .leading) {
+            if showAccountBar {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(accountColor.opacity(palette.isDark ? 0.88 : 0.80))
+                    .frame(width: 2.5)
+                    .padding(.vertical, max(5, verticalPadding - 1))
+                    .padding(.leading, 4)
+            }
+        }
+        .background {
+            if isSelected {
+                rowShape.fill(palette.surfaceSelection)
+            } else {
+                rowShape
+                    .fill(isHovered ? palette.surfaceHover : Color.clear)
+                    .animation(
+                        PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
+                        value: isHovered
+                    )
+            }
+        }
+        .overlay {
+            if isSelected {
+                rowShape.strokeBorder(
+                    palette.isDark || palette.increasedContrast
+                        ? palette.surfaceSelectionBorder
+                        : palette.accentPrimary.opacity(0.18),
+                    lineWidth: 1
+                )
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !isSelected && !isHovered && !isLastInSection {
+                Rectangle()
+                    .fill(palette.borderSubtle.opacity(0.75))
+                    .frame(height: 1)
+                    .padding(.leading, showAccountBar ? 26 : 23)
+                    .padding(.trailing, 10)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            hoverActionRail
+                .padding(.top, max(4, verticalPadding - 3))
+                .padding(.trailing, 7)
+                .opacity(showHoverRail ? 1 : 0)
+                .allowsHitTesting(showHoverRail)
+                .animation(
+                    PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
+                    value: showHoverRail
+                )
+        }
+        .contentShape(rowShape)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onDisappear {
+            otpResetTask?.cancel()
+            otpResetTask = nil
+        }
+    }
+
+    // MARK: - Frosted Hover Quick-Action Rail
+
+    private var hoverActionRail: some View {
+        HStack(spacing: 2) {
+            PlumeIconButton(
+                systemImage: isInTrashOrArchive ? "tray.and.arrow.down" : "archivebox",
+                size: 22,
+                iconSize: 11,
+                helpText: L10n.string(
+                    isInTrashOrArchive ? "action.move_to_inbox" : "action.archive",
+                    localeCode: localeCode
+                ),
+                action: onArchiveOrRestore
+            )
+
+            PlumeIconButton(
+                systemImage: "trash",
+                isDestructive: true,
+                size: 22,
+                iconSize: 11,
+                helpText: L10n.string(
+                    isInTrash ? "action.delete_permanently" : "action.delete",
+                    localeCode: localeCode
+                ),
+                action: onDelete
+            )
+
+            PlumeIconButton(
+                systemImage: message.isStarred ? "star.fill" : "star",
+                isActive: message.isStarred,
+                activeTint: palette.accentStar,
+                size: 22,
+                iconSize: 11,
+                helpText: L10n.string(
+                    message.isStarred ? "action.remove_star" : "action.star",
+                    localeCode: localeCode
+                ),
+                action: onToggleStar
+            )
+
+            PlumeIconButton(
+                systemImage: message.isRead ? "envelope.badge" : "envelope.open",
+                size: 22,
+                iconSize: 11,
+                helpText: L10n.string(
+                    message.isRead ? "action.mark_unread" : "action.mark_read",
+                    localeCode: localeCode
+                ),
+                action: onToggleRead
+            )
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background {
+            ZStack {
+                if reduceTransparency {
+                    Capsule().fill(palette.surfaceFloating)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(palette.surfaceFloating.opacity(palette.isDark ? 0.78 : 0.82))
+                }
+            }
+        }
+        .clipShape(Capsule())
+        .overlay {
+            if palette.isDark {
+                Capsule().strokeBorder(palette.specularRimGradient, lineWidth: 1)
+            } else {
+                Capsule().strokeBorder(
+                    palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                    lineWidth: 1
+                )
+            }
+        }
+        .plumeShadow(palette.shadowContact)
+    }
+
+    // MARK: - Inline OTP Pill with Copied Morph
+
+    private func otpPill(code: String) -> some View {
+        Button {
+            onCopyOtp(code)
+            otpResetTask?.cancel()
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                otpCopied = true
+            }
+            otpResetTask = Task {
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                guard !Task.isCancelled else { return }
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    otpCopied = false
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if otpCopied {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(L10n.string("action.copied", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                } else {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(code)
+                        .plumeFont(PlumeTypography.otpPill)
+                    Text(L10n.string("action.copy", localeCode: localeCode))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .opacity(0.82)
+                }
+            }
+            .foregroundStyle(otpCopied ? palette.accentSuccess : palette.accentOtp)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule().fill(otpCopied ? palette.accentSuccessSoft : palette.accentOtpSoft)
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    (otpCopied ? palette.accentSuccess : palette.accentOtp)
+                        .opacity(palette.isDark ? 0.34 : 0.24),
+                    lineWidth: 1
+                )
+            )
+            .lineLimit(1)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+    }
+}
+
+// MARK: - Bespoke Plume Atelier Empty State
+
+private struct PlumeListEmptyState: View {
+    let systemImage: String
+    let title: String
+    let subtitle: String?
+    let actionTitle: String?
+    let action: (() -> Void)?
+
+    @Environment(\.plumePalette) private var palette
+
+    var body: some View {
+        VStack(spacing: PlumeMetrics.space3) {
+            ZStack {
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusLg + 2)
+                    .fill(palette.surfaceCard)
+                    .frame(width: 56, height: 56)
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusLg + 2)
+                            .strokeBorder(
+                                palette.isDark ? palette.specularRimGradient : LinearGradient(
+                                    colors: [palette.borderSubtle, palette.borderSubtle],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+                    .plumeShadow(palette.shadowContact)
+
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+                    .fill(palette.accentPrimarySoft)
+                    .frame(width: 36, height: 36)
+
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(palette.accentPrimary)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(message.from.displayLabel)
-                        .font(.subheadline.weight(message.isRead ? .medium : .semibold))
-                        .lineLimit(1)
-                    Spacer()
-                    if message.hasAttachments {
-                        Image(systemName: "paperclip")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    if message.isStarred {
-                        Image(systemName: "star.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.yellow)
-                    }
-                    Text(relativeTimeString(for: message.date, localeCode: localeCode))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            VStack(spacing: 4) {
+                Text(title)
+                    .plumeFont(PlumeTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                    .multilineTextAlignment(.center)
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .plumeFont(PlumeTypography.callout)
+                        .foregroundStyle(palette.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 240)
                 }
+            }
 
-                Text(message.subject)
-                    .font(.subheadline.weight(message.isRead ? .regular : .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Text(message.snippet)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-
-                HStack(spacing: 6) {
-                    if let code = message.otpCode {
-                        Button {
-                            onCopyOtp(code)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "key.fill")
-                                    .font(.caption2)
-                                Text(code)
-                                    .font(.caption.monospaced().weight(.semibold))
-                                Text(L10n.string("action.copy", localeCode: localeCode))
-                                    .font(.caption2)
-                                    .opacity(0.8)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.teal.opacity(0.16))
-                            .foregroundStyle(.teal)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if message.needsReply {
-                        Text(L10n.string("badge.needs_reply", localeCode: localeCode))
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.indigo.opacity(0.14))
-                            .foregroundStyle(.indigo)
-                            .clipShape(Capsule())
-                    }
-
-                    if message.snoozeUntilTs != nil {
-                        Label(L10n.string("badge.snoozed", localeCode: localeCode), systemImage: "clock")
-                            .font(.caption2)
-                            .foregroundStyle(.purple)
-                    }
+            if let actionTitle, let action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(palette.accentPrimarySoft))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.24),
+                                lineWidth: 1
+                            )
+                        )
                 }
+                .buttonStyle(PlumePressButtonStyle())
                 .padding(.top, 2)
             }
         }
-        .padding(.vertical, 5)
+        .padding(PlumeMetrics.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

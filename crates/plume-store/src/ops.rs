@@ -3,7 +3,8 @@ use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
     EmailAddress, FolderInfo, FolderPath, MessageDetail, MessageFlagsUpdate, MessageId,
     MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, SendRequest,
-    SmartFolder, SmartFolderCounts, SpecialUse, TempAlias, TempMessage, sanitize_email_html,
+    SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse, TempAlias, TempMessage,
+    sanitize_email_html,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -30,6 +31,10 @@ pub fn delete_account(conn: &mut Connection, account_id: &AccountId) -> StoreRes
     )?;
     conn.execute(
         "DELETE FROM message_bodies WHERE account_id = ?1",
+        params![account_id.as_str()],
+    )?;
+    conn.execute(
+        "DELETE FROM outbox WHERE account_id = ?1",
         params![account_id.as_str()],
     )?;
     conn.execute(
@@ -164,6 +169,33 @@ pub fn upsert_folders(
             ],
         )?;
     }
+    if !folders.is_empty() {
+        let mut placeholders = Vec::with_capacity(folders.len());
+        let mut del_params: Vec<rusqlite::types::Value> =
+            vec![rusqlite::types::Value::Text(account_id.as_str().to_owned())];
+        for f in folders {
+            del_params.push(rusqlite::types::Value::Text(f.path.as_str().to_owned()));
+            placeholders.push(format!("?{}", del_params.len()));
+        }
+        let sql = format!(
+            "DELETE FROM folders WHERE account_id = ?1 AND path NOT IN ({})",
+            placeholders.join(", ")
+        );
+        tx.execute(&sql, rusqlite::params_from_iter(del_params))?;
+
+        // Migrate any legacy orphan 'Archive' rows to the account's real archive/all folder
+        if !folders.iter().any(|f| f.path.as_str() == "Archive")
+            && let Some(real_archive) = folders
+                .iter()
+                .find(|f| f.special_use == SpecialUse::Archive)
+                .or_else(|| folders.iter().find(|f| f.special_use == SpecialUse::All))
+        {
+            tx.execute(
+                "UPDATE messages SET folder_path = ?2 WHERE account_id = ?1 AND folder_path = 'Archive'",
+                params![account_id.as_str(), real_archive.path.as_str()],
+            )?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -172,18 +204,30 @@ pub fn list_folders(
     conn: &mut Connection,
     account_id: Option<&AccountId>,
 ) -> StoreResult<Vec<FolderInfo>> {
+    let total_expr = "CASE WHEN f.special_use = 'flagged' THEN \
+        (SELECT COUNT(DISTINCT COALESCE(NULLIF(m.message_id_header, ''), m.id)) \
+         FROM messages m \
+         WHERE m.account_id = f.account_id \
+           AND (m.folder_path = f.path OR m.is_starred = 1) \
+           AND lower(m.folder_path) NOT LIKE '%trash%' \
+           AND NOT EXISTS (SELECT 1 FROM folders tf WHERE tf.account_id = m.account_id AND tf.path = m.folder_path AND tf.special_use = 'trash')) \
+        ELSE COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path), f.total_count) END";
     let sql = if account_id.is_some() {
-        "SELECT f.account_id, f.path, f.display_name, f.special_use,
-                COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path AND m.is_read = 0 AND m.snooze_until_ts IS NULL), f.unread_count),
-                COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path), f.total_count)
-         FROM folders f WHERE f.account_id = ?1 ORDER BY f.path ASC"
+        format!(
+            "SELECT f.account_id, f.path, f.display_name, f.special_use,
+                    COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path AND m.is_read = 0 AND m.snooze_until_ts IS NULL), f.unread_count),
+                    {total_expr}
+             FROM folders f WHERE f.account_id = ?1 ORDER BY f.path ASC"
+        )
     } else {
-        "SELECT f.account_id, f.path, f.display_name, f.special_use,
-                COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path AND m.is_read = 0 AND m.snooze_until_ts IS NULL), f.unread_count),
-                COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path), f.total_count)
-         FROM folders f ORDER BY f.account_id ASC, f.path ASC"
+        format!(
+            "SELECT f.account_id, f.path, f.display_name, f.special_use,
+                    COALESCE((SELECT COUNT(*) FROM messages m WHERE m.account_id = f.account_id AND m.folder_path = f.path AND m.is_read = 0 AND m.snooze_until_ts IS NULL), f.unread_count),
+                    {total_expr}
+             FROM folders f ORDER BY f.account_id ASC, f.path ASC"
+        )
     };
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     let mut out = Vec::new();
     let mut collect = |r: &Row<'_>| -> rusqlite::Result<FolderInfo> {
         let su_str: String = r.get(3)?;
@@ -358,6 +402,7 @@ pub fn list_messages(
             SmartFolder::NeedsReply => {
                 clauses.push("needs_reply = 1".to_owned());
                 clauses.push("snooze_until_ts IS NULL".to_owned());
+                clauses.push("lower(folder_path) = 'inbox'".to_owned());
             }
             SmartFolder::FollowUp => {
                 clauses.push("follow_up_at_ts IS NOT NULL".to_owned());
@@ -370,18 +415,43 @@ pub fn list_messages(
             }
             SmartFolder::Starred => {
                 clauses.push("is_starred = 1".to_owned());
+                clauses.push(
+                    "lower(folder_path) NOT LIKE '%trash%' \
+                     AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')"
+                        .to_owned(),
+                );
             }
             SmartFolder::Drafts => {
-                clauses.push("(is_draft = 1 OR lower(folder_path) LIKE '%draft%')".to_owned());
+                clauses.push(
+                    "(is_draft = 1 \
+                      OR lower(folder_path) LIKE '%draft%' \
+                      OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts'))"
+                        .to_owned(),
+                );
             }
             SmartFolder::Sent => {
-                clauses.push("lower(folder_path) LIKE '%sent%'".to_owned());
+                clauses.push(
+                    "(lower(folder_path) LIKE '%sent%' \
+                      OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'sent'))"
+                        .to_owned(),
+                );
             }
             SmartFolder::Archive => {
-                clauses.push("lower(folder_path) LIKE '%archive%'".to_owned());
+                clauses.push(
+                    "(lower(folder_path) LIKE '%archive%' \
+                      OR lower(folder_path) LIKE '%all mail%' \
+                      OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use IN ('archive', 'all')))"
+                        .to_owned(),
+                );
             }
             SmartFolder::Trash => {
-                clauses.push("lower(folder_path) LIKE '%trash%'".to_owned());
+                clauses.push(
+                    "(lower(folder_path) LIKE '%trash%' \
+                      OR lower(folder_path) LIKE '%deleted%' \
+                      OR lower(folder_path) LIKE '%bin%' \
+                      OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash'))"
+                        .to_owned(),
+                );
             }
             SmartFolder::Scheduled | SmartFolder::TempMail => {
                 // Handled via dedicated endpoints (outbox.list / tempmail.list)
@@ -390,13 +460,37 @@ pub fn list_messages(
         }
     }
 
+    let is_flagged_folder = if query.smart_folder.is_none()
+        && let (Some(aid), Some(folder)) = (&query.account_id, &query.folder)
+    {
+        let su: Option<String> = conn
+            .query_row(
+                "SELECT special_use FROM folders WHERE account_id = ?1 AND path = ?2",
+                params![aid.as_str(), folder.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        su.as_deref() == Some("flagged")
+    } else {
+        false
+    };
+
     if let Some(aid) = &query.account_id {
         bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
         clauses.push(format!("account_id = ?{}", bind_vals.len()));
     }
     if let Some(folder) = &query.folder {
         bind_vals.push(rusqlite::types::Value::Text(folder.0.clone()));
-        clauses.push(format!("folder_path = ?{}", bind_vals.len()));
+        if is_flagged_folder {
+            clauses.push(format!(
+                "(folder_path = ?{} OR is_starred = 1) \
+                 AND lower(folder_path) NOT LIKE '%trash%' \
+                 AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
+                bind_vals.len()
+            ));
+        } else {
+            clauses.push(format!("folder_path = ?{}", bind_vals.len()));
+        }
     }
     if query.unread_only {
         clauses.push("is_read = 0".to_owned());
@@ -406,21 +500,46 @@ pub fn list_messages(
         clauses.push(format!("lower(from_addr) = ?{}", bind_vals.len()));
     }
 
+    let dedup_starred = is_flagged_folder || matches!(query.smart_folder, Some(SmartFolder::Starred));
+
     bind_vals.push(rusqlite::types::Value::Integer(query.limit as i64));
     let limit_idx = bind_vals.len();
     bind_vals.push(rusqlite::types::Value::Integer(query.offset as i64));
     let offset_idx = bind_vals.len();
 
-    let sql = format!(
-        "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
-                from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
-         FROM messages
-         WHERE {}
-         ORDER BY date_ts DESC
-         LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
-        clauses.join(" AND ")
-    );
+    let sql = if dedup_starred {
+        format!(
+            "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
+                    from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
+                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+             FROM (
+                 SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
+                        from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
+                        has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY account_id, COALESCE(NULLIF(message_id_header, ''), id)
+                            ORDER BY CASE WHEN lower(folder_path) = 'inbox' THEN 0 ELSE 1 END, date_ts DESC
+                        ) AS rn
+                 FROM messages
+                 WHERE {}
+             )
+             WHERE rn = 1
+             ORDER BY date_ts DESC
+             LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
+            clauses.join(" AND ")
+        )
+    } else {
+        format!(
+            "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
+                    from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
+                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service
+             FROM messages
+             WHERE {}
+             ORDER BY date_ts DESC
+             LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
+            clauses.join(" AND ")
+        )
+    };
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), map_message_summary)?;
@@ -632,19 +751,270 @@ pub fn set_message_flags(
     message_id: &MessageId,
     flags: &MessageFlagsUpdate,
 ) -> StoreResult<MessageSummary> {
+    let existing = get_message_summary(conn, message_id)?;
+    let sibling_mid = existing
+        .message_id_header
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     if let Some(read) = flags.read {
         conn.execute(
             "UPDATE messages SET is_read = ?2 WHERE id = ?1",
             params![message_id.as_str(), i32::from(read)],
         )?;
+        if let Some(hdr) = sibling_mid {
+            conn.execute(
+                "UPDATE messages SET is_read = ?3 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![existing.account_id.as_str(), hdr, i32::from(read)],
+            )?;
+        }
     }
     if let Some(starred) = flags.starred {
         conn.execute(
             "UPDATE messages SET is_starred = ?2 WHERE id = ?1",
             params![message_id.as_str(), i32::from(starred)],
         )?;
+        if let Some(hdr) = sibling_mid {
+            conn.execute(
+                "UPDATE messages SET is_starred = ?3 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![existing.account_id.as_str(), hdr, i32::from(starred)],
+            )?;
+        }
+        // If unstarring, also remove any stale copy sitting in a Gmail \Flagged virtual folder
+        if !starred && let Some(hdr) = sibling_mid {
+            conn.execute(
+                "DELETE FROM messages WHERE account_id = ?1 AND message_id_header = ?2 AND EXISTS (
+                     SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'flagged'
+                 )",
+                params![existing.account_id.as_str(), hdr],
+            )?;
+        }
     }
-    get_message_summary(conn, message_id)
+    if let Some(needs_reply) = flags.needs_reply {
+        conn.execute(
+            "UPDATE messages SET needs_reply = ?2 WHERE id = ?1",
+            params![message_id.as_str(), i32::from(needs_reply)],
+        )?;
+        if let Some(hdr) = sibling_mid {
+            conn.execute(
+                "UPDATE messages SET needs_reply = ?3 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![existing.account_id.as_str(), hdr, i32::from(needs_reply)],
+            )?;
+        }
+    }
+    get_message_summary(conn, message_id).or_else(|_| {
+        let mut updated = existing;
+        if let Some(r) = flags.read {
+            updated.is_read = r;
+        }
+        if let Some(s) = flags.starred {
+            updated.is_starred = s;
+        }
+        if let Some(nr) = flags.needs_reply {
+            updated.needs_reply = nr;
+        }
+        Ok(updated)
+    })
+}
+
+/// Clears `needs_reply` on messages in the same account that match the sent reply's
+/// `in_reply_to` or `references` headers (either by `message_id_header` or `thread_id`).
+pub fn clear_needs_reply_for_reply(
+    conn: &mut Connection,
+    account_id: &AccountId,
+    in_reply_to: Option<&str>,
+    references: &[String],
+) -> StoreResult<Vec<MessageId>> {
+    let mut keys: Vec<String> = Vec::new();
+    if let Some(irt) = in_reply_to.map(str::trim).filter(|s| !s.is_empty()) {
+        keys.push(irt.to_owned());
+    }
+    for r in references {
+        let trimmed = r.trim();
+        if !trimmed.is_empty() && !keys.iter().any(|k| k == trimmed) {
+            keys.push(trimmed.to_owned());
+        }
+    }
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut cleared_ids: Vec<MessageId> = Vec::new();
+    for key in &keys {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM messages
+             WHERE account_id = ?1
+               AND needs_reply = 1
+               AND (message_id_header = ?2 OR thread_id = ?2)",
+        )?;
+        let ids: Vec<String> = stmt
+            .query_map(params![account_id.as_str(), key], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if !ids.is_empty() {
+            conn.execute(
+                "UPDATE messages SET needs_reply = 0
+                 WHERE account_id = ?1
+                   AND needs_reply = 1
+                   AND (message_id_header = ?2 OR thread_id = ?2)",
+                params![account_id.as_str(), key],
+            )?;
+            for id in ids {
+                let mid = MessageId::new(id);
+                if !cleared_ids.contains(&mid) {
+                    cleared_ids.push(mid);
+                }
+            }
+        }
+    }
+    Ok(cleared_ids)
+}
+
+/// Re-evaluates historical `needs_reply = 1` rows against the precision classifier and
+/// sent-folder reply history, clearing promotional/automated/already-replied false positives.
+pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<usize> {
+    let mut own_addrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    {
+        let mut acct_stmt = conn.prepare("SELECT id, config_json FROM accounts")?;
+        let acct_rows = acct_stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in acct_rows.flatten() {
+            if let Ok(cfg) = serde_json::from_str::<AccountConfig>(&row.1) {
+                own_addrs.insert(row.0, cfg.email.address);
+            }
+        }
+    }
+
+    struct Candidate {
+        id: String,
+        account_id: String,
+        folder_path: String,
+        message_id_header: Option<String>,
+        thread_id: String,
+        in_reply_to: Option<String>,
+        subject: String,
+        from_name: Option<String>,
+        from_addr: String,
+        to_json: String,
+        date_ts: i64,
+        snippet: String,
+        otp_code: Option<String>,
+    }
+
+    let candidates: Vec<Candidate> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, account_id, folder_path, message_id_header, thread_id, in_reply_to,
+                    subject, from_name, from_addr, to_json, date_ts, snippet, otp_code
+             FROM messages
+             WHERE needs_reply = 1",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(Candidate {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                folder_path: r.get(2)?,
+                message_id_header: r.get(3)?,
+                thread_id: r.get(4)?,
+                in_reply_to: r.get(5)?,
+                subject: r.get(6)?,
+                from_name: r.get(7)?,
+                from_addr: r.get(8)?,
+                to_json: r.get(9)?,
+                date_ts: r.get(10)?,
+                snippet: r.get(11)?,
+                otp_code: r.get(12)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let mut to_clear: Vec<String> = Vec::new();
+    for c in candidates {
+        let is_inbox = c.folder_path.eq_ignore_ascii_case("inbox");
+        if !is_inbox {
+            to_clear.push(c.id);
+            continue;
+        }
+
+        // Check if user already sent a reply in Sent folder matching this message or thread
+        let already_replied: bool = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM messages s
+                    LEFT JOIN folders f
+                      ON f.account_id = s.account_id AND f.path = s.folder_path
+                    WHERE s.account_id = ?1
+                      AND s.id != ?2
+                      AND s.date_ts >= ?3
+                      AND (f.special_use = 'sent' OR lower(s.folder_path) LIKE '%sent%')
+                      AND (
+                          (?4 IS NOT NULL AND s.in_reply_to = ?4)
+                          OR (s.thread_id = ?5 AND s.thread_id != '')
+                      )
+                )",
+                params![
+                    &c.account_id,
+                    &c.id,
+                    c.date_ts,
+                    c.message_id_header.as_deref(),
+                    &c.thread_id,
+                ],
+                |r| r.get::<_, i32>(0),
+            )
+            .unwrap_or(0)
+            != 0;
+        if already_replied {
+            to_clear.push(c.id);
+            continue;
+        }
+
+        let body_key = body_cache_key(c.message_id_header.as_deref(), &MessageId::new(c.id.clone()));
+        let body_row: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT text_body, html_body FROM message_bodies WHERE account_id = ?1 AND message_id_key = ?2",
+                params![&c.account_id, &body_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (text_body, html_body) = match body_row {
+            Some((t, h)) if !t.trim().is_empty() || h.is_some() => (t, h),
+            _ => (c.snippet.clone(), None),
+        };
+        let to_count = serde_json::from_str::<Vec<EmailAddress>>(&c.to_json)
+            .map(|v| v.len())
+            .unwrap_or(1);
+
+        let keep = plume_core::should_mark_needs_reply(&plume_core::NeedsReplyInput {
+            is_inbox: true,
+            is_read: false,
+            has_otp: c.otp_code.is_some(),
+            is_automated_header: false,
+            from_addr: &c.from_addr,
+            from_name: c.from_name.as_deref(),
+            own_account_addr: own_addrs.get(&c.account_id).map(String::as_str),
+            subject: &c.subject,
+            text_body: &text_body,
+            html_body: html_body.as_deref(),
+            in_reply_to: c.in_reply_to.as_deref(),
+            to_count,
+        });
+        if !keep {
+            to_clear.push(c.id);
+        }
+    }
+
+    if !to_clear.is_empty() {
+        let tx = conn.transaction()?;
+        for id in &to_clear {
+            tx.execute("UPDATE messages SET needs_reply = 0 WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+    }
+
+    Ok(to_clear.len())
 }
 
 pub fn move_message(
@@ -652,10 +1022,17 @@ pub fn move_message(
     message_id: &MessageId,
     to_folder: &FolderPath,
 ) -> StoreResult<MessageSummary> {
-    let changed = conn.execute(
-        "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL WHERE id = ?1",
-        params![message_id.as_str(), to_folder.as_str()],
-    )?;
+    let changed = if to_folder.as_str().eq_ignore_ascii_case("inbox") {
+        conn.execute(
+            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL WHERE id = ?1",
+            params![message_id.as_str(), to_folder.as_str()],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE messages SET folder_path = ?2, snooze_until_ts = NULL, needs_reply = 0 WHERE id = ?1",
+            params![message_id.as_str(), to_folder.as_str()],
+        )?
+    };
     if changed == 0 {
         return Err(StoreError::NotFound(format!("message '{message_id}'")));
     }
@@ -972,6 +1349,125 @@ pub fn list_trusted_senders(conn: &mut Connection) -> StoreResult<Vec<String>> {
     Ok(out)
 }
 
+fn normalize_sender_addr(sender_addr: &str) -> String {
+    sender_addr.trim().to_ascii_lowercase()
+}
+
+fn map_sender_preference(r: &Row<'_>) -> rusqlite::Result<SenderPreference> {
+    let auto_translate: Option<i64> = r.get(1)?;
+    let force_light_paper: Option<i64> = r.get(4)?;
+    Ok(SenderPreference {
+        sender_addr: r.get(0)?,
+        auto_translate: auto_translate.map(|v| v != 0),
+        display_mode: r.get(2)?,
+        engine: r.get(3)?,
+        force_light_paper: force_light_paper.map(|v| v != 0),
+        updated_at_ts: r.get(5)?,
+    })
+}
+
+pub fn get_sender_preference(
+    conn: &mut Connection,
+    sender_addr: &str,
+) -> StoreResult<Option<SenderPreference>> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    let res = conn
+        .query_row(
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts
+             FROM sender_preferences
+             WHERE sender_addr = ?1",
+            params![normalized],
+            map_sender_preference,
+        )
+        .optional()?;
+    Ok(res)
+}
+
+pub fn list_sender_preferences(conn: &mut Connection) -> StoreResult<Vec<SenderPreference>> {
+    let mut stmt = conn.prepare(
+        "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts
+         FROM sender_preferences
+         ORDER BY updated_at_ts DESC, sender_addr ASC",
+    )?;
+    let rows = stmt.query_map([], map_sender_preference)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn upsert_sender_preference(
+    conn: &mut Connection,
+    pref: &SenderPreference,
+) -> StoreResult<Option<SenderPreference>> {
+    let normalized = normalize_sender_addr(&pref.sender_addr);
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidState(
+            "sender_addr must not be empty".to_owned(),
+        ));
+    }
+    let display_mode = pref
+        .display_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let engine = pref
+        .engine
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
+    let normalized_pref = SenderPreference {
+        sender_addr: normalized.clone(),
+        auto_translate: pref.auto_translate,
+        display_mode,
+        engine,
+        force_light_paper: pref.force_light_paper,
+        updated_at_ts: now_unix(),
+    };
+
+    if normalized_pref.is_empty() {
+        conn.execute(
+            "DELETE FROM sender_preferences WHERE sender_addr = ?1",
+            params![normalized],
+        )?;
+        return Ok(None);
+    }
+
+    conn.execute(
+        "INSERT OR REPLACE INTO sender_preferences
+         (sender_addr, auto_translate, display_mode, engine, force_light_paper, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            &normalized_pref.sender_addr,
+            normalized_pref.auto_translate.map(i64::from),
+            &normalized_pref.display_mode,
+            &normalized_pref.engine,
+            normalized_pref.force_light_paper.map(i64::from),
+            normalized_pref.updated_at_ts,
+        ],
+    )?;
+    Ok(Some(normalized_pref))
+}
+
+pub fn delete_sender_preference(conn: &mut Connection, sender_addr: &str) -> StoreResult<bool> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Ok(false);
+    }
+    let changed = conn.execute(
+        "DELETE FROM sender_preferences WHERE sender_addr = ?1",
+        params![normalized],
+    )?;
+    Ok(changed > 0)
+}
+
 pub fn create_temp_alias(
     conn: &mut Connection,
     address: &str,
@@ -1174,15 +1670,25 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
     let unified_inbox = q(
         "SELECT COUNT(*) FROM messages WHERE lower(folder_path) = 'inbox' AND is_read = 0 AND snooze_until_ts IS NULL",
     )?;
-    let needs_reply =
-        q("SELECT COUNT(*) FROM messages WHERE needs_reply = 1 AND snooze_until_ts IS NULL")?;
+    let needs_reply = q(
+        "SELECT COUNT(*) FROM messages WHERE needs_reply = 1 AND snooze_until_ts IS NULL AND lower(folder_path) = 'inbox'",
+    )?;
     let follow_up = q("SELECT COUNT(*) FROM messages WHERE follow_up_at_ts IS NOT NULL")?;
     let snoozed = q("SELECT COUNT(*) FROM messages WHERE snooze_until_ts IS NOT NULL")?;
     let verification_codes = q("SELECT COUNT(*) FROM messages WHERE otp_code IS NOT NULL")?;
-    let starred = q("SELECT COUNT(*) FROM messages WHERE is_starred = 1")?;
+    let starred = q(
+        "SELECT COUNT(DISTINCT account_id || ':' || COALESCE(NULLIF(message_id_header, ''), id))
+         FROM messages
+         WHERE is_starred = 1
+           AND lower(folder_path) NOT LIKE '%trash%'
+           AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
+    )?;
     let scheduled = q("SELECT COUNT(*) FROM outbox WHERE status IN ('scheduled', 'undo_window')")?;
-    let drafts =
-        q("SELECT COUNT(*) FROM messages WHERE is_draft = 1 OR lower(folder_path) LIKE '%draft%'")?;
+    let drafts = q(
+        "SELECT COUNT(*) FROM messages WHERE is_draft = 1 \
+         OR lower(folder_path) LIKE '%draft%' \
+         OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts')",
+    )?;
     let temp_mail = q("SELECT COUNT(*) FROM temp_aliases")?;
 
     Ok((
@@ -1201,7 +1707,7 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
     ))
 }
 
-fn get_message_summary(
+pub fn get_message_summary(
     conn: &mut Connection,
     message_id: &MessageId,
 ) -> StoreResult<MessageSummary> {
@@ -1530,5 +2036,357 @@ mod tests {
         let promoted = store.promote_due_outbox(2000).await.unwrap();
         assert_eq!(promoted.len(), 1);
         assert_eq!(promoted[0].status, OutboxStatus::Queued);
+    }
+
+    #[tokio::test]
+    async fn upsert_folders_prunes_removed_and_starred_deduplicates_gmail_copies() {
+        let store = Store::open_in_memory().unwrap();
+        let acct = AccountId::new("gmail");
+        store
+            .upsert_account(AccountConfig {
+                id: acct.clone(),
+                display_name: "Gmail".to_owned(),
+                email: EmailAddress::new(Some("Gmail".to_owned()), "u@gmail.com"),
+                color: AccountColor::Blue,
+                protocol: AccountProtocol::ImapSmtp,
+                enabled: true,
+                proxy: None,
+                sync_on_start: true,
+                imap: None,
+                smtp: None,
+                jmap_session_url: None,
+                oauth: None,
+                secret: None,
+            })
+            .await
+            .unwrap();
+
+        // Initial folders include non-selectable [Gmail]
+        store
+            .upsert_folders(
+                acct.clone(),
+                vec![
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("[Gmail]"),
+                        display_name: "[Gmail]".to_owned(),
+                        special_use: SpecialUse::Custom,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("[Gmail]/Starred"),
+                        display_name: "Starred".to_owned(),
+                        special_use: SpecialUse::Flagged,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        // Second sync omits [Gmail] -> pruned automatically
+        store
+            .upsert_folders(
+                acct.clone(),
+                vec![
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "INBOX".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("[Gmail]/Starred"),
+                        display_name: "Starred".to_owned(),
+                        special_use: SpecialUse::Flagged,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        let folders = store.list_folders(Some(acct.clone())).await.unwrap();
+        assert!(!folders.iter().any(|f| f.path.as_str() == "[Gmail]"));
+
+        // Same message present in both INBOX and [Gmail]/Starred
+        for (folder, uid, starred) in [("INBOX", 10u32, false), ("[Gmail]/Starred", 20u32, true)] {
+            store
+                .upsert_message(UpsertMessageInput {
+                    id: MessageId::new(format!("gmail:{folder}:{uid}")),
+                    account_id: acct.clone(),
+                    folder_path: FolderPath::new(folder),
+                    uid: MessageUid(uid),
+                    message_id_header: Some("<msg-1@example.com>".to_owned()),
+                    thread_id: "t1".to_owned(),
+                    in_reply_to: None,
+                    references: vec![],
+                    subject: "Star test".to_owned(),
+                    from_name: Some("Bob".to_owned()),
+                    from_addr: "bob@example.com".to_owned(),
+                    to: vec![],
+                    cc: vec![],
+                    date_ts: 1700,
+                    snippet: "hi".to_owned(),
+                    text_body: "hi".to_owned(),
+                    html_body: None,
+                    attachments: vec![],
+                    is_read: false,
+                    is_starred: starred,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    raw_size: 64,
+                })
+                .await
+                .unwrap();
+        }
+
+        // Star INBOX copy -> both SmartFolder::Starred and [Gmail]/Starred return 1 deduplicated item
+        store
+            .set_message_flags(
+                MessageId::new("gmail:INBOX:10"),
+                MessageFlagsUpdate {
+                    read: None,
+                    starred: Some(true),
+                    needs_reply: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let smart_starred = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::Starred),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(smart_starred.len(), 1);
+
+        let folder_starred = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: None,
+                account_id: Some(acct.clone()),
+                folder: Some(FolderPath::new("[Gmail]/Starred")),
+                unread_only: false,
+                sender: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(folder_starred.len(), 1);
+
+        // Unstar INBOX copy -> removes from both SmartFolder::Starred and [Gmail]/Starred
+        store
+            .set_message_flags(
+                MessageId::new("gmail:INBOX:10"),
+                MessageFlagsUpdate {
+                    read: None,
+                    starred: Some(false),
+                    needs_reply: None,
+                },
+            )
+            .await
+            .unwrap();
+        let after_unstar = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::Starred),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_unstar.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn needs_reply_manual_flag_reply_auto_clear_and_backfill() {
+        let store = Store::open_in_memory().unwrap();
+        let acct = AccountId::new("gmail");
+        let cfg = AccountConfig {
+            id: acct.clone(),
+            display_name: "Personal".to_owned(),
+            email: EmailAddress::new(Some("Jiabin".to_owned()), "me@gmail.com"),
+            protocol: plume_core::AccountProtocol::ImapSmtp,
+            color: plume_core::AccountColor::Blue,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            proxy: None,
+            enabled: true,
+            sync_on_start: true,
+        };
+        store.upsert_account(cfg).await.unwrap();
+        store
+            .upsert_folders(
+                acct.clone(),
+                vec![
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 3,
+                        total_count: 3,
+                    },
+                    FolderInfo {
+                        account_id: acct.clone(),
+                        path: FolderPath::new("Sent"),
+                        display_name: "Sent".to_owned(),
+                        special_use: SpecialUse::Sent,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let now = 1_735_300_000i64;
+        let make_msg = |uid: u32, mid_hdr: &str, thread: &str, from_name: &str, from_addr: &str, subj: &str, body: &str| UpsertMessageInput {
+            id: MessageId::new(format!("gmail:INBOX:{uid}")),
+            account_id: acct.clone(),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(mid_hdr.to_owned()),
+            thread_id: thread.to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: subj.to_owned(),
+            from_name: Some(from_name.to_owned()),
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "me@gmail.com")],
+            cc: vec![],
+            date_ts: now,
+            snippet: body.to_owned(),
+            text_body: body.to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: true,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            raw_size: 100,
+        };
+
+        // Historical false positive: Amazon promo
+        store
+            .upsert_message(make_msg(
+                1,
+                "<ad-1@amazon.com>",
+                "<ad-1@amazon.com>",
+                "Amazon.com",
+                "store-news@amazon.com",
+                "Your go-to brands are on Amazon",
+                "Find everything you're looking for on Amazon!",
+            ))
+            .await
+            .unwrap();
+        // Historical false positive: GitHub CI failure
+        store
+            .upsert_message(make_msg(
+                2,
+                "<ci-2@github.com>",
+                "<ci-2@github.com>",
+                "Liz Nelly",
+                "notifications@github.com",
+                "[Jiabinone/AppCycle] Run failed: CI - main",
+                "CI workflow run failed. View workflow run.",
+            ))
+            .await
+            .unwrap();
+        // Genuine unanswered human question
+        store
+            .upsert_message(make_msg(
+                3,
+                "<human-3@studio.io>",
+                "<human-3@studio.io>",
+                "Alex Chen",
+                "alex@studio.io",
+                "周末徒步确认",
+                "周六上午 9 点出发来得及吗？",
+            ))
+            .await
+            .unwrap();
+
+        // 1. Historical backfill clears Amazon & GitHub CI, keeps Alex
+        let cleared = store.reclassify_historical_needs_reply().await.unwrap();
+        assert_eq!(cleared, 2);
+        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:1")).await.unwrap().needs_reply);
+        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:2")).await.unwrap().needs_reply);
+        assert!(store.get_message_summary(MessageId::new("gmail:INBOX:3")).await.unwrap().needs_reply);
+
+        // 2. Sending a reply clears Alex's needs_reply automatically
+        let cleared_ids = store
+            .clear_needs_reply_for_reply(
+                acct.clone(),
+                Some("<human-3@studio.io>".to_owned()),
+                vec![],
+            )
+            .await
+            .unwrap();
+        assert_eq!(cleared_ids, vec![MessageId::new("gmail:INBOX:3")]);
+        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:3")).await.unwrap().needs_reply);
+
+        // 3. Manual toggle via set_message_flags works cleanly
+        let toggled_on = store
+            .set_message_flags(
+                MessageId::new("gmail:INBOX:3"),
+                MessageFlagsUpdate {
+                    read: None,
+                    starred: None,
+                    needs_reply: Some(true),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(toggled_on.needs_reply);
+
+        let toggled_off = store
+            .set_message_flags(
+                MessageId::new("gmail:INBOX:3"),
+                MessageFlagsUpdate {
+                    read: None,
+                    starred: None,
+                    needs_reply: Some(false),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!toggled_off.needs_reply);
     }
 }

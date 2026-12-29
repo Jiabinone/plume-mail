@@ -27,7 +27,7 @@ jobs:
         run: cargo test --workspace
 
   macos:
-    name: macOS (Swift tests & Plume.app build)
+    name: macOS (Swift tests & Plume Mail.app build)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -35,5 +35,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run Swift tests
         run: swift test --package-path apple
-      - name: Build Plume.app bundle
+      - name: Build Plume Mail.app bundle
         run: bash scripts/build-macos-app.sh --no-install

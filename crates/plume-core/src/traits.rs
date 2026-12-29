@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct MessageFlagsUpdate {
     pub read: Option<bool>,
     pub starred: Option<bool>,
+    #[serde(default)]
+    pub needs_reply: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +30,7 @@ pub struct FetchedMessage {
     pub is_read: bool,
     pub is_starred: bool,
     pub is_draft: bool,
+    pub is_automated: bool,
     pub attachments: Vec<AttachmentMeta>,
     pub raw_size: u64,
 }
@@ -80,7 +83,38 @@ pub trait MailBackend: Send + Sync {
         uid: MessageUid,
     ) -> Result<()>;
 
+    async fn move_messages_batch(
+        &self,
+        from_folder: &FolderPath,
+        to_folder: &FolderPath,
+        uids: &[MessageUid],
+    ) -> Result<()> {
+        for &uid in uids {
+            self.move_message(from_folder, to_folder, uid).await?;
+        }
+        Ok(())
+    }
+
     async fn delete_message(&self, folder: &FolderPath, uid: MessageUid) -> Result<()>;
+
+    async fn delete_messages_batch(&self, folder: &FolderPath, uids: &[MessageUid]) -> Result<()> {
+        for &uid in uids {
+            self.delete_message(folder, uid).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_flags_batch(
+        &self,
+        folder: &FolderPath,
+        uids: &[MessageUid],
+        flags: MessageFlagsUpdate,
+    ) -> Result<()> {
+        for &uid in uids {
+            self.set_flags(folder, uid, flags.clone()).await?;
+        }
+        Ok(())
+    }
 
     async fn save_draft(&self, draft: &DraftRequest) -> Result<MessageUid>;
 
@@ -88,6 +122,9 @@ pub trait MailBackend: Send + Sync {
         let _ = raw_rfc822;
         Ok(())
     }
+
+    /// Gracefully closes any pooled/reused transport session held by this backend instance.
+    async fn close(&self) {}
 }
 
 #[async_trait]

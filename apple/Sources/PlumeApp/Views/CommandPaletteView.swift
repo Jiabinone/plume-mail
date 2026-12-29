@@ -5,9 +5,14 @@ struct CommandPaletteView: View {
     @Bindable var store: AppStore
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @State private var hoveredId: String? = nil
+    @State private var shouldScrollToSelection: Bool = false
     @FocusState private var searchFocused: Bool
 
     private enum PaletteGroup {
@@ -32,112 +37,141 @@ struct CommandPaletteView: View {
         let viewItems = items.enumerated().filter { $0.element.group == .view }
         let sectionCount = (actionItems.isEmpty ? 0 : 1) + (viewItems.isEmpty ? 0 : 1)
         let computedHeight: CGFloat = items.isEmpty
-            ? 76
-            : min(336, CGFloat(items.count) * 46 + CGFloat(sectionCount) * 26 + 14)
+            ? 84
+            : min(312, CGFloat(items.count) * 48 + CGFloat(sectionCount) * 24 + 8)
 
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(store.l("palette.placeholder"), text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.title3)
-                    .focused($searchFocused)
-                    .onSubmit {
-                        executeSelected(from: items)
-                    }
-                Button {
-                    closePalette()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            if items.isEmpty {
-                HStack(spacing: 8) {
+        PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusLg,
+            padding: EdgeInsets(),
+            elevation: .floating
+        ) {
+            VStack(spacing: 0) {
+                // Search Bar
+                HStack(spacing: PlumeMetrics.space2 + 2) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.tertiary)
-                    Text(store.l("palette.empty"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: computedHeight)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            if !actionItems.isEmpty {
-                                sectionHeader(store.l("palette.section.actions"))
-                                ForEach(actionItems, id: \.element.id) { entry in
-                                    paletteRow(item: entry.element, index: entry.offset)
-                                }
-                            }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(query.isEmpty ? palette.inkSecondary : palette.accentPrimary)
 
-                            if !viewItems.isEmpty {
-                                sectionHeader(store.l("palette.section.views"))
-                                    .padding(.top, actionItems.isEmpty ? 0 : 6)
-                                ForEach(viewItems, id: \.element.id) { entry in
-                                    paletteRow(item: entry.element, index: entry.offset)
-                                }
-                            }
+                    TextField(store.l("palette.placeholder"), text: $query)
+                        .textFieldStyle(.plain)
+                        .plumeFont(PlumeTypography.windowTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                        .focused($searchFocused)
+                        .onSubmit {
+                            executeSelected(from: items)
                         }
-                        .padding(.horizontal, 8)
+
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(palette.inkTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(store.l("list.search.clear"))
                     }
-                    .contentMargins(.vertical, 6, for: .scrollContent)
+
+                    Button {
+                        closePalette()
+                    } label: {
+                        PlumeKeycapBadge(text: "ESC")
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                }
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.vertical, PlumeMetrics.space3 + 1)
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
+                // Results List (0ms filtering & navigation)
+                if items.isEmpty {
+                    VStack(spacing: PlumeMetrics.space2) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 18, weight: .regular))
+                            .foregroundStyle(palette.inkTertiary)
+                        Text(store.l("palette.empty"))
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
                     .frame(height: computedHeight)
-                    .onChange(of: selectedIndex) { _, newIdx in
-                        if items.indices.contains(newIdx) {
-                            withAnimation(.easeOut(duration: 0.12)) {
-                                proxy.scrollTo(items[newIdx].id, anchor: .center)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                if !actionItems.isEmpty {
+                                    sectionHeader(store.l("palette.section.actions"))
+                                    ForEach(actionItems, id: \.element.id) { entry in
+                                        paletteRow(item: entry.element, index: entry.offset)
+                                    }
+                                }
+
+                                if !viewItems.isEmpty {
+                                    sectionHeader(store.l("palette.section.views"))
+                                        .padding(.top, actionItems.isEmpty ? 0 : PlumeMetrics.space2)
+                                    ForEach(viewItems, id: \.element.id) { entry in
+                                        paletteRow(item: entry.element, index: entry.offset)
+                                    }
+                                }
                             }
+                            .padding(.horizontal, PlumeMetrics.space2)
+                        }
+                        .contentMargins(.vertical, PlumeMetrics.space2 - 2, for: .scrollContent)
+                        .frame(height: computedHeight)
+                        .onChange(of: selectedIndex) { _, newIdx in
+                            guard shouldScrollToSelection, items.indices.contains(newIdx) else { return }
+                            shouldScrollToSelection = false
+                            // Strictly 0ms keyboard scroll (PlumeMotion.keyboard == nil)
+                            proxy.scrollTo(items[newIdx].id, anchor: .center)
                         }
                     }
                 }
-            }
 
-            Divider()
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
 
-            HStack {
-                Text(store.l("palette.footer_hint"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Spacer()
+                // Footer Hint Bar
+                HStack(spacing: PlumeMetrics.space2) {
+                    Text(store.l("palette.footer_hint"))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkTertiary)
+                    Spacer()
+                    Text("\(items.count)")
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                }
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.vertical, PlumeMetrics.space2)
+                .background(palette.surfaceSubtle.opacity(0.6))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
         }
-        .frame(width: 480)
-        .background(.ultraThickMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(color: .black.opacity(0.32), radius: 28, y: 14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
-        )
+        .frame(width: 500)
         .onAppear {
+            shouldScrollToSelection = false
             selectedIndex = 0
             searchFocused = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
                 searchFocused = true
             }
         }
         .onChange(of: query) { _, _ in
+            shouldScrollToSelection = false
             selectedIndex = 0
         }
         .onKeyPress(.downArrow) {
             guard !items.isEmpty else { return .ignored }
+            shouldScrollToSelection = true
             selectedIndex = (selectedIndex + 1) % items.count
             return .handled
         }
         .onKeyPress(.upArrow) {
             guard !items.isEmpty else { return .ignored }
+            shouldScrollToSelection = true
             selectedIndex = (selectedIndex - 1 + items.count) % items.count
             return .handled
         }
@@ -153,10 +187,10 @@ struct CommandPaletteView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .plumeFont(PlumeTypography.sectionHeader)
+            .foregroundStyle(palette.inkTertiary)
+            .padding(.horizontal, PlumeMetrics.space3)
+            .padding(.top, PlumeMetrics.space1)
             .padding(.bottom, 2)
     }
 
@@ -164,71 +198,82 @@ struct CommandPaletteView: View {
     private func paletteRow(item: PaletteItem, index: Int) -> some View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredId == item.id
+        let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+
         Button {
-            store.showCommandPalette = false
+            closePalette()
             item.action()
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.icon)
-                    .font(.system(size: 13, weight: .regular))
-                    .frame(width: 20)
-                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+            HStack(spacing: PlumeMetrics.space2 + 2) {
+                ZStack {
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .strokeBorder(
+                            isSelected
+                                ? palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.22)
+                                : palette.borderSubtle,
+                            lineWidth: 1
+                        )
+                    Image(systemName: item.icon)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkSecondary)
+                }
+                .frame(width: 26, height: 26)
+
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title)
-                        .font(.body)
-                        .foregroundStyle(.primary)
+                        .plumeFont(isSelected ? PlumeTypography.rowSenderUnread : PlumeTypography.rowSenderRead)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
                     Text(item.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
                 }
-                Spacer()
+
+                Spacer(minLength: PlumeMetrics.space2)
+
                 HStack(spacing: 6) {
                     if let shortcut = item.shortcut {
-                        Text(shortcut)
-                            .font(.caption2.monospaced().weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(Color.primary.opacity(0.07))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-                            )
+                        PlumeKeycapBadge(text: shortcut, prominent: isSelected)
                     }
                     if isSelected {
-                        Text("⏎")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                        PlumeKeycapBadge(text: "⏎", prominent: true)
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, PlumeMetrics.space2 + 2)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Color.accentColor.opacity(0.16)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                    )
+                rowShape.fill(
+                    isSelected
+                        ? palette.surfaceSelection
+                        : (isHovered ? palette.surfaceHover : Color.clear)
+                )
             )
-            .contentShape(Rectangle())
+            .overlay(
+                rowShape.strokeBorder(
+                    isSelected ? palette.surfaceSelectionBorder : Color.clear,
+                    lineWidth: 1
+                )
+            )
+            .contentShape(rowShape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
         .id(item.id)
         .onHover { hovering in
             hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
             if hovering {
+                shouldScrollToSelection = false
                 selectedIndex = index
             }
         }
     }
 
     private func closePalette() {
-        withAnimation(PlumeMotion.snappy) {
+        // Strictly 0ms open/close (PlumeMotion.keyboard == nil)
+        PlumeMotion.perform(PlumeMotion.keyboard) {
             store.showCommandPalette = false
         }
     }
@@ -236,7 +281,7 @@ struct CommandPaletteView: View {
     private func executeSelected(from items: [PaletteItem]) {
         guard items.indices.contains(selectedIndex) else { return }
         let target = items[selectedIndex]
-        store.showCommandPalette = false
+        closePalette()
         target.action()
     }
 
@@ -262,6 +307,7 @@ struct CommandPaletteView: View {
                 icon: "square.and.pencil",
                 shortcut: "⌘N"
             ) {
+                store.prepareNewCompose()
                 openWindow(id: "compose")
             },
             PaletteItem(
@@ -273,7 +319,35 @@ struct CommandPaletteView: View {
                 icon: "arrow.clockwise",
                 shortcut: "⇧⌘N"
             ) {
-                Task { await store.refreshAll() }
+                Task { await store.syncAllAccounts() }
+            },
+            PaletteItem(
+                id: "toggle-unread",
+                group: .action,
+                title: store.l("command.toggle_unread"),
+                subtitle: store.l("filter.unread"),
+                searchKeywords: "unread filter toggle 未读 筛选 过滤",
+                icon: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+                shortcut: nil
+            ) {
+                store.unreadOnly.toggle()
+                Task { await store.loadMessages() }
+            },
+            PaletteItem(
+                id: "toggle-ai",
+                group: .action,
+                title: store.l("command.toggle_ai"),
+                subtitle: store.l("ai.title"),
+                searchKeywords: "ai assistant summary summarize 智能 助手 摘要",
+                icon: "sparkles",
+                shortcut: nil
+            ) {
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                    store.showAiPanel.toggle()
+                }
+                if store.showAiPanel && store.aiSummary == nil && store.aiTodos.isEmpty && !store.aiLoading {
+                    Task { await store.runAiSummarize() }
+                }
             },
             PaletteItem(
                 id: "settings",
@@ -287,7 +361,50 @@ struct CommandPaletteView: View {
                 store.selectedSettingsTab = .general
                 openSettings()
             },
+            PaletteItem(
+                id: "toggle-appearance",
+                group: .action,
+                title: store.l("palette.appearance.title"),
+                subtitle: store.l("palette.appearance.subtitle"),
+                searchKeywords: "dark light theme appearance night mode 深色 浅色 深夜 暗黑 主题 外观",
+                icon: colorScheme == .dark ? "sun.max" : "moon",
+                shortcut: nil
+            ) {
+                store.toggleDarkMode(currentColorScheme: colorScheme)
+            },
         ]
+        if let detail = store.selectedDetail {
+            all.insert(
+                PaletteItem(
+                    id: "forward-selected",
+                    group: .action,
+                    title: store.l("menu.forward"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "forward send 转发",
+                    icon: "arrowshape.turn.up.right",
+                    shortcut: nil
+                ) {
+                    store.prepareForward(detail: detail)
+                    openWindow(id: "compose")
+                },
+                at: 1
+            )
+        }
+        if store.isViewingTrash && !store.messages.isEmpty {
+            all.append(
+                PaletteItem(
+                    id: "empty-trash",
+                    group: .action,
+                    title: store.l("command.empty_trash"),
+                    subtitle: store.l("action.empty_trash"),
+                    searchKeywords: "empty trash delete clear 清空 废纸篓 垃圾箱 删除",
+                    icon: "trash",
+                    shortcut: nil
+                ) {
+                    store.showEmptyTrashConfirm = true
+                }
+            )
+        }
         for sf in SmartFolder.allCases {
             let localized = sf.localizedTitle(localeCode: store.effectiveLocaleCode)
             let en = sf.localizedTitle(localeCode: "en")
@@ -301,7 +418,30 @@ struct CommandPaletteView: View {
                     icon: sf.systemImage,
                     shortcut: shortcutForSmartFolder(sf)
                 ) {
-                    store.selection = .smart(sf)
+                    store.selectSidebar(.smart(sf))
+                }
+            )
+        }
+        for acct in store.accounts {
+            let title = store.lf("command.account_inbox", acct.displayName)
+            let inbox = store.folders.first(where: { $0.accountId == acct.id && $0.specialUse == .inbox })
+                ?? store.folders.first(where: { $0.accountId == acct.id })
+            let inboxPath = inbox?.path ?? "INBOX"
+            let inboxLabel = inbox?.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode)
+                ?? inbox?.displayName
+                ?? SpecialUse.inbox.localizedTitle(localeCode: store.effectiveLocaleCode)
+                ?? "INBOX"
+            all.append(
+                PaletteItem(
+                    id: "acct-inbox-\(acct.id)",
+                    group: .view,
+                    title: title,
+                    subtitle: acct.email.address,
+                    searchKeywords: "inbox account \(acct.displayName) \(acct.email.address) 收件箱 账户",
+                    icon: "tray",
+                    shortcut: nil
+                ) {
+                    store.selectSidebar(.folder(accountId: acct.id, path: inboxPath, displayName: inboxLabel))
                 }
             )
         }

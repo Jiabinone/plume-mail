@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CERT_NAME="${1:-Plume Local Dev}"
+CERT_NAME="${1:-Plume Mail Local Dev}"
 DAYS="${2:-3650}"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 OPENSSL_BIN="/usr/bin/openssl"

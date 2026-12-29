@@ -1,10 +1,16 @@
 /* App & Windows */
-"app.name" = "Plume";
+"app.name" = "Plume Mail";
 "window.compose" = "New Message";
 
-/* Language Settings */
+/* Appearance & Language Settings */
+"appearance.section" = "Appearance & Language";
+"appearance.picker" = "Appearance";
+"appearance.system" = "Follow System";
+"appearance.light" = "Light";
+"appearance.dark" = "Dark";
+"appearance.toggle_dark" = "Switch to Dark Mode";
+"appearance.toggle_light" = "Switch to Light Mode";
 "language.system" = "Follow System";
-"language.section" = "Language";
 "language.picker" = "Display Language";
 "language.hint" = "Follows macOS system language by default. Currently using: %@. Changes apply immediately.";
 
@@ -12,9 +18,11 @@
 "menu.new_message" = "New Message";
 "menu.mail" = "Mail";
 "menu.go" = "Go";
+"menu.appearance" = "Appearance";
 "menu.command_palette" = "Command Palette";
 "menu.reply" = "Reply";
 "menu.reply_all" = "Reply All";
+"menu.forward" = "Forward";
 "menu.next_message" = "Next Message";
 "menu.previous_message" = "Previous Message";
 "menu.archive" = "Archive";
@@ -22,11 +30,14 @@
 "menu.toggle_read" = "Toggle Read";
 "menu.toggle_star" = "Toggle Star";
 "menu.translate" = "Translate Message";
+"menu.ai_summarize" = "AI Summarize";
+"menu.ai_todos" = "AI Extract Todos";
+"menu.ai_draft_reply" = "AI Draft Reply";
 "menu.sync_all" = "Sync All Accounts";
 
 /* Toolbar */
-"toolbar.sync" = "Sync";
-"toolbar.sync_help" = "Refresh & Sync";
+"toolbar.sync" = "Sync All";
+"toolbar.sync_help" = "Sync All Accounts (⇧⌘N)";
 "toolbar.compose" = "Compose";
 "toolbar.compose_help" = "New Message (⌘N)";
 "toolbar.command_palette" = "Command Palette";
@@ -42,41 +53,78 @@
 "action.undo" = "Undo";
 "action.copy" = "Copy";
 "action.copy_code" = "Copy Code";
+"action.paste_code" = "Auto-Paste";
 "action.archive" = "Archive";
 "action.archive_help" = "Archive (⌘E)";
+"action.move_to_inbox" = "Move to Inbox";
 "action.delete" = "Delete";
+"action.delete_permanently" = "Delete Permanently";
+"action.empty_trash" = "Empty Trash";
+"trash.empty_confirm.title" = "Empty Trash?";
+"trash.empty_confirm.message" = "Permanently delete %lld messages in Trash? This action cannot be undone.";
+"trash.empty_confirm.confirm" = "Empty Trash";
+"multiselect.title" = "%lld Messages Selected";
+"multiselect.subtitle" = "Choose a batch action below or press ⌫ to delete.";
+"multiselect.clear" = "Clear Selection";
 "action.unread" = "Unread";
 "action.read" = "Read";
 "action.mark_unread" = "Mark as Unread";
 "action.mark_read" = "Mark as Read";
+"action.mark_needs_reply" = "Mark as Needs Reply";
+"action.clear_needs_reply" = "Dismiss Needs Reply";
 "action.remove_star" = "Remove Star";
 "action.star" = "Star";
 "action.snooze" = "Snooze";
 "action.cancel_send" = "Cancel Send";
 "action.reply_help" = "Reply (⌘R)";
 "action.reply_all" = "Reply All";
+"action.forward" = "Forward";
+"action.cancel" = "Cancel";
+"action.edit_draft" = "Edit Draft";
+"action.edit_account" = "Edit Account…";
+"action.remove_account" = "Remove Account…";
+"action.edit" = "Edit";
 "action.remove" = "Remove";
 
 /* Toasts & Banners */
 "toast.copied_otp" = "Copied verification code";
 "toast.copied_alias" = "Copied temp address";
+"toast.archived" = "Moved to Archive";
+"toast.moved_to_trash" = "Moved to Trash";
+"toast.deleted_permanently" = "Deleted permanently";
+"toast.emptied_trash" = "Emptied Trash";
+"toast.marked_read" = "Marked as Read";
+"toast.marked_unread" = "Marked as Unread";
+"toast.batch_deleted" = "Moved %lld messages to Trash";
+"toast.batch_deleted_permanently" = "Permanently deleted %lld messages";
+"toast.batch_archived" = "Archived %lld messages";
+"toast.batch_moved_to_inbox" = "Moved %lld messages to Inbox";
+"toast.moved_to_inbox" = "Moved to Inbox";
+"toast.starred" = "Starred";
+"toast.unstarred" = "Removed star";
 "toast.sending_subject" = "Sending \"%@\"...";
+"toast.sent" = "Sent";
+"toast.scheduled" = "Scheduled to send";
+"toast.send_failed" = "Failed to send: %@";
+"toast.send_failed_generic" = "Failed to send message";
+"toast.snoozed" = "Snoozed";
+"toast.send_canceled" = "Send canceled — restored to Compose";
+"toast.sender_trusted" = "Sender added to trusted list";
+"toast.alias_deleted" = "Temporary address deleted";
+"toast.account_deleted" = "Account removed";
 "offline.banner.retry" = "Reconnect";
 "offline.banner.settings" = "Connection Settings";
 
 /* Sidebar */
-"sidebar.section.smart_views" = "Smart Views";
 "sidebar.section.focus" = "Focus";
 "sidebar.section.tools" = "Smart Tools";
 "sidebar.section.mailboxes" = "Mailboxes";
 "sidebar.section.accounts" = "Accounts";
-"sidebar.settings_help" = "Add Account or Settings (⌘,)";
 "sidebar.account.open_inbox" = "Open Inbox";
 "sidebar.account.sync_now" = "Sync Now";
-"sidebar.account.manage" = "Manage Accounts...";
 "status.demo_engine" = "Demo Engine";
 "status.remote_node" = "Remote Node";
-"status.local_daemon" = "Local Daemon";
+"status.local_daemon" = "Local Engine";
 "status.offline" = "Offline";
 "status.connected" = "Connected";
 "status.disconnected" = "Disconnected";
@@ -134,7 +182,7 @@
 
 /* Provider Presets */
 "preset.gmail.name" = "Gmail / Google Workspace";
-"preset.gmail.hint" = "Recommended: Google OAuth2 or an App Password.";
+"preset.gmail.hint" = "Enable Google 2-Step Verification, then click Get Auth Code to create a 16-character App Password.";
 "preset.outlook.name" = "Outlook / Microsoft 365";
 "preset.outlook.hint" = "Recommended: Microsoft OAuth2 (Graph API or XOAUTH2).";
 "preset.icloud.name" = "Apple Mail (iCloud)";
@@ -195,8 +243,8 @@
 
 /* Message Detail */
 "detail.empty.title" = "Select a Message";
-"detail.empty.description" = "Choose an email from the list or press ⌘N to compose.";
 "detail.conversation_count" = "Conversation · %lld messages";
+"detail.attachment_open_help" = "Click to download and open";
 "otp.title" = "Verification Code";
 "otp.banner_service" = "%@ Verification Code";
 "otp.banner_detected" = "Verification Code Detected";
@@ -206,16 +254,26 @@
 
 /* AI Assistant */
 "ai.title" = "AI Assistant";
+"ai.button_help" = "AI Assistant (S / ⇧⌘S)";
 "ai.summarize" = "Summarize";
-"ai.translate" = "Translate";
 "ai.extract_todos" = "Extract Todos";
 "ai.draft_reply" = "Draft Reply";
+"ai.draft_intent.title" = "Reply Intent";
+"ai.draft_intent.confirm" = "Confirm";
+"ai.draft_intent.reschedule" = "Reschedule";
+"ai.draft_intent.decline" = "Polite Decline";
+"ai.draft_intent.auto" = "Auto Draft";
+"ai.draft_intent.placeholder" = "Custom note (e.g. accept & ask for agenda)...";
+"ai.draft_intent.submit_help" = "Generate AI Reply Draft";
 "ai.analyzing" = "Analyzing email...";
-"ai.translation_header" = "Translation (%@): %@";
 "ai.action_items" = "Action Items";
+"ai.todo.snooze_help" = "Snooze email until due time";
+"ai.todo.copy_help" = "Copy action item";
+"toast.copied_todo" = "Copied action item";
+"ai.output_language_help" = "AI response language for summaries, action items, and replies";
 
 /* Translation */
-"translation.button_help" = "Translate (⌘⇧T)";
+"translation.button_help" = "Translate (T / ⇧⌘T)";
 "translation.engine.system" = "System (Offline)";
 "translation.engine.ai" = "AI Model";
 "translation.mode.original" = "Original";
@@ -228,10 +286,10 @@
 "translation.retry" = "Retry";
 "translation.try_ai" = "Try AI";
 "translation.close" = "Close Translation";
-"translation.subject_label" = "Subject";
 "translation.empty_content" = "No translatable text found in this email.";
 "settings.translation.section" = "Translation Engine";
 "settings.translation.engine" = "Default Engine";
+"settings.translation.auto_foreign" = "Auto-translate foreign emails offline when opening";
 "settings.translation.hint" = "System translation runs locally on macOS 15+ without an API key. Switch to AI Model for LLM-powered translation.";
 
 /* Compose Window */
@@ -251,7 +309,48 @@
 "compose.pick_custom_time" = "Pick Custom Time...";
 "compose.schedule" = "Schedule";
 "compose.send" = "Send";
+"compose.sending" = "Sending…";
+"compose.error.invalid_recipient" = "Please enter at least one valid recipient email address.";
 "compose.reply_quote_header" = "--- On %@ %@ wrote ---";
+"compose.forward_header" = "---------- Forwarded message ----------\nFrom: %@\nDate: %@\nSubject: %@";
+
+/* Compose Translation */
+"compose.translate.button" = "Translate";
+"compose.translate.button_help" = "Translate draft body and subject";
+"compose.translate.menu.target_section" = "Target Language";
+"compose.translate.menu.engine_section" = "Translation Engine";
+"compose.translate.menu.suggested_badge" = "Suggested";
+"compose.translate.menu.system_offline" = "macOS On-Device (Offline)";
+"compose.translate.menu.ai_local" = "Local AI (%@)";
+"compose.translate.menu.ai_cloud" = "Cloud AI (%@)";
+"compose.translate.menu.ai_disabled" = "AI Assistant (Disabled in Settings)";
+"compose.translate.menu.ai_blocked_local_only" = "Cloud AI (Blocked by Privacy Settings)";
+"compose.translate.menu.include_subject" = "Also Translate Subject";
+"compose.translate.menu.translate_now" = "Translate Draft";
+"compose.translate.badge.offline" = "On-Device Offline";
+"compose.translate.badge.local_ai" = "Local AI · %@";
+"compose.translate.badge.cloud_ai" = "Cloud · %@";
+"compose.translate.cloud_alert.title" = "Send Draft to Cloud AI?";
+"compose.translate.cloud_alert.message" = "Only the draft subject and body will be sent to %@ for translation. Recipients, headers, and attachments are never uploaded.";
+"compose.translate.cloud_alert.confirm_once" = "Translate Once";
+"compose.translate.cloud_alert.confirm_remember" = "Translate & Don't Ask Again";
+"compose.translate.cloud_alert.cancel" = "Cancel";
+"compose.translate.preview.title" = "Translation Preview · %@";
+"compose.translate.preview.subject_prefix" = "Subject: %@";
+"compose.translate.preview.replace" = "Replace Body";
+"compose.translate.preview.insert_bilingual" = "Insert Bilingual";
+"compose.translate.preview.copy" = "Copy";
+"compose.translate.preview.copied" = "Copied";
+"compose.translate.preview.close" = "Close";
+"compose.translate.undo.applied_replace" = "Draft replaced with %@ translation.";
+"compose.translate.undo.applied_bilingual" = "Inserted %@ bilingual translation.";
+"compose.translate.undo.restore" = "Restore Original";
+"compose.translate.loading_offline" = "Translating offline on-device...";
+"compose.translate.loading_ai" = "Translating with AI (%@)...";
+"compose.translate.error.empty" = "Enter a subject or body before translating.";
+"compose.translate.error.local_only_blocked" = "Cloud AI translation is disabled in Privacy Settings.";
+"compose.translate.error.ai_not_enabled" = "Enable AI Assistant in Settings to use AI translation.";
+"compose.translate.error.failed" = "Translation failed: %@";
 
 /* Settings Tabs */
 "settings.tab.general" = "General";
@@ -264,31 +363,72 @@
 "settings.otp.section" = "Verification Codes (OTP)";
 "settings.otp.notifications" = "Enable macOS notifications";
 "settings.otp.auto_copy" = "Automatically copy incoming verification codes to clipboard";
-"settings.undo.section" = "Undo Send Window";
+"settings.notifications.status.authorized" = "Allowed";
+"settings.notifications.status.denied" = "Disabled in System Settings";
+"settings.notifications.status.not_determined" = "Not Requested Yet";
+"settings.notifications.test_button" = "Send Test";
+"settings.notifications.open_system_settings" = "System Settings…";
+"settings.notifications.test_title" = "Plume Mail Test Notification";
+"settings.notifications.test_body" = "macOS notifications are working properly.";
+"settings.notifications.test_sent" = "Test notification sent.";
+"settings.notifications.test_denied" = "Notifications are blocked in macOS System Settings. Enable Plume Mail to receive alerts.";
+"settings.notifications.test_failed" = "Failed to send notification: %@";
+"settings.notifications.needs_permission" = "Notifications are disabled in macOS System Settings";
+"settings.otp.quick_paste_toggle" = "Auto-paste latest verification code";
+"settings.otp.quick_paste_hint" = "Press %@ in any app or click Auto-Paste on an OTP notification to fill the active input and restore your clipboard.";
+"settings.otp.shortcut_recording" = "Press shortcut…";
+"settings.otp.shortcut_help" = "Click to record a custom shortcut (requires ⌘, ⌃, or ⌥)";
+"settings.otp.shortcut_reset_help" = "Reset to default (⌃⌥V)";
+"settings.otp.accessibility.granted" = "Allowed";
+"settings.otp.accessibility.denied" = "Required for Auto-Paste";
+"settings.otp.accessibility.needs_permission" = "Accessibility permission is required to auto-paste into other apps";
+"settings.otp.accessibility.grant_button" = "Grant Access";
+"settings.otp.accessibility.open_settings" = "System Settings…";
+"settings.sending_tempmail.section" = "Sending & Temp Mail";
 "settings.undo.delay" = "Delay before sending";
 "settings.undo.disabled" = "Disabled (0s)";
 "settings.undo.seconds" = "%lld seconds";
-"settings.tempmail.section" = "Temp Mail";
 "settings.tempmail.domain" = "Default Temp Mail Domain";
+"settings.tempmail.hint" = "Used as the default domain when generating disposable temp mail aliases.";
 "settings.autosave_hint" = "Changes are saved automatically.";
 
 /* Settings: Accounts */
 "settings.accounts.title" = "Connected Mail Accounts";
 "settings.accounts.add" = "Add Account";
 "settings.accounts.back" = "Back to List";
-"settings.accounts.preset" = "Provider Preset";
-"settings.accounts.account_id" = "Account ID (e.g. work)";
 "settings.accounts.display_name" = "Display Name";
 "settings.accounts.email" = "Email Address";
-"settings.accounts.secret" = "App Password / Auth Code / Token";
 "settings.accounts.proxy" = "Per-Account Proxy (optional, e.g. socks5h://127.0.0.1:7890)";
 "settings.accounts.imap_host" = "IMAP Host";
 "settings.accounts.smtp_host" = "SMTP Host";
 "settings.accounts.port" = "Port";
 "settings.accounts.color" = "Color Accent";
 "settings.accounts.test" = "Test Connection";
-"settings.accounts.save" = "Save Account";
 "settings.accounts.proxy_prefix" = "Proxy: %@";
+"settings.accounts.edit.title" = "Edit Account";
+"settings.accounts.edit.basic" = "General & Appearance";
+"settings.accounts.edit.enabled" = "Enable Account";
+"settings.accounts.edit.proxy_section" = "Per-Account Proxy";
+"settings.accounts.edit.proxy_label" = "Proxy URL";
+"settings.accounts.edit.proxy_placeholder" = "Direct connection (e.g. socks5h://127.0.0.1:7890)";
+"settings.accounts.edit.proxy_hint" = "Leave empty for direct connection. Supports socks5h://, socks5://, http://, and https://. Applies only to this account.";
+"settings.accounts.edit.auth_section" = "Authentication";
+"settings.accounts.edit.secret_label" = "New Password / Auth Code";
+"settings.accounts.edit.secret_placeholder" = "Leave blank to keep existing credential";
+"settings.accounts.edit.server_section" = "Server Settings";
+"settings.accounts.edit.imap_port" = "IMAP Port";
+"settings.accounts.edit.smtp_port" = "SMTP Port";
+"settings.accounts.edit.use_tls" = "Use TLS";
+"settings.accounts.edit.jmap_url" = "JMAP Session URL";
+"settings.accounts.edit.save" = "Save Changes";
+"settings.accounts.edit.testing" = "Testing connection...";
+"settings.accounts.edit.test_ok" = "Connected (%lld folders)";
+"settings.accounts.edit.loading" = "Loading account configuration...";
+"settings.accounts.delete_confirm.title" = "Remove Account?";
+"settings.accounts.delete_confirm.message" = "Remove \"%@\" from Plume Mail? Emails on your mail server will not be deleted.";
+"settings.accounts.delete_confirm.confirm" = "Remove";
+"settings.accounts.saving" = "Saving…";
+"settings.accounts.load_failed" = "Failed to load account configuration: %@";
 
 /* Account Onboarding Wizard */
 "onboarding.step1.title" = "Add a Mail Account";
@@ -310,6 +450,20 @@
 "onboarding.secret.custom" = "Password / Auth Code";
 "onboarding.secret.placeholder" = "Enter or paste password / auth code";
 "onboarding.open_guide" = "Get Auth Code";
+"onboarding.auth_mode.oauth" = "Browser OAuth2";
+"onboarding.auth_mode.password" = "App Password / Token";
+"onboarding.oauth.client_id" = "Microsoft App (Client) ID";
+"onboarding.oauth.client_id_placeholder" = "Paste Azure Entra Public Client ID (UUID)";
+"onboarding.oauth.hint" = "Create a free Public Client app in Azure Entra ID (Redirect URI: http://127.0.0.1), paste its Client ID, then sign in via browser. Tokens refresh automatically.";
+"onboarding.oauth.azure_guide" = "Open Azure";
+"onboarding.oauth.sign_in_btn" = "Sign in with Browser";
+"onboarding.oauth.waiting" = "Waiting for browser authorization...";
+"onboarding.oauth.reopen" = "Reopen Browser";
+"onboarding.oauth.cancel" = "Cancel";
+"onboarding.oauth.missing_client_id" = "Please enter your Microsoft Azure App Client ID.";
+"onboarding.oauth.success_verifying" = "Authorized! Verifying mailbox...";
+"onboarding.oauth.error_no_token" = "OAuth completed without a token file.";
+"onboarding.oauth.error_failed" = "OAuth authorization failed.";
 "onboarding.advanced.title" = "Advanced Options (Server, Proxy & Appearance)";
 "onboarding.advanced.proxy_hint" = "Optional. If Gmail or Outlook is unreachable directly, enter a local proxy such as socks5h://127.0.0.1:7890.";
 "onboarding.display_name.placeholder" = "Auto-filled from email if blank";
@@ -330,26 +484,91 @@
 
 /* Settings: Connection */
 "settings.connection.mode" = "Engine Mode";
-"settings.connection.local" = "Local Daemon (Unix Socket)";
-"settings.connection.remote" = "Remote Self-Hosted Node (HTTP + SSE)";
+"settings.connection.params" = "Connection Details";
+"settings.connection.status_section" = "Engine Status";
+"settings.connection.local_title" = "Local Engine";
+"settings.connection.local_desc" = "Runs privately on this Mac with zero network exposure.";
+"settings.connection.remote_title" = "Remote Node";
+"settings.connection.remote_desc" = "Connect to a self-hosted Plume server across devices.";
 "settings.connection.socket_path" = "Unix Socket Path";
-"settings.connection.remote_url" = "Remote Base URL (e.g. https://mail.example.com)";
+"settings.connection.remote_url_short" = "Server URL";
 "settings.connection.token" = "API Bearer Token";
+"settings.connection.token_placeholder" = "Enter API Bearer token";
+"settings.connection.active_mode" = "Active Mode";
+"settings.connection.active_endpoint" = "Endpoint";
+"settings.connection.status_label" = "Status";
 "settings.connection.apply" = "Apply & Reconnect";
 
 /* Settings: Privacy */
 "settings.privacy.section" = "Remote Content & Tracker Protection";
 "settings.privacy.block_remote" = "Block remote images & tracking pixels by default";
+"settings.privacy.block_remote_hint" = "Blocks external images and hidden tracking pixels so senders cannot detect when or where you open emails.";
+"settings.privacy.compose_translate_section" = "Compose Translation";
+"settings.privacy.compose_translate_local_only" = "Only allow on-device / local engines for compose translation";
+"settings.privacy.compose_translate_local_only_hint" = "Restricts compose draft translation to macOS on-device Apple Translation and local AI endpoints (localhost / .local), blocking cloud AI uploads.";
 "settings.privacy.trusted_section" = "Trusted Senders (%lld)";
-"settings.privacy.trusted_empty" = "No trusted senders yet. Remote images remain blocked for all senders.";
+"settings.privacy.trusted_empty_title" = "No Trusted Senders";
+"settings.privacy.trusted_empty_desc" = "Click \"Always Trust Sender\" in the privacy banner of any email to allow remote images automatically.";
 
 /* Settings: AI */
-"settings.ai.enable" = "Enable AI Assistant (OpenAI-compatible API)";
+"settings.ai.enable" = "Enable AI Assistant";
+"settings.ai.disabled_hint" = "Enable to unlock AI summaries, action-item extraction, reply drafts, and LLM translation.";
+"settings.ai.backend.api" = "API Endpoint";
+"settings.ai.backend.api_desc" = "OpenAI-compatible Chat & Responses dual protocol.";
+"settings.ai.backend.cli" = "Local CLI";
+"settings.ai.backend.cli_desc" = "ACP-first (agy / codex-acp) with headless fallback, no API key needed.";
+"settings.ai.protocol_label" = "API Protocol";
+"settings.ai.protocol.auto" = "Auto (Dual-Protocol Fallback)";
+"settings.ai.protocol.chat_completions" = "Chat Completions (/chat/completions)";
+"settings.ai.protocol.responses" = "Responses API (/responses)";
 "settings.ai.base_url" = "Base URL";
 "settings.ai.model" = "Model";
-"settings.ai.api_key" = "API Key (stored encrypted in daemon vault)";
+"settings.ai.fetch_models" = "Fetch Models";
+"settings.ai.models_count" = "%lld models";
+"settings.ai.reasoning_effort" = "Reasoning Effort";
+"settings.ai.reasoning.default" = "Default (Model Auto)";
+"settings.ai.reasoning.none" = "Off (none)";
+"settings.ai.reasoning.low" = "Low (low)";
+"settings.ai.reasoning.medium" = "Medium (medium)";
+"settings.ai.reasoning.high" = "High (high)";
+"settings.ai.reasoning.xhigh" = "Extra High (xhigh)";
+"settings.ai.api_key_short" = "API Key";
+"settings.ai.api_key_placeholder" = "Stored encrypted in local vault";
+"settings.ai.api_key_configured" = "Saved";
+"settings.ai.cli_preset_label" = "CLI Tool";
+"settings.ai.cli_preset.agy" = "Antigravity CLI (agy)";
+"settings.ai.cli_preset.codex" = "OpenAI Codex CLI (codex)";
+"settings.ai.cli_preset.custom" = "Custom Command";
+"settings.ai.cli_protocol_label" = "CLI Protocol";
+"settings.ai.cli_protocol.acp_first" = "ACP First (Fallback to Headless)";
+"settings.ai.cli_protocol.acp" = "ACP Only (JSON-RPC stdio)";
+"settings.ai.cli_protocol.headless" = "Headless CLI Only";
+"settings.ai.cli_status_acp_ready" = "ACP Ready · %@";
+"settings.ai.cli_status_headless_only" = "Headless Only (install codex-acp for ACP) · %@";
+"settings.ai.cli_status_missing" = "Not found in PATH";
+"settings.ai.cli_detect_refresh" = "Re-detect local CLIs";
+"settings.ai.cli_model" = "CLI Model (Optional)";
+"settings.ai.cli_model_placeholder" = "Leave empty for CLI default";
+"settings.ai.cli_path" = "Executable Path (Optional)";
+"settings.ai.cli_path_placeholder" = "Auto-detect from PATH";
+"settings.ai.cli_custom_cmd" = "Command Template";
+"settings.ai.cli_custom_cmd_placeholder" = "e.g. my-cli --print {prompt} (or stdin)";
+"settings.ai.cli_sandbox_hint" = "Runs inside an isolated empty temp directory with read-only sandbox flags so email content cannot trigger local file edits.";
 "settings.ai.target_language" = "Default Translation Language";
+"settings.ai.output_language" = "AI Summary & Reply Language";
+"settings.ai.output_language.follow_target" = "Follow Translation Language";
+"settings.ai.output_language.auto" = "Match Email Language";
+"settings.ai.auto_summarize" = "Auto-generate summary when opening an email";
+"settings.ai.test" = "Test";
+"settings.ai.testing" = "Testing...";
+"settings.ai.test_ok" = "Connected (%@ · %lld ms)";
+"settings.ai.unsaved_hint" = "Unsaved changes";
+"settings.ai.saved_hint" = "Click Save after changing AI settings.";
 "settings.ai.save" = "Save AI Settings";
+"settings.ai.saving" = "Saving…";
+"settings.ai.save_failed" = "Failed to save AI settings: %@";
+"settings.ai.badge.openai_dual" = "OpenAI Dual Protocol";
+"settings.ai.badge.acp_first" = "ACP First";
 
 /* Command Palette */
 "palette.placeholder" = "Jump to view, account, or action...";
@@ -359,11 +578,17 @@
 "palette.compose.title" = "Compose New Message";
 "palette.compose.subtitle" = "Shortcut ⌘N";
 "palette.sync.title" = "Refresh & Sync All";
-"palette.sync.subtitle" = "Reload daemon state";
+"palette.sync.subtitle" = "Fetch latest mail across all accounts";
 "palette.settings.title" = "Open Settings";
 "palette.settings.subtitle" = "General, Accounts, Connection, Privacy & AI";
+"palette.appearance.title" = "Toggle Dark / Light Mode";
+"palette.appearance.subtitle" = "Switch appearance immediately (or right-click sidebar icon for System)";
 "palette.smart_view" = "Smart View";
 "palette.footer_hint" = "↑↓ Navigate · ⏎ Open · Esc Close";
+"command.account_inbox" = "Account: %@";
+"command.toggle_unread" = "Toggle Unread Filter";
+"command.empty_trash" = "Empty Trash";
+"command.toggle_ai" = "Toggle AI Assistant";
 
 /* Menu Bar Extra */
 "menubar.title" = "Plume Mail";
@@ -371,15 +596,17 @@
 "menubar.recent_otps" = "Recent Verification Codes";
 "menubar.recent_unread" = "Recent Unread";
 "menubar.all_caught_up" = "All caught up";
-"menubar.copied" = "Copied";
 "menubar.sync" = "Sync Now";
 "menubar.settings" = "Settings...";
-"menubar.open" = "Open Plume";
+"menubar.open" = "Open Plume Mail";
 "menubar.quit" = "Quit";
 
 /* Temp Mail */
 "tempmail.note_placeholder" = "Alias note (e.g. Trial signup)...";
 "tempmail.expires" = "Expires";
+"tempmail.expires_in" = "Expires %@";
+"tempmail.expired" = "Expired";
+"tempmail.creating" = "Creating…";
 "tempmail.ttl_15m" = "15 min";
 "tempmail.ttl_1h" = "1 hour";
 "tempmail.ttl_24h" = "24 hours";
@@ -401,3 +628,72 @@
 "error.connection_failed" = "Connection failed: %@";
 "error.invalid_response" = "Invalid response: %@";
 "error.unauthorized" = "Unauthorized (check Bearer token)";
+
+/* Sync Progress */
+"sync.status.connecting" = "Connecting…";
+"sync.status.syncing_folder" = "Syncing %@…";
+"sync.status.syncing_account" = "Syncing %@…";
+"sync.status.syncing_all" = "Syncing mail…";
+"sync.status.syncing_accounts_count" = "Syncing %lld accounts…";
+"sync.status.done_up_to_date" = "Up to date";
+"sync.status.done_new" = "Synced · %lld new";
+"sync.status.partial_failed" = "%lld/%lld failed";
+"sync.status.partial_failed_new" = "%lld new · %lld failed";
+"sync.status.failed" = "Sync failed";
+"sync.status.retry" = "Retry";
+"sidebar.account.syncing" = "Syncing…";
+"toolbar.syncing_help" = "Syncing (%lld/%lld)";
+
+/* Background Sync Settings */
+"settings.sync.section" = "Background Sync";
+"settings.sync.imap_idle" = "IMAP Instant Push (IDLE)";
+"settings.sync.interval" = "Check Interval";
+"settings.sync.interval.manual" = "Manual Only";
+"settings.sync.interval.30s" = "Every 30 seconds";
+"settings.sync.interval.1m" = "Every 1 minute";
+"settings.sync.interval.3m" = "Every 3 minutes";
+"settings.sync.interval.5m" = "Every 5 minutes";
+"settings.sync.hint" = "IMAP accounts with IDLE receive new mail in 1–3 seconds; polling acts as a silent fallback for other accounts and sleep/wake recovery.";
+
+/* Plume Atelier UI */
+"density.picker" = "List Density";
+"density.comfortable" = "Comfortable";
+"density.compact" = "Compact";
+"date_group.today" = "Today";
+"date_group.yesterday" = "Yesterday";
+"date_group.this_week" = "This Week";
+"date_group.earlier" = "Earlier";
+"action.copied" = "Copied";
+"action.clear_selection" = "Clear Selection";
+"list.bulk.selected_count" = "%lld selected";
+"list.search.clear" = "Clear Search";
+"detail.html.light_paper" = "Light Paper";
+"detail.html.adaptive_dark" = "Dark Adaptive";
+"detail.html.paper_toggle_help" = "Toggle light paper background for HTML emails";
+"detail.empty.subtitle" = "Calm, keyboard-first reading canvas";
+"detail.empty.shortcuts_title" = "Quick Shortcuts";
+"detail.recipients.more" = "+%lld more";
+"compose.recipient.remove" = "Remove %@";
+
+/* Per-Sender Reading Preferences */
+"toast.sender_pref_saved" = "Saved preference for this sender";
+"toast.sender_pref_reset" = "Reset sender preference";
+"translation.sender_pref.section" = "This Sender";
+"translation.sender_pref.remember_current" = "Remember for This Sender";
+"translation.sender_pref.never_auto" = "Never Auto-Translate This Sender";
+"translation.sender_pref.reset" = "Reset Sender Preference";
+"translation.sender_pref.active_hint" = "Custom rule active for this sender";
+"settings.sender_prefs.section" = "Sender Reading Preferences (%lld)";
+"settings.sender_prefs.empty_title" = "No Sender Preferences";
+"settings.sender_prefs.empty_desc" = "Toggle Light Paper in Dark Mode or choose \"Remember for This Sender\" in the translation menu to save per-sender rules.";
+"settings.sender_prefs.badge.always_translate" = "Always Translate";
+"settings.sender_prefs.badge.never_translate" = "Never Auto-Translate";
+"settings.sender_prefs.badge.light_paper" = "Light Paper";
+"settings.sender_prefs.badge.dark_adaptive" = "Dark Adaptive";
+"settings.sender_prefs.reset_help" = "Reset preference for this sender";
+
+/* AI Streaming */
+"ai.stream.generating" = "Generating…";
+"ai.stream.drafting" = "Drafting reply…";
+"ai.stream.stop" = "Stop";
+"ai.stream.stop_help" = "Stop generating (Esc)";

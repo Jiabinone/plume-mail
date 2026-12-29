@@ -1,5 +1,5 @@
 use crate::{DaemonState, rpc};
-use plume_core::{AccountProtocol, MailSender, OutboxStatus, SecretValue};
+use plume_core::{AccountProtocol, MailSender, OutboxStatus};
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
 use plume_jmap::JmapBackend;
@@ -59,6 +59,22 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
                     .events_tx
                     .send(DaemonEvent::OutboxUpdated { item: done });
             }
+            if let Ok(cleared_ids) = state
+                .store
+                .clear_needs_reply_for_reply(
+                    req.account_id.clone(),
+                    req.in_reply_to.clone(),
+                    req.references.clone(),
+                )
+                .await
+            {
+                for mid in cleared_ids {
+                    let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                        message_id: mid,
+                        account_id: req.account_id.clone(),
+                    });
+                }
+            }
             cleanup_attachments(&req.attachments);
             rpc::emit_counts(state).await;
             continue;
@@ -72,13 +88,65 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
                     .update_outbox_status(item.id.clone(), OutboxStatus::Sent, None, now)
                     .await;
                 // Stage 2: archive into \Sent (failures here NEVER re-send SMTP!)
-                if !raw_bytes.is_empty()
-                    && let Ok(cfg) = state.store.get_account_config(req.account_id.clone()).await
-                    && let Some(src) = &cfg.secret
-                    && let Ok(secret) = state.vault.resolve(src)
-                    && let Ok(backend) = rpc::build_backend(&cfg, secret)
-                {
-                    let _ = backend.append_sent(&raw_bytes).await;
+                if let Ok(cfg) = state.store.get_account_config(req.account_id.clone()).await {
+                    let is_gmail_smtp = cfg
+                        .smtp
+                        .as_ref()
+                        .is_some_and(|s| s.host.to_ascii_lowercase().contains("gmail.com"));
+                    if !raw_bytes.is_empty()
+                        && !is_gmail_smtp
+                        && let Ok(secret) = rpc::resolve_account_secret(state, &cfg).await
+                        && let Ok(backend) = rpc::build_backend(&cfg, secret)
+                    {
+                        let _ = backend.append_sent(&raw_bytes).await;
+                    }
+                    // Immediately record a local copy under the account's Sent folder so 已发送 updates right away
+                    let folders = state
+                        .store
+                        .list_folders(Some(req.account_id.clone()))
+                        .await
+                        .unwrap_or_default();
+                    let sent_folder = rpc::resolve_special_folder(&folders, plume_core::SpecialUse::Sent);
+                    let uid = plume_core::MessageUid((now & 0x7fff_ffff) as u32);
+                    let msg_id = plume_core::MessageId::new(format!(
+                        "{}:{}:{}",
+                        req.account_id, sent_folder, uid.0
+                    ));
+                    let _ = state
+                        .store
+                        .upsert_message(plume_store::UpsertMessageInput {
+                            id: msg_id.clone(),
+                            account_id: req.account_id.clone(),
+                            folder_path: sent_folder,
+                            uid,
+                            message_id_header: Some(format!("<sent-{}@plume.local>", item.id.0)),
+                            thread_id: req
+                                .in_reply_to
+                                .clone()
+                                .unwrap_or_else(|| msg_id.0.clone()),
+                            in_reply_to: req.in_reply_to.clone(),
+                            references: req.references.clone(),
+                            subject: req.subject.clone(),
+                            from_name: cfg.email.name.clone(),
+                            from_addr: cfg.email.address.clone(),
+                            to: req.to.clone(),
+                            cc: req.cc.clone(),
+                            date_ts: now,
+                            snippet: req.text_body.chars().take(160).collect(),
+                            text_body: req.text_body.clone(),
+                            html_body: req.html_body.clone(),
+                            attachments: vec![],
+                            is_read: true,
+                            is_starred: false,
+                            is_draft: false,
+                            needs_reply: false,
+                            snooze_until_ts: None,
+                            follow_up_at_ts: req.follow_up_after_secs.map(|s| now + s as i64),
+                            otp_code: None,
+                            otp_service: None,
+                            raw_size: raw_bytes.len() as u64,
+                        })
+                        .await;
                 }
                 if let Ok(done) = state
                     .store
@@ -88,6 +156,22 @@ async fn process_outbox_tick(state: &Arc<DaemonState>) {
                     let _ = state
                         .events_tx
                         .send(DaemonEvent::OutboxUpdated { item: done });
+                }
+                if let Ok(cleared_ids) = state
+                    .store
+                    .clear_needs_reply_for_reply(
+                        req.account_id.clone(),
+                        req.in_reply_to.clone(),
+                        req.references.clone(),
+                    )
+                    .await
+                {
+                    for mid in cleared_ids {
+                        let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
+                            message_id: mid,
+                            account_id: req.account_id.clone(),
+                        });
+                    }
                 }
                 cleanup_attachments(&req.attachments);
             }
@@ -116,13 +200,7 @@ async fn deliver_real_outbox(
         .get_account_config(req.account_id.clone())
         .await
         .map_err(|e| e.to_string())?;
-    let secret = cfg
-        .secret
-        .as_ref()
-        .map(|s| state.vault.resolve(s))
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| SecretValue::new(""));
+    let secret = rpc::resolve_account_secret(state, &cfg).await?;
 
     let sender: Box<dyn MailSender> = match cfg.protocol {
         AccountProtocol::ImapSmtp => Box::new(SmtpSender::new(cfg, secret)),

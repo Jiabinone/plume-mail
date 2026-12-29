@@ -27,14 +27,69 @@ impl async_imap::Authenticator for XOAuth2Authenticator {
     }
 }
 
+const FETCH_BATCH_MAX_MESSAGES: usize = 10;
+const FETCH_BATCH_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+fn shared_tls_connector() -> Result<TlsConnector> {
+    static CONNECTOR: std::sync::OnceLock<TlsConnector> = std::sync::OnceLock::new();
+    if let Some(c) = CONNECTOR.get() {
+        return Ok(c.clone());
+    }
+    let mut root_store = rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[allow(deprecated)]
+    let tls_cfg =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| CoreError::Network(format!("tls versions: {e}")))?
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
+    let connector = TlsConnector::from(Arc::new(tls_cfg));
+    Ok(CONNECTOR.get_or_init(|| connector).clone())
+}
+
 pub struct ImapBackend {
     account: AccountConfig,
     secret: SecretValue,
+    session: tokio::sync::Mutex<Option<async_imap::Session<TlsStream<TcpStream>>>>,
+}
+
+/// Outcome of an IMAP IDLE wait cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleEvent {
+    NewData,
+    Timeout,
+    Cancelled,
 }
 
 impl ImapBackend {
     pub fn new(account: AccountConfig, secret: SecretValue) -> Self {
-        Self { account, secret }
+        Self {
+            account,
+            secret,
+            session: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn take_or_connect_session(
+        &self,
+    ) -> Result<(async_imap::Session<TlsStream<TcpStream>>, bool)> {
+        let cached = { self.session.lock().await.take() };
+        if let Some(session) = cached {
+            Ok((session, true))
+        } else {
+            Ok((self.connect_session().await?, false))
+        }
+    }
+
+    async fn put_session(&self, mut session: async_imap::Session<TlsStream<TcpStream>>) {
+        let mut guard = self.session.lock().await;
+        if guard.is_none() {
+            *guard = Some(session);
+        } else {
+            drop(guard);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), session.logout()).await;
+        }
     }
 
     async fn connect_session(&self) -> Result<async_imap::Session<TlsStream<TcpStream>>> {
@@ -45,16 +100,7 @@ impl ImapBackend {
             .ok_or_else(|| CoreError::Config("missing imap config".to_owned()))?;
         let tcp = connect_tcp(&imap.host, imap.port, self.account.proxy.as_deref()).await?;
 
-        let mut root_store = rustls::RootCertStore::empty();
-        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        #[allow(deprecated)]
-        let tls_cfg =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(|e| CoreError::Network(format!("tls versions: {e}")))?
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
-        let connector = TlsConnector::from(Arc::new(tls_cfg));
+        let connector = shared_tls_connector()?;
         let server_name = ServerName::try_from(imap.host.clone())
             .map_err(|e| CoreError::Config(format!("invalid imap host '{}': {e}", imap.host)))?;
         let tls_stream = connector
@@ -62,31 +108,87 @@ impl ImapBackend {
             .await
             .map_err(|e| CoreError::Network(format!("imap tls handshake: {e}")))?;
 
-        let client = async_imap::Client::new(tls_stream);
+        let mut client = async_imap::Client::new(tls_stream);
+        // RFC 3501 / async-imap requirement: consume the initial `* OK` server greeting BEFORE sending LOGIN.
+        // Strict servers like QQ Mail (XMIMAP4Server) drop pipelined LOGIN commands sent before greeting read.
+        let greeting = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            client.read_response(),
+        )
+        .await
+        .map_err(|_| CoreError::Network("imap greeting timed out".to_owned()))?
+        .map_err(|e| CoreError::Network(format!("imap greeting read: {e}")))?;
+        if greeting.is_none() {
+            return Err(CoreError::Network(
+                "imap server closed connection before greeting".to_owned(),
+            ));
+        }
+
         let user = imap
             .username
             .as_deref()
-            .unwrap_or(&self.account.email.address);
+            .unwrap_or(&self.account.email.address)
+            .trim();
+        let secret_trimmed = self.secret.expose().trim();
 
-        let session = if imap.use_xoauth2 {
+        let mut session = if imap.use_xoauth2 {
             let auth = XOAuth2Authenticator {
-                response: plume_oauth::format_xoauth2_sasl(user, self.secret.expose()),
+                response: plume_oauth::format_xoauth2_sasl(user, secret_trimmed),
             };
-            client
-                .authenticate("XOAUTH2", auth)
-                .await
-                .map_err(|(e, _)| CoreError::Auth(format!("imap xoauth2 failed: {e}")))?
+            tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                client.authenticate("XOAUTH2", auth),
+            )
+            .await
+            .map_err(|_| CoreError::Network("imap xoauth2 timed out".to_owned()))?
+            .map_err(|(e, _)| CoreError::Auth(format!("imap xoauth2 failed: {e}")))?
         } else {
-            client
-                .login(user, self.secret.expose())
-                .await
-                .map_err(|(e, _)| CoreError::Auth(format!("imap login failed: {e}")))?
+            tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                client.login(user, secret_trimmed),
+            )
+            .await
+            .map_err(|_| CoreError::Network("imap login timed out".to_owned()))?
+            .map_err(|(e, _)| CoreError::Auth(format!("imap login failed: {e}")))?
         };
+
+        // NetEase (163/126/yeah.net) requires RFC 2971 IMAP ID right after login or SELECT fails with "Unsafe Login".
+        let host_lower = imap.host.to_ascii_lowercase();
+        if host_lower.contains("163.com")
+            || host_lower.contains("126.com")
+            || host_lower.contains("yeah.net")
+        {
+            let _ = session
+                .run_command_and_check_ok(
+                    r#"ID ("name" "Plume Mail" "version" "0.1.0" "vendor" "Plume")"#,
+                )
+                .await;
+        }
         Ok(session)
     }
 
     /// Runs a single IMAP IDLE cycle on INBOX, returning when new mail arrives or the timeout elapses.
     pub async fn idle_once(&self, folder: &FolderPath, max_wait_secs: u64) -> Result<bool> {
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        Ok(matches!(
+            self.idle_once_cancellable(folder, max_wait_secs, rx).await?,
+            IdleEvent::NewData
+        ))
+    }
+
+    /// Runs a cancellable IMAP IDLE cycle on `folder`.
+    /// Returns `IdleEvent::NewData` when the server pushes new mailbox activity,
+    /// `IdleEvent::Timeout` when `max_wait_secs` elapses, or `IdleEvent::Cancelled`
+    /// when `cancel_rx` becomes `true`.
+    pub async fn idle_once_cancellable(
+        &self,
+        folder: &FolderPath,
+        max_wait_secs: u64,
+        mut cancel_rx: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<IdleEvent> {
+        if *cancel_rx.borrow() {
+            return Ok(IdleEvent::Cancelled);
+        }
         let mut session = self.connect_session().await?;
         session
             .select(folder.as_str())
@@ -96,27 +198,56 @@ impl ImapBackend {
         idle.init()
             .await
             .map_err(|e| CoreError::Protocol(format!("imap idle init: {e}")))?;
-        let (wait_fut, _interrupt) =
-            idle.wait_with_timeout(std::time::Duration::from_secs(max_wait_secs));
-        let outcome = wait_fut
-            .await
-            .map_err(|e| CoreError::Protocol(format!("imap idle wait: {e}")))?;
+        let event = {
+            let (wait_fut, interrupt) =
+                idle.wait_with_timeout(std::time::Duration::from_secs(max_wait_secs));
+            tokio::pin!(wait_fut);
+
+            tokio::select! {
+                res = &mut wait_fut => {
+                    drop(interrupt);
+                    let outcome = res.map_err(|e| CoreError::Protocol(format!("imap idle wait: {e}")))?;
+                    match outcome {
+                        async_imap::extensions::idle::IdleResponse::NewData(_) => IdleEvent::NewData,
+                        async_imap::extensions::idle::IdleResponse::Timeout => IdleEvent::Timeout,
+                        async_imap::extensions::idle::IdleResponse::ManualInterrupt => IdleEvent::Cancelled,
+                    }
+                }
+                changed = cancel_rx.changed() => {
+                    drop(interrupt);
+                    if changed.is_ok() && *cancel_rx.borrow() {
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), &mut wait_fut).await;
+                        IdleEvent::Cancelled
+                    } else {
+                        let outcome = wait_fut
+                            .await
+                            .map_err(|e| CoreError::Protocol(format!("imap idle wait: {e}")))?;
+                        match outcome {
+                            async_imap::extensions::idle::IdleResponse::NewData(_) => IdleEvent::NewData,
+                            async_imap::extensions::idle::IdleResponse::Timeout => IdleEvent::Timeout,
+                            async_imap::extensions::idle::IdleResponse::ManualInterrupt => IdleEvent::Cancelled,
+                        }
+                    }
+                }
+            }
+        };
+
+        if event == IdleEvent::Cancelled {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), idle.done()).await;
+            return Ok(IdleEvent::Cancelled);
+        }
+
         let mut session = idle
             .done()
             .await
             .map_err(|e| CoreError::Protocol(format!("imap idle done: {e}")))?;
         let _ = session.logout().await;
-        Ok(matches!(
-            outcome,
-            async_imap::extensions::idle::IdleResponse::NewData(_)
-        ))
+        Ok(event)
     }
-}
-
-#[async_trait]
-impl MailBackend for ImapBackend {
-    async fn list_folders(&self) -> Result<Vec<FolderInfo>> {
-        let mut session = self.connect_session().await?;
+    async fn list_folders_on_session(
+        &self,
+        session: &mut async_imap::Session<TlsStream<TcpStream>>,
+    ) -> Result<Vec<FolderInfo>> {
         let names_stream = session
             .list(None, Some("*"))
             .await
@@ -127,9 +258,17 @@ impl MailBackend for ImapBackend {
             .map_err(|e| CoreError::Protocol(format!("imap list collect: {e}")))?;
         let mut out = Vec::new();
         for name in names {
+            if name
+                .attributes()
+                .iter()
+                .any(|attr| matches!(attr, NameAttribute::NoSelect))
+            {
+                continue;
+            }
             let raw_path = name.name().to_owned();
-            let display_name = mutf7::decode_mutf7(&raw_path);
-            let special_use = map_special_use(name.attributes(), &display_name);
+            let decoded = mutf7::decode_mutf7(&raw_path);
+            let special_use = map_special_use(name.attributes(), &decoded);
+            let display_name = clean_folder_display_name(&decoded);
             out.push(FolderInfo {
                 account_id: self.account.id.clone(),
                 path: FolderPath::new(raw_path),
@@ -139,8 +278,196 @@ impl MailBackend for ImapBackend {
                 total_count: 0,
             });
         }
-        let _ = session.logout().await;
+        let out_summary: Vec<String> = out
+            .iter()
+            .map(|f| format!("{}({:?})", f.path.as_str(), f.special_use))
+            .collect();
+        tracing::debug!(
+            account_id = %self.account.id,
+            count = out.len(),
+            folders = %out_summary.join(", "),
+            "imap LIST completed"
+        );
         Ok(out)
+    }
+
+    async fn sync_folder_on_session(
+        &self,
+        session: &mut async_imap::Session<TlsStream<TcpStream>>,
+        folder: &FolderPath,
+        since_uid: Option<u32>,
+        limit: usize,
+    ) -> Result<SyncDelta> {
+        let mailbox = session
+            .examine(folder.as_str())
+            .await
+            .map_err(|e| CoreError::Protocol(format!("imap examine '{}': {e}", folder)))?;
+
+        tracing::debug!(
+            account_id = %self.account.id,
+            folder = %folder,
+            exists = mailbox.exists,
+            uid_validity = ?mailbox.uid_validity,
+            uid_next = ?mailbox.uid_next,
+            since_uid = ?since_uid,
+            "imap EXAMINE completed"
+        );
+
+        if mailbox.exists == 0 {
+            return Ok(SyncDelta {
+                uid_validity: mailbox.uid_validity,
+                highest_uid: since_uid,
+                messages: Vec::new(),
+            });
+        }
+
+        let since = since_uid.unwrap_or(0);
+        if since > 0 && should_skip_incremental_fetch(mailbox.exists, mailbox.uid_next, since) {
+            return Ok(SyncDelta {
+                uid_validity: mailbox.uid_validity,
+                highest_uid: Some(since),
+                messages: Vec::new(),
+            });
+        }
+
+        // Phase 1: Lightweight metadata scan (UID + RFC822.SIZE only) to avoid RFC 3501
+        // `uid+1:*` re-downloading the latest message body when no newer messages exist,
+        // and to partition large messages into safe size-bounded FETCH batches.
+        let mut candidates: Vec<(u32, u64)> = if since > 0 {
+            let range = format!("{}:*", since.saturating_add(1));
+            let stream = session
+                .uid_fetch(range, "(UID RFC822.SIZE)")
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap uid_fetch meta: {e}")))?;
+            let meta: Vec<_> = stream
+                .try_collect()
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap uid_fetch meta collect: {e}")))?;
+            meta.into_iter()
+                .filter_map(|f| {
+                    let uid = f.uid?;
+                    if uid <= since {
+                        return None;
+                    }
+                    Some((uid, u64::from(f.size.unwrap_or(0))))
+                })
+                .collect()
+        } else {
+            let effective_limit = limit.max(1) as u32;
+            let start = mailbox
+                .exists
+                .saturating_sub(effective_limit.saturating_sub(1))
+                .max(1);
+            let range = format!("{start}:{}", mailbox.exists);
+            let stream = session
+                .fetch(range, "(UID RFC822.SIZE)")
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap fetch meta: {e}")))?;
+            let meta: Vec<_> = stream
+                .try_collect()
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap fetch meta collect: {e}")))?;
+            meta.into_iter()
+                .filter_map(|f| Some((f.uid?, u64::from(f.size.unwrap_or(0)))))
+                .collect()
+        };
+
+        candidates.sort_unstable_by_key(|(uid, _)| *uid);
+        candidates.dedup_by_key(|(uid, _)| *uid);
+
+        if candidates.is_empty() {
+            return Ok(SyncDelta {
+                uid_validity: mailbox.uid_validity,
+                highest_uid: if since > 0 { Some(since) } else { since_uid },
+                messages: Vec::new(),
+            });
+        }
+
+        let max_seen_uid = candidates
+            .last()
+            .map(|(uid, _)| *uid)
+            .unwrap_or(since);
+        if limit > 0 && candidates.len() > limit {
+            let keep_from = candidates.len() - limit;
+            candidates = candidates.split_off(keep_from);
+        }
+
+        // Phase 2: Fetch full bodies in size-bounded batches so one huge attachment
+        // never bloats a single FETCH stream or triggers server/proxy connection resets.
+        let batches = batch_uids_by_size(
+            &candidates,
+            FETCH_BATCH_MAX_MESSAGES,
+            FETCH_BATCH_MAX_BYTES,
+        );
+        let mut messages = Vec::with_capacity(candidates.len());
+        let mut highest_uid = since.max(max_seen_uid);
+
+        for batch in batches {
+            for seq in format_uid_sequence_chunks(&batch, 50) {
+                let stream = session
+                    .uid_fetch(&seq, "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap uid_fetch: {e}")))?;
+                let fetches: Vec<_> = stream
+                    .try_collect()
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap uid_fetch collect: {e}")))?;
+                for f in fetches {
+                    let Some(uid) = f.uid else { continue };
+                    if uid <= since {
+                        continue;
+                    }
+                    highest_uid = highest_uid.max(uid);
+                    let raw = f.body().unwrap_or_default();
+                    let flags: Vec<_> = f.flags().collect();
+                    let is_read = flags
+                        .iter()
+                        .any(|fl| matches!(fl, async_imap::types::Flag::Seen));
+                    let is_starred = flags
+                        .iter()
+                        .any(|fl| matches!(fl, async_imap::types::Flag::Flagged));
+                    let is_draft = flags
+                        .iter()
+                        .any(|fl| matches!(fl, async_imap::types::Flag::Draft));
+                    let parsed = parse_rfc822(
+                        uid,
+                        raw,
+                        is_read,
+                        is_starred,
+                        is_draft,
+                        u64::from(f.size.unwrap_or(0)),
+                    );
+                    messages.push(parsed);
+                }
+            }
+        }
+
+        Ok(SyncDelta {
+            uid_validity: mailbox.uid_validity,
+            highest_uid: Some(highest_uid),
+            messages,
+        })
+    }
+}
+
+#[async_trait]
+impl MailBackend for ImapBackend {
+    async fn list_folders(&self) -> Result<Vec<FolderInfo>> {
+        let (mut session, reused) = self.take_or_connect_session().await?;
+        match self.list_folders_on_session(&mut session).await {
+            Ok(out) => {
+                self.put_session(session).await;
+                Ok(out)
+            }
+            Err(_) if reused => {
+                drop(session);
+                let mut fresh = self.connect_session().await?;
+                let out = self.list_folders_on_session(&mut fresh).await?;
+                self.put_session(fresh).await;
+                Ok(out)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn sync_folder(
@@ -149,85 +476,33 @@ impl MailBackend for ImapBackend {
         since_uid: Option<u32>,
         limit: usize,
     ) -> Result<SyncDelta> {
-        let mut session = self.connect_session().await?;
-        let mailbox = session
-            .examine(folder.as_str())
+        let (mut session, reused) = self.take_or_connect_session().await?;
+        match self
+            .sync_folder_on_session(&mut session, folder, since_uid, limit)
             .await
-            .map_err(|e| CoreError::Protocol(format!("imap examine '{}': {e}", folder)))?;
-
-        let range = match since_uid {
-            Some(uid) if uid > 0 => format!("{}:*", uid + 1),
-            _ => {
-                let exists = mailbox.exists;
-                if exists == 0 {
-                    let _ = session.logout().await;
-                    return Ok(SyncDelta {
-                        uid_validity: mailbox.uid_validity,
-                        highest_uid: since_uid,
-                        messages: Vec::new(),
-                    });
-                }
-                let start = exists.saturating_sub(limit as u32).max(1);
-                format!("{start}:{exists}")
+        {
+            Ok(delta) => {
+                self.put_session(session).await;
+                Ok(delta)
             }
-        };
-
-        let fetches: Vec<_> = if since_uid.unwrap_or(0) > 0 {
-            let stream = session
-                .uid_fetch(range, "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
-                .await
-                .map_err(|e| CoreError::Protocol(format!("imap uid_fetch: {e}")))?;
-            stream
-                .try_collect()
-                .await
-                .map_err(|e| CoreError::Protocol(format!("imap uid_fetch collect: {e}")))?
-        } else {
-            let stream = session
-                .fetch(range, "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
-                .await
-                .map_err(|e| CoreError::Protocol(format!("imap fetch: {e}")))?;
-            stream
-                .try_collect()
-                .await
-                .map_err(|e| CoreError::Protocol(format!("imap fetch collect: {e}")))?
-        };
-
-        let mut messages = Vec::new();
-        let mut highest_uid = since_uid.unwrap_or(0);
-        for f in fetches {
-            let Some(uid) = f.uid else { continue };
-            if uid <= since_uid.unwrap_or(0) {
-                continue;
+            Err(_) if reused => {
+                drop(session);
+                let mut fresh = self.connect_session().await?;
+                let delta = self
+                    .sync_folder_on_session(&mut fresh, folder, since_uid, limit)
+                    .await?;
+                self.put_session(fresh).await;
+                Ok(delta)
             }
-            highest_uid = highest_uid.max(uid);
-            let raw = f.body().unwrap_or_default();
-            let flags: Vec<_> = f.flags().collect();
-            let is_read = flags
-                .iter()
-                .any(|fl| matches!(fl, async_imap::types::Flag::Seen));
-            let is_starred = flags
-                .iter()
-                .any(|fl| matches!(fl, async_imap::types::Flag::Flagged));
-            let is_draft = flags
-                .iter()
-                .any(|fl| matches!(fl, async_imap::types::Flag::Draft));
-            let parsed = parse_rfc822(
-                uid,
-                raw,
-                is_read,
-                is_starred,
-                is_draft,
-                u64::from(f.size.unwrap_or(0)),
-            );
-            messages.push(parsed);
+            Err(err) => Err(err),
         }
+    }
 
-        let _ = session.logout().await;
-        Ok(SyncDelta {
-            uid_validity: mailbox.uid_validity,
-            highest_uid: Some(highest_uid),
-            messages,
-        })
+    async fn close(&self) {
+        let session = { self.session.lock().await.take() };
+        if let Some(mut s) = session {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), s.logout()).await;
+        }
     }
 
     async fn fetch_message(&self, folder: &FolderPath, uid: MessageUid) -> Result<FetchedMessage> {
@@ -400,30 +675,80 @@ impl MailBackend for ImapBackend {
         to_folder: &FolderPath,
         uid: MessageUid,
     ) -> Result<()> {
+        self.move_messages_batch(from_folder, to_folder, &[uid])
+            .await
+    }
+
+    async fn move_messages_batch(
+        &self,
+        from_folder: &FolderPath,
+        to_folder: &FolderPath,
+        uids: &[MessageUid],
+    ) -> Result<()> {
+        let chunks = format_uid_sequence_chunks(uids, 200);
+        if chunks.is_empty() {
+            return Ok(());
+        }
         let mut session = self.connect_session().await?;
         session
             .select(from_folder.as_str())
             .await
             .map_err(|e| CoreError::Protocol(format!("imap select: {e}")))?;
-        session
-            .uid_mv(uid.0.to_string(), to_folder.as_str())
-            .await
-            .map_err(|e| CoreError::Protocol(format!("imap uid_mv: {e}")))?;
+
+        let mut needs_expunge = false;
+        for uid_set in &chunks {
+            if let Err(mv_err) = session.uid_mv(uid_set, to_folder.as_str()).await {
+                // Fallback for IMAP servers without RFC 6851 MOVE extension: COPY + \Deleted + EXPUNGE
+                session
+                    .uid_copy(uid_set, to_folder.as_str())
+                    .await
+                    .map_err(|copy_err| {
+                        CoreError::Protocol(format!(
+                            "imap uid_mv ({mv_err}) and uid_copy ({copy_err})"
+                        ))
+                    })?;
+                let stream = session
+                    .uid_store(uid_set, "+FLAGS (\\Deleted)")
+                    .await
+                    .map_err(|e| {
+                        CoreError::Protocol(format!("imap store deleted after copy: {e}"))
+                    })?;
+                let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
+                needs_expunge = true;
+            }
+        }
+        if needs_expunge {
+            let expunge_stream = session
+                .expunge()
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap expunge after copy: {e}")))?;
+            let _: Vec<_> = expunge_stream.try_collect().await.unwrap_or_default();
+        }
         let _ = session.logout().await;
         Ok(())
     }
 
     async fn delete_message(&self, folder: &FolderPath, uid: MessageUid) -> Result<()> {
+        self.delete_messages_batch(folder, &[uid]).await
+    }
+
+    async fn delete_messages_batch(&self, folder: &FolderPath, uids: &[MessageUid]) -> Result<()> {
+        let chunks = format_uid_sequence_chunks(uids, 200);
+        if chunks.is_empty() {
+            return Ok(());
+        }
         let mut session = self.connect_session().await?;
         session
             .select(folder.as_str())
             .await
             .map_err(|e| CoreError::Protocol(format!("imap select: {e}")))?;
-        let stream = session
-            .uid_store(uid.0.to_string(), "+FLAGS (\\Deleted)")
-            .await
-            .map_err(|e| CoreError::Protocol(format!("imap store deleted: {e}")))?;
-        let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
+        for uid_set in &chunks {
+            let stream = session
+                .uid_store(uid_set, "+FLAGS (\\Deleted)")
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap store deleted: {e}")))?;
+            let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
+        }
         let expunge_stream = session
             .expunge()
             .await
@@ -433,9 +758,54 @@ impl MailBackend for ImapBackend {
         Ok(())
     }
 
+    async fn set_flags_batch(
+        &self,
+        folder: &FolderPath,
+        uids: &[MessageUid],
+        flags: MessageFlagsUpdate,
+    ) -> Result<()> {
+        let chunks = format_uid_sequence_chunks(uids, 200);
+        if chunks.is_empty() || (flags.read.is_none() && flags.starred.is_none()) {
+            return Ok(());
+        }
+        let mut session = self.connect_session().await?;
+        session
+            .select(folder.as_str())
+            .await
+            .map_err(|e| CoreError::Protocol(format!("imap select: {e}")))?;
+        for uid_set in &chunks {
+            if let Some(read) = flags.read {
+                let op = if read {
+                    "+FLAGS (\\Seen)"
+                } else {
+                    "-FLAGS (\\Seen)"
+                };
+                let stream = session
+                    .uid_store(uid_set, op)
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap uid_store seen: {e}")))?;
+                let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
+            }
+            if let Some(starred) = flags.starred {
+                let op = if starred {
+                    "+FLAGS (\\Flagged)"
+                } else {
+                    "-FLAGS (\\Flagged)"
+                };
+                let stream = session
+                    .uid_store(uid_set, op)
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap uid_store flagged: {e}")))?;
+                let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
+            }
+        }
+        let _ = session.logout().await;
+        Ok(())
+    }
+
     async fn save_draft(&self, draft: &DraftRequest) -> Result<MessageUid> {
         let mut session = self.connect_session().await?;
-        let drafts_folder = "Drafts";
+        let drafts_folder = find_special_mailbox(&mut session, SpecialUse::Drafts, "Drafts").await;
         let to_header = draft
             .to
             .iter()
@@ -448,7 +818,7 @@ impl MailBackend for ImapBackend {
         );
         session
             .append(
-                drafts_folder,
+                &drafts_folder,
                 Some("(\\Draft \\Seen)"),
                 None,
                 rfc822.as_bytes(),
@@ -456,7 +826,7 @@ impl MailBackend for ImapBackend {
             .await
             .map_err(|e| CoreError::Protocol(format!("imap append draft: {e}")))?;
         if let Some(old_uid) = draft.replace_uid {
-            let _ = session.select(drafts_folder).await;
+            let _ = session.select(&drafts_folder).await;
             if let Ok(stream) = session
                 .uid_store(old_uid.0.to_string(), "+FLAGS (\\Deleted)")
                 .await
@@ -475,12 +845,39 @@ impl MailBackend for ImapBackend {
 
     async fn append_sent(&self, raw_rfc822: &[u8]) -> Result<()> {
         let mut session = self.connect_session().await?;
+        let sent_folder = find_special_mailbox(&mut session, SpecialUse::Sent, "Sent").await;
         let _ = session
-            .append("Sent", Some("(\\Seen)"), None, raw_rfc822)
+            .append(&sent_folder, Some("(\\Seen)"), None, raw_rfc822)
             .await;
         let _ = session.logout().await;
         Ok(())
     }
+}
+
+async fn find_special_mailbox(
+    session: &mut async_imap::Session<TlsStream<TcpStream>>,
+    target: SpecialUse,
+    fallback: &str,
+) -> String {
+    if let Ok(names_stream) = session.list(None, Some("*")).await
+        && let Ok(names) = names_stream.try_collect::<Vec<_>>().await
+    {
+        for name in names {
+            if name
+                .attributes()
+                .iter()
+                .any(|a| matches!(a, NameAttribute::NoSelect))
+            {
+                continue;
+            }
+            let raw = name.name();
+            let decoded = mutf7::decode_mutf7(raw);
+            if map_special_use(name.attributes(), &decoded) == target {
+                return raw.to_owned();
+            }
+        }
+    }
+    fallback.to_owned()
 }
 
 pub fn parse_rfc822(
@@ -509,6 +906,7 @@ pub fn parse_rfc822(
             is_read,
             is_starred,
             is_draft,
+            is_automated: false,
             attachments: vec![],
             raw_size,
         };
@@ -584,6 +982,26 @@ pub fn parse_rfc822(
         .map(|l| l.iter().map(ToOwned::to_owned).collect())
         .unwrap_or_default();
 
+    let is_automated = msg.headers().iter().any(|h| {
+        let header_name = h.name();
+        let name = header_name.as_str();
+        if name.eq_ignore_ascii_case("List-Unsubscribe")
+            || name.eq_ignore_ascii_case("List-Id")
+            || name.eq_ignore_ascii_case("X-Auto-Response-Suppress")
+        {
+            return true;
+        }
+        if name.eq_ignore_ascii_case("Auto-Submitted") {
+            let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+            return !val.is_empty() && val != "no";
+        }
+        if name.eq_ignore_ascii_case("Precedence") {
+            let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+            return matches!(val.as_str(), "bulk" | "list" | "junk" | "auto_reply");
+        }
+        false
+    });
+
     FetchedMessage {
         uid: MessageUid(uid),
         message_id_header: msg.message_id().map(ToOwned::to_owned),
@@ -603,9 +1021,23 @@ pub fn parse_rfc822(
         is_read,
         is_starred,
         is_draft,
+        is_automated,
         attachments,
         raw_size,
     }
+}
+
+fn clean_folder_display_name(decoded: &str) -> String {
+    let trimmed = decoded.trim();
+    for prefix in ["[Gmail]/", "[gmail]/", "[Google Mail]/", "[google mail]/"] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let clean = rest.trim();
+            if !clean.is_empty() {
+                return clean.to_owned();
+            }
+        }
+    }
+    trimmed.to_owned()
 }
 
 fn map_special_use(attrs: &[NameAttribute<'_>], display_name: &str) -> SpecialUse {
@@ -645,5 +1077,133 @@ fn map_special_use(attrs: &[NameAttribute<'_>], display_name: &str) -> SpecialUs
         SpecialUse::Junk
     } else {
         SpecialUse::Custom
+    }
+}
+
+/// Returns true when `EXAMINE` already proves there are zero messages newer than `since_uid`.
+fn should_skip_incremental_fetch(exists: u32, uid_next: Option<u32>, since_uid: u32) -> bool {
+    if exists == 0 {
+        return true;
+    }
+    if let Some(next) = uid_next
+        && next > 0
+        && next <= since_uid.saturating_add(1)
+    {
+        return true;
+    }
+    false
+}
+
+/// Groups `(uid, size_bytes)` items into batches capped by message count and total byte size.
+/// Any single message larger than `max_bytes_per_batch` is placed in its own 1-message batch.
+fn batch_uids_by_size(
+    items: &[(u32, u64)],
+    max_msgs_per_batch: usize,
+    max_bytes_per_batch: u64,
+) -> Vec<Vec<MessageUid>> {
+    let max_msgs = max_msgs_per_batch.max(1);
+    let mut batches: Vec<Vec<MessageUid>> = Vec::new();
+    let mut current: Vec<MessageUid> = Vec::new();
+    let mut current_bytes: u64 = 0;
+
+    for &(uid, size) in items {
+        let exceeds_msgs = current.len() >= max_msgs;
+        let exceeds_bytes =
+            !current.is_empty() && current_bytes.saturating_add(size) > max_bytes_per_batch;
+        if exceeds_msgs || exceeds_bytes {
+            batches.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current.push(MessageUid(uid));
+        current_bytes = current_bytes.saturating_add(size);
+        if size >= max_bytes_per_batch {
+            batches.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
+}
+
+/// Compresses a slice of IMAP UIDs into RFC 3501 sequence-set chunks (e.g. `"101:105,108,110:115"`),
+/// keeping at most `max_ranges_per_chunk` comma-separated tokens per command so lines stay compact.
+fn format_uid_sequence_chunks(uids: &[MessageUid], max_ranges_per_chunk: usize) -> Vec<String> {
+    if uids.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted: Vec<u32> = uids.iter().map(|u| u.0).filter(|&u| u > 0).collect();
+    if sorted.is_empty() {
+        return Vec::new();
+    }
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut ranges: Vec<String> = Vec::new();
+    let mut start = sorted[0];
+    let mut end = sorted[0];
+    for &uid in &sorted[1..] {
+        if uid == end.saturating_add(1) {
+            end = uid;
+        } else {
+            if start == end {
+                ranges.push(start.to_string());
+            } else {
+                ranges.push(format!("{start}:{end}"));
+            }
+            start = uid;
+            end = uid;
+        }
+    }
+    if start == end {
+        ranges.push(start.to_string());
+    } else {
+        ranges.push(format!("{start}:{end}"));
+    }
+
+    let step = max_ranges_per_chunk.max(1);
+    ranges.chunks(step).map(|c| c.join(",")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_gmail_folder_display_prefix() {
+        assert_eq!(clean_folder_display_name("[Gmail]/重要"), "重要");
+        assert_eq!(clean_folder_display_name("[Google Mail]/Important"), "Important");
+        assert_eq!(clean_folder_display_name("主动收藏"), "主动收藏");
+    }
+
+    #[test]
+    fn incremental_fetch_skips_when_uidnext_shows_no_new_mail() {
+        assert!(should_skip_incremental_fetch(0, Some(5000), 2638));
+        assert!(should_skip_incremental_fetch(1, Some(2639), 2638));
+        assert!(should_skip_incremental_fetch(1, Some(2638), 2638));
+        assert!(!should_skip_incremental_fetch(1, Some(2640), 2638));
+        assert!(!should_skip_incremental_fetch(1, None, 2638));
+        assert!(!should_skip_incremental_fetch(1, Some(0), 2638));
+    }
+
+    #[test]
+    fn size_aware_batching_isolates_large_messages() {
+        let items = vec![
+            (1, 50_000),
+            (2, 60_000),
+            (3, 9_850_000), // 9.85 MB isolated alone
+            (4, 40_000),
+            (5, 30_000),
+        ];
+        let batches = batch_uids_by_size(&items, 10, 4 * 1024 * 1024);
+        assert_eq!(
+            batches,
+            vec![
+                vec![MessageUid(1), MessageUid(2)],
+                vec![MessageUid(3)],
+                vec![MessageUid(4), MessageUid(5)],
+            ]
+        );
     }
 }

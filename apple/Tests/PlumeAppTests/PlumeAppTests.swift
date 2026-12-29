@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 import PlumeModels
@@ -53,6 +54,8 @@ import PlumeClient
     let legacy = try JSONDecoder().decode(AppSettings.self, from: legacyJson)
     #expect(legacy.language == "system")
     #expect(legacy.defaultUndoWindowSecs == 10)
+    #expect(legacy.imapIdleEnabled == true)
+    #expect(legacy.backgroundSyncIntervalSecs == 60)
 
     let explicitJson = """
     {
@@ -61,11 +64,15 @@ import PlumeClient
       "default_undo_window_secs": 5,
       "auto_copy_otp": false,
       "notifications_enabled": true,
+      "imap_idle_enabled": false,
+      "background_sync_interval_secs": 180,
       "temp_mail_domain": "temp.plume.local"
     }
     """.data(using: .utf8)!
     let explicit = try JSONDecoder().decode(AppSettings.self, from: explicitJson)
     #expect(explicit.language == "zh-Hans")
+    #expect(explicit.imapIdleEnabled == false)
+    #expect(explicit.backgroundSyncIntervalSecs == 180)
     #expect(explicit.blockRemoteImages == false)
 }
 
@@ -141,7 +148,23 @@ import PlumeClient
             let title = mode.localizedTitle(localeCode: locale)
             #expect(!title.hasPrefix("translation.mode."), "Unresolved mode \(mode) for \(locale)")
         }
+        for appearance in AppAppearance.allCases {
+            let title = appearance.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("appearance."), "Unresolved appearance \(appearance) for \(locale)")
+        }
+        for density in ListDensity.allCases {
+            let title = density.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("density."), "Unresolved density \(density) for \(locale)")
+        }
+        for group in MessageDateGroup.allCases {
+            let title = group.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("date_group."), "Unresolved date group \(group) for \(locale)")
+        }
     }
+    #expect(AppAppearance.from(code: "dark") == .dark)
+    #expect(AppAppearance.from(code: "LIGHT") == .light)
+    #expect(AppAppearance.from(code: "system") == .system)
+    #expect(AppAppearance.from(code: "unknown") == .system)
 }
 
 @Test func translationHelpersWorkCleanly() {
@@ -229,4 +252,1456 @@ import PlumeClient
         #expect(!L10n.string(p.secretLabelKey, localeCode: "zh-Hans").hasPrefix("onboarding."))
         #expect(!L10n.string(p.secretLabelKey, localeCode: "en").hasPrefix("onboarding."))
     }
+}
+
+@Test func launchOptionsParsingWorksCleanly() {
+    let cli = PlumeLaunchOptions.parse(
+        arguments: [
+            "PlumeApp", "--demo", "--lang", "zh-Hans", "--appearance", "dark",
+            "--view", "otp", "--open-settings", "connection",
+            "--open-compose", "--open-palette", "--open-translation", "--open-ai",
+            "--density", "compact",
+        ],
+        environment: [:]
+    )
+    #expect(cli.demoMode == true)
+    #expect(cli.language == .zhHans)
+    #expect(cli.appearance == .dark)
+    #expect(cli.smartFolder == .verificationCodes)
+    #expect(cli.openSettingsTab == "connection")
+    #expect(cli.openCompose == true)
+    #expect(cli.openPalette == true)
+    #expect(cli.openTranslation == true)
+    #expect(cli.openAi == true)
+    #expect(cli.listDensity == .compact)
+
+    let env = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp"],
+        environment: [
+            "PLUME_DEMO": "1",
+            "PLUME_LANG": "en",
+            "PLUME_APPEARANCE": "light",
+            "PLUME_VIEW": "tempmail",
+            "PLUME_OPEN_SETTINGS": "AI",
+            "PLUME_OPEN_COMPOSE": "1",
+            "PLUME_OPEN_PALETTE": "1",
+            "PLUME_OPEN_TRANSLATION": "1",
+            "PLUME_OPEN_AI": "1",
+            "PLUME_DENSITY": "comfortable",
+        ]
+    )
+    #expect(env.demoMode == true)
+    #expect(env.language == .en)
+    #expect(env.appearance == .light)
+    #expect(env.smartFolder == .tempMail)
+    #expect(env.openSettingsTab == "ai")
+    #expect(env.openCompose == true)
+    #expect(env.openPalette == true)
+    #expect(env.openTranslation == true)
+    #expect(env.openAi == true)
+    #expect(env.listDensity == .comfortable)
+
+    let invalid = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--view", "nonexistent", "--open-settings", "unknown", "--density", "ultra"],
+        environment: [:]
+    )
+    #expect(invalid.demoMode == false)
+    #expect(invalid.smartFolder == nil)
+    #expect(invalid.openSettingsTab == nil)
+    #expect(invalid.openCompose == false)
+    #expect(invalid.openPalette == false)
+    #expect(invalid.openTranslation == false)
+    #expect(invalid.openAi == false)
+    #expect(invalid.listDensity == nil)
+}
+
+@Test func listDensityAndMessageDateGroupingWorkCleanly() {
+    #expect(ListDensity.from(code: "compact") == .compact)
+    #expect(ListDensity.from(code: "COMPACT") == .compact)
+    #expect(ListDensity.from(code: "comfortable") == .comfortable)
+    #expect(ListDensity.from(code: "unknown") == .comfortable)
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+    func utcDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    let now = utcDate(2026, 6, 15, 14) // Monday 14:00 UTC
+    let futureSkew = utcDate(2026, 6, 15, 16)
+    let todayMorning = utcDate(2026, 6, 15, 8)
+    let yesterdayEvening = utcDate(2026, 6, 14, 21)
+    let threeDaysAgo = utcDate(2026, 6, 12, 10)
+    let sixDaysAgo = utcDate(2026, 6, 9, 0)
+    let sevenDaysAgo = utcDate(2026, 6, 8, 23)
+    let lastMonth = utcDate(2026, 5, 1, 9)
+
+    #expect(MessageDateGroup.bucket(for: futureSkew, now: now, calendar: calendar) == .today)
+    #expect(MessageDateGroup.bucket(for: todayMorning, now: now, calendar: calendar) == .today)
+    #expect(MessageDateGroup.bucket(for: yesterdayEvening, now: now, calendar: calendar) == .yesterday)
+    #expect(MessageDateGroup.bucket(for: threeDaysAgo, now: now, calendar: calendar) == .thisWeek)
+    #expect(MessageDateGroup.bucket(for: sixDaysAgo, now: now, calendar: calendar) == .thisWeek)
+    #expect(MessageDateGroup.bucket(for: sevenDaysAgo, now: now, calendar: calendar) == .earlier)
+    #expect(MessageDateGroup.bucket(for: lastMonth, now: now, calendar: calendar) == .earlier)
+
+    struct StubMsg: Sendable, Equatable {
+        let id: String
+        let date: Date
+    }
+
+    let items = [
+        StubMsg(id: "a", date: todayMorning),
+        StubMsg(id: "b", date: futureSkew),
+        StubMsg(id: "c", date: threeDaysAgo),
+        StubMsg(id: "d", date: lastMonth),
+        StubMsg(id: "e", date: sevenDaysAgo),
+    ]
+    let sections = MessageDateGroup.groupItems(items, date: \.date, now: now, calendar: calendar)
+    // Yesterday has no items, so it must be omitted; order preserved within sections
+    #expect(sections.map(\.group) == [.today, .thisWeek, .earlier])
+    #expect(sections[0].items.map(\.id) == ["a", "b"])
+    #expect(sections[1].items.map(\.id) == ["c"])
+    #expect(sections[2].items.map(\.id) == ["d", "e"])
+}
+
+@Test func htmlLayoutPreservingTranslationWorksCleanly() {
+    let sampleHtml = """
+    <style>div > p { color: #24292f; }</style>
+    <!--[if mso]><table><tr><td>MSO Fallback</td></tr></table><![endif]-->
+    <div class="card">
+      <h2>Deploy Website to GitHub Pages: Some jobs were not successful</h2>
+      <a class="btn" style="background:#2da44e;color:#fff" href="https://github.com/org/repo/actions/runs/1?email_source=notifications&amp;email_token=ABC">View workflow run</a>
+      <table>
+        <thead><tr><th>Status</th><th>Job</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Deploy Website / build</strong><br>Succeeded in 14 seconds</td>
+            <td>1</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>Release <code>v0.1.16</code> commit e8d9c87 at https://github.com/org/repo/actions/runs/1</p>
+      <p>Click <a href="https://github.com/settings/notifications">here</a> to manage notifications.</p>
+      <p>GitHub, Inc.</p>
+    </div>
+    """
+
+    let prepared = EmailHtmlTranslator.prepare(html: sampleHtml)
+    #expect(prepared.hasTranslatableContent)
+
+    // Non-translatable items must NOT appear in uniqueTexts
+    #expect(!prepared.uniqueTexts.contains(where: { $0.contains("div > p") }))
+    #expect(!prepared.uniqueTexts.contains(where: { $0.contains("MSO Fallback") }))
+    #expect(!prepared.uniqueTexts.contains("v0.1.16"))
+    #expect(!prepared.uniqueTexts.contains("e8d9c87"))
+    #expect(!prepared.uniqueTexts.contains("1"))
+    #expect(!prepared.uniqueTexts.contains(where: { $0.contains("email_source=notifications") }))
+    #expect(!prepared.uniqueTexts.contains(where: { $0.hasPrefix("https://") }))
+
+    // Translatable texts must be extracted
+    #expect(prepared.uniqueTexts.contains("View workflow run"))
+    #expect(prepared.uniqueTexts.contains("Status"))
+    #expect(prepared.uniqueTexts.contains("Succeeded in 14 seconds"))
+
+    var translations: [Int: String] = [:]
+    for (idx, text) in prepared.uniqueTexts.enumerated() {
+        switch text {
+        case "Deploy Website to GitHub Pages: Some jobs were not successful":
+            translations[idx] = "将网站部署到 GitHub Pages：部分作业 <未成功> & 需检查"
+        case "View workflow run":
+            translations[idx] = "查看工作流运行"
+        case "Status":
+            translations[idx] = "状态"
+        case "Job":
+            translations[idx] = "作业"
+        case "Deploy Website / build":
+            translations[idx] = "部署网站 / 构建"
+        case "Succeeded in 14 seconds":
+            translations[idx] = "14 秒内成功"
+        case "Click":
+            translations[idx] = "点击"
+        case "here":
+            translations[idx] = "这里"
+        case "to manage notifications.":
+            translations[idx] = "以管理通知。"
+        case "GitHub, Inc.":
+            translations[idx] = "GitHub, Inc."
+        default:
+            translations[idx] = text
+        }
+    }
+
+    let translated = prepared.renderTranslatedHtml(translations: translations)
+    // Preserves style, MSO comment, button href/style, code, numeric cell
+    #expect(translated.contains("<style>div > p { color: #24292f; }</style>"))
+    #expect(translated.contains("<!--[if mso]><table><tr><td>MSO Fallback</td></tr></table><![endif]-->"))
+    #expect(translated.contains("href=\"https://github.com/org/repo/actions/runs/1?email_source=notifications&amp;email_token=ABC\""))
+    #expect(translated.contains(">查看工作流运行</a>"))
+    #expect(translated.contains("<code>v0.1.16</code>"))
+    #expect(translated.contains("<td>1</td>"))
+    // Escapes < and & in translated text safely
+    #expect(translated.contains("部分作业 &lt;未成功&gt; &amp; 需检查"))
+
+    let bilingual = prepared.renderBilingualHtml(translations: translations)
+    // Compact inline inside button <a> and table header <th>
+    #expect(bilingual.contains("View workflow run<span class=\"plume-bi-tr-inline\"> · 查看工作流运行</span>"))
+    #expect(bilingual.contains("Status<span class=\"plume-bi-tr-inline\"> · 状态</span>"))
+    // Block bilingual wrapper for headings and <br>-separated cell lines
+    #expect(bilingual.contains("<span class=\"plume-bi-tr-wrap\"><span class=\"plume-bi-tr-block\">14 秒内成功</span></span>"))
+    // Inline flow sentence must NOT break mid-line with block wrapper
+    #expect(bilingual.contains("Click<span class=\"plume-bi-tr-inline\"> · 点击</span> "))
+    #expect(bilingual.contains("here<span class=\"plume-bi-tr-inline\"> · 这里</span>"))
+    // Unchanged translation ("GitHub, Inc.") must NOT emit duplicate bilingual span
+    #expect(bilingual.contains("<p>GitHub, Inc.</p>"))
+}
+
+@Test func aiConfigDualProtocolAndCliDecodingWorksCleanly() throws {
+    // Legacy AiConfig JSON without new fields must decode cleanly with safe defaults
+    let legacyJson = """
+    {
+      "enabled": true,
+      "base_url": "https://sub2api.example.com/v1",
+      "model": "gpt-4o-mini",
+      "api_key_vault_id": "ai_api_key",
+      "target_language": "zh-CN"
+    }
+    """.data(using: .utf8)!
+    let legacy = try JSONDecoder().decode(AiConfig.self, from: legacyJson)
+    #expect(legacy.enabled == true)
+    #expect(legacy.backend == .api)
+    #expect(legacy.apiProtocol == .auto)
+    #expect(legacy.reasoningEffort == .defaultValue)
+    #expect(legacy.cliPreset == .agy)
+    #expect(legacy.cliProtocol == .acpFirst)
+    #expect(legacy.cliTimeoutSecs == 90)
+    #expect(legacy.outputLanguage == "follow_target")
+    #expect(legacy.autoSummarize == false)
+
+    // Full new AiConfig round-trip
+    let modern = AiConfig(
+        enabled: true,
+        backend: .cli,
+        apiProtocol: .responses,
+        reasoningEffort: .xhigh,
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-5.3-codex",
+        apiKeyVaultId: "ai_api_key",
+        cliPreset: .codex,
+        cliProtocol: .acp,
+        cliCommand: "/opt/homebrew/bin/codex",
+        cliModel: "o3",
+        cliTimeoutSecs: 120,
+        targetLanguage: "zh-CN",
+        outputLanguage: "zh-CN",
+        autoSummarize: true,
+        proxy: nil
+    )
+    let encoded = try JSONEncoder().encode(modern)
+    let decoded = try JSONDecoder().decode(AiConfig.self, from: encoded)
+    #expect(decoded == modern)
+
+    for locale in AppLanguage.supportedLocaleCodes {
+        for backend in AiBackend.allCases {
+            #expect(!backend.localizedTitle(localeCode: locale).hasPrefix("settings.ai.backend."))
+        }
+        for proto in OpenAiProtocol.allCases {
+            #expect(!proto.localizedTitle(localeCode: locale).hasPrefix("settings.ai.protocol."))
+        }
+        for effort in ReasoningEffort.allCases {
+            #expect(!effort.localizedTitle(localeCode: locale).hasPrefix("settings.ai.reasoning."))
+        }
+        for preset in AiCliPreset.allCases {
+            #expect(!preset.localizedTitle(localeCode: locale).hasPrefix("settings.ai.cli_preset."))
+        }
+        for cliProto in AiCliProtocol.allCases {
+            #expect(!cliProto.localizedTitle(localeCode: locale).hasPrefix("settings.ai.cli_protocol."))
+        }
+        for outLang in AiOutputLanguage.allCases {
+            #expect(!outLang.localizedTitle(localeCode: locale).hasPrefix("settings.ai.output_language."))
+        }
+    }
+}
+
+@Test func syncProgressEventDecodingAndDemoSyncingFlag() {
+    let enrichedJSON = """
+    {"type":"sync_progress","account_id":"acc-1","folder":"INBOX","synced":4,"folder_display_name":"Inbox","completed_folders":3,"total_folders":8,"phase":"syncing_folder"}
+    """
+    let enriched = DaemonEvent.decode(from: Data(enrichedJSON.utf8))
+    if case let .syncProgress(accountId, folder, synced, displayName, completed, total, phase) = enriched {
+        #expect(accountId == "acc-1")
+        #expect(folder == "INBOX")
+        #expect(synced == 4)
+        #expect(displayName == "Inbox")
+        #expect(completed == 3)
+        #expect(total == 8)
+        #expect(phase == "syncing_folder")
+    } else {
+        Issue.record("Expected enriched syncProgress event, got \(enriched)")
+    }
+
+    let legacyJSON = """
+    {"type":"sync_progress","account_id":"acc-2","folder":"Sent","synced":1}
+    """
+    let legacy = DaemonEvent.decode(from: Data(legacyJSON.utf8))
+    if case let .syncProgress(accountId, folder, synced, displayName, completed, total, phase) = legacy {
+        #expect(accountId == "acc-2")
+        #expect(folder == "Sent")
+        #expect(synced == 1)
+        #expect(displayName == nil)
+        #expect(completed == nil)
+        #expect(total == nil)
+        #expect(phase == nil)
+    } else {
+        Issue.record("Expected legacy syncProgress event, got \(legacy)")
+    }
+
+    let opts = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--demo", "--demo-syncing"],
+        environment: [:]
+    )
+    #expect(opts.demoMode == true)
+    #expect(opts.demoSyncing == true)
+
+    let envOpts = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp"],
+        environment: ["PLUME_DEMO_SYNCING": "1"]
+    )
+    #expect(envOpts.demoSyncing == true)
+}
+
+@Test func rfc5322RecipientParsingAndValidationWorkCleanly() {
+    let named = AccountOnboardingHelper.parseRecipientAddress("Alice <alice@example.com>")
+    #expect(named == EmailAddress(name: "Alice", address: "alice@example.com"))
+    #expect(named.map { AccountOnboardingHelper.isValidEmail($0.address) } == true)
+
+    let quoted = AccountOnboardingHelper.parseRecipientAddress(#""Alice Smith" <alice.smith@example.com>"#)
+    #expect(quoted == EmailAddress(name: "Alice Smith", address: "alice.smith@example.com"))
+    #expect(quoted.map { AccountOnboardingHelper.isValidEmail($0.address) } == true)
+
+    let angleOnly = AccountOnboardingHelper.parseRecipientAddress("<bob@example.com>")
+    #expect(angleOnly == EmailAddress(name: nil, address: "bob@example.com"))
+    #expect(angleOnly.map { AccountOnboardingHelper.isValidEmail($0.address) } == true)
+
+    let plain = AccountOnboardingHelper.parseRecipientAddress("bob@example.com")
+    #expect(plain == EmailAddress(name: nil, address: "bob@example.com"))
+    #expect(plain.map { AccountOnboardingHelper.isValidEmail($0.address) } == true)
+
+    let empty = AccountOnboardingHelper.parseRecipientAddress("   ")
+    #expect(empty == nil)
+
+    let mixed = AccountOnboardingHelper.parseRecipientAddresses(
+        "Alice <alice@example.com>, bob@example.com; \"Team Lead\" <lead@company.io>"
+    )
+    #expect(mixed == [
+        EmailAddress(name: "Alice", address: "alice@example.com"),
+        EmailAddress(name: nil, address: "bob@example.com"),
+        EmailAddress(name: "Team Lead", address: "lead@company.io"),
+    ])
+    #expect(mixed.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) })
+
+    let invalidCases = [
+        "Alice <not-an-email>",
+        "Alice <>",
+        "Alice <alice@example.com> trailing",
+        "plain-invalid",
+    ]
+    for raw in invalidCases {
+        let parsed = AccountOnboardingHelper.parseRecipientAddress(raw)
+        #expect(parsed != nil)
+        #expect(parsed.map { AccountOnboardingHelper.isValidEmail($0.address) } == false)
+    }
+
+    let mixedWithInvalid = AccountOnboardingHelper.parseRecipientAddresses(
+        "Alice <alice@example.com>, bad-recipient"
+    )
+    #expect(mixedWithInvalid.count == 2)
+    #expect(!mixedWithInvalid.allSatisfy { AccountOnboardingHelper.isValidEmail($0.address) })
+}
+
+@Test func messageDateGroupedKeyboardNavigationFollowsVisualOrder() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+    func utcTs(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Int64 {
+        let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+        return Int64(date.timeIntervalSince1970)
+    }
+
+    func makeSummary(id: String, dateTs: Int64) throws -> MessageSummary {
+        let json = """
+        {
+          "id": "\(id)",
+          "account_id": "acc",
+          "folder_path": "INBOX",
+          "uid": 1,
+          "thread_id": "t-\(id)",
+          "subject": "Subject \(id)",
+          "from": {"name": "Sender", "address": "sender@example.com"},
+          "to": [{"address": "me@example.com"}],
+          "date_ts": \(dateTs),
+          "snippet": "",
+          "is_read": true,
+          "is_starred": false,
+          "is_draft": false,
+          "has_attachments": false,
+          "needs_reply": false
+        }
+        """
+        return try JSONDecoder().decode(MessageSummary.self, from: Data(json.utf8))
+    }
+
+    let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 14))!
+    // Intentionally out-of-bucket-order raw array: earlier, today-1, yesterday, today-2
+    let messages = try [
+        makeSummary(id: "earlier-1", dateTs: utcTs(2026, 5, 1, 9)),
+        makeSummary(id: "today-1", dateTs: utcTs(2026, 6, 15, 10)),
+        makeSummary(id: "yesterday-1", dateTs: utcTs(2026, 6, 14, 18)),
+        makeSummary(id: "today-2", dateTs: utcTs(2026, 6, 15, 8)),
+    ]
+
+    // Visual order must be: today-1 -> today-2 -> yesterday-1 -> earlier-1
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: nil, delta: 1, now: now, calendar: calendar) == "today-1")
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "today-1", delta: 1, now: now, calendar: calendar) == "today-2")
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "today-2", delta: 1, now: now, calendar: calendar) == "yesterday-1")
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "yesterday-1", delta: 1, now: now, calendar: calendar) == "earlier-1")
+    // Clamps at bounds
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "earlier-1", delta: 1, now: now, calendar: calendar) == "earlier-1")
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "earlier-1", delta: -1, now: now, calendar: calendar) == "yesterday-1")
+    #expect(MessageDateGroup.steppedMessageId(in: messages, currentId: "today-1", delta: -1, now: now, calendar: calendar) == "today-1")
+    #expect(MessageDateGroup.steppedMessageId(in: [], currentId: nil, delta: 1, now: now, calendar: calendar) == nil)
+}
+
+@Test func searchResultsRespectUnreadOnlyFilter() throws {
+    func makeSummary(id: String, isRead: Bool) throws -> MessageSummary {
+        let json = """
+        {
+          "id": "\(id)",
+          "account_id": "acc",
+          "folder_path": "INBOX",
+          "uid": 1,
+          "thread_id": "t-\(id)",
+          "subject": "Subject \(id)",
+          "from": {"name": "Sender", "address": "sender@example.com"},
+          "to": [{"address": "me@example.com"}],
+          "date_ts": 1735276800,
+          "snippet": "",
+          "is_read": \(isRead ? "true" : "false"),
+          "is_starred": false,
+          "is_draft": false,
+          "has_attachments": false,
+          "needs_reply": false
+        }
+        """
+        return try JSONDecoder().decode(MessageSummary.self, from: Data(json.utf8))
+    }
+
+    let results = try [
+        makeSummary(id: "m1-read", isRead: true),
+        makeSummary(id: "m2-unread", isRead: false),
+        makeSummary(id: "m3-read", isRead: true),
+        makeSummary(id: "m4-unread", isRead: false),
+    ]
+
+    // When unreadOnly is false, preserve all search results in original order
+    #expect(MessageDateGroup.filterMessages(results, unreadOnly: false).map(\.id) == [
+        "m1-read", "m2-unread", "m3-read", "m4-unread",
+    ])
+    // When unreadOnly is true, keep only unread messages in original order
+    #expect(MessageDateGroup.filterMessages(results, unreadOnly: true).map(\.id) == [
+        "m2-unread", "m4-unread",
+    ])
+    #expect(MessageDateGroup.filterMessages([], unreadOnly: true).isEmpty)
+}
+
+@Test func tempAliasExpiryStateClassificationWorksCleanly() {
+    let now: Int64 = 1_735_276_800
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now - 10, nowTs: now) == .expired)
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now, nowTs: now) == .expired)
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now + 45, nowTs: now) == .expiringSoon(remainingSeconds: 60))
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now + 300, nowTs: now) == .expiringSoon(remainingSeconds: 300))
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now + 599, nowTs: now) == .expiringSoon(remainingSeconds: 599))
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now + 600, nowTs: now) == .active(remainingSeconds: 600))
+    #expect(TempAliasExpiryState.evaluate(expiresAtTs: now + 3600, nowTs: now) == .active(remainingSeconds: 3600))
+}
+
+@Test func localizationHasNoOrphanedKeys() throws {
+    let en = try #require(L10n.allStrings(for: "en"))
+    let testsFileURL = URL(fileURLWithPath: #filePath)
+    let appleRoot = testsFileURL
+        .deletingLastPathComponent() // PlumeAppTests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // apple
+    let sourcesDir = appleRoot.appendingPathComponent("Sources", isDirectory: true)
+
+    var allSwiftSource = ""
+    if let enumerator = FileManager.default.enumerator(
+        at: sourcesDir,
+        includingPropertiesForKeys: nil
+    ) {
+        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+            if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+                allSwiftSource.append(text)
+                allSwiftSource.append("\n")
+            }
+        }
+    }
+    #expect(!allSwiftSource.isEmpty, "Failed to scan Swift sources under \(sourcesDir.path)")
+
+    let dynamicPrefixes = [
+        "appearance.",
+        "smart_folder.",
+        "folder.special.",
+        "color.",
+        "protocol.",
+        "outbox.status.",
+        "preset.",
+        "translation.engine.",
+        "translation.mode.",
+        "settings.notifications.status.",
+        "settings.otp.accessibility.",
+        "settings.ai.protocol.",
+        "settings.ai.reasoning.",
+        "settings.ai.cli_preset.",
+        "settings.ai.cli_protocol.",
+        "settings.ai.backend.",
+        "settings.ai.output_language.",
+        "density.",
+        "date_group.",
+        "onboarding.",
+        "ai.draft_intent.",
+    ]
+
+    let orphaned = en.keys.sorted().filter { key in
+        if dynamicPrefixes.contains(where: { key.hasPrefix($0) }) {
+            return false
+        }
+        return !allSwiftSource.contains("\"\(key)\"")
+    }
+    #expect(orphaned.isEmpty, "Orphaned localization keys (\(orphaned.count)): \(orphaned)")
+}
+
+@Test func darkModeHtmlAdapterFixesDarkTextAndWhiteBoxesWhilePreservingBrandButtons() {
+    let appleLikeHtml = """
+    <style>
+      .headline { color: #333333; }
+      .footer { background-color: #f5f5f7; color: #6e6e73; }
+      .brand-link { color: #0070c9; }
+    </style>
+    <table bgcolor="#ffffff" style="background: #ffffff;">
+      <tr>
+        <td>
+          <h1 style="color: #1d1d1f; font-size: 26px;">已为你的 Apple 账户生成 App 专用密码</h1>
+          <p style="color: rgb(51, 51, 51);">你的 Apple 账户已生成密码。</p>
+          <a href="https://apple.com" style="background-color: #2da44e; color: #ffffff;">View</a>
+        </td>
+      </tr>
+      <tr bgcolor="#f5f5f7" style="background-color: rgb(245, 245, 247);">
+        <td style="color: #555555;">Apple 账户 | 支持 | 隐私政策</td>
+      </tr>
+    </table>
+    """
+
+    let adapted = EmailDarkModeAdapter.adaptHTMLForDarkMode(appleLikeHtml)
+
+    // Near-black/dark-gray neutral text must be lifted for dark-mode legibility
+    #expect(!adapted.contains("#1d1d1f"))
+    #expect(!adapted.contains("#333333"))
+    #expect(!adapted.contains("rgb(51, 51, 51)"))
+    #expect(!adapted.contains("#555555"))
+    #expect(adapted.contains("#E8EAF0"))
+
+    // Near-white / light-gray neutral backgrounds (both CSS and bgcolor) must be neutralized
+    #expect(!adapted.contains("bgcolor=\"#ffffff\""))
+    #expect(!adapted.contains("bgcolor=\"#f5f5f7\""))
+    #expect(!adapted.contains("background: #ffffff"))
+    #expect(!adapted.contains("background-color: #f5f5f7"))
+    #expect(!adapted.contains("rgb(245, 245, 247)"))
+
+    // Saturated brand colors (links & green CTA button with white text) must be preserved
+    #expect(adapted.contains("#0070c9"))
+    #expect(adapted.contains("#2da44e"))
+    #expect(adapted.contains("color: #ffffff"))
+}
+
+@Test func smartTargetLanguageHandlesDirtyHtmlCommentsAndMixedChineseBrandText() {
+    let dirtyGoogleChineseEmail = """
+    您与 “X” 共享了一些 Google 账号数据
+    掌控您的 Google 账号数据
+    fjiabinc@gmail.com
+    <!--[if !mso]><!-->
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background-color:#ffffff;font-family:Roboto,Arial,sans-serif;">
+      <tr><td align="center"><a href="https://myaccount.google.com/permissions?utm_source=google-account&utm_medium=email">Manage permissions</a></td></tr>
+    </table>
+    <!--<![endif]-->
+    """
+
+    // Must recognize Chinese despite heavy English HTML/MSO markup and route zh-Hans default -> en
+    #expect(EmailTranslationHelper.detectSourceLanguageIdentifier(for: dirtyGoogleChineseEmail) == "zh-Hans")
+    #expect(
+        EmailTranslationHelper.smartTargetLanguage(
+            for: dirtyGoogleChineseEmail,
+            preferredDefault: .zhHans
+        ) == .en
+    )
+
+    // Clean English email still routes to zh-Hans
+    let englishEmail = "A week in. One idea worth trying before you close the tab. Hi, a week ago you signed up for Composio."
+    #expect(EmailTranslationHelper.detectSourceLanguageIdentifier(for: englishEmail) == "en")
+    #expect(
+        EmailTranslationHelper.smartTargetLanguage(
+            for: englishEmail,
+            preferredDefault: .zhHans
+        ) == .zhHans
+    )
+}
+
+@Test func aiHtmlSegmentCodecRoundTripsAndPreservesHtmlLayout() {
+    let segments = [
+        "CI: All jobs were cancelled",
+        "View workflow run",
+        "Status",
+        "Job",
+        "Line 1\nLine 2",
+    ]
+    let chunks = EmailHtmlTranslator.encodeAiSegmentChunks(
+        uniqueTexts: segments,
+        maxSegmentsPerChunk: 3,
+        maxCharsPerChunk: 500
+    )
+    #expect(chunks.count == 2)
+    #expect(chunks[0].indices == [0, 1, 2])
+    #expect(chunks[0].payload.contains("[SEG 0] CI: All jobs were cancelled"))
+    #expect(chunks[0].payload.contains("[SEG 1] View workflow run"))
+    #expect(chunks[0].payload.contains("[SEG 2] Status"))
+    #expect(chunks[1].indices == [3, 4])
+    #expect(chunks[1].payload.contains("[SEG 3] Job"))
+    #expect(chunks[1].payload.contains("[SEG 4] Line 1\nLine 2"))
+
+    // Decode well-formed and slightly varied AI responses (colon, multiline, leading spaces)
+    let aiResponseChunk0 = """
+    [SEG 0] CI：所有作业已取消
+    [SEG 1]: 查看工作流运行
+      [SEG 2] 状态
+    """
+    let aiResponseChunk1 = """
+    [SEG 3] 作业
+    [SEG 4] 第一行
+    第二行
+    """
+
+    var map: [Int: String] = [:]
+    for (idx, text) in EmailHtmlTranslator.decodeAiSegmentPayload(aiResponseChunk0, allowedIndices: Set(chunks[0].indices)) {
+        map[idx] = text
+    }
+    for (idx, text) in EmailHtmlTranslator.decodeAiSegmentPayload(aiResponseChunk1, allowedIndices: Set(chunks[1].indices)) {
+        map[idx] = text
+    }
+
+    #expect(map[0] == "CI：所有作业已取消")
+    #expect(map[1] == "查看工作流运行")
+    #expect(map[2] == "状态")
+    #expect(map[3] == "作业")
+    #expect(map[4] == "第一行\n第二行")
+}
+
+@Test func emailTranslationResultCodableRoundTripPreservesHtmlAndParagraphs() throws {
+    let original = EmailTranslationResult(
+        messageId: "acc1:INBOX:99",
+        engine: .ai,
+        sourceLanguageCode: "en",
+        targetLanguage: .zhHans,
+        translatedSubject: "部署通知",
+        paragraphs: [
+            TranslatedParagraph(id: 0, original: "Build succeeded.", translated: "构建成功。"),
+        ],
+        translatedHtml: "<div>构建成功。</div>",
+        bilingualHtml: "<div>Build succeeded.<span class=\"plume-bi-tr-wrap\">构建成功。</span></div>"
+    )
+    let data = try JSONEncoder().encode(original)
+    let decoded = try JSONDecoder().decode(EmailTranslationResult.self, from: data)
+    #expect(decoded == original)
+}
+
+@Test func autoTranslateForeignEmailDetectionMatchesOnlyForeignProse() {
+    let englishMail = "Hi team, we moved the release review to Thursday afternoon. Please confirm your availability."
+    let japaneseMail = "お疲れ様です。明日の会議資料を添付しましたのでご確認ください。"
+    let chineseMail = "你好，明天的产品评审会已调整至下午三点，请准时参加。"
+    let traditionalChineseMail = "您好，這是您本月的帳單明細，請於本週五前確認。"
+    let numericOnly = "123456 https://example.com"
+
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: englishMail, nativeTarget: .zhHans) == true)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: japaneseMail, nativeTarget: .zhHans) == true)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: chineseMail, nativeTarget: .zhHans) == false)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: traditionalChineseMail, nativeTarget: .zhHans) == false)
+
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: chineseMail, nativeTarget: .en) == true)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: englishMail, nativeTarget: .en) == false)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: numericOnly, nativeTarget: .zhHans) == false)
+    #expect(EmailTranslationHelper.shouldAutoTranslateForeign(text: "", nativeTarget: .zhHans) == false)
+}
+
+@Test func aiTodoSnoozeDateParserHandlesChineseEnglishAndFallbackHints() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    // Monday, 2026-06-15 10:00 UTC
+    let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 10, minute: 0))!
+
+    func expected(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 6, day: day, hour: hour, minute: minute))!
+    }
+
+    // Today with explicit clock time
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "今天 18:00", now: now, calendar: calendar) == expected(15, 18, 0))
+    // Past clock time today rolls to tomorrow
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "今天 08:30", now: now, calendar: calendar) == expected(16, 8, 30))
+    // Tomorrow default 09:00 and explicit clock
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "明天", now: now, calendar: calendar) == expected(16, 9, 0))
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "Tomorrow 2:30 PM", now: now, calendar: calendar) == expected(16, 14, 30))
+    // Relative hours
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "in 3 hours", now: now, calendar: calendar) == expected(15, 13, 0))
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "2小时后", now: now, calendar: calendar) == expected(15, 12, 0))
+    // Weekday (2026-06-15 is Monday -> Thursday is 2026-06-18)
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "本周四 15:00", now: now, calendar: calendar) == expected(18, 15, 0))
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "Friday", now: now, calendar: calendar) == expected(19, 9, 0))
+    // ISO date
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "2026-06-22", now: now, calendar: calendar) == expected(22, 9, 0))
+    // Fallback when nil / unrecognized: before 17:00 -> now + 2h; after 17:00 -> tomorrow 09:00
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: nil, now: now, calendar: calendar) == expected(15, 12, 0))
+    let eveningNow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 19, minute: 0))!
+    #expect(AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: "ASAP", now: eveningNow, calendar: calendar) == expected(16, 9, 0))
+}
+
+@Test func translationModeCycleAndDraftIntentPresetsWorkCleanly() {
+    #expect(TranslationDisplayMode.translated.nextCycledMode == .bilingual)
+    #expect(TranslationDisplayMode.bilingual.nextCycledMode == .original)
+    #expect(TranslationDisplayMode.original.nextCycledMode == .translated)
+
+    for locale in AppLanguage.supportedLocaleCodes {
+        for preset in AiDraftIntentPreset.allCases {
+            #expect(!preset.localizedTitle(localeCode: locale).hasPrefix("ai.draft_intent."))
+        }
+    }
+    #expect(AiDraftIntentPreset.confirm.instructionPrompt != nil)
+    #expect(AiDraftIntentPreset.reschedule.instructionPrompt != nil)
+    #expect(AiDraftIntentPreset.decline.instructionPrompt != nil)
+    #expect(AiDraftIntentPreset.auto.instructionPrompt == nil)
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsTranslationCacheAndDraftReplyInstruction() async throws {
+    let sockPath = "/tmp/plume-client-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var requests: [[String: Any]] = []
+        var cache: [String: String] = [:]
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<3 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String,
+                  let params = reqObj["params"] as? [String: Any] else {
+                continue
+            }
+            box.requests.append(reqObj)
+
+            let resultObj: [String: Any]
+            switch method {
+            case "translation.cache_set":
+                if let k = params["key"] as? String, let v = params["content_json"] as? String {
+                    box.cache[k] = v
+                }
+                resultObj = ["ok": true]
+            case "translation.cache_get":
+                let k = params["key"] as? String ?? ""
+                resultObj = ["content_json": box.cache[k] ?? NSNull()]
+            case "ai.draft_reply":
+                let instr = params["instruction"] as? String ?? ""
+                resultObj = [
+                    "subject": "Re: Launch Sync",
+                    "body": "Drafted with: \(instr)",
+                ]
+            default:
+                resultObj = [:]
+            }
+            let respObj: [String: Any] = ["id": id, "result": resultObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let cacheKey = "acc:INBOX:7|ai|zh-Hans"
+    let payload = #"{"translatedSubject":"测试"}"#
+
+    try await client.setTranslationCache(key: cacheKey, contentJson: payload)
+    let fetched = try await client.getTranslationCache(key: cacheKey)
+    #expect(fetched == payload)
+
+    let draft = try await client.aiDraftReply(
+        messageId: "acc:INBOX:7",
+        instruction: "接受邀请并询问议程",
+        outputLanguage: "zh-CN"
+    )
+    #expect(draft.subject == "Re: Launch Sync")
+    #expect(draft.body == "Drafted with: 接受邀请并询问议程")
+
+    await serverTask.value
+    #expect(box.requests.count == 3)
+    let draftParams = box.requests[2]["params"] as? [String: Any]
+    #expect(draftParams?["message_id"] as? String == "acc:INBOX:7")
+    #expect(draftParams?["instruction"] as? String == "接受邀请并询问议程")
+    #expect(draftParams?["output_language"] as? String == "zh-CN")
+}
+
+@Test func senderPreferenceResolverFollowsStrictPrecedenceMatrix() throws {
+    let englishNewsletter = "This week in Swift: concurrency improvements, package manager updates, and release notes."
+    let chineseEmail = "你好，明天的产品评审会已调整至下午三点，请准时参加。"
+
+    // 1. Codable round-trip with snake_case JSON keys
+    let rawJson = """
+    {
+      "sender_addr": "news@swift.org",
+      "auto_translate": true,
+      "display_mode": "bilingual",
+      "engine": "ai",
+      "force_light_paper": true,
+      "updated_at_ts": 1735276800
+    }
+    """.data(using: .utf8)!
+    let decoded = try JSONDecoder().decode(SenderPreference.self, from: rawJson)
+    #expect(decoded.id == "news@swift.org")
+    #expect(decoded.senderAddr == "news@swift.org")
+    #expect(decoded.autoTranslate == true)
+    #expect(decoded.displayMode == "bilingual")
+    #expect(decoded.engine == "ai")
+    #expect(decoded.forceLightPaper == true)
+    #expect(decoded.updatedAtTs == 1_735_276_800)
+
+    // 2. Always translate (sender override = true) overrides globalAutoTranslateForeign = false
+    let alwaysPref = SenderPreference(
+        senderAddr: "news@swift.org",
+        autoTranslate: true,
+        displayMode: "bilingual",
+        engine: "ai",
+        forceLightPaper: true
+    )
+    let resolvedAlways = SenderPreferenceResolver.resolve(
+        senderPreference: alwaysPref,
+        globalAutoTranslateForeign: false,
+        globalEngine: .system,
+        textSample: englishNewsletter,
+        nativeTarget: .zhHans
+    )
+    #expect(resolvedAlways.shouldAutoTranslate == true)
+    #expect(resolvedAlways.targetLanguage == .zhHans)
+    #expect(resolvedAlways.engine == .ai)
+    #expect(resolvedAlways.displayMode == .bilingual)
+    #expect(resolvedAlways.forceLightPaper == true)
+
+    // 3. Never translate (sender override = false) overrides globalAutoTranslateForeign = true
+    let neverPref = SenderPreference(
+        senderAddr: "alerts@github.com",
+        autoTranslate: false,
+        displayMode: nil,
+        engine: nil,
+        forceLightPaper: false
+    )
+    let resolvedNever = SenderPreferenceResolver.resolve(
+        senderPreference: neverPref,
+        globalAutoTranslateForeign: true,
+        globalEngine: .ai,
+        textSample: englishNewsletter,
+        nativeTarget: .zhHans
+    )
+    #expect(resolvedNever.shouldAutoTranslate == false)
+    #expect(resolvedNever.engine == .ai)
+    #expect(resolvedNever.displayMode == .translated)
+    #expect(resolvedNever.forceLightPaper == false)
+
+    // 4. Inherit global (senderPreference = nil or autoTranslate = nil): translates foreign, skips native
+    let resolvedInheritForeign = SenderPreferenceResolver.resolve(
+        senderPreference: nil,
+        globalAutoTranslateForeign: true,
+        globalEngine: .system,
+        textSample: englishNewsletter,
+        nativeTarget: .zhHans
+    )
+    #expect(resolvedInheritForeign.shouldAutoTranslate == true)
+    #expect(resolvedInheritForeign.targetLanguage == .zhHans)
+    #expect(resolvedInheritForeign.engine == .system)
+    #expect(resolvedInheritForeign.displayMode == .translated)
+    #expect(resolvedInheritForeign.forceLightPaper == false)
+
+    let resolvedInheritNative = SenderPreferenceResolver.resolve(
+        senderPreference: nil,
+        globalAutoTranslateForeign: true,
+        globalEngine: .system,
+        textSample: chineseEmail,
+        nativeTarget: .zhHans
+    )
+    #expect(resolvedInheritNative.shouldAutoTranslate == false)
+    #expect(resolvedInheritNative.targetLanguage == .en)
+
+    // 5. Explicit Dark Adaptive override (forceLightPaper = false) vs Light Paper (true) & in-session manual override precedence
+    let resolvedManualOverride = SenderPreferenceResolver.resolve(
+        senderPreference: alwaysPref,
+        globalAutoTranslateForeign: true,
+        globalEngine: .system,
+        textSample: englishNewsletter,
+        nativeTarget: .zhHans,
+        sessionManualAutoTranslate: false,
+        sessionManualDisplayMode: .original,
+        sessionManualEngine: .system,
+        sessionManualForceLightPaper: false
+    )
+    #expect(resolvedManualOverride.shouldAutoTranslate == false)
+    #expect(resolvedManualOverride.displayMode == .original)
+    #expect(resolvedManualOverride.engine == .system)
+    #expect(resolvedManualOverride.forceLightPaper == false)
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsSenderPreferencesContract() async throws {
+    let sockPath = "/tmp/plume-sprefs-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var methods: [String] = []
+        var store: [String: [String: Any]] = [:]
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<5 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                continue
+            }
+            let params = reqObj["params"] as? [String: Any] ?? [:]
+            box.methods.append(method)
+
+            let resultAny: Any
+            switch method {
+            case "sender_prefs.upsert":
+                if var pref = params["preference"] as? [String: Any],
+                   let rawAddr = pref["sender_addr"] as? String {
+                    let norm = rawAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    pref["sender_addr"] = norm
+                    pref["updated_at_ts"] = 1_735_276_900
+                    let hasAny = pref["auto_translate"] != nil && !(pref["auto_translate"] is NSNull)
+                        || pref["display_mode"] != nil && !(pref["display_mode"] is NSNull)
+                        || pref["engine"] != nil && !(pref["engine"] is NSNull)
+                        || pref["force_light_paper"] != nil && !(pref["force_light_paper"] is NSNull)
+                    if hasAny {
+                        box.store[norm] = pref
+                        resultAny = ["preference": pref]
+                    } else {
+                        box.store.removeValue(forKey: norm)
+                        resultAny = ["preference": NSNull()]
+                    }
+                } else {
+                    resultAny = ["preference": NSNull()]
+                }
+            case "sender_prefs.get":
+                let norm = (params["sender_addr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let prefValue: Any = box.store[norm] ?? NSNull()
+                resultAny = ["preference": prefValue]
+            case "sender_prefs.list":
+                resultAny = Array(box.store.values)
+            case "sender_prefs.delete":
+                let norm = (params["sender_addr"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let existed = box.store.removeValue(forKey: norm) != nil
+                resultAny = ["deleted": existed]
+            default:
+                resultAny = [:]
+            }
+
+            let respObj: [String: Any] = ["id": id, "result": resultAny]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+
+    // 1. Upsert
+    let input = SenderPreference(
+        senderAddr: "News@Swift.ORG",
+        autoTranslate: true,
+        displayMode: "bilingual",
+        engine: "ai",
+        forceLightPaper: true
+    )
+    let saved = try await client.upsertSenderPreference(input)
+    #expect(saved?.senderAddr == "news@swift.org")
+    #expect(saved?.autoTranslate == true)
+    #expect(saved?.displayMode == "bilingual")
+    #expect(saved?.engine == "ai")
+    #expect(saved?.forceLightPaper == true)
+    #expect(saved?.updatedAtTs == 1_735_276_900)
+
+    // 2. Get
+    let fetched = try await client.getSenderPreference(senderAddr: "NEWS@SWIFT.ORG")
+    #expect(fetched == saved)
+
+    // 3. List
+    let listed = try await client.listSenderPreferences()
+    #expect(listed == [saved].compactMap { $0 })
+
+    // 4. Delete
+    let deleted = try await client.deleteSenderPreference(senderAddr: "news@swift.org")
+    #expect(deleted == true)
+
+    // 5. Get after delete returns nil
+    let missing = try await client.getSenderPreference(senderAddr: "news@swift.org")
+    #expect(missing == nil)
+
+    await serverTask.value
+    #expect(box.methods == [
+        "sender_prefs.upsert",
+        "sender_prefs.get",
+        "sender_prefs.list",
+        "sender_prefs.delete",
+        "sender_prefs.get",
+    ])
+}
+
+@Test func senderPreferenceUXLocalizationAndPartialMergeRulesWorkCleanly() {
+    // 1. Partial preference (Light Paper only) inherits global auto-translate & engine
+    let lightPaperOnly = SenderPreference(
+        senderAddr: SenderPreference.normalizedAddress("  Newsletter@Example.COM "),
+        autoTranslate: nil,
+        displayMode: nil,
+        engine: nil,
+        forceLightPaper: true
+    )
+    #expect(lightPaperOnly.senderAddr == "newsletter@example.com")
+    #expect(!lightPaperOnly.isEmpty)
+
+    let resolvedPartial = SenderPreferenceResolver.resolve(
+        senderPreference: lightPaperOnly,
+        globalAutoTranslateForeign: true,
+        globalEngine: .ai,
+        textSample: "Weekly engineering digest with release notes and benchmarks.",
+        nativeTarget: .zhHans
+    )
+    #expect(resolvedPartial.shouldAutoTranslate == true)
+    #expect(resolvedPartial.engine == .ai)
+    #expect(resolvedPartial.displayMode == .translated)
+    #expect(resolvedPartial.forceLightPaper == true)
+
+    // Clearing forceLightPaper back to nil leaves an empty preference eligible for pruning
+    var cleared = lightPaperOnly
+    cleared.forceLightPaper = nil
+    #expect(cleared.isEmpty)
+
+    // 2. All per-sender UX & Settings localization keys resolve cleanly in both EN and ZH-Hans
+    let requiredKeys = [
+        "toast.sender_pref_saved",
+        "toast.sender_pref_reset",
+        "translation.sender_pref.section",
+        "translation.sender_pref.remember_current",
+        "translation.sender_pref.never_auto",
+        "translation.sender_pref.reset",
+        "translation.sender_pref.active_hint",
+        "settings.sender_prefs.section",
+        "settings.sender_prefs.empty_title",
+        "settings.sender_prefs.empty_desc",
+        "settings.sender_prefs.badge.always_translate",
+        "settings.sender_prefs.badge.never_translate",
+        "settings.sender_prefs.badge.light_paper",
+        "settings.sender_prefs.badge.dark_adaptive",
+        "settings.sender_prefs.reset_help",
+    ]
+    for locale in AppLanguage.supportedLocaleCodes {
+        for key in requiredKeys {
+            let value = L10n.string(key, localeCode: locale)
+            #expect(value != key, "Missing localization for \(key) in \(locale)")
+            #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        let formatted = L10n.format("settings.sender_prefs.section", localeCode: locale, Int64(3))
+        #expect(formatted.contains("3"), "Expected count in formatted header for \(locale): \(formatted)")
+    }
+}
+
+@Test func decodeAiStreamDaemonEventsCoversDeltaCompletedAndError() throws {
+    let deltaJson = """
+    {"type":"ai_stream_delta","stream_id":"s-1","message_id":"acc:INBOX:42","kind":"summarize","delta":"Budget approved"}
+    """.data(using: .utf8)!
+    if case let .aiStreamDelta(streamId, messageId, kind, delta) = DaemonEvent.decode(from: deltaJson) {
+        #expect(streamId == "s-1")
+        #expect(messageId == "acc:INBOX:42")
+        #expect(kind == "summarize")
+        #expect(delta == "Budget approved")
+    } else {
+        Issue.record("Expected aiStreamDelta event")
+    }
+
+    let summaryCompletedJson = """
+    {"type":"ai_stream_completed","stream_id":"s-1","message_id":"acc:INBOX:42","kind":"summarize","result":{"tldr":"Budget approved","bullet_points":["Hire 2 engineers","Ship in Q3"]}}
+    """.data(using: .utf8)!
+    if case let .aiStreamCompleted(streamId, messageId, kind, summaryResult, draftResult) = DaemonEvent.decode(from: summaryCompletedJson) {
+        #expect(streamId == "s-1")
+        #expect(messageId == "acc:INBOX:42")
+        #expect(kind == "summarize")
+        #expect(summaryResult?.tldr == "Budget approved")
+        #expect(summaryResult?.bulletPoints == ["Hire 2 engineers", "Ship in Q3"])
+        #expect(draftResult == nil)
+    } else {
+        Issue.record("Expected aiStreamCompleted event for summarize")
+    }
+
+    let draftCompletedJson = """
+    {"type":"ai_stream_completed","stream_id":"s-2","message_id":"acc:INBOX:99","kind":"draft_reply","result":{"subject":"Re: Launch Review","body":"Tuesday 10:00 AM works great."}}
+    """.data(using: .utf8)!
+    if case let .aiStreamCompleted(streamId, messageId, kind, summaryResult, draftResult) = DaemonEvent.decode(from: draftCompletedJson) {
+        #expect(streamId == "s-2")
+        #expect(messageId == "acc:INBOX:99")
+        #expect(kind == "draft_reply")
+        #expect(summaryResult == nil)
+        #expect(draftResult?.subject == "Re: Launch Review")
+        #expect(draftResult?.body == "Tuesday 10:00 AM works great.")
+    } else {
+        Issue.record("Expected aiStreamCompleted event for draft_reply")
+    }
+
+    let canceledErrJson = """
+    {"type":"ai_stream_error","stream_id":"s-2","message_id":"acc:INBOX:99","kind":"draft_reply","error":"Stream canceled","canceled":true}
+    """.data(using: .utf8)!
+    if case let .aiStreamError(streamId, messageId, kind, error, canceled) = DaemonEvent.decode(from: canceledErrJson) {
+        #expect(streamId == "s-2")
+        #expect(messageId == "acc:INBOX:99")
+        #expect(kind == "draft_reply")
+        #expect(error == "Stream canceled")
+        #expect(canceled == true)
+    } else {
+        Issue.record("Expected aiStreamError (canceled=true) event")
+    }
+
+    let failedErrJson = """
+    {"type":"ai_stream_error","stream_id":"s-3","message_id":"acc:INBOX:7","kind":"summarize","error":"Upstream 502","canceled":false}
+    """.data(using: .utf8)!
+    if case let .aiStreamError(streamId, messageId, kind, error, canceled) = DaemonEvent.decode(from: failedErrJson) {
+        #expect(streamId == "s-3")
+        #expect(messageId == "acc:INBOX:7")
+        #expect(kind == "summarize")
+        #expect(error == "Upstream 502")
+        #expect(canceled == false)
+    } else {
+        Issue.record("Expected aiStreamError (canceled=false) event")
+    }
+}
+
+@Test func aiStreamingSummaryParserHandlesProgressiveEditorialLines() {
+    // 1. Partial single-line text (token #1)
+    let partial = AiStreamingSummaryParser.parse("Release review moved to Tuesday")
+    #expect(partial.tldr == "Release review moved to Tuesday")
+    #expect(partial.bulletPoints.isEmpty)
+
+    // 2. Multi-line TL;DR prefix + mixed bullet markers
+    let editorial = """
+    TL;DR: Q3 budget is approved with two action items.
+    - Hire two senior engineers
+    * Lock launch checklist before Thursday
+    • Confirm announcement copy
+    -
+    """
+    let parsedEditorial = AiStreamingSummaryParser.parse(editorial)
+    #expect(parsedEditorial.tldr == "Q3 budget is approved with two action items.")
+    #expect(parsedEditorial.bulletPoints == [
+        "Hire two senior engineers",
+        "Lock launch checklist before Thursday",
+        "Confirm announcement copy",
+    ])
+
+    // 3. Chinese 摘要： prefix stripping
+    let zh = """
+    摘要：发件人希望确认周二上午十点的发布评审时间。
+    - 核心交付项已完成验收
+    - 周四前确认回滚方案
+    """
+    let parsedZh = AiStreamingSummaryParser.parse(zh)
+    #expect(parsedZh.tldr == "发件人希望确认周二上午十点的发布评审时间。")
+    #expect(parsedZh.bulletPoints == [
+        "核心交付项已完成验收",
+        "周四前确认回滚方案",
+    ])
+
+    // 4. Empty / whitespace input
+    let empty = AiStreamingSummaryParser.parse("   \n\t  ")
+    #expect(empty.tldr.isEmpty)
+    #expect(empty.bulletPoints.isEmpty)
+
+    // 5. Numbered list prefixes (1. / 2) / 1、) and plain non-empty takeaway lines
+    let numbered = """
+    Launch readiness check complete.
+    1. Deploy staging build tonight
+    2) Verify webhook signatures
+    3、Notify customer success team
+    Follow up with legal tomorrow
+    1.
+    2)
+    """
+    let parsedNumbered = AiStreamingSummaryParser.parse(numbered)
+    #expect(parsedNumbered.tldr == "Launch readiness check complete.")
+    #expect(parsedNumbered.bulletPoints == [
+        "Deploy staging build tonight",
+        "Verify webhook signatures",
+        "Notify customer success team",
+        "Follow up with legal tomorrow",
+    ])
+}
+
+@Test func senderPreferenceEncodeExplicitlyEmitsNullForClearedOptionalFields() throws {
+    let pref = SenderPreference(
+        senderAddr: "alice@example.com",
+        autoTranslate: nil,
+        displayMode: nil,
+        engine: nil,
+        forceLightPaper: true,
+        updatedAtTs: 42
+    )
+    let data = try JSONEncoder().encode(pref)
+    let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(obj["sender_addr"] as? String == "alice@example.com")
+    #expect(obj["force_light_paper"] as? Bool == true)
+    #expect(obj["auto_translate"] is NSNull)
+    #expect(obj["display_mode"] is NSNull)
+    #expect(obj["engine"] is NSNull)
+
+    // Clearing all 4 fields must explicitly encode all 4 keys as JSON null so daemon auto-prunes
+    let cleared = SenderPreference(
+        senderAddr: "alice@example.com",
+        autoTranslate: nil,
+        displayMode: nil,
+        engine: nil,
+        forceLightPaper: nil
+    )
+    let clearedData = try JSONEncoder().encode(cleared)
+    let clearedObj = try #require(try JSONSerialization.jsonObject(with: clearedData) as? [String: Any])
+    #expect(clearedObj["auto_translate"] is NSNull)
+    #expect(clearedObj["display_mode"] is NSNull)
+    #expect(clearedObj["engine"] is NSNull)
+    #expect(clearedObj["force_light_paper"] is NSNull)
+}
+
+@Test func plumeApiClientUnixSocketRoundTripsAiStreamingContract() async throws {
+    let sockPath = "/tmp/plume-aistream-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() { buf[i] = b }
+        buf[pathBytes.count] = 0
+    }
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(listenFd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 8) == 0)
+
+    final class Box: @unchecked Sendable {
+        var requests: [[String: Any]] = []
+    }
+    let box = Box()
+
+    let serverTask = Task.detached {
+        for _ in 0..<4 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            if conn < 0 { break }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &chunk, chunk.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: chunk[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                continue
+            }
+            let params = reqObj["params"] as? [String: Any] ?? [:]
+            box.requests.append(reqObj)
+
+            let resultObj: [String: Any]
+            switch method {
+            case "ai.summarize_stream":
+                let mid = params["message_id"] as? String ?? ""
+                let sid = params["stream_id"] as? String ?? "server-sid"
+                if mid == "acc:INBOX:cached" {
+                    resultObj = [
+                        "stream_id": sid,
+                        "cached": [
+                            "tldr": "Cached summary",
+                            "bullet_points": ["Instant load"],
+                        ],
+                    ]
+                } else {
+                    resultObj = [
+                        "stream_id": sid,
+                        "cached": NSNull(),
+                    ]
+                }
+            case "ai.draft_reply_stream":
+                let sid = params["stream_id"] as? String ?? "draft-sid"
+                resultObj = [
+                    "stream_id": sid,
+                    "subject": "Re: Launch Sync",
+                ]
+            case "ai.cancel_stream":
+                resultObj = [
+                    "canceled": true,
+                ]
+            default:
+                resultObj = [:]
+            }
+
+            let respObj: [String: Any] = ["id": id, "result": resultObj]
+            if var respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                respData.append(0x0A)
+                _ = respData.withUnsafeBytes { ptr in
+                    Darwin.write(conn, ptr.baseAddress, respData.count)
+                }
+            }
+        }
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+
+    // 1. Cached summarize stream
+    let cachedRes = try await client.aiSummarizeStream(
+        messageId: "acc:INBOX:cached",
+        outputLanguage: "en",
+        streamId: "sid-cached"
+    )
+    #expect(cachedRes.streamId == "sid-cached")
+    #expect(cachedRes.cached == AiSummaryResult(tldr: "Cached summary", bulletPoints: ["Instant load"]))
+
+    // 2. Live summarize stream
+    let liveRes = try await client.aiSummarizeStream(
+        messageId: "acc:INBOX:live",
+        outputLanguage: "zh-CN",
+        streamId: "sid-live"
+    )
+    #expect(liveRes.streamId == "sid-live")
+    #expect(liveRes.cached == nil)
+
+    // 3. Draft reply stream
+    let draftRes = try await client.aiDraftReplyStream(
+        messageId: "acc:INBOX:live",
+        instruction: "Confirm Tuesday 10:00",
+        outputLanguage: "en",
+        streamId: "sid-draft"
+    )
+    #expect(draftRes.streamId == "sid-draft")
+    #expect(draftRes.subject == "Re: Launch Sync")
+
+    // 4. Cancel stream
+    let cancelRes = try await client.aiCancelStream(streamId: "sid-draft")
+    #expect(cancelRes.canceled == true)
+
+    await serverTask.value
+    #expect(box.requests.count == 4)
+    #expect(box.requests.map { $0["method"] as? String } == [
+        "ai.summarize_stream",
+        "ai.summarize_stream",
+        "ai.draft_reply_stream",
+        "ai.cancel_stream",
+    ])
+    let draftParams = box.requests[2]["params"] as? [String: Any]
+    #expect(draftParams?["message_id"] as? String == "acc:INBOX:live")
+    #expect(draftParams?["instruction"] as? String == "Confirm Tuesday 10:00")
+    #expect(draftParams?["output_language"] as? String == "en")
+    #expect(draftParams?["stream_id"] as? String == "sid-draft")
+    let cancelParams = box.requests[3]["params"] as? [String: Any]
+    #expect(cancelParams?["stream_id"] as? String == "sid-draft")
 }

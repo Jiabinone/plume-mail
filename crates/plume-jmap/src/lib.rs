@@ -202,6 +202,7 @@ impl MailBackend for JmapBackend {
                     is_read: kw.is_some_and(|k| k.contains_key("$seen")),
                     is_starred: kw.is_some_and(|k| k.contains_key("$flagged")),
                     is_draft: kw.is_some_and(|k| k.contains_key("$draft")),
+                    is_automated: false,
                     attachments: vec![],
                     raw_size: e["size"].as_u64().unwrap_or(0),
                 })

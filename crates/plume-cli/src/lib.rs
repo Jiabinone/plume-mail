@@ -447,6 +447,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 flags: MessageFlagsUpdate {
                     read: *read,
                     starred: *starred,
+                    needs_reply: None,
                 },
             })
             .unwrap(),
@@ -555,6 +556,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 serde_json::to_value(AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
+                    output_language: None,
                     instruction: None,
                 })
                 .unwrap(),
@@ -564,6 +566,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 serde_json::to_value(AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: Some(lang.clone()),
+                    output_language: None,
                     instruction: None,
                 })
                 .unwrap(),
@@ -573,6 +576,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 serde_json::to_value(AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
+                    output_language: None,
                     instruction: None,
                 })
                 .unwrap(),
@@ -585,6 +589,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 serde_json::to_value(AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
+                    output_language: None,
                     instruction: instruction.clone(),
                 })
                 .unwrap(),

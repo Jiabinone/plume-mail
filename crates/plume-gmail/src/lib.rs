@@ -221,6 +221,18 @@ impl MailBackend for GmailBackend {
                     .and_then(|s| s.parse::<i64>().ok())
                     .map(|ms| ms / 1000)
                     .unwrap_or_else(|| time::OffsetDateTime::now_utc().unix_timestamp());
+                let is_automated = hdr("List-Unsubscribe").is_some()
+                    || hdr("List-Id").is_some()
+                    || hdr("Auto-Submitted").is_some_and(|v| {
+                        let low = v.trim().to_ascii_lowercase();
+                        !low.is_empty() && low != "no"
+                    })
+                    || hdr("Precedence").is_some_and(|v| {
+                        matches!(
+                            v.trim().to_ascii_lowercase().as_str(),
+                            "bulk" | "list" | "junk" | "auto_reply"
+                        )
+                    });
                 messages.push(FetchedMessage {
                     uid: MessageUid(uid),
                     message_id_header: hdr("Message-ID"),
@@ -240,6 +252,7 @@ impl MailBackend for GmailBackend {
                     is_read: !raw.label_ids.iter().any(|l| l == "UNREAD"),
                     is_starred: raw.label_ids.iter().any(|l| l == "STARRED"),
                     is_draft: raw.label_ids.iter().any(|l| l == "DRAFT"),
+                    is_automated,
                     attachments: vec![],
                     raw_size: 0,
                 });

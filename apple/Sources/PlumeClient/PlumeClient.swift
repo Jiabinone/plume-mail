@@ -132,6 +132,54 @@ public actor PlumeAPIClient {
         try await callEmpty(method: "accounts.list")
     }
 
+    public func startOAuth(
+        provider: String,
+        clientId: String,
+        clientSecret: String? = nil,
+        accountId: String,
+        email: String? = nil,
+        proxy: String? = nil,
+        redirectPort: UInt16? = nil
+    ) async throws -> OAuthStartResult {
+        struct P: Encodable, Sendable {
+            let provider: String
+            let client_id: String
+            let client_secret: String?
+            let account_id: String
+            let email: String?
+            let proxy: String?
+            let redirect_port: UInt16?
+        }
+        return try await call(
+            method: "oauth.start",
+            params: P(
+                provider: provider,
+                client_id: clientId,
+                client_secret: clientSecret,
+                account_id: accountId,
+                email: email,
+                proxy: proxy,
+                redirect_port: redirectPort
+            )
+        )
+    }
+
+    public func pollOAuthStatus(sessionId: String) async throws -> OAuthSessionStatus {
+        struct P: Encodable, Sendable { let session_id: String }
+        return try await call(method: "oauth.status", params: P(session_id: sessionId))
+    }
+
+    public func cancelOAuth(sessionId: String) async throws {
+        struct P: Encodable, Sendable { let session_id: String }
+        struct Res: Decodable, Sendable { let canceled: Bool }
+        let _: Res = try await call(method: "oauth.cancel", params: P(session_id: sessionId))
+    }
+
+    public func getAccountConfig(id: String) async throws -> AccountConfig {
+        struct P: Encodable, Sendable { let account_id: String }
+        return try await call(method: "accounts.get", params: P(account_id: id))
+    }
+
     public func upsertAccount(_ config: AccountConfig, secretPlaintext: String? = nil) async throws {
         struct P: Encodable, Sendable {
             let config: AccountConfig
@@ -155,15 +203,23 @@ public actor PlumeAPIClient {
         let _: Res = try await call(method: "accounts.delete", params: P(account_id: id))
     }
 
-    public func syncAccount(id: String) async throws {
+    public func syncAccount(id: String) async throws -> Int {
         struct P: Encodable, Sendable { let account_id: String }
         struct Res: Decodable, Sendable { let synced: Int }
-        let _: Res = try await call(method: "accounts.sync_now", params: P(account_id: id))
+        let res: Res = try await call(method: "accounts.sync_now", params: P(account_id: id))
+        return res.synced
     }
 
     public func listFolders(accountId: String? = nil) async throws -> [FolderInfo] {
         struct P: Encodable, Sendable { let account_id: String? }
         return try await call(method: "folders.list", params: P(account_id: accountId))
+    }
+
+    public func syncFolder(accountId: String, folder: String, limit: Int? = nil) async throws -> Int {
+        struct P: Encodable, Sendable { let account_id: String; let folder: String; let limit: Int? }
+        struct Res: Decodable, Sendable { let synced: Int }
+        let res: Res = try await call(method: "folders.sync", params: P(account_id: accountId, folder: folder, limit: limit))
+        return res.synced
     }
 
     public func listMessages(
@@ -206,10 +262,22 @@ public actor PlumeAPIClient {
         return try await call(method: "messages.search", params: P(query: query, account_id: accountId, remote: remote, limit: limit))
     }
 
-    public func setFlags(messageId: String, read: Bool? = nil, starred: Bool? = nil) async throws -> MessageSummary {
-        struct F: Encodable, Sendable { let read: Bool?; let starred: Bool? }
+    public func setFlags(
+        messageId: String,
+        read: Bool? = nil,
+        starred: Bool? = nil,
+        needsReply: Bool? = nil
+    ) async throws -> MessageSummary {
+        struct F: Encodable, Sendable {
+            let read: Bool?
+            let starred: Bool?
+            let needs_reply: Bool?
+        }
         struct P: Encodable, Sendable { let message_id: String; let flags: F }
-        return try await call(method: "messages.set_flags", params: P(message_id: messageId, flags: F(read: read, starred: starred)))
+        return try await call(
+            method: "messages.set_flags",
+            params: P(message_id: messageId, flags: F(read: read, starred: starred, needs_reply: needsReply))
+        )
     }
 
     public func moveMessage(messageId: String, toFolder: String) async throws -> MessageSummary {
@@ -220,6 +288,50 @@ public actor PlumeAPIClient {
     public func deleteMessage(messageId: String) async throws -> MessageSummary {
         struct P: Encodable, Sendable { let message_id: String }
         return try await call(method: "messages.delete", params: P(message_id: messageId))
+    }
+
+    public func batchDeleteMessages(messageIds: [String]) async throws -> Int {
+        struct P: Encodable, Sendable { let message_ids: [String] }
+        struct R: Decodable, Sendable { let count: Int }
+        let res: R = try await call(method: "messages.batch_delete", params: P(message_ids: messageIds))
+        return res.count
+    }
+
+    public func batchMoveMessages(messageIds: [String], toFolder: String) async throws -> Int {
+        struct P: Encodable, Sendable { let message_ids: [String]; let to_folder: String }
+        struct R: Decodable, Sendable { let count: Int }
+        let res: R = try await call(
+            method: "messages.batch_move",
+            params: P(message_ids: messageIds, to_folder: toFolder)
+        )
+        return res.count
+    }
+
+    public func batchSetFlags(
+        messageIds: [String],
+        read: Bool? = nil,
+        starred: Bool? = nil,
+        needsReply: Bool? = nil
+    ) async throws -> Int {
+        struct P: Encodable, Sendable {
+            let message_ids: [String]
+            let read: Bool?
+            let starred: Bool?
+            let needs_reply: Bool?
+        }
+        struct R: Decodable, Sendable { let count: Int }
+        let res: R = try await call(
+            method: "messages.batch_set_flags",
+            params: P(message_ids: messageIds, read: read, starred: starred, needs_reply: needsReply)
+        )
+        return res.count
+    }
+
+    public func emptyTrash(accountId: String? = nil) async throws -> Int {
+        struct P: Encodable, Sendable { let account_id: String? }
+        struct R: Decodable, Sendable { let deleted: Int }
+        let res: R = try await call(method: "messages.empty_trash", params: P(account_id: accountId))
+        return res.deleted
     }
 
     public func snoozeMessage(messageId: String, untilTs: Int64) async throws -> MessageSummary {
@@ -321,9 +433,78 @@ public actor PlumeAPIClient {
         try await callEmpty(method: "privacy.list_trusted")
     }
 
-    public func aiSummarize(messageId: String) async throws -> AiSummaryResult {
-        struct P: Encodable, Sendable { let message_id: String }
-        return try await call(method: "ai.summarize", params: P(message_id: messageId))
+    public func getSenderPreference(senderAddr: String) async throws -> SenderPreference? {
+        struct P: Encodable, Sendable { let sender_addr: String }
+        struct Res: Decodable, Sendable { let preference: SenderPreference? }
+        let res: Res = try await call(method: "sender_prefs.get", params: P(sender_addr: senderAddr))
+        return res.preference
+    }
+
+    public func listSenderPreferences() async throws -> [SenderPreference] {
+        try await callEmpty(method: "sender_prefs.list")
+    }
+
+    public func upsertSenderPreference(_ preference: SenderPreference) async throws -> SenderPreference? {
+        struct P: Encodable, Sendable { let preference: SenderPreference }
+        struct Res: Decodable, Sendable { let preference: SenderPreference? }
+        let res: Res = try await call(method: "sender_prefs.upsert", params: P(preference: preference))
+        return res.preference
+    }
+
+    public func deleteSenderPreference(senderAddr: String) async throws -> Bool {
+        struct P: Encodable, Sendable { let sender_addr: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let res: Res = try await call(method: "sender_prefs.delete", params: P(sender_addr: senderAddr))
+        return res.deleted
+    }
+
+    public func aiSummarize(messageId: String, outputLanguage: String? = nil) async throws -> AiSummaryResult {
+        struct P: Encodable, Sendable { let message_id: String; let output_language: String? }
+        return try await call(method: "ai.summarize", params: P(message_id: messageId, output_language: outputLanguage))
+    }
+
+    public func aiSummarizeStream(
+        messageId: String,
+        outputLanguage: String? = nil,
+        streamId: String? = nil
+    ) async throws -> AiSummarizeStreamResult {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let output_language: String?
+            let stream_id: String?
+        }
+        return try await call(
+            method: "ai.summarize_stream",
+            params: P(message_id: messageId, output_language: outputLanguage, stream_id: streamId)
+        )
+    }
+
+    public func aiDraftReplyStream(
+        messageId: String,
+        instruction: String? = nil,
+        outputLanguage: String? = nil,
+        streamId: String? = nil
+    ) async throws -> AiDraftReplyStreamResult {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let instruction: String?
+            let output_language: String?
+            let stream_id: String?
+        }
+        return try await call(
+            method: "ai.draft_reply_stream",
+            params: P(
+                message_id: messageId,
+                instruction: instruction,
+                output_language: outputLanguage,
+                stream_id: streamId
+            )
+        )
+    }
+
+    public func aiCancelStream(streamId: String) async throws -> AiCancelStreamResult {
+        struct P: Encodable, Sendable { let stream_id: String }
+        return try await call(method: "ai.cancel_stream", params: P(stream_id: streamId))
     }
 
     public func aiTranslate(messageId: String, targetLanguage: String) async throws -> AiTranslateResult {
@@ -331,14 +512,71 @@ public actor PlumeAPIClient {
         return try await call(method: "ai.translate", params: P(message_id: messageId, target_language: targetLanguage))
     }
 
-    public func aiExtractTodos(messageId: String) async throws -> [AiTodoItem] {
-        struct P: Encodable, Sendable { let message_id: String }
-        return try await call(method: "ai.extract_todos", params: P(message_id: messageId))
+    public func aiTranslateText(subject: String, body: String, targetLanguage: String) async throws -> AiTranslateResult {
+        struct P: Encodable, Sendable {
+            let subject: String
+            let body: String
+            let target_language: String
+        }
+        return try await call(
+            method: "ai.translate_text",
+            params: P(subject: subject, body: body, target_language: targetLanguage)
+        )
     }
 
-    public func aiDraftReply(messageId: String, instruction: String? = nil) async throws -> AiDraftReplyResult {
-        struct P: Encodable, Sendable { let message_id: String; let instruction: String? }
-        return try await call(method: "ai.draft_reply", params: P(message_id: messageId, instruction: instruction))
+    public func getTranslationCache(key: String) async throws -> String? {
+        struct P: Encodable, Sendable { let key: String }
+        struct Res: Decodable, Sendable { let content_json: String? }
+        let res: Res = try await call(method: "translation.cache_get", params: P(key: key))
+        return res.content_json
+    }
+
+    public func setTranslationCache(key: String, contentJson: String) async throws {
+        struct P: Encodable, Sendable { let key: String; let content_json: String }
+        struct Res: Decodable, Sendable { let ok: Bool }
+        let _: Res = try await call(method: "translation.cache_set", params: P(key: key, content_json: contentJson))
+    }
+
+    public func aiExtractTodos(messageId: String, outputLanguage: String? = nil) async throws -> [AiTodoItem] {
+        struct P: Encodable, Sendable { let message_id: String; let output_language: String? }
+        return try await call(method: "ai.extract_todos", params: P(message_id: messageId, output_language: outputLanguage))
+    }
+
+    public func aiDraftReply(
+        messageId: String,
+        instruction: String? = nil,
+        outputLanguage: String? = nil
+    ) async throws -> AiDraftReplyResult {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let instruction: String?
+            let output_language: String?
+        }
+        return try await call(
+            method: "ai.draft_reply",
+            params: P(message_id: messageId, instruction: instruction, output_language: outputLanguage)
+        )
+    }
+
+    public func aiListModels(config: AiConfig, apiKeyPlaintext: String? = nil) async throws -> [AiModelInfo] {
+        struct P: Encodable, Sendable { let config: AiConfig; let api_key_plaintext: String? }
+        let res: AiListModelsResult = try await call(
+            method: "ai.list_models",
+            params: P(config: config, api_key_plaintext: apiKeyPlaintext)
+        )
+        return res.models
+    }
+
+    public func aiDetectClis() async throws -> [AiCliInfo] {
+        try await callEmpty(method: "ai.detect_clis")
+    }
+
+    public func aiTest(config: AiConfig, apiKeyPlaintext: String? = nil) async throws -> AiTestResult {
+        struct P: Encodable, Sendable { let config: AiConfig; let api_key_plaintext: String? }
+        return try await call(
+            method: "ai.test",
+            params: P(config: config, api_key_plaintext: apiKeyPlaintext)
+        )
     }
 
     public func listTempAliases() async throws -> [TempAlias] {

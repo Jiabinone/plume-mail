@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in Plume.app, plume-daemon, or plume CLI
+description: Report a bug in Plume Mail.app, plume-daemon, or plume CLI
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -15,7 +15,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Plume.app or run `plume ...`
+        1. Open Plume Mail.app or run `plume ...`
         2. ...
     validations:
       required: true
@@ -24,7 +24,7 @@ body:
     attributes:
       label: Affected Component
       options:
-        - macOS SwiftUI App (Plume.app)
+        - macOS SwiftUI App (Plume Mail.app)
         - Rust Mail Daemon (plume-daemon)
         - CLI / AI Agent Skill (plume-cli)
         - Docker / Remote HTTP+SSE Mode
@@ -35,7 +35,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      placeholder: "e.g., macOS 15.3 (arm64), Rust 1.85, Plume v0.1.0"
+      placeholder: "e.g., macOS 15.3 (arm64), Rust 1.85, Plume Mail v0.1.0"
     validations:
       required: true
   - type: textarea

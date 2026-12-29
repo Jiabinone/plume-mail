@@ -117,7 +117,7 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 ### 1. Build & Run the Native macOS App (macOS 15+)
 
 ```bash
-# Build Rust release engine + SwiftUI app, assemble dist/Plume.app, and install to /Applications/Plume.app
+# Build Rust release engine + SwiftUI app, assemble dist/Plume Mail.app, and install to /Applications/Plume Mail.app
 bash scripts/build-macos-app.sh
 # Options: --no-install (keep in dist/), --install-dir <path>, --open (launch after install)
 
@@ -125,10 +125,10 @@ bash scripts/build-macos-app.sh
 bash scripts/create-local-signing-cert.sh
 
 # Option A: Try immediately with built-in Demo data (no real account needed)
-PLUME_DEMO=1 open /Applications/Plume.app
+PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 
 # Option B: Launch for real accounts (add accounts in Settings -> Accounts)
-open /Applications/Plume.app
+open "/Applications/Plume Mail.app"
 ```
 
 ### 2. Run the Standalone Daemon & CLI
@@ -146,7 +146,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Then open `Plume.app` → **Settings → Connection**, switch to **Remote Self-Hosted Node**, and enter your node URL and Bearer Token.
+Then open `Plume Mail.app` → **Settings → Connection**, switch to **Remote Self-Hosted Node**, and enter your node URL and Bearer Token.
 
 ---
 

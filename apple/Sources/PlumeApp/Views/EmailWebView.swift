@@ -8,6 +8,8 @@ struct EmailWebView: NSViewRepresentable {
     let html: String
     let allowRemote: Bool
     var forceLightPaper: Bool = false
+    var mismatchedLinks: [MismatchedLink] = []
+    var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
 
     private static let blockRemoteRuleJSON = """
     [{
@@ -15,6 +17,9 @@ struct EmailWebView: NSViewRepresentable {
         "action": { "type": "block" }
     }]
     """
+
+    @MainActor
+    private static var cachedBlockRemoteRuleList: WKContentRuleList? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -34,13 +39,16 @@ struct EmailWebView: NSViewRepresentable {
         context.coordinator.lastAllowRemote = allowRemote
         context.coordinator.lastForceLightPaper = forceLightPaper
         context.coordinator.lastIsDark = isDark
-        applyContentRules(to: webView, allowRemote: allowRemote)
+        context.coordinator.mismatchedLinks = mismatchedLinks
+        context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
         webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
-        loadWrappedHTML(into: webView, isDark: isDark)
+        loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.mismatchedLinks = mismatchedLinks
+        context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
         let isDark = context.environment.colorScheme == .dark
         let contentChanged = context.coordinator.lastHTML != html
             || context.coordinator.lastAllowRemote != allowRemote
@@ -53,29 +61,68 @@ struct EmailWebView: NSViewRepresentable {
             context.coordinator.lastAllowRemote = allowRemote
             context.coordinator.lastForceLightPaper = forceLightPaper
             context.coordinator.lastIsDark = isDark
-            if allowRemoteChanged {
-                applyContentRules(to: webView, allowRemote: allowRemote)
-            }
             webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
-            loadWrappedHTML(into: webView, isDark: isDark)
+            if allowRemoteChanged || (!allowRemote && Self.cachedBlockRemoteRuleList == nil) {
+                loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
+            } else {
+                context.coordinator.loadGeneration += 1
+                loadWrappedHTML(into: webView, isDark: isDark)
+            }
         }
     }
 
-    private func applyContentRules(to webView: WKWebView, allowRemote: Bool) {
+    @MainActor
+    private func loadContentAfterApplyingRules(
+        into webView: WKWebView,
+        coordinator: Coordinator,
+        isDark: Bool
+    ) {
+        coordinator.loadGeneration += 1
+        let generation = coordinator.loadGeneration
+        let wrappedHTML = buildWrappedHTML(isDark: isDark)
+
+        applyContentRules(to: webView, allowRemote: allowRemote) {
+            guard coordinator.loadGeneration == generation else { return }
+            webView.loadHTMLString(wrappedHTML, baseURL: nil)
+        }
+    }
+
+    @MainActor
+    private func applyContentRules(
+        to webView: WKWebView,
+        allowRemote: Bool,
+        completion: @escaping @MainActor () -> Void
+    ) {
         let controller = webView.configuration.userContentController
         controller.removeAllContentRuleLists()
-        guard !allowRemote else { return }
+        guard !allowRemote else {
+            completion()
+            return
+        }
+        if let cached = Self.cachedBlockRemoteRuleList {
+            controller.add(cached)
+            completion()
+            return
+        }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "plume.block.remote",
             encodedContentRuleList: Self.blockRemoteRuleJSON
         ) { list, _ in
-            if let list {
-                controller.add(list)
+            Task { @MainActor in
+                if let list {
+                    Self.cachedBlockRemoteRuleList = list
+                    controller.add(list)
+                }
+                completion()
             }
         }
     }
 
     private func loadWrappedHTML(into webView: WKWebView, isDark: Bool) {
+        webView.loadHTMLString(buildWrappedHTML(isDark: isDark), baseURL: nil)
+    }
+
+    private func buildWrappedHTML(isDark: Bool) -> String {
         let blockedImageCSS = allowRemote
             ? ""
             : "img[data-plume-blocked-src] { display: none !important; }"
@@ -228,7 +275,7 @@ struct EmailWebView: NSViewRepresentable {
         <body>\(bodyContent)</body>
         </html>
         """
-        webView.loadHTMLString(wrapped, baseURL: nil)
+        return wrapped
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -236,21 +283,32 @@ struct EmailWebView: NSViewRepresentable {
         var lastAllowRemote: Bool = false
         var lastForceLightPaper: Bool = false
         var lastIsDark: Bool = false
+        var loadGeneration: Int = 0
+        var mismatchedLinks: [MismatchedLink] = []
+        var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
 
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            if navigationAction.navigationType == .linkActivated,
-               let url = navigationAction.request.url,
-               let scheme = url.scheme?.lowercased(),
-               ["http", "https", "mailto"].contains(scheme) {
+            let decision = EmailWebViewNavigationPolicy.decide(
+                url: navigationAction.request.url,
+                isLinkActivated: navigationAction.navigationType == .linkActivated,
+                mismatchedLinks: mismatchedLinks
+            )
+            switch decision {
+            case .allowInWebView:
+                decisionHandler(.allow)
+            case .openExternal(let url):
                 NSWorkspace.shared.open(url)
                 decisionHandler(.cancel)
-                return
+            case .interceptSuspicious(let warning):
+                onInterceptSuspiciousLink?(warning)
+                decisionHandler(.cancel)
+            case .cancel:
+                decisionHandler(.cancel)
             }
-            decisionHandler(.allow)
         }
     }
 }

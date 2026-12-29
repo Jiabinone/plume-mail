@@ -83,8 +83,18 @@ struct GraphMessage {
     is_draft: bool,
     #[serde(default)]
     from: Option<GraphRecipient>,
+    #[serde(rename = "replyTo", default)]
+    reply_to: Vec<GraphRecipient>,
     #[serde(default)]
     body: Option<GraphBody>,
+    #[serde(rename = "internetMessageHeaders", default)]
+    internet_message_headers: Vec<GraphHeader>,
+}
+
+#[derive(Deserialize)]
+struct GraphHeader {
+    name: String,
+    value: String,
 }
 
 #[derive(Deserialize)]
@@ -166,7 +176,7 @@ impl MailBackend for GraphBackend {
         limit: usize,
     ) -> Result<SyncDelta> {
         let url = format!(
-            "{}/mailFolders/{}/messages?$top={limit}",
+            "{}/mailFolders/{}/messages?$top={limit}&$select=id,subject,bodyPreview,isRead,isDraft,from,replyTo,body,internetMessageHeaders",
             self.base_url,
             folder.as_str()
         );
@@ -204,6 +214,37 @@ impl MailBackend for GraphBackend {
                     Some(b) => (b.content, None),
                     None => (m.body_preview.clone(), None),
                 };
+                let auth_headers: Vec<&str> = m
+                    .internet_message_headers
+                    .iter()
+                    .filter(|h| h.name.eq_ignore_ascii_case("Authentication-Results"))
+                    .map(|h| h.value.trim())
+                    .filter(|v| !v.is_empty())
+                    .collect();
+                let authentication_results = if auth_headers.is_empty() {
+                    None
+                } else {
+                    Some(auth_headers.join("\n"))
+                };
+                let reply_to = m
+                    .reply_to
+                    .into_iter()
+                    .map(|r| r.email_address.address.trim().to_owned())
+                    .find(|addr| !addr.is_empty())
+                    .or_else(|| {
+                        m.internet_message_headers
+                            .iter()
+                            .find(|h| h.name.eq_ignore_ascii_case("Reply-To"))
+                            .and_then(|h| {
+                                let trimmed = h.value.trim();
+                                if trimmed.is_empty() {
+                                    None
+                                } else {
+                                    plume_core::security::normalize_email_address(trimmed)
+                                        .or_else(|| Some(trimmed.to_owned()))
+                                }
+                            })
+                    });
                 FetchedMessage {
                     uid: MessageUid(uid),
                     message_id_header: Some(m.id),
@@ -223,6 +264,8 @@ impl MailBackend for GraphBackend {
                     is_automated: false,
                     list_unsubscribe: None,
                     list_unsubscribe_post: None,
+                    authentication_results,
+                    reply_to,
                     attachments: vec![],
                     raw_size: 0,
                 }
@@ -521,5 +564,90 @@ mod tests {
         assert_eq!(atts[0]["contentBytes"], B64.encode(att_bytes));
 
         let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[tokio::test]
+    async fn sync_folder_extracts_authentication_results_and_reply_to() {
+        let captured_req = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured_req.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("").to_owned();
+            *captured_srv.lock().await = first_line;
+            let body = serde_json::json!({
+                "value": [{
+                    "id": "graph-msg-1",
+                    "subject": "Account Notice",
+                    "bodyPreview": "Please review",
+                    "isRead": false,
+                    "isDraft": false,
+                    "from": {
+                        "emailAddress": { "name": "Sender", "address": "sender@example.com" }
+                    },
+                    "replyTo": [{
+                        "emailAddress": { "name": "Billing", "address": "billing@reply.example" }
+                    }],
+                    "body": { "contentType": "Text", "content": "Please review" },
+                    "internetMessageHeaders": [
+                        { "name": "Authentication-Results", "value": "spf=pass; dkim=fail; dmarc=fail" },
+                        { "name": "X-Other", "value": "ignored" }
+                    ]
+                }]
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("outlook"),
+            display_name: "Outlook".to_owned(),
+            email: EmailAddress::new(None, "me@outlook.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::MicrosoftGraph,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GraphBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let req_line = captured_req.lock().await.clone();
+        assert!(
+            req_line.contains("replyTo") && req_line.contains("internetMessageHeaders"),
+            "Graph sync request should select replyTo and internetMessageHeaders: {req_line}"
+        );
+        assert_eq!(delta.messages.len(), 1);
+        let msg = &delta.messages[0];
+        let auth_raw = msg
+            .authentication_results
+            .as_deref()
+            .expect("Authentication-Results must be extracted");
+        let auth = plume_core::parse_authentication_results(Some(auth_raw));
+        assert_eq!(auth.spf, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(msg.reply_to.as_deref(), Some("billing@reply.example"));
     }
 }

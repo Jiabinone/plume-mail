@@ -33,6 +33,8 @@ pub struct FetchedMessage {
     pub is_automated: bool,
     pub list_unsubscribe: Option<String>,
     pub list_unsubscribe_post: Option<String>,
+    pub authentication_results: Option<String>,
+    pub reply_to: Option<String>,
     pub attachments: Vec<AttachmentMeta>,
     pub raw_size: u64,
 }

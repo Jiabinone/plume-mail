@@ -190,6 +190,14 @@ import PlumeClient
             let title = kind.localizedTitle(localeCode: locale)
             #expect(!title.hasPrefix("rules.action."), "Unresolved rule action \(kind) for \(locale)")
         }
+        for authStatus in AuthCheckStatus.allCases {
+            let title = authStatus.localizedTitle(localeCode: locale)
+            #expect(!title.hasPrefix("security.auth.status."), "Unresolved auth status \(authStatus) for \(locale)")
+        }
+        for signalKind in SecuritySignalKind.allCases {
+            let desc = signalKind.localizedDescription(localeCode: locale)
+            #expect(!desc.hasPrefix("security.signal."), "Unresolved security signal \(signalKind) for \(locale)")
+        }
     }
     #expect(AppAppearance.from(code: "dark") == .dark)
     #expect(AppAppearance.from(code: "LIGHT") == .light)
@@ -809,6 +817,8 @@ import PlumeClient
         "rules.field.",
         "rules.op.",
         "rules.action.",
+        "security.auth.status.",
+        "security.signal.",
     ]
 
     let orphaned = en.keys.sorted().filter { key in
@@ -4672,4 +4682,315 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     #expect(fromChipB.id == "from:0:stripe")
     #expect(fromChipA.id != fromChipB.id)
     #expect(toChip.id == "to:1:bob@example.com")
+}
+
+@Test func securityModelsDecodeFullReportAndLegacyMessageDetail() throws {
+    let fullReportJson = """
+    {
+      "auth": { "spf": "fail", "dkim": "fail", "dmarc": "fail" },
+      "reply_to": "verify-collect@free-mail.example",
+      "risk_level": "high",
+      "signals": [
+        { "kind": "dmarc_fail", "severity": "high", "detail": "DMARC authentication failed" },
+        { "kind": "display_name_spoof", "severity": "high", "detail": "Sender display name impersonates PayPal" }
+      ],
+      "mismatched_links": [
+        {
+          "display_text": "https://www.paypal.com/security/verify",
+          "href": "https://evil-verify.example/auth",
+          "display_host": "www.paypal.com",
+          "target_host": "evil-verify.example"
+        }
+      ],
+      "blocked_tracker_count": 2,
+      "tracker_hosts": ["track.evil-verify.example"]
+    }
+    """.data(using: .utf8)!
+
+    let report = try JSONDecoder().decode(MessageSecurityReport.self, from: fullReportJson)
+    #expect(report.auth.spf == .fail)
+    #expect(report.auth.dkim == .fail)
+    #expect(report.auth.dmarc == .fail)
+    #expect(report.auth.hasAnyResult == true)
+    #expect(report.replyTo == "verify-collect@free-mail.example")
+    #expect(report.riskLevel == .high)
+    #expect(report.signals.count == 2)
+    #expect(report.signals[0].kind == .dmarcFail)
+    #expect(report.signals[1].kind == .displayNameSpoof)
+    #expect(report.mismatchedLinks.count == 1)
+    #expect(report.mismatchedLinks[0].displayHost == "www.paypal.com")
+    #expect(report.mismatchedLinks[0].targetHost == "evil-verify.example")
+    #expect(report.blockedTrackerCount == 2)
+    #expect(report.trackerHosts == ["track.evil-verify.example"])
+
+    // Legacy MessageDetail JSON without "security" field must decode cleanly to .empty
+    let legacyDetailJson = """
+    {
+      "summary": {
+        "id": "gmail:INBOX:200",
+        "account_id": "gmail",
+        "folder_path": "INBOX",
+        "uid": 200,
+        "thread_id": "t200",
+        "subject": "Weekly sync",
+        "from": { "name": "Alice", "address": "alice@company.com" },
+        "to": [{ "address": "me@company.com" }],
+        "date_ts": 1735276800,
+        "snippet": "See you at 2pm",
+        "is_read": true,
+        "is_starred": false,
+        "is_draft": false,
+        "has_attachments": false,
+        "needs_reply": false
+      },
+      "cc": [],
+      "references": [],
+      "text_body": "See you at 2pm",
+      "blocked_remote_count": 0,
+      "remote_allowed": false,
+      "sender_trusted": false,
+      "attachments": []
+    }
+    """.data(using: .utf8)!
+
+    let legacyDetail = try JSONDecoder().decode(MessageDetail.self, from: legacyDetailJson)
+    #expect(legacyDetail.security == .empty)
+    #expect(legacyDetail.security.riskLevel == .none)
+    #expect(legacyDetail.security.auth.hasAnyResult == false)
+    #expect(legacyDetail.security.blockedTrackerCount == 0)
+
+    // Modern MessageDetail JSON with "security" embedded
+    let modernDetailJson = """
+    {
+      "summary": {
+        "id": "gmail:INBOX:109",
+        "account_id": "gmail",
+        "folder_path": "INBOX",
+        "uid": 109,
+        "thread_id": "t109",
+        "subject": "Urgent: Verify your PayPal account",
+        "from": { "name": "PayPal Security", "address": "alert@xn--paypl-9za.example" },
+        "to": [{ "address": "me@gmail.com" }],
+        "date_ts": 1735276800,
+        "snippet": "Verify now",
+        "is_read": false,
+        "is_starred": false,
+        "is_draft": false,
+        "has_attachments": false,
+        "needs_reply": false
+      },
+      "cc": [],
+      "references": [],
+      "text_body": "Verify now",
+      "blocked_remote_count": 2,
+      "remote_allowed": false,
+      "sender_trusted": false,
+      "attachments": [],
+      "security": {
+        "auth": { "spf": "fail", "dkim": "none", "dmarc": "fail" },
+        "reply_to": "collect@free-mail.example",
+        "risk_level": "high",
+        "signals": [
+          { "kind": "dmarc_fail", "severity": "high", "detail": "DMARC failed" },
+          { "kind": "punycode_or_homograph", "severity": "high", "detail": "Punycode sender" }
+        ],
+        "mismatched_links": [
+          {
+            "display_text": "https://www.paypal.com/security/verify",
+            "href": "https://evil-verify.example/auth",
+            "display_host": "www.paypal.com",
+            "target_host": "evil-verify.example"
+          }
+        ],
+        "blocked_tracker_count": 2,
+        "tracker_hosts": ["track.evil-verify.example"]
+      }
+    }
+    """.data(using: .utf8)!
+
+    let modernDetail = try JSONDecoder().decode(MessageDetail.self, from: modernDetailJson)
+    #expect(modernDetail.security.riskLevel == .high)
+    #expect(modernDetail.security.auth.spf == .fail)
+    #expect(modernDetail.security.auth.dkim == .none)
+    #expect(modernDetail.security.blockedTrackerCount == 2)
+    #expect(modernDetail.security.mismatchedLinks.count == 1)
+}
+
+@Test func suspiciousLinkInterceptorDetectsMismatchesAndPunycode() throws {
+    let mismatched = [
+        MismatchedLink(
+            displayText: "https://www.paypal.com/security/verify",
+            href: "https://evil-verify.example/auth?token=123",
+            displayHost: "www.paypal.com",
+            targetHost: "evil-verify.example"
+        )
+    ]
+
+    // 1. Exact href match triggers mismatchedLink warning
+    let exactUrl = try #require(URL(string: "https://evil-verify.example/auth?token=123"))
+    let exactWarning = SuspiciousLinkInterceptor.evaluate(url: exactUrl, mismatchedLinks: mismatched)
+    #expect(exactWarning != nil)
+    if case .mismatchedLink(let displayText, let displayHost) = exactWarning?.reason {
+        #expect(displayText == "https://www.paypal.com/security/verify")
+        #expect(displayHost == "www.paypal.com")
+    } else {
+        Issue.record("Expected mismatchedLink warning, got \(String(describing: exactWarning))")
+    }
+    #expect(exactWarning?.targetHost == "evil-verify.example")
+
+    // 2. Query/trailing-slash normalized match still triggers mismatchedLink warning
+    let normalizedUrl = try #require(URL(string: "https://EVIL-VERIFY.EXAMPLE/auth/?token=123"))
+    let normalizedWarning = SuspiciousLinkInterceptor.evaluate(url: normalizedUrl, mismatchedLinks: mismatched)
+    #expect(normalizedWarning?.targetHost == "evil-verify.example")
+    if case .mismatchedLink = normalizedWarning?.reason {
+        // expected
+    } else {
+        Issue.record("Expected normalized mismatchedLink warning")
+    }
+
+    // 3. Punycode host triggers punycodeHost warning even with empty mismatchedLinks
+    let punycodeUrl = try #require(URL(string: "https://login.xn--pple-43d.com/verify"))
+    let punycodeWarning = SuspiciousLinkInterceptor.evaluate(url: punycodeUrl, mismatchedLinks: [])
+    #expect(punycodeWarning != nil)
+    #expect(punycodeWarning?.reason == .punycodeHost)
+    #expect(punycodeWarning?.targetHost == "login.xn--pple-43d.com")
+
+    // 4. Safe HTTPS and mailto links pass through without interception
+    let safeUrl = try #require(URL(string: "https://github.com/plume-mail/plume"))
+    #expect(SuspiciousLinkInterceptor.evaluate(url: safeUrl, mismatchedLinks: mismatched) == nil)
+    let mailtoUrl = try #require(URL(string: "mailto:support@xn--pple-43d.com"))
+    #expect(SuspiciousLinkInterceptor.evaluate(url: mailtoUrl, mismatchedLinks: mismatched) == nil)
+}
+
+@Test func suspiciousLinkInterceptorCatchesUserinfoUnicodeHomographsAndUnparseableHrefFallback() throws {
+    // 1. URL userinfo spoofing MUST be intercepted even with empty mismatchedLinks
+    let userinfoUrl = try #require(URL(string: "https://www.paypal.com@evil.com/login"))
+    let userinfoWarning = SuspiciousLinkInterceptor.evaluate(url: userinfoUrl, mismatchedLinks: [])
+    #expect(userinfoWarning != nil)
+    #expect(userinfoWarning?.targetHost == "evil.com")
+    if case .mismatchedLink(_, let displayHost) = userinfoWarning?.reason {
+        #expect(displayHost == "www.paypal.com")
+    } else {
+        Issue.record("Expected mismatchedLink warning for URL userinfo spoof, got \(String(describing: userinfoWarning))")
+    }
+
+    let passwordOnlyUrl = try #require(URL(string: "https://:secret@evil.com/login"))
+    let passwordWarning = SuspiciousLinkInterceptor.evaluate(url: passwordOnlyUrl, mismatchedLinks: [])
+    #expect(passwordWarning != nil)
+    #expect(passwordWarning?.targetHost == "evil.com")
+
+    // 2. Raw Unicode whole-script Cyrillic homograph host ("аррӏе.com") MUST be intercepted
+    let cyrillicHost = "\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}.com"
+    var cyrillicComponents = URLComponents()
+    cyrillicComponents.scheme = "https"
+    cyrillicComponents.host = cyrillicHost
+    cyrillicComponents.path = "/login"
+    let unicodeHomographUrl = try #require(cyrillicComponents.url)
+    let homographWarning = SuspiciousLinkInterceptor.evaluate(url: unicodeHomographUrl, mismatchedLinks: [])
+    #expect(homographWarning != nil)
+    #expect(homographWarning?.reason == .punycodeHost)
+
+    // 3. Fallback to targetHost comparison when URL(string: link.href) returns nil
+    let badHref = "https://evil-fallback.example:abc/auth"
+    #expect(URL(string: badHref) == nil)
+    let unparseableMismatch = [
+        MismatchedLink(
+            displayText: "https://www.paypal.com/verify",
+            href: badHref,
+            displayHost: "www.paypal.com",
+            targetHost: "evil-fallback.example"
+        )
+    ]
+    let clickedUrl = try #require(URL(string: "https://evil-fallback.example/auth"))
+    let fallbackWarning = SuspiciousLinkInterceptor.evaluate(url: clickedUrl, mismatchedLinks: unparseableMismatch)
+    #expect(fallbackWarning != nil)
+    if case .mismatchedLink(_, let displayHost) = fallbackWarning?.reason {
+        #expect(displayHost == "www.paypal.com")
+    } else {
+        Issue.record("Expected fallback mismatchedLink warning, got \(String(describing: fallbackWarning))")
+    }
+}
+
+@Test func emailWebViewNavigationPolicyFailsClosedOnUnsafeSchemesAndInterceptsSuspiciousLinks() throws {
+    let mismatched = [
+        MismatchedLink(
+            displayText: "https://www.paypal.com/verify",
+            href: "https://evil.example/auth",
+            displayHost: "www.paypal.com",
+            targetHost: "evil.example"
+        )
+    ]
+
+    // 1. Initial loadHTMLString (`about:blank` / `about:blank#anchor`) is allowed when not linkActivated
+    let aboutBlank = try #require(URL(string: "about:blank"))
+    let aboutAnchor = try #require(URL(string: "about:blank#section1"))
+    #expect(EmailWebViewNavigationPolicy.decide(url: aboutBlank, isLinkActivated: false, mismatchedLinks: mismatched) == .allowInWebView)
+    #expect(EmailWebViewNavigationPolicy.decide(url: aboutAnchor, isLinkActivated: false, mismatchedLinks: mismatched) == .allowInWebView)
+
+    // 2. Non-about schemes outside linkActivated MUST fail closed (.cancel)
+    for unsafeUrlStr in [
+        "data:text/html,<h1>Phish</h1>",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "ftp://evil.example/file",
+        "https://evil.example/redirect",
+    ] {
+        let u = try #require(URL(string: unsafeUrlStr))
+        #expect(
+            EmailWebViewNavigationPolicy.decide(url: u, isLinkActivated: false, mismatchedLinks: mismatched) == .cancel,
+            "non-link navigation to \(unsafeUrlStr) must cancel"
+        )
+    }
+    #expect(EmailWebViewNavigationPolicy.decide(url: nil, isLinkActivated: false, mismatchedLinks: mismatched) == .cancel)
+
+    // 3. Link clicks on data:, cid:, javascript:, file:, ftp:, about: MUST fail closed (.cancel)
+    for unsafeClick in [
+        "data:text/html,<h1>Phish</h1>",
+        "cid:part1",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "ftp://evil.example/file",
+        "about:blank",
+    ] {
+        let u = try #require(URL(string: unsafeClick))
+        #expect(
+            EmailWebViewNavigationPolicy.decide(url: u, isLinkActivated: true, mismatchedLinks: mismatched) == .cancel,
+            "linkActivated to \(unsafeClick) must cancel"
+        )
+    }
+
+    // 4. Suspicious link click MUST return .interceptSuspicious (never .openExternal or .allowInWebView)
+    let phishUrl = try #require(URL(string: "https://www.paypal.com@evil.example/login"))
+    let phishDecision = EmailWebViewNavigationPolicy.decide(url: phishUrl, isLinkActivated: true, mismatchedLinks: mismatched)
+    if case .interceptSuspicious(let warning) = phishDecision {
+        #expect(warning.targetHost == "evil.example")
+    } else {
+        Issue.record("Expected .interceptSuspicious, got \(phishDecision)")
+    }
+
+    // 5. Safe http/https/mailto link clicks return .openExternal
+    let safeHttps = try #require(URL(string: "https://github.com/plume-mail/plume"))
+    let safeMailto = try #require(URL(string: "mailto:support@example.com"))
+    #expect(EmailWebViewNavigationPolicy.decide(url: safeHttps, isLinkActivated: true, mismatchedLinks: mismatched) == .openExternal(safeHttps))
+    #expect(EmailWebViewNavigationPolicy.decide(url: safeMailto, isLinkActivated: true, mismatchedLinks: mismatched) == .openExternal(safeMailto))
+}
+
+@Test func launchOptionsParsesSelectMessageFlagAndEnv() {
+    let fromCli = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--demo", "--select-message", "gmail:INBOX:109"],
+        environment: [:]
+    )
+    #expect(fromCli.selectMessageId == "gmail:INBOX:109")
+
+    let fromEnv = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp"],
+        environment: ["PLUME_SELECT_MESSAGE": "gmail:INBOX:109"]
+    )
+    #expect(fromEnv.selectMessageId == "gmail:INBOX:109")
+
+    let emptyVal = PlumeLaunchOptions.parse(
+        arguments: ["PlumeApp", "--select-message", "   "],
+        environment: [:]
+    )
+    #expect(emptyVal.selectMessageId == nil)
 }

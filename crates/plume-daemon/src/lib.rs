@@ -564,6 +564,8 @@ mod tests {
                     list_unsubscribe_url: None,
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 128,
                 })
                 .await
@@ -814,6 +816,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -1191,6 +1195,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -1416,6 +1422,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -1914,6 +1922,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -2112,6 +2122,8 @@ mod tests {
                     list_unsubscribe_url: None,
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 64,
                 })
                 .await
@@ -2565,6 +2577,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -2898,6 +2912,8 @@ mod tests {
                     list_unsubscribe_url: None,
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 128,
                 })
                 .await
@@ -3226,6 +3242,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -3492,6 +3510,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -3802,6 +3822,8 @@ mod tests {
                     list_unsubscribe_url: Some(bad_url.to_owned()),
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: true,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 128,
                 })
                 .await
@@ -3980,6 +4002,8 @@ mod tests {
                     list_unsubscribe_url: url.map(ToOwned::to_owned),
                     list_unsubscribe_mailto: mailto.map(ToOwned::to_owned),
                     list_unsubscribe_post: one_click,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 128,
                 })
                 .await
@@ -4228,6 +4252,8 @@ mod tests {
                 list_unsubscribe_url: Some("https://tldr.tech/unsub".to_owned()),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: true,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -4265,6 +4291,8 @@ mod tests {
                 list_unsubscribe_url: Some("https://cloudshop.example/unsub".to_owned()),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -4464,6 +4492,8 @@ mod tests {
                 list_unsubscribe_url: url.map(ToOwned::to_owned),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: one_click,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             }
         };
@@ -4685,6 +4715,8 @@ mod tests {
                     list_unsubscribe_url: Some("https://shop.example/unsub".to_owned()),
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 256,
                 })
                 .await
@@ -5940,6 +5972,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 512,
             })
             .await
@@ -6413,6 +6447,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 256,
             })
             .await
@@ -6505,6 +6541,8 @@ mod tests {
             is_automated: true,
             list_unsubscribe: None,
             list_unsubscribe_post: None,
+            authentication_results: None,
+            reply_to: None,
             attachments: vec![],
             raw_size: 256,
         };
@@ -7288,6 +7326,119 @@ mod tests {
         let explicit_acct = run("starred emails in work account", "en").await;
         assert_eq!(explicit_acct.parsed.is_starred, Some(true));
         assert_eq!(explicit_acct.parsed.account.as_deref(), Some("Work AliMail"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn messages_read_demo_returns_security_report_for_safe_and_phishing_messages() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-security-demo-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Safe authenticated demo email (gmail:INBOX:101)
+        let safe_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.read",
+                serde_json::json!({
+                    "message_id": "gmail:INBOX:101",
+                    "allow_remote_images": false,
+                    "mark_read": false
+                }),
+            ),
+        )
+        .await;
+        assert!(safe_resp.error.is_none(), "safe read error: {:?}", safe_resp.error);
+        let safe_val = safe_resp.result.unwrap();
+        assert_eq!(safe_val["security"]["risk_level"], "none");
+        assert_eq!(safe_val["security"]["auth"]["spf"], "pass");
+        assert_eq!(safe_val["security"]["auth"]["dkim"], "pass");
+        assert_eq!(safe_val["security"]["auth"]["dmarc"], "pass");
+
+        // 2. High-risk phishing demo email (gmail:INBOX:109)
+        let phish_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.read",
+                serde_json::json!({
+                    "message_id": "gmail:INBOX:109",
+                    "allow_remote_images": false,
+                    "mark_read": false
+                }),
+            ),
+        )
+        .await;
+        assert!(
+            phish_resp.error.is_none(),
+            "phishing read error: {:?}",
+            phish_resp.error
+        );
+        let phish_val = phish_resp.result.unwrap();
+        let sec = &phish_val["security"];
+        assert_eq!(sec["risk_level"], "high");
+        assert_eq!(sec["auth"]["spf"], "fail");
+        assert_eq!(sec["auth"]["dkim"], "fail");
+        assert_eq!(sec["auth"]["dmarc"], "fail");
+        assert!(
+            sec["mismatched_links"]
+                .as_array()
+                .is_some_and(|arr| !arr.is_empty()),
+            "expected >= 1 mismatched link, got: {sec}"
+        );
+        assert!(
+            sec["blocked_tracker_count"].as_u64().unwrap_or(0) >= 2,
+            "expected >= 2 blocked trackers, got: {sec}"
+        );
+        let signal_kinds: Vec<&str> = sec["signals"]
+            .as_array()
+            .expect("signals array")
+            .iter()
+            .filter_map(|s| s["kind"].as_str())
+            .collect();
+        for expected in [
+            "dmarc_fail",
+            "display_name_spoof",
+            "punycode_or_homograph",
+            "mismatched_links",
+            "reply_to_mismatch",
+        ] {
+            assert!(
+                signal_kinds.contains(&expected),
+                "missing expected signal `{expected}` in {signal_kinds:?}"
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

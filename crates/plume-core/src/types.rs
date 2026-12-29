@@ -354,6 +354,8 @@ pub struct MessageDetail {
     pub remote_allowed: bool,
     pub sender_trusted: bool,
     pub attachments: Vec<AttachmentMeta>,
+    #[serde(default)]
+    pub security: crate::security::MessageSecurityReport,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

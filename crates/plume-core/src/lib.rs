@@ -7,6 +7,7 @@ pub mod rules;
 pub mod sanitize;
 pub mod search;
 pub mod secret;
+pub mod security;
 pub mod traits;
 pub mod triage;
 pub mod types;
@@ -28,6 +29,11 @@ pub use search::{
     parse_utc_date,
 };
 pub use secret::{SecretValue, Vault};
+pub use security::{
+    AuthCheckStatus, EmailAuthResults, MessageSecurityReport, MismatchedLink,
+    SecurityAnalysisInput, SecurityRiskLevel, SecuritySignal, SecuritySignalKind,
+    analyze_message_security, parse_authentication_results, parse_mailbox,
+};
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};
 pub use triage::{TriageConfidence, TriageInput, TriageResult, classify_message};
 pub use types::*;

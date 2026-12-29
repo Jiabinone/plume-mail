@@ -373,6 +373,7 @@ final class AppStore {
     private let launchOpenPalette: Bool
     private let launchOpenTranslation: Bool
     private let launchOpenAi: Bool
+    private let launchSelectMessageId: String?
 
     var effectiveAppearance: AppAppearance {
         launchAppearanceOverride ?? selectedAppearance
@@ -451,6 +452,7 @@ final class AppStore {
         self.launchOpenPalette = launchOptions.openPalette
         self.launchOpenTranslation = launchOptions.openTranslation
         self.launchOpenAi = launchOptions.openAi
+        self.launchSelectMessageId = launchOptions.selectMessageId
         if let sf = launchOptions.smartFolder {
             self.selection = .smart(sf)
         }
@@ -1144,7 +1146,20 @@ final class AppStore {
         if connectionMode == "local" {
             await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: launchDemoMode)
         }
+        if let targetId = launchSelectMessageId {
+            pinnedMessageIdForNextLoad = targetId
+        }
         await refreshAll()
+        if let targetId = launchSelectMessageId {
+            if messages.contains(where: { $0.id == targetId }) {
+                selectSingleMessage(targetId)
+                if selectedDetail?.summary.id != targetId {
+                    await loadMessageDetail(id: targetId, allowRemote: false)
+                }
+            } else {
+                await openMessageById(targetId)
+            }
+        }
         if launchDemoSyncing {
             let demoAcct = accounts.first
             if let aid = demoAcct?.id {

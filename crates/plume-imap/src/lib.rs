@@ -940,6 +940,8 @@ pub fn parse_rfc822(
             is_automated: false,
             list_unsubscribe: None,
             list_unsubscribe_post: None,
+            authentication_results: None,
+            reply_to: None,
             attachments: vec![],
             raw_size,
         };
@@ -1017,6 +1019,14 @@ pub fn parse_rfc822(
 
     let list_unsubscribe = extract_raw_header(&msg, raw, "List-Unsubscribe");
     let list_unsubscribe_post = extract_raw_header(&msg, raw, "List-Unsubscribe-Post");
+    let authentication_results =
+        extract_raw_header_joined(&msg, raw, "Authentication-Results", "\n");
+    let reply_to = msg
+        .reply_to()
+        .and_then(|l| l.first())
+        .and_then(|a| a.address())
+        .map(ToOwned::to_owned)
+        .or_else(|| extract_raw_header(&msg, raw, "Reply-To"));
 
     let is_automated = list_unsubscribe.is_some()
         || msg.headers().iter().any(|h| {
@@ -1061,6 +1071,8 @@ pub fn parse_rfc822(
         is_automated,
         list_unsubscribe,
         list_unsubscribe_post,
+        authentication_results,
+        reply_to,
         attachments,
         raw_size,
     }
@@ -1070,6 +1082,15 @@ fn extract_raw_header(
     msg: &mail_parser::Message<'_>,
     raw: &[u8],
     target_name: &str,
+) -> Option<String> {
+    extract_raw_header_joined(msg, raw, target_name, ", ")
+}
+
+fn extract_raw_header_joined(
+    msg: &mail_parser::Message<'_>,
+    raw: &[u8],
+    target_name: &str,
+    separator: &str,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     for h in msg.headers() {
@@ -1114,7 +1135,7 @@ fn extract_raw_header(
     if parts.is_empty() {
         None
     } else {
-        Some(parts.join(", "))
+        Some(parts.join(separator))
     }
 }
 
@@ -1329,5 +1350,33 @@ mod tests {
             Some("mailto:unsub@craft.example.com")
         );
         assert!(info.one_click);
+    }
+
+    #[test]
+    fn parses_authentication_results_and_reply_to_from_raw_mime() {
+        let raw = concat!(
+            "Authentication-Results: mx.google.com; spf=pass (google.com: domain of alert@example.com); dkim=pass; dmarc=pass\r\n",
+            "Authentication-Results: relay.upstream.example; spf=fail; dkim=fail; dmarc=fail\r\n",
+            "From: Security Team <alert@example.com>\r\n",
+            "Reply-To: Support Desk <support@reply.example.com>\r\n",
+            "To: User <user@example.com>\r\n",
+            "Subject: Security Check\r\n",
+            "\r\n",
+            "Body text\r\n"
+        );
+        let parsed = parse_rfc822(42, raw.as_bytes(), false, false, false, raw.len() as u64);
+        let auth_raw = parsed
+            .authentication_results
+            .as_deref()
+            .expect("Authentication-Results header must be extracted");
+        assert!(
+            auth_raw.contains("mx.google.com") && auth_raw.contains('\n'),
+            "multiple Authentication-Results headers should be joined with newline: {auth_raw}"
+        );
+        let auth = plume_core::parse_authentication_results(Some(auth_raw));
+        assert_eq!(auth.spf, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(parsed.reply_to.as_deref(), Some("support@reply.example.com"));
     }
 }

@@ -962,3 +962,30 @@
 "search.filter.quick.from_prompt" = "Filter by sender";
 "search.filter.quick.accounts" = "Account";
 "search.filter.quick.categories" = "Category";
+
+/* Security & Phishing Shield */
+"security.auth.status.pass" = "Pass";
+"security.auth.status.fail" = "Fail";
+"security.auth.status.softfail" = "Softfail";
+"security.auth.status.neutral" = "Neutral";
+"security.auth.status.none" = "None";
+"security.signal.dmarc_fail" = "DMARC verification failed — sender domain could not be authenticated.";
+"security.signal.spf_fail" = "SPF check failed — sending server is not authorized for this domain.";
+"security.signal.dkim_fail" = "DKIM signature failed — message authenticity could not be verified.";
+"security.signal.display_name_spoof" = "Display name may be impersonating a trusted brand or another email address.";
+"security.signal.reply_to_mismatch" = "Reply-To address points to a different domain than the sender.";
+"security.signal.punycode_or_homograph" = "Sender, Reply-To, or link domain uses Punycode (xn--) or lookalike characters.";
+"security.signal.mismatched_links" = "Contains link(s) whose visible web address contradicts the actual destination.";
+"security.banner.high_title" = "High Phishing or Spoofing Risk";
+"security.banner.caution_title" = "Be Careful With This Sender";
+"security.banner.show_details" = "Technical details";
+"security.banner.hide_details" = "Hide details";
+"security.details.reply_to" = "Reply-To";
+"security.details.mismatched_links" = "Mismatched links";
+"security.details.punycode_domains" = "Suspicious domains";
+"security.details.trackers" = "Blocked trackers";
+"privacy.trackers_blocked_badge" = "%lld trackers blocked";
+"security.link_guard.title" = "Suspicious Link Intercepted";
+"security.link_guard.mismatch_message" = "This link displays \"%@\" (%@), but actually opens \"%@\". Do you want to open it anyway?";
+"security.link_guard.punycode_message" = "This link points to a Punycode domain \"%@\" (%@), which is often used in lookalike phishing attacks. Do you want to open it anyway?";
+"security.link_guard.open_anyway" = "Open Anyway";

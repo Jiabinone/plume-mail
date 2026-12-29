@@ -217,6 +217,8 @@ async fn record_local_sent_copy(
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size,
         })
         .await

@@ -962,3 +962,30 @@
 "search.filter.quick.from_prompt" = "按发件人筛选";
 "search.filter.quick.accounts" = "按账户";
 "search.filter.quick.categories" = "按分类";
+
+/* Security & Phishing Shield */
+"security.auth.status.pass" = "通过";
+"security.auth.status.fail" = "失败";
+"security.auth.status.softfail" = "软失败";
+"security.auth.status.neutral" = "中性";
+"security.auth.status.none" = "无";
+"security.signal.dmarc_fail" = "DMARC 校验失败 — 无法验证发件人域名真实性。";
+"security.signal.spf_fail" = "SPF 校验失败 — 发信服务器未经该域名授权。";
+"security.signal.dkim_fail" = "DKIM 签名校验失败 — 邮件来源或完整性未能通过验证。";
+"security.signal.display_name_spoof" = "发件人显示名称可能冒充知名品牌或其他邮箱地址。";
+"security.signal.reply_to_mismatch" = "回复地址（Reply-To）与发件人域名不一致。";
+"security.signal.punycode_or_homograph" = "发件人、回复地址或邮件链接包含 Punycode / 同形异义域名，存在仿冒风险。";
+"security.signal.mismatched_links" = "邮件包含显示网址与实际跳转域名不一致的链接。";
+"security.banner.high_title" = "高风险：疑似钓鱼或发件人仿冒";
+"security.banner.caution_title" = "请注意核实此发件人";
+"security.banner.show_details" = "查看技术详情";
+"security.banner.hide_details" = "收起详情";
+"security.details.reply_to" = "回复地址";
+"security.details.mismatched_links" = "异常跳转链接";
+"security.details.punycode_domains" = "可疑仿冒域名";
+"security.details.trackers" = "已拦截追踪域名";
+"privacy.trackers_blocked_badge" = "已拦截 %lld 个追踪器";
+"security.link_guard.title" = "已拦截可疑链接";
+"security.link_guard.mismatch_message" = "该链接显示为「%@」（%@），但实际将跳转到「%@」。仍要打开吗？";
+"security.link_guard.punycode_message" = "该链接指向 Punycode 国际化域名「%@」（%@），常用于仿冒钓鱼攻击。仍要打开吗？";
+"security.link_guard.open_anyway" = "仍要打开";

@@ -61,6 +61,8 @@ pub struct UpsertMessageInput {
     pub list_unsubscribe_url: Option<String>,
     pub list_unsubscribe_mailto: Option<String>,
     pub list_unsubscribe_post: bool,
+    pub authentication_results: Option<String>,
+    pub reply_to: Option<String>,
     pub raw_size: u64,
 }
 

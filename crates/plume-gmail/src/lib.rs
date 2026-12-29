@@ -296,6 +296,40 @@ impl MailBackend for GmailBackend {
                     .unwrap_or_else(|| time::OffsetDateTime::now_utc().unix_timestamp());
                 let list_unsubscribe = hdr("List-Unsubscribe");
                 let list_unsubscribe_post = hdr("List-Unsubscribe-Post");
+                let auth_headers: Vec<&str> = headers
+                    .iter()
+                    .filter(|h| h.name.eq_ignore_ascii_case("Authentication-Results"))
+                    .map(|h| h.value.trim())
+                    .filter(|v| !v.is_empty())
+                    .collect();
+                let authentication_results = if auth_headers.is_empty() {
+                    None
+                } else {
+                    Some(auth_headers.join("\n"))
+                };
+                let reply_to = hdr("Reply-To").and_then(|raw| {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        plume_core::security::parse_mailbox(trimmed)
+                            .1
+                            .or_else(|| Some(trimmed.to_owned()))
+                    }
+                });
+                let raw_from = hdr("From").unwrap_or_else(|| "unknown@gmail.com".to_owned());
+                let (from_name, from_addr) = plume_core::security::parse_mailbox(&raw_from);
+                let from = EmailAddress::new(
+                    from_name,
+                    from_addr.unwrap_or_else(|| {
+                        let t = raw_from.trim();
+                        if t.is_empty() {
+                            "unknown@gmail.com".to_owned()
+                        } else {
+                            t.to_owned()
+                        }
+                    }),
+                );
                 let is_automated = list_unsubscribe.is_some()
                     || hdr("List-Id").is_some()
                     || hdr("Auto-Submitted").is_some_and(|v| {
@@ -314,10 +348,7 @@ impl MailBackend for GmailBackend {
                     in_reply_to: hdr("In-Reply-To"),
                     references: vec![],
                     subject: hdr("Subject").unwrap_or_else(|| "(No Subject)".to_owned()),
-                    from: EmailAddress::new(
-                        None,
-                        hdr("From").unwrap_or_else(|| "unknown@gmail.com".to_owned()),
-                    ),
+                    from,
                     to: vec![],
                     cc: vec![],
                     date_ts,
@@ -330,6 +361,8 @@ impl MailBackend for GmailBackend {
                     is_automated,
                     list_unsubscribe,
                     list_unsubscribe_post,
+                    authentication_results,
+                    reply_to,
                     attachments: vec![],
                     raw_size: 0,
                 });
@@ -771,5 +804,171 @@ mod tests {
             parsed.bcc().unwrap().first().unwrap().address(),
             Some("alice@example.com")
         );
+    }
+
+    #[tokio::test]
+    async fn sync_folder_extracts_authentication_results_and_reply_to() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let body = if first_line.starts_with("GET /messages?") {
+                    r#"{"messages":[{"id":"m-sec-1"}]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages/m-sec-1") {
+                    serde_json::json!({
+                        "id": "m-sec-1",
+                        "snippet": "Verify now",
+                        "labelIds": ["INBOX", "UNREAD"],
+                        "internalDate": "1700000000000",
+                        "payload": {
+                            "headers": [
+                                { "name": "Authentication-Results", "value": "mx.google.com; spf=fail; dkim=pass; dmarc=fail" },
+                                { "name": "Authentication-Results", "value": "relay.other.example; spf=pass; dkim=pass; dmarc=pass" },
+                                { "name": "From", "value": "alert@example.com" },
+                                { "name": "Reply-To", "value": "Verify Support <verify@reply.example>" },
+                                { "name": "Subject", "value": "Security Alert" }
+                            ],
+                            "body": { "data": URL_SAFE_NO_PAD.encode("Body text") }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(None, "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GmailBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(delta.messages.len(), 1);
+        let msg = &delta.messages[0];
+        let auth_raw = msg
+            .authentication_results
+            .as_deref()
+            .expect("Authentication-Results must be extracted");
+        let auth = plume_core::parse_authentication_results(Some(auth_raw));
+        assert_eq!(auth.spf, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(msg.reply_to.as_deref(), Some("verify@reply.example"));
+    }
+
+    #[tokio::test]
+    async fn sync_folder_parses_from_display_name_and_quoted_angle_smuggling() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let body = if first_line.starts_with("GET /messages?") {
+                    r#"{"messages":[{"id":"m-spoof-1"}]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages/m-spoof-1") {
+                    serde_json::json!({
+                        "id": "m-spoof-1",
+                        "snippet": "Wire transfer needed",
+                        "labelIds": ["INBOX", "UNREAD"],
+                        "internalDate": "1700000000000",
+                        "payload": {
+                            "headers": [
+                                { "name": "From", "value": "\"<ceo@acme.com>\" <attacker@gmail.com>" },
+                                { "name": "Reply-To", "value": "\"<finance@acme.com>\" <collect@evil.example>" },
+                                { "name": "Subject", "value": "Urgent transfer" }
+                            ],
+                            "body": { "data": URL_SAFE_NO_PAD.encode("Body text") }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(None, "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GmailBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(delta.messages.len(), 1);
+        let msg = &delta.messages[0];
+        assert_eq!(msg.from.name.as_deref(), Some("<ceo@acme.com>"));
+        assert_eq!(msg.from.address, "attacker@gmail.com");
+        assert_eq!(msg.reply_to.as_deref(), Some("collect@evil.example"));
+
+        let report = plume_core::analyze_message_security(&plume_core::SecurityAnalysisInput {
+            from_name: msg.from.name.as_deref(),
+            from_addr: &msg.from.address,
+            reply_to: msg.reply_to.as_deref(),
+            ..Default::default()
+        });
+        assert_eq!(report.risk_level, plume_core::SecurityRiskLevel::High);
+        assert!(report
+            .signals
+            .iter()
+            .any(|s| s.kind == plume_core::SecuritySignalKind::DisplayNameSpoof));
     }
 }

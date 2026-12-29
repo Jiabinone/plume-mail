@@ -209,7 +209,7 @@ impl MailBackend for JmapBackend {
             "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
             "methodCalls": [
                 ["Email/query", { "accountId": acct_id, "filter": { "inMailbox": folder.as_str() }, "sort": [{ "property": "receivedAt", "isAscending": false }], "limit": limit }, "q0"],
-                ["Email/get", { "accountId": acct_id, "#ids": { "resultOf": "q0", "name": "Email/query", "path": "/ids" }, "properties": ["id", "messageId", "subject", "from", "to", "preview", "receivedAt", "keywords", "size"] }, "g0"]
+                ["Email/get", { "accountId": acct_id, "#ids": { "resultOf": "q0", "name": "Email/query", "path": "/ids" }, "properties": ["id", "messageId", "subject", "from", "to", "replyTo", "header:Authentication-Results:all", "preview", "receivedAt", "keywords", "size"] }, "g0"]
             ]
         });
         let resp = self
@@ -244,6 +244,28 @@ impl MailBackend for JmapBackend {
                 );
                 let kw = e["keywords"].as_object();
                 let preview = e["preview"].as_str().unwrap_or("").to_owned();
+                let reply_to = e["replyTo"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|r| r["email"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned);
+                let auth_headers: Vec<&str> = e["header:Authentication-Results:all"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let authentication_results = if auth_headers.is_empty() {
+                    None
+                } else {
+                    Some(auth_headers.join("\n"))
+                };
                 Some(FetchedMessage {
                     uid: MessageUid(Self::uid_from_id(id)),
                     message_id_header: e["messageId"]
@@ -267,6 +289,8 @@ impl MailBackend for JmapBackend {
                     is_automated: false,
                     list_unsubscribe: None,
                     list_unsubscribe_post: None,
+                    authentication_results,
+                    reply_to,
                     attachments: vec![],
                     raw_size: e["size"].as_u64().unwrap_or(0),
                 })
@@ -783,5 +807,109 @@ mod tests {
             encoded,
             "https://api.fastmail.com/jmap/upload/acct%2F42%3Fx%3D1%23frag/"
         );
+    }
+
+    #[tokio::test]
+    async fn sync_folder_extracts_authentication_results_and_reply_to() {
+        let api_payload = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let ap = api_payload.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let (first_line, _headers, body) = read_http_request(&mut sock).await;
+                let resp_body = if first_line.starts_with("GET /jmap/session") {
+                    serde_json::json!({
+                        "apiUrl": format!("http://{addr}/jmap/api"),
+                        "primaryAccounts": {
+                            "urn:ietf:params:jmap:mail": "acct-42"
+                        }
+                    })
+                    .to_string()
+                } else if first_line.starts_with("POST /jmap/api") {
+                    *ap.lock().await = String::from_utf8_lossy(&body).into_owned();
+                    serde_json::json!({
+                        "methodResponses": [
+                            ["Email/query", { "ids": ["jm-1"] }, "q0"],
+                            ["Email/get", {
+                                "list": [{
+                                    "id": "jm-1",
+                                    "messageId": ["<jm-1@example.com>"],
+                                    "subject": "JMAP Security Test",
+                                    "from": [{ "name": "Sender", "email": "sender@example.com" }],
+                                    "replyTo": [{ "name": "Ops", "email": "ops@reply.example" }],
+                                    "header:Authentication-Results:all": [
+                                        "mx.fastmail.com; spf=pass; dkim=pass; dmarc=pass",
+                                        "relay.old.example; spf=fail; dkim=fail; dmarc=fail"
+                                    ],
+                                    "preview": "Hello",
+                                    "keywords": {},
+                                    "size": 512
+                                }]
+                            }, "g0"]
+                        ]
+                    })
+                    .to_string()
+                } else {
+                    panic!("unexpected jmap request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let acct = AccountConfig {
+            id: AccountId::new("fastmail"),
+            display_name: "Fastmail".to_owned(),
+            email: EmailAddress::new(None, "me@fastmail.com"),
+            color: AccountColor::Purple,
+            protocol: AccountProtocol::Jmap,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: Some(format!("http://{addr}/jmap/session")),
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend = JmapBackend::new(acct, SecretValue::new("jmap-tok")).unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("mb-inbox"), None, 10)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let req_json: serde_json::Value =
+            serde_json::from_str(&api_payload.lock().await).unwrap();
+        let props = req_json["methodCalls"][1][1]["properties"]
+            .as_array()
+            .expect("Email/get properties");
+        assert!(props.iter().any(|p| p.as_str() == Some("replyTo")));
+        assert!(
+            props
+                .iter()
+                .any(|p| p.as_str() == Some("header:Authentication-Results:all"))
+        );
+
+        assert_eq!(delta.messages.len(), 1);
+        let msg = &delta.messages[0];
+        let auth_raw = msg
+            .authentication_results
+            .as_deref()
+            .expect("Authentication-Results must be extracted");
+        assert!(auth_raw.contains('\n'));
+        let auth = plume_core::parse_authentication_results(Some(auth_raw));
+        assert_eq!(auth.spf, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(msg.reply_to.as_deref(), Some("ops@reply.example"));
     }
 }

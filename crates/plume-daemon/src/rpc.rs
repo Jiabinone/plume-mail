@@ -1491,6 +1491,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: draft.text_body.len() as u64,
             };
             if let Err(e) = state.store.upsert_message(input).await {
@@ -3751,6 +3753,8 @@ pub(crate) async fn sync_folder_with_backend(
             list_unsubscribe_url: unsub_info.https_url,
             list_unsubscribe_mailto: unsub_info.mailto,
             list_unsubscribe_post: unsub_info.one_click,
+            authentication_results: m.authentication_results,
+            reply_to: m.reply_to,
             raw_size: m.raw_size,
         };
         let _ = state.store.upsert_message(input).await;
@@ -6073,6 +6077,8 @@ async fn handle_demo_simulate_incoming(
         list_unsubscribe_url: None,
         list_unsubscribe_mailto: None,
         list_unsubscribe_post: false,
+        authentication_results: None,
+        reply_to: None,
         raw_size: 1024,
     };
 

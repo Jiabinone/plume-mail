@@ -1,3 +1,4 @@
+import AppKit
 import PlumeModels
 import SwiftUI
 import Translation
@@ -30,6 +31,8 @@ struct MessageDetailView: View {
     @State private var showFollowUpPopover: Bool = false
     @State private var showCustomFollowUpPicker: Bool = false
     @State private var customFollowUpDate: Date = Date().addingTimeInterval(3600 * 24 * 3)
+    @State private var showSecurityDetails: Bool = false
+    @State private var pendingSuspiciousLink: SuspiciousLinkWarning? = nil
 
     var body: some View {
         Group {
@@ -63,6 +66,36 @@ struct MessageDetailView: View {
             copiedOtpResetTask = nil
             copiedOtpCode = nil
             manualLightPaperOverride = nil
+            showSecurityDetails = false
+            pendingSuspiciousLink = nil
+        }
+        .alert(
+            store.l("security.link_guard.title"),
+            isPresented: Binding(
+                get: { pendingSuspiciousLink != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        pendingSuspiciousLink = nil
+                    }
+                }
+            ),
+            presenting: pendingSuspiciousLink
+        ) { warning in
+            Button(store.l("action.cancel"), role: .cancel) {
+                pendingSuspiciousLink = nil
+            }
+            Button(store.l("security.link_guard.open_anyway"), role: .destructive) {
+                let targetUrl = warning.url
+                pendingSuspiciousLink = nil
+                NSWorkspace.shared.open(targetUrl)
+            }
+        } message: { warning in
+            switch warning.reason {
+            case .mismatchedLink(let displayText, let displayHost):
+                Text(store.lf("security.link_guard.mismatch_message", displayText, displayHost, warning.targetHost))
+            case .punycodeHost:
+                Text(store.lf("security.link_guard.punycode_message", warning.targetHost, warning.url.absoluteString))
+            }
         }
         .onChange(of: store.snoozePopoverTriggerNonce) { _, _ in
             guard let detail = store.selectedDetail, !isDraftDetail(detail) else { return }
@@ -200,11 +233,13 @@ struct MessageDetailView: View {
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
 
-            // 3. Cohesive Atelier Cards Stack (OTP, Triage, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
+            // 3. Cohesive Atelier Cards Stack (Security, OTP, Triage, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
+            let showSecurityBanner = detail.security.riskLevel != .none
             let showTriageBanner = !isDraftDetail(detail)
                 && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
             let showAiCard = shouldShowAiResultCard
-            let hasCards = detail.summary.otpCode != nil
+            let hasCards = showSecurityBanner
+                || detail.summary.otpCode != nil
                 || showTriageBanner
                 || detail.summary.snoozeUntilTs != nil
                 || detail.summary.followUpAtTs != nil
@@ -215,6 +250,12 @@ struct MessageDetailView: View {
 
             if hasCards {
                 VStack(spacing: PlumeMetrics.space2 + 2) {
+                    if showSecurityBanner {
+                        securityWarningBanner(detail)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
                     if let code = detail.summary.otpCode {
                         otpBanner(code: code, service: detail.summary.otpService)
                             .padding(.horizontal, PlumeMetrics.space6)
@@ -258,6 +299,7 @@ struct MessageDetailView: View {
                     }
                 }
                 .padding(.bottom, PlumeMetrics.space3)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showSecurityBanner)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
@@ -297,7 +339,11 @@ struct MessageDetailView: View {
                 EmailWebView(
                     html: renderedHtml,
                     allowRemote: detail.remoteAllowed,
-                    forceLightPaper: effectiveForceLightPaper
+                    forceLightPaper: effectiveForceLightPaper,
+                    mismatchedLinks: detail.security.mismatchedLinks,
+                    onInterceptSuspiciousLink: { warning in
+                        pendingSuspiciousLink = warning
+                    }
                 )
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             } else if let translation = activeTranslation,
@@ -313,7 +359,11 @@ struct MessageDetailView: View {
                 EmailWebView(
                     html: html,
                     allowRemote: detail.remoteAllowed,
-                    forceLightPaper: effectiveForceLightPaper
+                    forceLightPaper: effectiveForceLightPaper,
+                    mismatchedLinks: detail.security.mismatchedLinks,
+                    onInterceptSuspiciousLink: { warning in
+                        pendingSuspiciousLink = warning
+                    }
                 )
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             } else {
@@ -1278,6 +1328,202 @@ struct MessageDetailView: View {
         }
     }
 
+    private func securityWarningBanner(_ detail: MessageDetail) -> some View {
+        let report = detail.security
+        let isHigh = report.riskLevel == .high
+        let accent = isHigh ? palette.accentDanger : palette.accentWarning
+        let punycodeSignals = report.signals.filter {
+            $0.kind == .punycodeOrHomograph && !$0.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let hasTechnicalDetails = !(report.replyTo ?? "").isEmpty
+            || !report.mismatchedLinks.isEmpty
+            || !report.trackerHosts.isEmpty
+            || !punycodeSignals.isEmpty
+
+        var seenKinds: Set<SecuritySignalKind> = []
+        let uniqueSignals = report.signals.filter { seenKinds.insert($0.kind).inserted }
+
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14),
+            elevation: .flat,
+            accentBarColor: accent,
+            tint: accent
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                HStack(alignment: .center, spacing: PlumeMetrics.space2 + 2) {
+                    Image(systemName: isHigh ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(accent)
+
+                    Text(store.l(isHigh ? "security.banner.high_title" : "security.banner.caution_title"))
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: PlumeMetrics.space2)
+
+                    if report.auth.hasAnyResult {
+                        HStack(spacing: 5) {
+                            if report.auth.spf != .none {
+                                authStatusPill(label: "SPF", status: report.auth.spf)
+                            }
+                            if report.auth.dkim != .none {
+                                authStatusPill(label: "DKIM", status: report.auth.dkim)
+                            }
+                            if report.auth.dmarc != .none {
+                                authStatusPill(label: "DMARC", status: report.auth.dmarc)
+                            }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+
+                if !uniqueSignals.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(uniqueSignals) { signal in
+                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                Circle()
+                                    .fill(signal.severity == .high ? palette.accentDanger : palette.accentWarning)
+                                    .frame(width: 4.5, height: 4.5)
+                                    .offset(y: -1)
+                                Text(signal.kind.localizedDescription(localeCode: store.effectiveLocaleCode))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(.leading, 2)
+                }
+
+                if hasTechnicalDetails {
+                    Button {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            showSecurityDetails.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(store.l(showSecurityDetails ? "security.banner.hide_details" : "security.banner.show_details"))
+                                .plumeFont(PlumeTypography.timestamp)
+                                .fontWeight(.medium)
+                            Image(systemName: showSecurityDetails ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .foregroundStyle(accent)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+
+                    if showSecurityDetails {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let replyTo = report.replyTo, !replyTo.isEmpty {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(store.l("security.details.reply_to"))
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    Text(replyTo)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            if !report.mismatchedLinks.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(store.l("security.details.mismatched_links"))
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    ForEach(report.mismatchedLinks) { link in
+                                        Text("\(link.displayHost) → \(link.targetHost)")
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            if !punycodeSignals.isEmpty {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(store.l("security.details.punycode_domains"))
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    ForEach(punycodeSignals) { signal in
+                                        Text(signal.detail)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(palette.inkSecondary)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                            if !report.trackerHosts.isEmpty {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(store.l("security.details.trackers"))
+                                        .plumeFont(PlumeTypography.timestamp)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    Text(report.trackerHosts.joined(separator: ", "))
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle.opacity(0.65))
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+                }
+            }
+        }
+    }
+
+    private func authStatusPill(label: String, status: AuthCheckStatus) -> some View {
+        let fg: Color
+        let bg: Color
+        switch status {
+        case .pass:
+            fg = palette.accentSuccess
+            bg = palette.accentSuccessSoft
+        case .fail:
+            fg = palette.accentDanger
+            bg = palette.accentDangerSoft
+        case .softfail:
+            fg = palette.accentWarning
+            bg = palette.accentWarningSoft
+        case .neutral, .none:
+            fg = palette.inkSecondary
+            bg = palette.surfaceSubtle
+        }
+        return Text("\(label) · \(status.localizedTitle(localeCode: store.effectiveLocaleCode))")
+            .plumeFont(PlumeTypography.timestamp)
+            .fontWeight(.semibold)
+            .foregroundStyle(fg)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                    .fill(bg)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                    .strokeBorder(fg.opacity(0.24), lineWidth: 1)
+            )
+    }
+
     private func privacyBanner(_ detail: MessageDetail) -> some View {
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
@@ -1295,6 +1541,29 @@ struct MessageDetailView: View {
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if detail.security.blockedTrackerCount > 0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eye.slash.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(store.lf("privacy.trackers_blocked_badge", Int64(detail.security.blockedTrackerCount)))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.accentDanger)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                            .fill(palette.accentDangerSoft)
+                    )
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                            .strokeBorder(palette.accentDanger.opacity(0.24), lineWidth: 1)
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
 
                 Spacer(minLength: PlumeMetrics.space2)
 

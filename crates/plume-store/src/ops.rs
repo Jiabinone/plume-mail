@@ -1,13 +1,14 @@
 use crate::{ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings, AttachmentMeta,
-    EmailAddress, FolderInfo, FolderPath, MailCategory, MailRule, MessageDetail,
-    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
-    OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
-    RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult, SendRequest,
-    SenderPreference, SmartFolder, SmartFolderCounts, SpecialUse, SubscriptionSenderSummary,
-    TempAlias, TempMessage, TriageInput, classify_message, evaluate_rule, parse_search_query,
-    sanitize_email_html, validate_rule,
+    AuthCheckStatus, EmailAddress, EmailAuthResults, FolderInfo, FolderPath, MailCategory,
+    MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord,
+    OutboxId, OutboxItem, OutboxStatus, RuleAction, RuleActionKind, RuleAffectedMessage,
+    RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult,
+    RuleRunResult, SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder,
+    SmartFolderCounts, SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
+    analyze_message_security, classify_message, evaluate_rule, parse_authentication_results,
+    parse_search_query, sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -348,6 +349,22 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
         (triage.category.as_str(), "rule")
     };
 
+    let parsed_auth = parse_authentication_results(input.authentication_results.as_deref());
+    let security_report = analyze_message_security(&SecurityAnalysisInput {
+        auth: parsed_auth,
+        from_name: input.from_name.as_deref(),
+        from_addr: &input.from_addr,
+        reply_to: input.reply_to.as_deref(),
+        html_body: input.html_body.as_deref(),
+        blocked_tracker_count: 0,
+        tracker_hosts: Vec::new(),
+    });
+    let auth_spf_col = (parsed_auth.spf != AuthCheckStatus::None).then_some(parsed_auth.spf.as_str());
+    let auth_dkim_col = (parsed_auth.dkim != AuthCheckStatus::None).then_some(parsed_auth.dkim.as_str());
+    let auth_dmarc_col = (parsed_auth.dmarc != AuthCheckStatus::None).then_some(parsed_auth.dmarc.as_str());
+    let reply_to_col = security_report.reply_to.as_deref();
+    let risk_level_col = security_report.risk_level.as_str();
+
     tx.execute(
         "INSERT INTO messages (
             id, account_id, folder_path, uid, message_id_header, thread_id, in_reply_to,
@@ -355,14 +372,16 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             snippet, is_read, is_starred, is_draft, has_attachments, needs_reply,
             snooze_until_ts, follow_up_at_ts, otp_code, otp_service, mail_category,
             category_source, is_automated, list_unsubscribe_url, list_unsubscribe_mailto,
-            list_unsubscribe_post, raw_size
+            list_unsubscribe_post, auth_spf, auth_dkim, auth_dmarc, reply_to_addr,
+            security_risk_level, raw_size
          ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7,
             ?8, ?9, ?10, ?11, ?12, ?13, ?14,
             ?15, ?16, ?17, ?18, ?19, ?20,
             ?21, ?22, ?23, ?24, ?25,
             ?26, ?27, ?28, ?29,
-            ?30, ?31
+            ?30, ?31, ?32, ?33, ?34,
+            ?35, ?36
          )
          ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET
             subject = excluded.subject,
@@ -377,6 +396,15 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             list_unsubscribe_url = COALESCE(excluded.list_unsubscribe_url, messages.list_unsubscribe_url),
             list_unsubscribe_mailto = COALESCE(excluded.list_unsubscribe_mailto, messages.list_unsubscribe_mailto),
             list_unsubscribe_post = MAX(messages.list_unsubscribe_post, excluded.list_unsubscribe_post),
+            auth_spf = COALESCE(excluded.auth_spf, messages.auth_spf),
+            auth_dkim = COALESCE(excluded.auth_dkim, messages.auth_dkim),
+            auth_dmarc = COALESCE(excluded.auth_dmarc, messages.auth_dmarc),
+            reply_to_addr = COALESCE(excluded.reply_to_addr, messages.reply_to_addr),
+            security_risk_level = CASE
+                WHEN messages.security_risk_level = 'high' OR excluded.security_risk_level = 'high' THEN 'high'
+                WHEN messages.security_risk_level = 'caution' OR excluded.security_risk_level = 'caution' THEN 'caution'
+                ELSE 'none'
+            END,
             mail_category = CASE
                 WHEN messages.category_source IN ('manual', 'ai', 'user_rule') THEN messages.mail_category
                 ELSE excluded.mail_category
@@ -416,6 +444,11 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             input.list_unsubscribe_url.as_deref(),
             input.list_unsubscribe_mailto.as_deref(),
             i32::from(input.list_unsubscribe_post),
+            auth_spf_col,
+            auth_dkim_col,
+            auth_dmarc_col,
+            reply_to_col,
+            risk_level_col,
             input.raw_size
         ],
     )?;
@@ -684,7 +717,8 @@ pub fn get_message_detail(
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                     mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                    cc_json, in_reply_to, references_json
+                    cc_json, in_reply_to, references_json,
+                    auth_spf, auth_dkim, auth_dmarc, reply_to_addr
              FROM messages WHERE id = ?1",
             params![message_id.as_str()],
             |r| {
@@ -692,12 +726,25 @@ pub fn get_message_detail(
                 let cc_json: String = r.get(26)?;
                 let in_reply_to: Option<String> = r.get(27)?;
                 let refs_json: String = r.get(28)?;
-                Ok((summary, cc_json, in_reply_to, refs_json))
+                let auth_spf: Option<String> = r.get(29)?;
+                let auth_dkim: Option<String> = r.get(30)?;
+                let auth_dmarc: Option<String> = r.get(31)?;
+                let reply_to_addr: Option<String> = r.get(32)?;
+                Ok((
+                    summary,
+                    cc_json,
+                    in_reply_to,
+                    refs_json,
+                    auth_spf,
+                    auth_dkim,
+                    auth_dmarc,
+                    reply_to_addr,
+                ))
             },
         )
         .optional()?;
 
-    let (summary, cc_json, in_reply_to, refs_json) =
+    let (summary, cc_json, in_reply_to, refs_json, auth_spf, auth_dkim, auth_dmarc, reply_to_addr) =
         row.ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
 
     let cc: Vec<EmailAddress> = serde_json::from_str(&cc_json).unwrap_or_default();
@@ -733,13 +780,43 @@ pub fn get_message_detail(
         .unwrap_or(false);
 
     let effective_allow_remote = allow_remote || sender_trusted || !block_remote_default;
-    let (sanitized_html, blocked_remote_count) = match &html_body {
-        Some(raw) => {
-            let s = sanitize_email_html(raw, effective_allow_remote);
-            (Some(s.html), s.blocked_remote_count)
-        }
-        None => (None, 0),
+    let (sanitized_html, blocked_remote_count, blocked_tracker_count, tracker_hosts) =
+        match &html_body {
+            Some(raw) => {
+                let s = sanitize_email_html(raw, effective_allow_remote);
+                (
+                    Some(s.html),
+                    s.blocked_remote_count,
+                    s.blocked_tracker_count,
+                    s.tracker_hosts,
+                )
+            }
+            None => (None, 0, 0, Vec::new()),
+        };
+
+    let auth = EmailAuthResults {
+        spf: auth_spf
+            .as_deref()
+            .map(AuthCheckStatus::parse_loose)
+            .unwrap_or(AuthCheckStatus::None),
+        dkim: auth_dkim
+            .as_deref()
+            .map(AuthCheckStatus::parse_loose)
+            .unwrap_or(AuthCheckStatus::None),
+        dmarc: auth_dmarc
+            .as_deref()
+            .map(AuthCheckStatus::parse_loose)
+            .unwrap_or(AuthCheckStatus::None),
     };
+    let security = analyze_message_security(&SecurityAnalysisInput {
+        auth,
+        from_name: summary.from.name.as_deref(),
+        from_addr: &summary.from.address,
+        reply_to: reply_to_addr.as_deref(),
+        html_body: html_body.as_deref(),
+        blocked_tracker_count,
+        tracker_hosts,
+    });
 
     Ok(MessageDetail {
         summary,
@@ -753,6 +830,7 @@ pub fn get_message_detail(
         remote_allowed: effective_allow_remote,
         sender_trusted,
         attachments,
+        security,
     })
 }
 
@@ -3754,6 +3832,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1024,
         };
         store.upsert_message(msg_a).await.unwrap();
@@ -3790,6 +3870,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1024,
         };
         store.upsert_message(msg_b).await.unwrap();
@@ -4006,6 +4088,8 @@ mod tests {
                     list_unsubscribe_url: None,
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                     raw_size: 64,
                 })
                 .await
@@ -4161,6 +4245,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 100,
         };
 
@@ -4402,6 +4488,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 100,
         };
 
@@ -4497,6 +4585,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 100,
         };
 
@@ -4654,6 +4744,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 100,
         };
 
@@ -4910,6 +5002,8 @@ mod tests {
             list_unsubscribe_url: url.map(ToOwned::to_owned),
             list_unsubscribe_mailto: mailto.map(ToOwned::to_owned),
             list_unsubscribe_post: one_click,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 256,
         };
 
@@ -5169,6 +5263,8 @@ mod tests {
                 list_unsubscribe_url: Some("https://news.example/unsub".to_owned()),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: true,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             }
         };
@@ -5424,6 +5520,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 42,
             })
             .await
@@ -5596,6 +5694,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 120,
         };
 
@@ -5828,6 +5928,8 @@ mod tests {
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 100,
         };
 
@@ -6075,6 +6177,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 128,
             })
             .await
@@ -6288,6 +6392,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -6378,6 +6484,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 100,
             })
             .await
@@ -6456,6 +6564,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 100,
             })
             .await
@@ -6567,6 +6677,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -6606,6 +6718,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -6741,6 +6855,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 512,
             })
             .await
@@ -6779,6 +6895,8 @@ mod tests {
                 list_unsubscribe_url: Some("https://shop.io/unsub".to_owned()),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 256,
             })
             .await
@@ -6829,6 +6947,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -6906,6 +7026,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -6944,6 +7066,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -7049,6 +7173,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 1024,
             })
             .await
@@ -7087,6 +7213,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -7125,6 +7253,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -7200,6 +7330,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -7282,6 +7414,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
                 raw_size: 180,
             })
             .await
@@ -7317,5 +7451,283 @@ mod tests {
             .unwrap();
         assert_eq!(body_cjk.len(), 1);
         assert_eq!(body_cjk[0].id, msg_id);
+    }
+
+    #[test]
+    fn security_schema_migration_is_idempotent_on_legacy_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE accounts (
+                id TEXT PRIMARY KEY,
+                config_json TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'idle',
+                last_sync_ts INTEGER,
+                last_error TEXT,
+                created_at_ts INTEGER NOT NULL,
+                updated_at_ts INTEGER NOT NULL
+            );
+            CREATE TABLE messages (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL,
+                folder_path TEXT NOT NULL,
+                uid INTEGER NOT NULL,
+                message_id_header TEXT,
+                thread_id TEXT NOT NULL,
+                in_reply_to TEXT,
+                references_json TEXT NOT NULL DEFAULT '[]',
+                subject TEXT NOT NULL,
+                from_name TEXT,
+                from_addr TEXT NOT NULL,
+                to_json TEXT NOT NULL DEFAULT '[]',
+                cc_json TEXT NOT NULL DEFAULT '[]',
+                date_ts INTEGER NOT NULL,
+                snippet TEXT NOT NULL DEFAULT '',
+                is_read INTEGER NOT NULL DEFAULT 0,
+                is_starred INTEGER NOT NULL DEFAULT 0,
+                is_draft INTEGER NOT NULL DEFAULT 0,
+                has_attachments INTEGER NOT NULL DEFAULT 0,
+                needs_reply INTEGER NOT NULL DEFAULT 0,
+                snooze_until_ts INTEGER,
+                follow_up_at_ts INTEGER,
+                otp_code TEXT,
+                otp_service TEXT,
+                raw_size INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(account_id, folder_path, uid)
+            );",
+        )
+        .unwrap();
+
+        crate::schema::initialize_schema(&conn).unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+
+        let mut stmt = conn.prepare("PRAGMA table_info(messages)").unwrap();
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        for expected in [
+            "auth_spf",
+            "auth_dkim",
+            "auth_dmarc",
+            "reply_to_addr",
+            "security_risk_level",
+        ] {
+            assert!(
+                cols.iter().any(|c| c == expected),
+                "missing migrated column {expected}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn security_upsert_and_get_message_detail_build_full_report() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let phish_id = MessageId::new("work:INBOX:990");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: phish_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(990),
+                message_id_header: Some("<phish-990@example>".to_owned()),
+                thread_id: "t-990".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Urgent: Verify your PayPal account".to_owned(),
+                from_name: Some("PayPal Security".to_owned()),
+                from_addr: "alert@xn--pypal-4ve.com".to_owned(),
+                to: vec![EmailAddress::new(None, "user@example.com")],
+                cc: vec![],
+                date_ts: 1_773_500_000,
+                snippet: "Click to verify".to_owned(),
+                text_body: "Verify now".to_owned(),
+                html_body: Some(
+                    r#"<div>
+                        <a href="https://evil-phish.example/login">https://www.paypal.com/verify</a>
+                        <img src="https://track.evil-phish.example/pixel.gif" width="1" height="1" />
+                    </div>"#
+                        .to_owned(),
+                ),
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: Some(
+                    "mx.google.com; spf=fail (bad ip); dkim=none; dmarc=fail (p=REJECT)".to_owned(),
+                ),
+                reply_to: Some("Support <scam.collect@gmail.com>".to_owned()),
+                raw_size: 420,
+            })
+            .await
+            .unwrap();
+
+        let detail = store
+            .get_message_detail(phish_id, false, true)
+            .await
+            .unwrap();
+        assert_eq!(detail.security.auth.spf, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(detail.security.auth.dkim, plume_core::AuthCheckStatus::None);
+        assert_eq!(detail.security.auth.dmarc, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(
+            detail.security.reply_to.as_deref(),
+            Some("scam.collect@gmail.com")
+        );
+        assert_eq!(detail.security.risk_level, plume_core::SecurityRiskLevel::High);
+        assert_eq!(detail.security.mismatched_links.len(), 1);
+        assert_eq!(detail.security.blocked_tracker_count, 1);
+        assert_eq!(
+            detail.security.tracker_hosts,
+            vec!["track.evil-phish.example".to_owned()]
+        );
+
+        let clean_id = MessageId::new("work:INBOX:991");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: clean_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(991),
+                message_id_header: Some("<clean-991@navicat.com.cn>".to_owned()),
+                thread_id: "t-991".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Navicat renewal".to_owned(),
+                from_name: Some("Navicat Offers".to_owned()),
+                from_addr: "offers@marketing.navicat.com.cn".to_owned(),
+                to: vec![EmailAddress::new(None, "user@example.com")],
+                cc: vec![],
+                date_ts: 1_773_500_100,
+                snippet: "Renewal info".to_owned(),
+                text_body: "Renewal info".to_owned(),
+                html_body: Some(r#"<p><a href="https://navicat.com.cn/renew">https://www.navicat.com.cn/renew</a></p>"#.to_owned()),
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: Some(
+                    "mx.google.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+                ),
+                reply_to: Some("support@navicat.com.cn".to_owned()),
+                raw_size: 200,
+            })
+            .await
+            .unwrap();
+
+        let clean_detail = store
+            .get_message_detail(clean_id, false, true)
+            .await
+            .unwrap();
+        assert_eq!(clean_detail.security.auth.spf, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(clean_detail.security.auth.dkim, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(clean_detail.security.auth.dmarc, plume_core::AuthCheckStatus::Pass);
+        assert_eq!(clean_detail.security.risk_level, plume_core::SecurityRiskLevel::None);
+        assert!(clean_detail.security.signals.is_empty());
+        assert_eq!(clean_detail.security.blocked_tracker_count, 0);
+    }
+
+    #[test]
+    fn security_risk_level_is_monotonic_on_header_only_resync() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let msg_id = MessageId::new("work:INBOX:995");
+        let base_input = |html_body: Option<String>, auth: Option<String>| UpsertMessageInput {
+            id: msg_id.clone(),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(995),
+            message_id_header: Some("<mono-995@example>".to_owned()),
+            thread_id: "t-995".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Check link".to_owned(),
+            from_name: Some("Notice".to_owned()),
+            from_addr: "notice@example.com".to_owned(),
+            to: vec![EmailAddress::new(None, "user@example.com")],
+            cc: vec![],
+            date_ts: 1_773_500_200,
+            snippet: "Check link".to_owned(),
+            text_body: "Check link".to_owned(),
+            html_body,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: auth,
+            reply_to: None,
+            raw_size: 250,
+        };
+
+        // Initial upsert with mismatched link in HTML body -> security_risk_level = 'high'
+        upsert_message(
+            &mut conn,
+            &base_input(
+                Some(
+                    r#"<a href="https://evil.example/auth">https://www.paypal.com/verify</a>"#
+                        .to_owned(),
+                ),
+                Some("mx.example.com; spf=fail".to_owned()),
+            ),
+        )
+        .unwrap();
+
+        let level_before: String = conn
+            .query_row(
+                "SELECT security_risk_level FROM messages WHERE id = ?1",
+                params![msg_id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(level_before, "high");
+
+        // Header-only re-sync (html_body = None) with only spf=fail ('caution') MUST NOT downgrade 'high'
+        upsert_message(
+            &mut conn,
+            &base_input(None, Some("mx.example.com; spf=fail".to_owned())),
+        )
+        .unwrap();
+
+        let level_after: String = conn
+            .query_row(
+                "SELECT security_risk_level FROM messages WHERE id = ?1",
+                params![msg_id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            level_after, "high",
+            "header-only re-sync with caution risk must not downgrade existing high risk"
+        );
     }
 }

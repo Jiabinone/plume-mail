@@ -246,6 +246,10 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.google.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
             raw_size: 2048,
         },
         UpsertMessageInput {
@@ -306,6 +310,10 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.google.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
             raw_size: 4096,
         },
         UpsertMessageInput {
@@ -339,6 +347,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1024,
         },
         UpsertMessageInput {
@@ -372,6 +382,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1200,
         },
         UpsertMessageInput {
@@ -415,6 +427,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://designweekly.io/unsubscribe?issue=148".to_owned()),
             list_unsubscribe_mailto: Some("mailto:unsubscribe@designweekly.io?subject=unsubscribe".to_owned()),
             list_unsubscribe_post: true,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 3200,
         },
         UpsertMessageInput {
@@ -448,6 +462,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1100,
         },
         UpsertMessageInput {
@@ -481,6 +497,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 980,
         },
         UpsertMessageInput {
@@ -514,6 +532,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://marketing.navicat.com.cn/email/preferences".to_owned()),
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1500,
         },
         UpsertMessageInput {
@@ -547,6 +567,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://ateliergoods.io/unsubscribe?campaign=desk35".to_owned()),
             list_unsubscribe_mailto: Some("mailto:optout@ateliergoods.io".to_owned()),
             list_unsubscribe_post: true,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1320,
         },
         UpsertMessageInput {
@@ -580,6 +602,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://cloudweekly.example/unsubscribe?token=cw-214".to_owned()),
             list_unsubscribe_mailto: Some("mailto:unsub@cloudweekly.example?subject=unsubscribe".to_owned()),
             list_unsubscribe_post: true,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1850,
         },
         UpsertMessageInput {
@@ -613,6 +637,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://cloudweekly.example/unsubscribe?token=cw-213".to_owned()),
             list_unsubscribe_mailto: Some("mailto:unsub@cloudweekly.example?subject=unsubscribe".to_owned()),
             list_unsubscribe_post: true,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1790,
         },
         UpsertMessageInput {
@@ -646,7 +672,56 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: Some("https://cloudweekly.example/unsubscribe?token=cw-212".to_owned()),
             list_unsubscribe_mailto: Some("mailto:unsub@cloudweekly.example?subject=unsubscribe".to_owned()),
             list_unsubscribe_post: true,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1740,
+        },
+        UpsertMessageInput {
+            id: MessageId::new("gmail:INBOX:109"),
+            account_id: AccountId::new("gmail"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(109),
+            message_id_header: Some("<phish-109@xn--pypal-4ve.example>".to_owned()),
+            thread_id: "thread-phish-109".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Action Required: Unusual PayPal Sign-In Detected".to_owned(),
+            from_name: Some("PayPal Security".to_owned()),
+            from_addr: "alert@xn--pypal-4ve.example".to_owned(),
+            to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+            cc: vec![],
+            date_ts: now - 2400,
+            snippet: "We noticed an unusual sign-in attempt on your PayPal account. Verify your identity within 24 hours to avoid temporary suspension.".to_owned(),
+            text_body: "PayPal Security Notice\n\nWe noticed an unusual sign-in attempt on your PayPal account from an unrecognized browser.\n\nPlease verify your identity immediately at https://www.paypal.com/security/verify to prevent account limitation.".to_owned(),
+            html_body: Some(r#"<div style="font-family:-apple-system,sans-serif;max-width:560px;line-height:1.6">
+                <h2 style="margin-bottom:8px">Unusual Sign-In Detected</h2>
+                <p>We noticed a sign-in attempt on your PayPal account from an unrecognized device. To protect your balance, please confirm your account details within 24 hours.</p>
+                <p style="margin:18px 0">
+                  <a href="https://evil-verify.example/auth/login">https://www.paypal.com/security/verify</a>
+                </p>
+                <p style="font-size:13px;opacity:0.75">If you do not verify your account promptly, access may be temporarily restricted.</p>
+                <img src="https://track.evil-verify.example/open/pixel.gif?id=901" width="1" height="1" />
+                <img src="https://pixel.analytics-evil.example/beacon.png" width="1" height="1" />
+            </div>"#.to_owned()),
+            attachments: vec![],
+            is_read: true,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.google.com; spf=fail (sender IP unauthorized); dkim=fail; dmarc=fail (p=REJECT)"
+                    .to_owned(),
+            ),
+            reply_to: Some("verify-collect@free-mail.example".to_owned()),
+            raw_size: 2380,
         },
         UpsertMessageInput {
             id: MessageId::new("work:INBOX:206"),
@@ -679,6 +754,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1120,
         },
         UpsertMessageInput {
@@ -712,6 +789,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1400,
         },
         UpsertMessageInput {
@@ -745,6 +824,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 1024,
         },
         UpsertMessageInput {
@@ -778,6 +859,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             list_unsubscribe_url: None,
             list_unsubscribe_mailto: None,
             list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
             raw_size: 800,
         },
     ];

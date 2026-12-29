@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS messages (
     list_unsubscribe_url TEXT,
     list_unsubscribe_mailto TEXT,
     list_unsubscribe_post INTEGER NOT NULL DEFAULT 0,
+    auth_spf TEXT,
+    auth_dkim TEXT,
+    auth_dmarc TEXT,
+    reply_to_addr TEXT,
+    security_risk_level TEXT NOT NULL DEFAULT 'none',
     raw_size INTEGER NOT NULL DEFAULT 0,
     UNIQUE(account_id, folder_path, uid),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
@@ -247,6 +252,24 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    if !has_column(conn, "messages", "auth_spf")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN auth_spf TEXT", [])?;
+    }
+    if !has_column(conn, "messages", "auth_dkim")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN auth_dkim TEXT", [])?;
+    }
+    if !has_column(conn, "messages", "auth_dmarc")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN auth_dmarc TEXT", [])?;
+    }
+    if !has_column(conn, "messages", "reply_to_addr")? {
+        conn.execute("ALTER TABLE messages ADD COLUMN reply_to_addr TEXT", [])?;
+    }
+    if !has_column(conn, "messages", "security_risk_level")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN security_risk_level TEXT NOT NULL DEFAULT 'none'",
+            [],
+        )?;
+    }
 
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_messages_category ON messages(folder_path, mail_category, date_ts DESC)",
@@ -266,6 +289,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (4)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (5)",
         [],
     )?;
     Ok(())

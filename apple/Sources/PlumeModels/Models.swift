@@ -35,6 +35,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var initialSearchQuery: String?
     public var demoTriggerAiSearch: Bool
     public var snapshotOutPath: String?
+    public var selectMessageId: String?
 
     public init(
         language: AppLanguage? = nil,
@@ -50,7 +51,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         listDensity: ListDensity? = nil,
         initialSearchQuery: String? = nil,
         demoTriggerAiSearch: Bool = false,
-        snapshotOutPath: String? = nil
+        snapshotOutPath: String? = nil,
+        selectMessageId: String? = nil
     ) {
         self.language = language
         self.appearance = appearance
@@ -66,6 +68,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.initialSearchQuery = initialSearchQuery
         self.demoTriggerAiSearch = demoTriggerAiSearch
         self.snapshotOutPath = snapshotOutPath
+        self.selectMessageId = selectMessageId
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -121,6 +124,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let initialSearchQuery = value(flag: "--search", envKey: "PLUME_SEARCH")
         let demoTriggerAiSearch = boolFlag("--demo-ai-search", envKey: "PLUME_DEMO_AI_SEARCH")
         let snapshotOutPath = value(flag: "--snapshot-out", envKey: "PLUME_SNAPSHOT_OUT")
+        let selectMessageId = value(flag: "--select-message", envKey: "PLUME_SELECT_MESSAGE")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -136,7 +140,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             listDensity: listDensity,
             initialSearchQuery: initialSearchQuery,
             demoTriggerAiSearch: demoTriggerAiSearch,
-            snapshotOutPath: snapshotOutPath
+            snapshotOutPath: snapshotOutPath,
+            selectMessageId: selectMessageId
         )
     }
 }
@@ -714,9 +719,10 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
     public var remoteAllowed: Bool
     public var senderTrusted: Bool
     public var attachments: [AttachmentMeta]
+    public var security: MessageSecurityReport
 
     enum CodingKeys: String, CodingKey {
-        case summary, cc, references, attachments
+        case summary, cc, references, attachments, security
         case inReplyTo = "in_reply_to"
         case textBody = "text_body"
         case htmlBody = "html_body"
@@ -724,6 +730,50 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
         case blockedRemoteCount = "blocked_remote_count"
         case remoteAllowed = "remote_allowed"
         case senderTrusted = "sender_trusted"
+    }
+
+    public init(
+        summary: MessageSummary,
+        cc: [EmailAddress],
+        inReplyTo: String? = nil,
+        references: [String] = [],
+        textBody: String,
+        htmlBody: String? = nil,
+        sanitizedHtml: String? = nil,
+        blockedRemoteCount: Int = 0,
+        remoteAllowed: Bool = false,
+        senderTrusted: Bool = false,
+        attachments: [AttachmentMeta] = [],
+        security: MessageSecurityReport = .empty
+    ) {
+        self.summary = summary
+        self.cc = cc
+        self.inReplyTo = inReplyTo
+        self.references = references
+        self.textBody = textBody
+        self.htmlBody = htmlBody
+        self.sanitizedHtml = sanitizedHtml
+        self.blockedRemoteCount = blockedRemoteCount
+        self.remoteAllowed = remoteAllowed
+        self.senderTrusted = senderTrusted
+        self.attachments = attachments
+        self.security = security
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.summary = try c.decode(MessageSummary.self, forKey: .summary)
+        self.cc = try c.decode([EmailAddress].self, forKey: .cc)
+        self.inReplyTo = try c.decodeIfPresent(String.self, forKey: .inReplyTo)
+        self.references = try c.decode([String].self, forKey: .references)
+        self.textBody = try c.decode(String.self, forKey: .textBody)
+        self.htmlBody = try c.decodeIfPresent(String.self, forKey: .htmlBody)
+        self.sanitizedHtml = try c.decodeIfPresent(String.self, forKey: .sanitizedHtml)
+        self.blockedRemoteCount = try c.decode(Int.self, forKey: .blockedRemoteCount)
+        self.remoteAllowed = try c.decode(Bool.self, forKey: .remoteAllowed)
+        self.senderTrusted = try c.decode(Bool.self, forKey: .senderTrusted)
+        self.attachments = try c.decode([AttachmentMeta].self, forKey: .attachments)
+        self.security = try c.decodeIfPresent(MessageSecurityReport.self, forKey: .security) ?? .empty
     }
 }
 

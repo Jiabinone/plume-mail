@@ -142,6 +142,9 @@ PY
   iconutil -c icns "$ICONSET_DIR" -o "$ICON_SRC"
 fi
 cp "$ICON_SRC" "$RESOURCES_DIR/AppIcon.icns"
+if [ -f "$ROOT_DIR/LICENSE" ]; then
+  cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/LICENSE"
+fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,6 +180,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Plume Contributors. Licensed under the MIT License.</string>
 </dict>
 </plist>
 PLIST

@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 10,
+  "last_completed_wave": 11,
   "delivered": [
     {
       "wave": 2,
@@ -277,6 +277,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "Wave 10 Round 1 Zero-Hijack UI QA PASSED (9/9 PASS, exit_code=0, fail_reasons=[], warn_reasons=[]; mean visual_craft=3.367/4.0, Wave 10 feature views mean=3.427/4.0).\nPer-screenshot decision-gate (ui-qa, gemini-decision-2) scores:\n- 01_main_zh_light.png: PASS (exit=0), visual_craft=3.355/4.0, clip=0.229, contrast=0.041, jargon=0.006, media=0.009\n- 02_main_zh_dark.png: PASS (exit=0), visual_craft=3.423/4.0, clip=0.054, contrast=0.141, jargon=0.006, media=0.008\n- 03_main_en_light.png: PASS (exit=0), visual_craft=3.179/4.0, clip=0.146, contrast=0.044, jargon=0.009, media=0.007 (note: slightly below 3.2 due to pre-existing mixed EN/ZH demo content and bottom-left sync-error banner overlapping 'Attachments' in sidebar, unrelated to Wave 10 tickets)\n- 04_main_en_dark.png: PASS (exit=0), visual_craft=3.209/4.0, clip=0.149, contrast=0.081, jargon=0.010, media=0.007\n- 05_meeting_zh_light.png: PASS (exit=0), visual_craft=3.531/4.0, clip=0.031, contrast=0.049, jargon=0.006, media=0.008\n- 06_meeting_en_dark.png: PASS (exit=0), visual_craft=3.456/4.0, clip=0.032, contrast=0.083, jargon=0.008, media=0.007\n- 07_compose_zh_light.png: PASS (exit=0), visual_craft=3.293/4.0, clip=0.020, contrast=0.133, jargon=0.007, media=0.007\n- 08_compose_en_dark.png: PASS (exit=0), visual_craft=3.357/4.0, clip=0.035, contrast=0.049, jargon=0.006, media=0.007\n- 09_sidebar_folders_zh_light.png: PASS (exit=0), visual_craft=3.500/4.0, clip=0.029, contrast=0.050, jargon=0.007, media=0.008\nAll isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified cleaned up.",
       "audit": "连续 3 轮未清零，已完整剥离 ['multi-protocol-folder-crud-and-move-picker-01', 'compose-inline-images-and-gallery-01', 'meeting-structured-extraction-and-actions-01'] 并通过全量门禁"
+    },
+    {
+      "wave": 11,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "Stage 3 timeout rolled back",
+      "visual_qa": "跳过",
+      "audit": "跳过"
     }
   ]
 }
@@ -285,7 +294,7 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`10`
+- **最近完成 Wave**：`11`
 - **已清零交付项数**：`15`
 - **已剥离黑名单项数**：`12`
 - **延迟视觉验收队列数**：`0`
@@ -424,3 +433,4 @@ Per-screenshot decision-gate (ui-qa, gemini-decision-2) scores:
 - 08_compose_en_dark.png: PASS (exit=0), visual_craft=3.357/4.0, clip=0.035, contrast=0.049, jargon=0.006, media=0.007
 - 09_sidebar_folders_zh_light.png: PASS (exit=0), visual_craft=3.500/4.0, clip=0.029, contrast=0.050, jargon=0.007, media=0.008
 All isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified cleaned up. | 连续 3 轮未清零，已完整剥离 ['multi-protocol-folder-crud-and-move-picker-01', 'compose-inline-images-and-gallery-01', 'meeting-structured-extraction-and-actions-01'] 并通过全量门禁 |
+| 11 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |

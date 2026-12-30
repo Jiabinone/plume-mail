@@ -356,3 +356,37 @@ private func makeMessage(
     )
     #expect(counts.unread == 2)
 }
+
+@Test func menuBarSnapshotRefreshTriggerRespondsToConnectionWithZeroUnreadAndTabSwitch() {
+    let disconnectedZero = MenuBarSnapshotRefreshTrigger(isConnected: false, totalUnread: 0)
+    let connectedZero = MenuBarSnapshotRefreshTrigger(isConnected: true, totalUnread: 0)
+    let connectedOne = MenuBarSnapshotRefreshTrigger(isConnected: true, totalUnread: 1)
+
+    // Connection transition with totalUnread == 0 must change the .task(id:) identity
+    #expect(disconnectedZero != connectedZero)
+    // Unread count changes while connected must also change the .task(id:) identity
+    #expect(connectedZero != connectedOne)
+
+    // Tab switch should refresh on-demand only when snapshot is empty and store is connected
+    #expect(MenuBarSnapshotRefreshTrigger.shouldRefreshOnTabSwitch(inboxSnapshotIsEmpty: true, isConnected: true) == true)
+    #expect(MenuBarSnapshotRefreshTrigger.shouldRefreshOnTabSwitch(inboxSnapshotIsEmpty: false, isConnected: true) == false)
+    #expect(MenuBarSnapshotRefreshTrigger.shouldRefreshOnTabSwitch(inboxSnapshotIsEmpty: true, isConnected: false) == false)
+    #expect(MenuBarSnapshotRefreshTrigger.shouldRefreshOnTabSwitch(inboxSnapshotIsEmpty: false, isConnected: false) == false)
+
+    // Verify VIP and Needs Reply tabs populate from snapshot even when recentUnread is empty (totalUnread == 0)
+    let readVip = makeMessage(id: "vip-read", fromAddress: "ceo@acme.com", dateTs: 5000, isRead: true, isVip: true)
+    let readNeedsReply = makeMessage(id: "reply-read", fromAddress: "pm@acme.com", dateTs: 4000, isRead: true, needsReply: true)
+
+    let vipItems = MenuBarTriageFilter.filter(
+        messages: [readVip, readNeedsReply],
+        recentUnread: [],
+        tab: .vip
+    )
+    let needsReplyItems = MenuBarTriageFilter.filter(
+        messages: [readVip, readNeedsReply],
+        recentUnread: [],
+        tab: .needsReply
+    )
+    #expect(vipItems.map(\.id) == ["vip-read"])
+    #expect(needsReplyItems.map(\.id) == ["reply-read"])
+}

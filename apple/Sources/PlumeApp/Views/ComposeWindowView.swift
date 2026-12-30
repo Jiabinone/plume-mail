@@ -2874,7 +2874,7 @@ private struct PlumeRecipientField: View {
     }
 
     private func commitDelimitedDraft(_ raw: String) {
-        let endsWithDelimiter = raw.last == "," || raw.last == ";"
+        let endsWithDelimiter = AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter(raw)
         let parts = AccountOnboardingHelper.splitRecipientList(raw)
 
         if endsWithDelimiter {

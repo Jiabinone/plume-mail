@@ -66,6 +66,23 @@ public enum MenuBarTriagePreferences {
     }
 }
 
+public struct MenuBarSnapshotRefreshTrigger: Equatable, Hashable, Sendable {
+    public let isConnected: Bool
+    public let totalUnread: UInt64
+
+    public init(isConnected: Bool, totalUnread: UInt64) {
+        self.isConnected = isConnected
+        self.totalUnread = totalUnread
+    }
+
+    public static func shouldRefreshOnTabSwitch(
+        inboxSnapshotIsEmpty: Bool,
+        isConnected: Bool
+    ) -> Bool {
+        inboxSnapshotIsEmpty && isConnected
+    }
+}
+
 // MARK: - Menu Bar Triage Filter
 
 public struct MenuBarTriageCounts: Sendable, Equatable {

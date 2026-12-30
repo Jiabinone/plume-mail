@@ -260,7 +260,7 @@ struct MenuBarView: View {
         }
         .padding(PlumeMetrics.space3)
         .frame(width: 344)
-        .task(id: store.totalUnread) {
+        .task(id: MenuBarSnapshotRefreshTrigger(isConnected: store.isConnected, totalUnread: store.totalUnread)) {
             await refreshInboxSnapshot()
         }
         .onDisappear {
@@ -549,6 +549,14 @@ struct MenuBarView: View {
             DemoMenuBarTabMemory.selectedTab = tab
         } else {
             MenuBarTriagePreferences.saveSelectedTab(tab)
+        }
+        if MenuBarSnapshotRefreshTrigger.shouldRefreshOnTabSwitch(
+            inboxSnapshotIsEmpty: inboxSnapshot.isEmpty,
+            isConnected: store.isConnected
+        ) {
+            Task {
+                await refreshInboxSnapshot()
+            }
         }
     }
 

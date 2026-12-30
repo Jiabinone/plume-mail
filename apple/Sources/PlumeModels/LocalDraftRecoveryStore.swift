@@ -84,10 +84,27 @@ public struct LocalDraftSnapshot: Codable, Sendable, Equatable, Identifiable, Ha
         }
 
         var remainingBody = body
-        if let sig = signature?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !sig.isEmpty,
-           let range = remainingBody.range(of: sig) {
-            remainingBody.removeSubrange(range)
+        if let normalizedSignature = ComposeSignatureHelper.normalize(signature) {
+            let split = ComposeSignatureHelper.splitBodyAndSignature(
+                body,
+                signature: normalizedSignature
+            )
+            if !split.trailingSignatureBlock.isEmpty {
+                remainingBody = split.editableBody
+            } else {
+                let normalizedBody = remainingBody
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                if let range = normalizedBody.range(of: normalizedSignature) {
+                    var stripped = normalizedBody
+                    stripped.removeSubrange(range)
+                    remainingBody = stripped
+                } else if let rawSig = signature?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !rawSig.isEmpty,
+                          let range = remainingBody.range(of: rawSig) {
+                    remainingBody.removeSubrange(range)
+                }
+            }
         }
         return !remainingBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

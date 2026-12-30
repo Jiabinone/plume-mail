@@ -418,5 +418,83 @@ private func makeSummary(
     #expect(len2 == "Q…")
 }
 
+@Test func untouchedInitialSignatureDraftIsNonMeaningfulAndNotPersisted() throws {
+    let dir = try makeTempDir(prefix: "plume-draft-rfc3676-sig")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = LocalDraftRecoveryStore(storageURL: dir.appendingPathComponent("compose-draft-recovery.json"))
+    let accountSignature = "Best regards,\nAlice Chen\nPlume Engineering"
+
+    // Untouched draft initialized with ComposeSignatureHelper.applyInitialSignature(body: "", signature:)
+    let initializedBody = ComposeSignatureHelper.applyInitialSignature(body: "", signature: accountSignature)
+    #expect(initializedBody == "\n\n-- \nBest regards,\nAlice Chen\nPlume Engineering")
+
+    let untouchedDraft = LocalDraftSnapshot(
+        sessionKey: "sess-sig-only",
+        accountId: "work",
+        to: "",
+        cc: "",
+        bcc: "",
+        subject: "",
+        body: initializedBody,
+        updatedAtTs: 1_767_002_000
+    )
+    #expect(untouchedDraft.hasMeaningfulContent(ignoringSignature: accountSignature) == false)
+    #expect(store.saveSnapshot(untouchedDraft, ignoringSignature: accountSignature) == false)
+    #expect(store.loadSnapshot(sessionKey: "sess-sig-only") == nil)
+    #expect(store.latestRecoverableSnapshot() == nil)
+
+    // Bare signature without RFC 3676 delimiter is also treated as non-meaningful
+    let bareSigDraft = LocalDraftSnapshot(
+        sessionKey: "sess-bare-sig",
+        accountId: "work",
+        to: "",
+        cc: "",
+        bcc: "",
+        subject: "",
+        body: "  Best regards,\r\nAlice Chen\r\nPlume Engineering\r\n",
+        updatedAtTs: 1_767_002_010
+    )
+    #expect(bareSigDraft.hasMeaningfulContent(ignoringSignature: accountSignature) == false)
+    #expect(store.saveSnapshot(bareSigDraft, ignoringSignature: accountSignature) == false)
+
+    // Adding actual user text above the signature makes the draft meaningful and persistable
+    let editedBody = ComposeSignatureHelper.applyInitialSignature(body: "Hi team,", signature: accountSignature)
+    let editedDraft = LocalDraftSnapshot(
+        sessionKey: "sess-sig-edited",
+        accountId: "work",
+        to: "",
+        cc: "",
+        bcc: "",
+        subject: "",
+        body: editedBody,
+        updatedAtTs: 1_767_002_020
+    )
+    #expect(editedDraft.hasMeaningfulContent(ignoringSignature: accountSignature) == true)
+    #expect(store.saveSnapshot(editedDraft, ignoringSignature: accountSignature) == true)
+    #expect(store.loadSnapshot(sessionKey: "sess-sig-edited") == editedDraft)
+}
+
+@Test func endsWithUnquotedRecipientDelimiterRespectsQuotesEscapesAndAngles() {
+    // Unfinished quoted display name ending in comma must NOT be treated as a trailing delimiter
+    let unfinishedQuoted = "alice@acme.com, \"Doe,"
+    #expect(AccountOnboardingHelper.hasUnquotedRecipientDelimiter(unfinishedQuoted) == true)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter(unfinishedQuoted) == false)
+    #expect(AccountOnboardingHelper.splitRecipientList(unfinishedQuoted) == ["alice@acme.com", "\"Doe,"])
+
+    // Completed quoted display name + angle-bracketed address ending in delimiter
+    let completedComma = "\"Doe, Jane\" <jane@acme.com>,"
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter(completedComma) == true)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com>;") == true)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com>, ") == true)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com>") == false)
+
+    // Escaped quotes inside quoted name and unclosed angle brackets
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe\\\",") == false)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe\\\\\" <doe@acme.com>,") == true)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com,") == false)
+    #expect(AccountOnboardingHelper.endsWithUnquotedRecipientDelimiter("") == false)
+}
+
 
 

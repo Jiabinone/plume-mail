@@ -6358,9 +6358,9 @@ pub fn enqueue_offline_mutation(
     }
 
     // Check for an existing row with the same (account_id, message_id, kind) to coalesce.
-    let existing: Option<(String, String, String)> = tx
+    let existing: Option<(String, String, String, String)> = tx
         .query_row(
-            "SELECT id, folder_path, payload_json
+            "SELECT id, folder_path, payload_json, status
              FROM pending_mutations
              WHERE account_id = ?1 AND message_id = ?2 AND kind = ?3
              ORDER BY created_at_ts ASC
@@ -6370,11 +6370,14 @@ pub fn enqueue_offline_mutation(
                 input.message_id.as_str(),
                 kind.as_str(),
             ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
 
-    let final_id = if let Some((existing_id, existing_folder, existing_payload_json)) = existing {
+    let final_id = if let Some((existing_id, existing_folder, existing_payload_json, existing_status)) =
+        existing
+    {
+        let existing_is_retrying = existing_status == OfflineMutationStatus::Retrying.as_str();
         let existing_payload: Option<OfflineMutationPayload> =
             serde_json::from_str(&existing_payload_json).ok();
         let (merged_folder, merged_payload) = match (&existing_payload, &input.payload) {
@@ -6406,39 +6409,66 @@ pub fn enqueue_offline_mutation(
                     removed: ir,
                 },
             ) => {
-                let (added, removed) = coalesce_label_diff(ea, er, ia, ir);
-                if added.is_empty() && removed.is_empty() {
-                    tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
-                    tx.commit()?;
-                    return Ok(None);
+                if existing_is_retrying {
+                    // Preserve the incoming diff as a 'pending' update rather than canceling
+                    // against an already in-flight 'retrying' diff, so complete_offline_mutation's
+                    // optimistic expected_updated_at_ts check retains this row for replay.
+                    let (added, removed) = coalesce_label_diff(&[], &[], ia, ir);
+                    (
+                        effective_folder.clone(),
+                        OfflineMutationPayload::SetLabels {
+                            message_id_header: imid.clone().or_else(|| emid.clone()),
+                            added,
+                            removed,
+                        },
+                    )
+                } else {
+                    let (added, removed) = coalesce_label_diff(ea, er, ia, ir);
+                    if added.is_empty() && removed.is_empty() {
+                        tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
+                        tx.commit()?;
+                        return Ok(None);
+                    }
+                    (
+                        effective_folder.clone(),
+                        OfflineMutationPayload::SetLabels {
+                            message_id_header: imid.clone().or_else(|| emid.clone()),
+                            added,
+                            removed,
+                        },
+                    )
                 }
-                (
-                    effective_folder.clone(),
-                    OfflineMutationPayload::SetLabels {
-                        message_id_header: imid.clone().or_else(|| emid.clone()),
-                        added,
-                        removed,
-                    },
-                )
             }
             (
                 Some(OfflineMutationPayload::MoveMessage { .. }),
                 OfflineMutationPayload::MoveMessage { to_folder },
             ) => {
-                // Moving back to the original remote folder cancels out the pending move.
-                if existing_folder == to_folder.as_str() {
-                    tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
-                    tx.commit()?;
-                    return Ok(None);
+                if existing_is_retrying {
+                    // The existing move is already in-flight; preserve the incoming move from
+                    // effective_folder -> to_folder as a 'pending' update so it replays after
+                    // the in-flight move completes.
+                    (
+                        effective_folder.clone(),
+                        OfflineMutationPayload::MoveMessage {
+                            to_folder: to_folder.clone(),
+                        },
+                    )
+                } else {
+                    // Moving back to the original remote folder cancels out the pending move.
+                    if existing_folder == to_folder.as_str() {
+                        tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
+                        tx.commit()?;
+                        return Ok(None);
+                    }
+                    // Keep the original remote source folder so replay moves from where the server
+                    // still believes the message lives to the newest destination.
+                    (
+                        existing_folder,
+                        OfflineMutationPayload::MoveMessage {
+                            to_folder: to_folder.clone(),
+                        },
+                    )
                 }
-                // Keep the original remote source folder so replay moves from where the server
-                // still believes the message lives to the newest destination.
-                (
-                    existing_folder,
-                    OfflineMutationPayload::MoveMessage {
-                        to_folder: to_folder.clone(),
-                    },
-                )
             }
             (
                 Some(OfflineMutationPayload::DeleteMessage),
@@ -13707,6 +13737,216 @@ mod tests {
         assert!(
             get_offline_mutation(&mut conn, "corrupt-1").is_err(),
             "corrupted payload_json must return an error instead of forging Archive move"
+        );
+    }
+
+    #[test]
+    fn offline_mutation_retrying_coalesce_preserves_cancel_out_for_replay() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        let acct = sample_account();
+        upsert_account(&mut conn, &acct).unwrap();
+
+        let t0 = 1_767_300_000i64;
+
+        // 1. SetLabels (+VIP) is in-flight ('retrying'), user removes VIP (-VIP) concurrently.
+        // Must NOT cancel-out delete the row; must store (-VIP) as 'pending' with bumped
+        // updated_at_ts so complete_offline_mutation retains the row for replay.
+        let msg_labels = MessageId::new("work:INBOX:301");
+        let lbl_initial = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_labels.clone(),
+                FolderPath::new("INBOX"),
+                MessageUid(301),
+                "Label race".to_owned(),
+                OfflineMutationPayload::SetLabels {
+                    message_id_header: Some("<301@example.com>".to_owned()),
+                    added: vec!["VIP".to_owned()],
+                    removed: vec![],
+                },
+                None,
+            ),
+            t0,
+        )
+        .unwrap()
+        .unwrap();
+
+        let lbl_claimed = mark_offline_mutation_retrying(&mut conn, &lbl_initial.id, t0 + 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lbl_claimed.status, OfflineMutationStatus::Retrying);
+
+        let lbl_updated = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_labels.clone(),
+                FolderPath::new("INBOX"),
+                MessageUid(301),
+                "Label race".to_owned(),
+                OfflineMutationPayload::SetLabels {
+                    message_id_header: None,
+                    added: vec![],
+                    removed: vec!["VIP".to_owned()],
+                },
+                None,
+            ),
+            t0 + 12,
+        )
+        .unwrap()
+        .expect("must not cancel-out delete an in-flight 'retrying' SetLabels row");
+
+        assert_eq!(lbl_updated.id, lbl_initial.id);
+        assert_eq!(lbl_updated.status, OfflineMutationStatus::Pending);
+        assert!(lbl_updated.updated_at_ts > lbl_claimed.updated_at_ts);
+        assert_eq!(
+            lbl_updated.payload,
+            OfflineMutationPayload::SetLabels {
+                message_id_header: Some("<301@example.com>".to_owned()),
+                added: vec![],
+                removed: vec!["VIP".to_owned()],
+            }
+        );
+
+        // In-flight completion with stale updated_at_ts must NOT delete the row.
+        assert!(
+            !complete_offline_mutation(&mut conn, &lbl_initial.id, Some(lbl_claimed.updated_at_ts))
+                .unwrap(),
+            "stale completion must not remove row coalesced during retry"
+        );
+        let lbl_retained = get_offline_mutation(&mut conn, &lbl_initial.id)
+            .unwrap()
+            .expect("SetLabels row must remain queued for replay");
+        assert_eq!(lbl_retained.status, OfflineMutationStatus::Pending);
+        assert_eq!(lbl_retained.payload, lbl_updated.payload);
+
+        // 2. MoveMessage (INBOX -> Archive) is in-flight ('retrying'), user moves back
+        // (Archive -> INBOX). Must NOT cancel-out delete; must store (Archive -> INBOX) as
+        // 'pending' so replay brings remote server back to INBOX after in-flight completes.
+        let msg_move_back = MessageId::new("work:INBOX:302");
+        let mv_initial = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_move_back.clone(),
+                FolderPath::new("INBOX"),
+                MessageUid(302),
+                "Move back race".to_owned(),
+                OfflineMutationPayload::MoveMessage {
+                    to_folder: FolderPath::new("Archive"),
+                },
+                None,
+            ),
+            t0 + 20,
+        )
+        .unwrap()
+        .unwrap();
+
+        let mv_claimed = mark_offline_mutation_retrying(&mut conn, &mv_initial.id, t0 + 30)
+            .unwrap()
+            .unwrap();
+        assert_eq!(mv_claimed.status, OfflineMutationStatus::Retrying);
+
+        let mv_updated = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_move_back.clone(),
+                FolderPath::new("Archive"),
+                MessageUid(302),
+                "Move back race".to_owned(),
+                OfflineMutationPayload::MoveMessage {
+                    to_folder: FolderPath::new("INBOX"),
+                },
+                None,
+            ),
+            t0 + 32,
+        )
+        .unwrap()
+        .expect("must not cancel-out delete an in-flight 'retrying' MoveMessage row");
+
+        assert_eq!(mv_updated.id, mv_initial.id);
+        assert_eq!(mv_updated.status, OfflineMutationStatus::Pending);
+        assert_eq!(mv_updated.folder_path.as_str(), "Archive");
+        assert_eq!(
+            mv_updated.payload,
+            OfflineMutationPayload::MoveMessage {
+                to_folder: FolderPath::new("INBOX"),
+            }
+        );
+        assert!(mv_updated.updated_at_ts > mv_claimed.updated_at_ts);
+
+        assert!(
+            !complete_offline_mutation(&mut conn, &mv_initial.id, Some(mv_claimed.updated_at_ts))
+                .unwrap(),
+            "stale MoveMessage completion must retain follow-up move"
+        );
+        let mv_retained = get_offline_mutation(&mut conn, &mv_initial.id)
+            .unwrap()
+            .expect("MoveMessage row must remain queued for replay");
+        assert_eq!(mv_retained.status, OfflineMutationStatus::Pending);
+        assert_eq!(mv_retained.folder_path.as_str(), "Archive");
+        assert_eq!(
+            mv_retained.payload,
+            OfflineMutationPayload::MoveMessage {
+                to_folder: FolderPath::new("INBOX"),
+            }
+        );
+
+        // 3. MoveMessage (INBOX -> Archive) is in-flight ('retrying'), user moves onward
+        // (Archive -> Trash). Must store effective_folder ("Archive") -> "Trash".
+        let msg_move_onward = MessageId::new("work:INBOX:303");
+        let mv2_initial = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_move_onward.clone(),
+                FolderPath::new("INBOX"),
+                MessageUid(303),
+                "Move onward race".to_owned(),
+                OfflineMutationPayload::MoveMessage {
+                    to_folder: FolderPath::new("Archive"),
+                },
+                None,
+            ),
+            t0 + 40,
+        )
+        .unwrap()
+        .unwrap();
+
+        let mv2_claimed = mark_offline_mutation_retrying(&mut conn, &mv2_initial.id, t0 + 50)
+            .unwrap()
+            .unwrap();
+        let mv2_updated = enqueue_offline_mutation(
+            &mut conn,
+            &EnqueueOfflineMutationInput::new(
+                acct.id.clone(),
+                msg_move_onward.clone(),
+                FolderPath::new("Archive"),
+                MessageUid(303),
+                "Move onward race".to_owned(),
+                OfflineMutationPayload::MoveMessage {
+                    to_folder: FolderPath::new("Trash"),
+                },
+                None,
+            ),
+            t0 + 52,
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(mv2_updated.folder_path.as_str(), "Archive");
+        assert_eq!(
+            mv2_updated.payload,
+            OfflineMutationPayload::MoveMessage {
+                to_folder: FolderPath::new("Trash"),
+            }
+        );
+        assert!(
+            !complete_offline_mutation(&mut conn, &mv2_initial.id, Some(mv2_claimed.updated_at_ts))
+                .unwrap()
         );
     }
 }

@@ -294,6 +294,55 @@ public enum AccountOnboardingHelper {
         return false
     }
 
+    /// Returns true if `raw` (ignoring trailing whitespace) ends with an unquoted,
+    /// outside-angle-bracket `,` or `;` delimiter.
+    public static func endsWithUnquotedRecipientDelimiter(_ raw: String) -> Bool {
+        var inQuotes = false
+        var escaped = false
+        var angleDepth = 0
+        var lastNonWhitespaceWasDelimiter = false
+
+        for ch in raw {
+            if escaped {
+                escaped = false
+                lastNonWhitespaceWasDelimiter = false
+                continue
+            }
+            if ch == "\\" && inQuotes {
+                escaped = true
+                lastNonWhitespaceWasDelimiter = false
+                continue
+            }
+            if ch == "\"" {
+                inQuotes.toggle()
+                lastNonWhitespaceWasDelimiter = false
+                continue
+            }
+            if !inQuotes {
+                if ch == "<" {
+                    angleDepth += 1
+                    lastNonWhitespaceWasDelimiter = false
+                    continue
+                }
+                if ch == ">" && angleDepth > 0 {
+                    angleDepth -= 1
+                    lastNonWhitespaceWasDelimiter = false
+                    continue
+                }
+                if (ch == "," || ch == ";") && angleDepth == 0 {
+                    lastNonWhitespaceWasDelimiter = true
+                    continue
+                }
+                if ch.isWhitespace {
+                    continue
+                }
+            }
+            lastNonWhitespaceWasDelimiter = false
+        }
+
+        return lastNonWhitespaceWasDelimiter
+    }
+
     public static func parseRecipientAddresses(_ raw: String) -> [EmailAddress] {
         splitRecipientList(raw).compactMap { parseRecipientAddress($0) }
     }

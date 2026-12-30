@@ -6,7 +6,8 @@
   - Rust tests & clippy: `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings`
   - Swift tests (includes EN/ZH localization parity): `swift test --package-path apple`
 - **UI & animation changes**: still run visual verification (Zero-Hijack combo + `decision-gate`) whenever layout, styling, or motion changes.
-- Build, sign (`Plume Mail Local Dev`), and install `/Applications/Plume Mail.app`: `bash scripts/build-macos-app.sh --install`
+- **Routine app install (dev & UI iteration default)**: `bash scripts/build-macos-app.sh --fast --install` (incremental debug build + `Plume Mail Local Dev` signing; skips Swift WMO full rebuild).
+- **Release / distribution app build**: use `bash scripts/build-macos-app.sh --install` (parallel release) or `bash scripts/build-macos-app.sh --dist --no-install` (Thin-LTO stripped bundle) only when preparing a release or verifying release performance.
 
 ## Zero-Hijack macOS UI Verification Combo
 Verify UI changes silently in the background so the user's cursor, active window, and real preferences stay untouched:

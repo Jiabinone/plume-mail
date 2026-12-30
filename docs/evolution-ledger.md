@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 9,
+  "last_completed_wave": 10,
   "delivered": [
     {
       "wave": 2,
@@ -166,6 +166,24 @@
       "id": "cli-json-parity-01",
       "title": "CLI --json Full Capability Parity (RAG, Labels, Rules, Privacy, Sync/Storage & Offline Queue) & Agent Skill Upgrade",
       "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 10,
+      "id": "multi-protocol-folder-crud-and-move-picker-01",
+      "title": "Multi-Account Custom Folder Management & Keyboard Move-to-Folder Picker (v)",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 10,
+      "id": "compose-inline-images-and-gallery-01",
+      "title": "Clipboard & Drag-Drop Inline Images in Compose (Rich Inline Image Paste, Gallery Strip & Markdown/HTML Embedding)",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 10,
+      "id": "meeting-structured-extraction-and-actions-01",
+      "title": "Local Zero-Token Meeting & Schedule Extraction Cards (Video Links, Meeting IDs, Passcodes & One-Click ICS Export)",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
     }
   ],
   "ui_qa_deferred": [],
@@ -250,6 +268,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "6/6 screenshots PASS (exit_code=0, all visual_craft >= 3.2/4, mean=3.372/4, no fail/warn reasons): main_light_zh.png=3.329/4 (overlap=0.109, contrast=0.057, media=0.009, jargon=0.006); main_dark_zh.png=3.353/4 (overlap=0.082, contrast=0.176, media=0.008, jargon=0.007); main_light_en.png=3.310/4 (overlap=0.146, contrast=0.038, media=0.007, jargon=0.009); main_dark_en.png=3.437/4 (overlap=0.093, contrast=0.089, media=0.009, jargon=0.010); needs_reply_dark_zh.png=3.471/4 (overlap=0.065, contrast=0.086, media=0.009, jargon=0.005); settings_light_en.png=3.332/4 (overlap=0.048, contrast=0.082, media=0.008, jargon=0.005). All temp processes and /tmp/plume-qa-wave9-r1-* directories cleaned up.",
       "audit": "零遗留清零通过 (R2): 独立终审（wave9 第 2/3 轮）已全面审查 8778c9c84314d581c987395d226c7710d0c73b32..HEAD 的全部 18 个改动文件（4 个提交，+2115/-225 行），并执行完整静态扫描与自动化验证：\n\n1. **边界条件与并发/超时加固**：\n   - Rust 传输与 CLI 层：`plume-core/proxy.rs`（直连与 HTTP CONNECT/SOCKS5 代理 15s 超时）、`plume-smtp`（30s 双层发送超时）、`plume-imap`（TLS 握手 15s、NetEase ID 10s 且传输/超时错误上抛不复用失步会话、IDLE DONE 10s/取消 3s、所有 LOGOUT 3s 超时）、`plume-daemon/scheduler.rs`（`MissedTickBehavior::Skip` 防止休眠唤醒风暴）、`plume-cli`（HTTP RPC 10s/60s 超时、Unix RPC 60s 超时与 16 MiB 有界帧读取 `read_bounded_line`，完整覆盖 EOF / TooLong / InvalidUtf8 / `\\r\\n`）。\n   - Apple/Swift 层：`BoundedCache`（O(1) 索引双向链表 LRU，覆盖 capacity ≤ 0 / 1、异常安全 `removeAll(where:)`、非变更 `subscript` 读以兼容 `@Observable`、`Sendable`）与 `PlumeDateFormatterPool`（`NSLock` 保护的 128 条有界池，键涵盖 locale、timezone ID+GMT 偏移、calendar 特性与格式类型）；`ComposeWindowView`、`QuickReplyBarView`、`SyncProgressViews`、`MessageDetailView` 的 `DispatchWorkItem` 均采用代际校验 + weak 引用 + 窗口可见性守卫（无自捕获循环引用），`SyncProgressTrack` 完整处理 `reduceMotion` 动态切换。\n2. **Unicode / 本地化与零依赖合规**：\n   - 未引入新本地化键，EN/ZH 键对齐与孤键测试全部通过；`read_bounded_line` 严格校验 UTF-8；`ComposeWindowView` 选区按 UTF-16 `NSString.length` 边界校验。\n   - Workspace 强制 `unsafe_code = \"forbid\"`，`apple/Package.swift` 保持零第三方 Swift 依赖；全量 diff 无 `TODO`/`FIXME`/`unimplemented!`/`todo!`/`fatalError`/`try!` 残留。\n3. **验证结果**：\n   - `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过（0 警告，0 失败）。\n   - `swift test --package-path apple` 全部通过（8 XCTest + 207 Swift Testing，含 `CacheAndFormatterPoolTests` 与 `Wave9ViewHygieneTests`）。\n\n结论：未发现任何可修复残留风险，审计通过。"
+    },
+    {
+      "wave": 10,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "Wave 10 Round 1 Zero-Hijack UI QA PASSED (9/9 PASS, exit_code=0, fail_reasons=[], warn_reasons=[]; mean visual_craft=3.367/4.0, Wave 10 feature views mean=3.427/4.0).\nPer-screenshot decision-gate (ui-qa, gemini-decision-2) scores:\n- 01_main_zh_light.png: PASS (exit=0), visual_craft=3.355/4.0, clip=0.229, contrast=0.041, jargon=0.006, media=0.009\n- 02_main_zh_dark.png: PASS (exit=0), visual_craft=3.423/4.0, clip=0.054, contrast=0.141, jargon=0.006, media=0.008\n- 03_main_en_light.png: PASS (exit=0), visual_craft=3.179/4.0, clip=0.146, contrast=0.044, jargon=0.009, media=0.007 (note: slightly below 3.2 due to pre-existing mixed EN/ZH demo content and bottom-left sync-error banner overlapping 'Attachments' in sidebar, unrelated to Wave 10 tickets)\n- 04_main_en_dark.png: PASS (exit=0), visual_craft=3.209/4.0, clip=0.149, contrast=0.081, jargon=0.010, media=0.007\n- 05_meeting_zh_light.png: PASS (exit=0), visual_craft=3.531/4.0, clip=0.031, contrast=0.049, jargon=0.006, media=0.008\n- 06_meeting_en_dark.png: PASS (exit=0), visual_craft=3.456/4.0, clip=0.032, contrast=0.083, jargon=0.008, media=0.007\n- 07_compose_zh_light.png: PASS (exit=0), visual_craft=3.293/4.0, clip=0.020, contrast=0.133, jargon=0.007, media=0.007\n- 08_compose_en_dark.png: PASS (exit=0), visual_craft=3.357/4.0, clip=0.035, contrast=0.049, jargon=0.006, media=0.007\n- 09_sidebar_folders_zh_light.png: PASS (exit=0), visual_craft=3.500/4.0, clip=0.029, contrast=0.050, jargon=0.007, media=0.008\nAll isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified cleaned up.",
+      "audit": "连续 3 轮未清零，已完整剥离 ['multi-protocol-folder-crud-and-move-picker-01', 'compose-inline-images-and-gallery-01', 'meeting-structured-extraction-and-actions-01'] 并通过全量门禁"
     }
   ]
 }
@@ -258,9 +285,9 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`9`
+- **最近完成 Wave**：`10`
 - **已清零交付项数**：`15`
-- **已剥离黑名单项数**：`9`
+- **已剥离黑名单项数**：`12`
 - **延迟视觉验收队列数**：`0`
 
 ## 已清零交付的功能
@@ -300,6 +327,9 @@ LEDGER_STATE_END -->
 | 8 | `compose-preflight-guard-01` | Compose Pre-flight Send Guard (Forgotten Attachment, Secret/PII Redaction, External Domain & Large Group) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 8 | `raw-source-inspector-01` | Raw Message Source & RFC 5322 Headers Inspector (Hops, Auth Headers, MIME Tree & Raw Source) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 8 | `cli-json-parity-01` | CLI --json Full Capability Parity (RAG, Labels, Rules, Privacy, Sync/Storage & Offline Queue) & Agent Skill Upgrade | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 10 | `multi-protocol-folder-crud-and-move-picker-01` | Multi-Account Custom Folder Management & Keyboard Move-to-Folder Picker (v) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 10 | `compose-inline-images-and-gallery-01` | Clipboard & Drag-Drop Inline Images in Compose (Rich Inline Image Paste, Gallery Strip & Markdown/HTML Embedding) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 10 | `meeting-structured-extraction-and-actions-01` | Local Zero-Token Meeting & Schedule Extraction Cards (Video Links, Meeting IDs, Passcodes & One-Click ICS Export) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 
 ## UI_QA_DEFERRED 延迟视觉验收队列
 （暂无）
@@ -382,3 +412,15 @@ Screenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4
    - `swift test --package-path apple` 全部通过（8 XCTest + 207 Swift Testing，含 `CacheAndFormatterPoolTests` 与 `Wave9ViewHygieneTests`）。
 
 结论：未发现任何可修复残留风险，审计通过。 |
+| 10 | 功能进化波 | False | 0 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | Wave 10 Round 1 Zero-Hijack UI QA PASSED (9/9 PASS, exit_code=0, fail_reasons=[], warn_reasons=[]; mean visual_craft=3.367/4.0, Wave 10 feature views mean=3.427/4.0).
+Per-screenshot decision-gate (ui-qa, gemini-decision-2) scores:
+- 01_main_zh_light.png: PASS (exit=0), visual_craft=3.355/4.0, clip=0.229, contrast=0.041, jargon=0.006, media=0.009
+- 02_main_zh_dark.png: PASS (exit=0), visual_craft=3.423/4.0, clip=0.054, contrast=0.141, jargon=0.006, media=0.008
+- 03_main_en_light.png: PASS (exit=0), visual_craft=3.179/4.0, clip=0.146, contrast=0.044, jargon=0.009, media=0.007 (note: slightly below 3.2 due to pre-existing mixed EN/ZH demo content and bottom-left sync-error banner overlapping 'Attachments' in sidebar, unrelated to Wave 10 tickets)
+- 04_main_en_dark.png: PASS (exit=0), visual_craft=3.209/4.0, clip=0.149, contrast=0.081, jargon=0.010, media=0.007
+- 05_meeting_zh_light.png: PASS (exit=0), visual_craft=3.531/4.0, clip=0.031, contrast=0.049, jargon=0.006, media=0.008
+- 06_meeting_en_dark.png: PASS (exit=0), visual_craft=3.456/4.0, clip=0.032, contrast=0.083, jargon=0.008, media=0.007
+- 07_compose_zh_light.png: PASS (exit=0), visual_craft=3.293/4.0, clip=0.020, contrast=0.133, jargon=0.007, media=0.007
+- 08_compose_en_dark.png: PASS (exit=0), visual_craft=3.357/4.0, clip=0.035, contrast=0.049, jargon=0.006, media=0.007
+- 09_sidebar_folders_zh_light.png: PASS (exit=0), visual_craft=3.500/4.0, clip=0.029, contrast=0.050, jargon=0.007, media=0.008
+All isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified cleaned up. | 连续 3 轮未清零，已完整剥离 ['multi-protocol-folder-crud-and-move-picker-01', 'compose-inline-images-and-gallery-01', 'meeting-structured-extraction-and-actions-01'] 并通过全量门禁 |

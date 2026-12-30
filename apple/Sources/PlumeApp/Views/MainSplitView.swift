@@ -145,6 +145,33 @@ struct MainSplitView: View {
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
             }
+            NotificationService.shared.onMailAction = { messageId, action in
+                if action.activatesApplication {
+                    store.openMessageInInbox(id: messageId)
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    openWindow(id: "main")
+                    return
+                }
+                Task { @MainActor in
+                    guard let summary = await resolveNotificationMessageSummary(id: messageId) else {
+                        return
+                    }
+                    switch action {
+                    case .markRead:
+                        if !summary.isRead {
+                            await store.toggleRead(summary)
+                        }
+                    case .archive:
+                        await store.archiveMessage(summary)
+                    case .star:
+                        await store.toggleStar(summary)
+                    case .snoozeOneHour:
+                        await store.snoozeMessage(summary, hours: 1)
+                    case .open:
+                        break
+                    }
+                }
+            }
             await store.bootstrap()
             if store.launchOpenShortcuts {
                 store.launchOpenShortcuts = false
@@ -482,6 +509,22 @@ struct MainSplitView: View {
         .animation(toastAnimation, value: store.actionError)
         .animation(toastAnimation, value: store.copiedToastLabel)
         .animation(toastAnimation, value: store.activeUndoToast)
+    }
+
+    /// Safely resolves a message summary for background notification actions without
+    /// assuming the message is currently visible in the active folder or search filter.
+    @MainActor
+    private func resolveNotificationMessageSummary(id: String) async -> MessageSummary? {
+        if let match = store.messages.first(where: { $0.id == id }) {
+            return match
+        }
+        if let match = store.recentUnreadMessages.first(where: { $0.id == id }) {
+            return match
+        }
+        if let detail = store.selectedDetail, detail.summary.id == id {
+            return detail.summary
+        }
+        return try? await store.client.readMessage(id: id, allowRemote: false).summary
     }
 
     /// Captures the active demo window's view hierarchy directly to PNG for headless/locked-screen UI QA.

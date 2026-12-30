@@ -14,6 +14,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationService()
 
     var onOpenMessage: ((String) -> Void)?
+    var onMailAction: ((String, MailNotificationAction) -> Void)?
 
     private var isAppBundle: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
@@ -25,21 +26,54 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
 
         let pasteOtp = UNNotificationAction(
-            identifier: "PASTE_OTP",
+            identifier: NotificationActionIdentifier.pasteOtp,
             title: L10n.string("action.paste_code", localeCode: localeCode),
             options: []
         )
         let copyOtp = UNNotificationAction(
-            identifier: "COPY_OTP",
+            identifier: NotificationActionIdentifier.copyOtp,
             title: L10n.string("action.copy_code", localeCode: localeCode),
             options: []
         )
         let otpCategory = UNNotificationCategory(
-            identifier: "PLUME_OTP",
+            identifier: NotificationCategoryIdentifier.otp,
             actions: [pasteOtp, copyOtp],
             intentIdentifiers: []
         )
-        center.setNotificationCategories([otpCategory])
+
+        let mailMarkRead = UNNotificationAction(
+            identifier: NotificationActionIdentifier.mailMarkRead,
+            title: MenuBarNotificationL10n.string("notification.action.mark_read", localeCode: localeCode),
+            options: []
+        )
+        let mailArchive = UNNotificationAction(
+            identifier: NotificationActionIdentifier.mailArchive,
+            title: MenuBarNotificationL10n.string("notification.action.archive", localeCode: localeCode),
+            options: []
+        )
+        let mailStar = UNNotificationAction(
+            identifier: NotificationActionIdentifier.mailStar,
+            title: MenuBarNotificationL10n.string("notification.action.star", localeCode: localeCode),
+            options: []
+        )
+        let mailCategory = UNNotificationCategory(
+            identifier: NotificationCategoryIdentifier.mail,
+            actions: [mailMarkRead, mailArchive, mailStar],
+            intentIdentifiers: []
+        )
+
+        let snoozeOneHour = UNNotificationAction(
+            identifier: NotificationActionIdentifier.reminderSnooze1h,
+            title: MenuBarNotificationL10n.string("notification.action.snooze_1h", localeCode: localeCode),
+            options: []
+        )
+        let reminderCategory = UNNotificationCategory(
+            identifier: NotificationCategoryIdentifier.reminder,
+            actions: [snoozeOneHour],
+            intentIdentifiers: []
+        )
+
+        center.setNotificationCategories([otpCategory, mailCategory, reminderCategory])
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
@@ -94,7 +128,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.subtitle = code
         content.body = subject
         content.sound = .default
-        content.categoryIdentifier = "PLUME_OTP"
+        content.categoryIdentifier = NotificationCategoryIdentifier.otp
         content.userInfo = ["otp_code": code]
         let req = UNNotificationRequest(identifier: "otp-\(code)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
@@ -124,6 +158,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.subtitle = subject
         content.body = snippet
         content.sound = .default
+        content.categoryIdentifier = NotificationCategoryIdentifier.mail
         content.threadIdentifier = "plume-inbox"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "mail-\(messageId)", content: content, trigger: nil)
@@ -143,6 +178,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             : L10n.string("common.no_subject", localeCode: localeCode)
         content.body = resolvedSubject
         content.sound = .default
+        content.categoryIdentifier = NotificationCategoryIdentifier.reminder
         content.threadIdentifier = "plume-reminders"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "snooze-\(messageId)", content: content, trigger: nil)
@@ -162,10 +198,47 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             : subject
         content.body = L10n.format("notification.follow_up_due.body", localeCode: localeCode, resolvedSubject)
         content.sound = .default
+        content.categoryIdentifier = NotificationCategoryIdentifier.reminder
         content.threadIdentifier = "plume-reminders"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "followup-\(messageId)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+    }
+
+    private func dispatchRoute(_ route: NotificationRouteResult, notificationIdentifier: String) {
+        switch route {
+        case .otpPaste(let code):
+            Task { @MainActor in
+                let result = await OtpAutoPasteService.shared.pasteCodeIntoActiveApp(
+                    code,
+                    restoreClipboard: true,
+                    waitForModifierRelease: false,
+                    initialDelayMs: 140
+                )
+                if result == .needsAccessibilityPermission {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    OtpAutoPasteService.shared.requestAccessibilityPrompt()
+                }
+            }
+
+        case .otpCopy(let code):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(code, forType: .string)
+
+        case .mail(let messageId, let action):
+            if !action.activatesApplication && isAppBundle {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+            }
+            if let onMailAction {
+                onMailAction(messageId, action)
+            } else if action == .open {
+                onOpenMessage?(messageId)
+            }
+
+        case .none:
+            break
+        }
     }
 
     nonisolated func userNotificationCenter(
@@ -181,32 +254,13 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
-        if response.actionIdentifier == "PASTE_OTP",
-           let code = userInfo["otp_code"] as? String {
-            Task { @MainActor in
-                let result = await OtpAutoPasteService.shared.pasteCodeIntoActiveApp(
-                    code,
-                    restoreClipboard: true,
-                    waitForModifierRelease: false,
-                    initialDelayMs: 140
-                )
-                if result == .needsAccessibilityPermission {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
-                    OtpAutoPasteService.shared.requestAccessibilityPrompt()
-                }
-            }
-        } else if response.actionIdentifier == "COPY_OTP",
-           let code = userInfo["otp_code"] as? String {
-            Task { @MainActor in
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(code, forType: .string)
-            }
-        } else if let msgId = userInfo["message_id"] as? String {
-            Task { @MainActor in
-                NotificationService.shared.onOpenMessage?(msgId)
-            }
+        let route = NotificationActionRouter.resolve(
+            actionIdentifier: response.actionIdentifier,
+            userInfo: response.notification.request.content.userInfo
+        )
+        let notificationIdentifier = response.notification.request.identifier
+        Task { @MainActor in
+            NotificationService.shared.dispatchRoute(route, notificationIdentifier: notificationIdentifier)
         }
         completionHandler()
     }

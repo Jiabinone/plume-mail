@@ -31,6 +31,7 @@ const FETCH_BATCH_MAX_MESSAGES: usize = 10;
 const FETCH_BATCH_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const IMAP_TLS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const IMAP_NETEASE_ID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const IMAP_IDLE_DONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const IMAP_LOGOUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 async fn logout_with_timeout<T>(session: async_imap::Session<T>)
@@ -69,16 +70,45 @@ async fn tls_handshake_with_timeout(
 async fn send_netease_id_with_timeout<T>(
     session: &mut async_imap::Session<T>,
     timeout: std::time::Duration,
-) where
+) -> Result<()>
+where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
 {
-    let _ = tokio::time::timeout(
+    match tokio::time::timeout(
         timeout,
         session.run_command_and_check_ok(
             r#"ID ("name" "Plume Mail" "version" "0.1.0" "vendor" "Plume")"#,
         ),
     )
-    .await;
+    .await
+    {
+        Ok(Ok(_)) => Ok(()),
+        // Protocol-level NO/BAD rejection leaves the session synchronized; ignore it.
+        Ok(Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))) => Ok(()),
+        Ok(Err(e)) => Err(CoreError::Network(format!("imap netease id failed: {e}"))),
+        Err(_) => Err(CoreError::Network(format!(
+            "imap netease id timed out after {}s",
+            timeout.as_secs_f64()
+        ))),
+    }
+}
+
+async fn idle_done_with_timeout<T>(
+    idle: async_imap::extensions::idle::Handle<T>,
+    timeout: std::time::Duration,
+) -> Result<async_imap::Session<T>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
+{
+    tokio::time::timeout(timeout, idle.done())
+        .await
+        .map_err(|_| {
+            CoreError::Network(format!(
+                "imap idle done timed out after {}s",
+                timeout.as_secs_f64()
+            ))
+        })?
+        .map_err(|e| CoreError::Protocol(format!("imap idle done: {e}")))
 }
 
 fn shared_tls_connector() -> Result<TlsConnector> {
@@ -208,7 +238,7 @@ impl ImapBackend {
             || host_lower.contains("126.com")
             || host_lower.contains("yeah.net")
         {
-            send_netease_id_with_timeout(&mut session, IMAP_NETEASE_ID_TIMEOUT).await;
+            send_netease_id_with_timeout(&mut session, IMAP_NETEASE_ID_TIMEOUT).await?;
         }
         Ok(session)
     }
@@ -279,14 +309,11 @@ impl ImapBackend {
         };
 
         if event == IdleEvent::Cancelled {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), idle.done()).await;
+            let _ = idle_done_with_timeout(idle, std::time::Duration::from_secs(3)).await;
             return Ok(IdleEvent::Cancelled);
         }
 
-        let session = idle
-            .done()
-            .await
-            .map_err(|e| CoreError::Protocol(format!("imap idle done: {e}")))?;
+        let session = idle_done_with_timeout(idle, IMAP_IDLE_DONE_TIMEOUT).await?;
         logout_with_timeout(session).await;
         Ok(event)
     }
@@ -1830,10 +1857,73 @@ mod tests {
     async fn send_netease_id_with_timeout_does_not_hang_on_stalled_server() {
         let (mut session, _server_io) = open_mock_imap_session().await;
         let started = std::time::Instant::now();
-        send_netease_id_with_timeout(&mut session, std::time::Duration::from_millis(50)).await;
+        let err = send_netease_id_with_timeout(&mut session, std::time::Duration::from_millis(50))
+            .await
+            .expect_err("stalled NetEase ID command must return timeout error");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(1),
             "stalled NetEase ID command must abort after timeout"
         );
+        assert!(
+            matches!(err, CoreError::Network(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Network timeout, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_netease_id_with_timeout_ignores_protocol_no_rejection() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (mut session, server_io) = open_mock_imap_session().await;
+        let server_task = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read_half);
+            let mut id_line = String::new();
+            reader.read_line(&mut id_line).await.unwrap();
+            let tag = id_line.split_whitespace().next().unwrap();
+            write_half
+                .write_all(format!("{tag} NO ID command unsupported\r\n").as_bytes())
+                .await
+                .unwrap();
+        });
+
+        send_netease_id_with_timeout(&mut session, std::time::Duration::from_secs(2))
+            .await
+            .expect("protocol NO rejection on NetEase ID should remain non-fatal");
+        server_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn idle_done_with_timeout_returns_network_error_on_stalled_server() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (session, server_io) = open_mock_imap_session().await;
+        let server_task = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read_half);
+            let mut idle_line = String::new();
+            reader.read_line(&mut idle_line).await.unwrap();
+            write_half.write_all(b"+ idling\r\n").await.unwrap();
+            // Keep server open without responding to DONE so idle.done() stalls.
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            drop(write_half);
+            drop(reader);
+        });
+
+        let mut idle = session.idle();
+        idle.init().await.unwrap();
+        let started = std::time::Instant::now();
+        let err = idle_done_with_timeout(idle, std::time::Duration::from_millis(50))
+            .await
+            .expect_err("stalled IDLE DONE must return timeout error");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "stalled IDLE DONE must abort after timeout"
+        );
+        assert!(
+            matches!(err, CoreError::Network(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Network timeout, got {err:?}"
+        );
+        server_task.abort();
     }
 }

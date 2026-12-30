@@ -80,8 +80,14 @@ struct Wave9ViewHygieneTests {
 
         #expect(!source.contains("DispatchQueue.main.async {"))
         #expect(source.contains("[weak textView"))
+        #expect(source.contains("[weak view, weak coordinator]"))
         #expect(source.contains("window.isVisible"))
         #expect(source.contains("dismantleNSView"))
+        #expect(source.contains("coordinator.pendingChromeWorkItem = nil"))
+        // Regression guard: DispatchWorkItem must never strongly self-capture itself.
+        #expect(!source.contains("var workItem: DispatchWorkItem?"))
+        #expect(!source.contains("guard let workItem"))
+        #expect(!source.contains("!workItem.isCancelled"))
     }
 
     @Test func quickReplyBarUsesCancellableFocusWorkItemWithWindowAndLifecycleGuards() throws {
@@ -92,6 +98,12 @@ struct Wave9ViewHygieneTests {
         #expect(source.contains("pendingFocusWorkItem?.cancel()"))
         #expect(source.contains(".onDisappear"))
         #expect(source.contains("window.isVisible"))
+        #expect(source.contains("store.selectedMessageId == targetMessageId"))
+        #expect(!source.contains("messageId == targetMessageId"))
+        // Regression guard: scheduleEditorFocus must not self-capture workItem.
+        #expect(!source.contains("var workItem: DispatchWorkItem?"))
+        #expect(!source.contains("guard let workItem"))
+        #expect(!source.contains("!workItem.isCancelled"))
     }
 
     // MARK: - Compose Default 660px Footer Toolbar Labels (EN & ZH-Hans)

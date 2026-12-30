@@ -54,6 +54,7 @@ struct QuickReplyBarView: View {
     @State private var launchExpandedMessageId: String? = nil
     @State private var isViewMounted: Bool = false
     @State private var pendingFocusWorkItem: DispatchWorkItem? = nil
+    @State private var focusGeneration: Int = 0
     @State private var windowBox = WeakQuickReplyWindowBox()
     @FocusState private var isEditorFocused: Bool
 
@@ -173,10 +174,12 @@ struct QuickReplyBarView: View {
         }
         .onDisappear {
             isViewMounted = false
+            focusGeneration &+= 1
             pendingFocusWorkItem?.cancel()
             pendingFocusWorkItem = nil
         }
         .onChange(of: messageId) { _, _ in
+            focusGeneration &+= 1
             pendingFocusWorkItem?.cancel()
             pendingFocusWorkItem = nil
             replyAll = false
@@ -544,6 +547,7 @@ struct QuickReplyBarView: View {
         } else {
             isExpanded = shouldStayExpanded
             if !shouldStayExpanded {
+                focusGeneration &+= 1
                 pendingFocusWorkItem?.cancel()
                 pendingFocusWorkItem = nil
                 isEditorFocused = false
@@ -563,6 +567,7 @@ struct QuickReplyBarView: View {
     }
 
     private func collapseEditor() {
+        focusGeneration &+= 1
         pendingFocusWorkItem?.cancel()
         pendingFocusWorkItem = nil
         launchExpandedMessageId = nil
@@ -582,13 +587,16 @@ struct QuickReplyBarView: View {
 
     private func scheduleEditorFocus() {
         pendingFocusWorkItem?.cancel()
+        pendingFocusWorkItem = nil
+        focusGeneration &+= 1
+        let expectedGeneration = focusGeneration
         let targetMessageId = messageId
-        var workItem: DispatchWorkItem?
-        workItem = DispatchWorkItem { [weak windowBox] in
-            guard let workItem, !workItem.isCancelled else { return }
+        let workItem = DispatchWorkItem { [weak windowBox] in
+            guard focusGeneration == expectedGeneration else { return }
+            pendingFocusWorkItem = nil
             guard isViewMounted,
                   isExpanded,
-                  messageId == targetMessageId,
+                  store.selectedMessageId == targetMessageId,
                   let window = windowBox?.window,
                   window.isVisible else {
                 return
@@ -596,9 +604,7 @@ struct QuickReplyBarView: View {
             isEditorFocused = true
         }
         pendingFocusWorkItem = workItem
-        if let workItem {
-            DispatchQueue.main.async(execute: workItem)
-        }
+        DispatchQueue.main.async(execute: workItem)
     }
 
     private func expandCurrentSlashToken() {

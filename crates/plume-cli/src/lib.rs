@@ -1376,31 +1376,73 @@ async fn send_rpc(args: &CliArgs, req: &RpcRequest) -> Result<RpcResponse, (i32,
     }
 }
 
+#[cfg(unix)]
+async fn run_unix_watch_with_limit<W, E>(
+    sock_path: &std::path::Path,
+    max_bytes: usize,
+    out: &mut W,
+    err: &mut E,
+) -> i32
+where
+    W: std::io::Write,
+    E: std::io::Write,
+{
+    let Ok(stream) = tokio::net::UnixStream::connect(sock_path).await else {
+        let _ = writeln!(err, "error: cannot connect to {}", sock_path.display());
+        return ExitCode::DaemonUnreachable as i32;
+    };
+    let (r, mut w) = stream.into_split();
+    let sub = RpcRequest::new("events.subscribe", json!({}));
+    let Ok(payload) = serde_json::to_string(&sub) else {
+        let _ = writeln!(err, "error: failed to serialize subscribe request");
+        return ExitCode::RemoteError as i32;
+    };
+    if let Err(e) = w.write_all(format!("{payload}\n").as_bytes()).await {
+        let _ = writeln!(err, "error: failed writing subscribe request: {e}");
+        return ExitCode::DaemonUnreachable as i32;
+    }
+    let mut reader = BufReader::new(r);
+    loop {
+        match read_bounded_line(&mut reader, max_bytes).await {
+            Ok(BoundedLine::Line(line)) => {
+                if let Err(e) = writeln!(out, "{line}") {
+                    let _ = writeln!(err, "error: failed writing watch output: {e}");
+                    return ExitCode::RemoteError as i32;
+                }
+            }
+            Ok(BoundedLine::Eof) => return ExitCode::Ok as i32,
+            Ok(BoundedLine::TooLong) => {
+                let _ = writeln!(
+                    err,
+                    "error: watch event frame exceeds maximum size of {max_bytes} bytes"
+                );
+                return ExitCode::RemoteError as i32;
+            }
+            Ok(BoundedLine::InvalidUtf8) => {
+                let _ = writeln!(err, "error: watch event frame contains invalid UTF-8");
+                return ExitCode::RemoteError as i32;
+            }
+            Err(e) => {
+                let _ = writeln!(err, "error: watch stream read failed: {e}");
+                return ExitCode::DaemonUnreachable as i32;
+            }
+        }
+    }
+}
+
 async fn run_watch(args: &CliArgs) -> i32 {
     #[cfg(unix)]
     if args.url.is_none() {
         let sock_path = args.socket.clone().unwrap_or_else(default_socket_path);
-        let Ok(stream) = tokio::net::UnixStream::connect(&sock_path).await else {
-            eprintln!("error: cannot connect to {}", sock_path.display());
-            return ExitCode::DaemonUnreachable as i32;
-        };
-        let (r, mut w) = stream.into_split();
-        let sub = RpcRequest::new("events.subscribe", json!({}));
-        let Ok(payload) = serde_json::to_string(&sub) else {
-            eprintln!("error: failed to serialize subscribe request");
-            return ExitCode::RemoteError as i32;
-        };
-        if let Err(e) = w.write_all(format!("{payload}\n").as_bytes()).await {
-            eprintln!("error: failed writing subscribe request: {e}");
-            return ExitCode::DaemonUnreachable as i32;
-        }
-        let mut reader = BufReader::new(r);
-        while let Ok(BoundedLine::Line(line)) =
-            read_bounded_line(&mut reader, MAX_UNIX_RPC_RESPONSE_BYTES).await
-        {
-            println!("{line}");
-        }
-        return ExitCode::Ok as i32;
+        let mut stdout = std::io::stdout();
+        let mut stderr = std::io::stderr();
+        return run_unix_watch_with_limit(
+            &sock_path,
+            MAX_UNIX_RPC_RESPONSE_BYTES,
+            &mut stdout,
+            &mut stderr,
+        )
+        .await;
     }
     eprintln!("remote SSE watch: use curl -N -H 'Authorization: Bearer <token>' <url>/events");
     ExitCode::Ok as i32
@@ -1640,6 +1682,92 @@ mod tests {
         .unwrap();
         assert_eq!(resp.result.unwrap()["pong"], true);
         server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_watch_returns_ok_on_clean_eof_and_writes_events() {
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).await.unwrap();
+            w.write_all(b"{\"event\":\"sync\"}\n").await.unwrap();
+            w.flush().await.unwrap();
+        });
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_unix_watch_with_limit(&sock_path, 1024, &mut out, &mut err).await;
+        assert_eq!(code, ExitCode::Ok as i32);
+        assert_eq!(String::from_utf8(out).unwrap(), "{\"event\":\"sync\"}\n");
+        assert!(err.is_empty(), "expected no stderr on clean EOF");
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_watch_reports_remote_error_on_oversized_frame() {
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line).await;
+            let mut oversized = vec![b'x'; 256];
+            oversized.push(b'\n');
+            let _ = w.write_all(&oversized).await;
+            let _ = w.flush().await;
+        });
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_unix_watch_with_limit(&sock_path, 64, &mut out, &mut err).await;
+        assert_eq!(code, ExitCode::RemoteError as i32);
+        let stderr = String::from_utf8(err).unwrap();
+        assert!(
+            stderr.contains("exceeds maximum size"),
+            "unexpected oversized frame stderr: {stderr}"
+        );
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_watch_reports_remote_error_on_invalid_utf8_frame() {
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line).await;
+            let _ = w.write_all(&[0xff, 0xfe, b'\n']).await;
+            let _ = w.flush().await;
+        });
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_unix_watch_with_limit(&sock_path, 1024, &mut out, &mut err).await;
+        assert_eq!(code, ExitCode::RemoteError as i32);
+        let stderr = String::from_utf8(err).unwrap();
+        assert!(
+            stderr.contains("invalid UTF-8"),
+            "unexpected invalid UTF-8 stderr: {stderr}"
+        );
+        let _ = server.await;
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

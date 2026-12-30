@@ -3246,6 +3246,7 @@ private struct ComposeWindowChromeBridge: NSViewRepresentable {
 
     final class Coordinator {
         var pendingChromeWorkItem: DispatchWorkItem?
+        var chromeUpdateGeneration: UInt64 = 0
     }
 
     private final class ChromeBridgeView: NSView {
@@ -3276,16 +3277,23 @@ private struct ComposeWindowChromeBridge: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.chromeUpdateGeneration &+= 1
         coordinator.pendingChromeWorkItem?.cancel()
         coordinator.pendingChromeWorkItem = nil
     }
 
     private func scheduleChromeUpdate(for view: NSView, coordinator: Coordinator) {
         coordinator.pendingChromeWorkItem?.cancel()
+        coordinator.pendingChromeWorkItem = nil
+        coordinator.chromeUpdateGeneration &+= 1
+        let expectedGeneration = coordinator.chromeUpdateGeneration
         let currentIsDark = isDark
-        var workItem: DispatchWorkItem?
-        workItem = DispatchWorkItem { [weak view] in
-            guard let workItem, !workItem.isCancelled else { return }
+        let workItem = DispatchWorkItem { [weak view, weak coordinator] in
+            guard let coordinator,
+                  coordinator.chromeUpdateGeneration == expectedGeneration else {
+                return
+            }
+            coordinator.pendingChromeWorkItem = nil
             guard let view,
                   view.superview != nil,
                   let window = view.window,
@@ -3295,9 +3303,7 @@ private struct ComposeWindowChromeBridge: NSViewRepresentable {
             Self.applyChrome(to: window, isDark: currentIsDark)
         }
         coordinator.pendingChromeWorkItem = workItem
-        if let workItem {
-            DispatchQueue.main.async(execute: workItem)
-        }
+        DispatchQueue.main.async(execute: workItem)
     }
 
     private static func applyChrome(to window: NSWindow?, isDark: Bool) {

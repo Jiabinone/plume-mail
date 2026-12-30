@@ -3,131 +3,17 @@ import Foundation
 import Observation
 import PlumeClient
 import PlumeModels
-import QuickLookUI
 import SwiftUI
 
-@MainActor
-final class QuickLookResponderView: NSView {
-    weak var controller: AttachmentQuickLookController?
+public struct AttachmentQuickLookSession: Identifiable, Sendable, Equatable {
+    public let id: String
+    public let item: IndexedAttachmentItem
+    public let fileURL: URL
 
-    override var acceptsFirstResponder: Bool { true }
-
-    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        true
-    }
-
-    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated {
-            guard let panel else { return }
-            controller?.attachPreviewPanel(panel)
-        }
-    }
-
-    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        MainActor.assumeIsolated {
-            guard let panel else { return }
-            controller?.detachPreviewPanel(panel)
-        }
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil {
-            controller?.teardownPanelControlIfOwned()
-        }
-    }
-}
-
-struct QuickLookResponderBridge: NSViewRepresentable {
-    let controller: AttachmentQuickLookController
-
-    func makeNSView(context: Context) -> QuickLookResponderView {
-        let view = QuickLookResponderView(frame: .zero)
-        view.controller = controller
-        controller.attach(responderView: view)
-        return view
-    }
-
-    func updateNSView(_ nsView: QuickLookResponderView, context: Context) {
-        nsView.controller = controller
-        controller.attach(responderView: nsView)
-    }
-
-    static func dismantleNSView(_ nsView: QuickLookResponderView, coordinator: ()) {
-        nsView.controller?.detach(responderView: nsView)
-        nsView.controller = nil
-    }
-}
-
-@MainActor
-final class AttachmentQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    private var previewURLs: [URL] = []
-    private weak var responderView: QuickLookResponderView?
-
-    func attach(responderView: QuickLookResponderView) {
-        self.responderView = responderView
-    }
-
-    func detach(responderView: QuickLookResponderView) {
-        if self.responderView === responderView {
-            self.responderView = nil
-        }
-        teardownPanelControlIfOwned()
-    }
-
-    func attachPreviewPanel(_ panel: QLPreviewPanel) {
-        panel.dataSource = self
-        panel.delegate = self
-    }
-
-    func detachPreviewPanel(_ panel: QLPreviewPanel) {
-        if (panel.dataSource as AnyObject?) === self {
-            panel.dataSource = nil
-        }
-        if (panel.delegate as AnyObject?) === self {
-            panel.delegate = nil
-        }
-    }
-
-    func teardownPanelControlIfOwned() {
-        guard QLPreviewPanel.sharedPreviewPanelExists(),
-              let panel = QLPreviewPanel.shared() else {
-            return
-        }
-        detachPreviewPanel(panel)
-    }
-
-    func preview(url: URL) {
-        previewURLs = [url]
-        guard let panel = QLPreviewPanel.shared() else { return }
-        if let view = responderView, let window = view.window {
-            window.makeFirstResponder(view)
-        }
-        panel.updateController()
-        if panel.dataSource == nil {
-            panel.dataSource = self
-        }
-        if panel.delegate == nil {
-            panel.delegate = self
-        }
-        panel.reloadData()
-        panel.currentPreviewItemIndex = 0
-        panel.refreshCurrentPreviewItem()
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated {
-            previewURLs.count
-        }
-    }
-
-    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        let url: URL? = MainActor.assumeIsolated {
-            guard previewURLs.indices.contains(index) else { return nil }
-            return previewURLs[index]
-        }
-        return url as NSURL?
+    public init(item: IndexedAttachmentItem, fileURL: URL) {
+        self.id = "\(item.id):\(fileURL.path)"
+        self.item = item
+        self.fileURL = fileURL
     }
 }
 
@@ -383,7 +269,7 @@ final class AppStore {
     var busyAttachmentIds: Set<String> = []
     private var attachmentLoadGeneration: Int = 0
     private var cachedAttachmentURLs: [String: (accountId: String, url: URL)] = [:]
-    let quickLookController = AttachmentQuickLookController()
+    var quickLookSession: AttachmentQuickLookSession? = nil
 
     // Smart Mail Rules
     var mailRules: [MailRule] = []
@@ -977,7 +863,7 @@ final class AppStore {
         defer { busyAttachmentIds.remove(item.id) }
         do {
             let fileURL = try await ensureDownloadedAttachmentURL(for: item)
-            quickLookController.preview(url: fileURL)
+            quickLookSession = AttachmentQuickLookSession(item: item, fileURL: fileURL)
         } catch {
             showError(error.localizedDescription)
         }
@@ -1086,6 +972,11 @@ final class AppStore {
             let resetAttachmentFilter = (attachmentAccountFilter == id)
             if resetAttachmentFilter {
                 attachmentAccountFilter = nil
+            }
+            let removedURLs = Set(cachedAttachmentURLs.values.filter { $0.accountId == id }.map(\.url))
+            if let currentSession = quickLookSession,
+               currentSession.item.accountId == id || removedURLs.contains(currentSession.fileURL) {
+                quickLookSession = nil
             }
             cachedAttachmentURLs = cachedAttachmentURLs.filter { $0.value.accountId != id }
             async let accts = client.listAccounts()

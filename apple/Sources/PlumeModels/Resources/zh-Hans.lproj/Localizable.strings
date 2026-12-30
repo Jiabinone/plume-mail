@@ -1015,6 +1015,7 @@
 "attachments.action.save_copy" = "保存副本";
 "attachments.action.reveal_finder" = "在访达中显示";
 "attachments.action.open_source" = "查看原邮件";
+"attachments.action.open_external" = "用默认应用打开";
 "attachments.source_email.section" = "所属邮件";
 "attachments.source_email.open" = "查看邮件";
 "attachments.toast.saved" = "已保存「%@」";

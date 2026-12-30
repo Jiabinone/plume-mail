@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import QuickLookUI
 import SwiftUI
 
 private struct AttachmentFilterTaskKey: Equatable {
@@ -426,11 +427,9 @@ struct AttachmentsHubDetailView: View {
             }
         }
         .background(palette.canvasDetail)
-        .background(
-            QuickLookResponderBridge(controller: store.quickLookController)
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-        )
+        .sheet(item: $store.quickLookSession) { session in
+            AttachmentQuickLookSheet(session: session, store: store)
+        }
     }
 
     private func attachmentStudioCard(_ item: IndexedAttachmentItem) -> some View {
@@ -869,6 +868,228 @@ private struct AttachmentFlowLayout: Layout {
             )
             currentX += size.width + horizontalSpacing
             lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+// MARK: - Native Embedded QuickLook Preview Sheet
+
+/// Embeds Apple's `QLPreviewView` so QuickLook renders PDFs, images, text, Markdown,
+/// Office documents, and archives reliably inside macOS SwiftUI `NavigationSplitView`.
+private struct EmbeddedQLPreviewView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
+        view.autostarts = true
+        view.shouldCloseWithWindow = true
+        view.previewItem = url as NSURL
+        return view
+    }
+
+    func updateNSView(_ nsView: QLPreviewView, context: Context) {
+        if (nsView.previewItem?.previewItemURL) != url {
+            nsView.previewItem = url as NSURL
+            nsView.refreshPreviewItem()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: QLPreviewView, coordinator: ()) {
+        nsView.close()
+    }
+}
+
+private struct AttachmentQuickLookSheet: View {
+    let session: AttachmentQuickLookSession
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.plumePalette) private var palette
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: PlumeMetrics.space3) {
+                ZStack {
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(palette.accentPrimarySoft)
+                    Image(systemName: session.item.category.systemImage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
+                }
+                .frame(width: 28, height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.item.filename)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(
+                        "\(session.item.category.localizedTitle(localeCode: store.effectiveLocaleCode)) · \(ByteCountFormatter.string(fromByteCount: Int64(session.item.sizeBytes), countStyle: .file))"
+                    )
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                HStack(spacing: PlumeMetrics.space2) {
+                    Button {
+                        NSWorkspace.shared.open(session.fileURL)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up.forward.app")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(store.l("attachments.action.open_external"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                    .focusEffectDisabled()
+
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([session.fileURL])
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(store.l("attachments.action.reveal_finder"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                        }
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                    .focusEffectDisabled()
+
+                    PlumeIconButton(
+                        systemImage: "xmark",
+                        size: 26,
+                        iconSize: 11,
+                        helpText: store.l("action.close"),
+                        accessibilityLabelText: store.l("action.close")
+                    ) {
+                        store.quickLookSession = nil
+                        dismiss()
+                    }
+                }
+            }
+            .padding(.horizontal, PlumeMetrics.space4)
+            .padding(.vertical, PlumeMetrics.space3)
+            .background(palette.canvasDetail)
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
+            EmbeddedQLPreviewView(url: session.fileURL)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd))
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                )
+                .plumeShadow(palette.shadowContact)
+                .padding(PlumeMetrics.space4)
+                .background(palette.canvasList)
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
+            HStack(spacing: PlumeMetrics.space3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "envelope")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
+                    Text("\(session.item.displaySender) · \(session.item.subject)")
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                Button {
+                    Task { await store.saveAttachmentCopy(session.item) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(store.l("attachments.action.save_copy"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                    }
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.surfaceSubtle)
+                    )
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .focusEffectDisabled()
+
+                Button {
+                    let target = session.item
+                    store.quickLookSession = nil
+                    dismiss()
+                    Task { await store.openSourceMessage(for: target) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(store.l("attachments.action.open_source"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(palette.inkOnAccent)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.accentPrimary)
+                    )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .focusEffectDisabled()
+            }
+            .padding(.horizontal, PlumeMetrics.space4)
+            .padding(.vertical, PlumeMetrics.space3 - 2)
+            .background(palette.canvasDetail)
+        }
+        .frame(width: 760, height: 600)
+        .background(palette.canvasDetail)
+        .onExitCommand {
+            store.quickLookSession = nil
+            dismiss()
         }
     }
 }

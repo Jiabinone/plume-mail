@@ -1015,6 +1015,7 @@
 "attachments.action.save_copy" = "Save Copy";
 "attachments.action.reveal_finder" = "Reveal in Finder";
 "attachments.action.open_source" = "Open Source Email";
+"attachments.action.open_external" = "Open in App";
 "attachments.source_email.section" = "Source Email";
 "attachments.source_email.open" = "Open email";
 "attachments.toast.saved" = "Saved \"%@\"";

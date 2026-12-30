@@ -5343,6 +5343,107 @@ pub async fn sync_account_once(
     Ok(total_synced)
 }
 
+const RFC8058_DNS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const RFC8058_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const RFC8058_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const RFC8058_ERROR_BODY_MAX_BYTES: usize = 4096;
+
+fn decode_bounded_error_utf8(bytes: &[u8], was_truncated: bool) -> String {
+    let slice = if was_truncated {
+        // Back off across any incomplete trailing UTF-8 codepoint split at the byte cap.
+        let mut end = bytes.len();
+        let min_start = end.saturating_sub(4);
+        while end > min_start && (bytes[end - 1] & 0b1100_0000) == 0b1000_0000 {
+            end -= 1;
+        }
+        if end > min_start {
+            let lead = bytes[end - 1];
+            let expected_len = if lead & 0b1110_0000 == 0b1100_0000 {
+                Some(2)
+            } else if lead & 0b1111_0000 == 0b1110_0000 {
+                Some(3)
+            } else if lead & 0b1111_1000 == 0b1111_0000 {
+                Some(4)
+            } else {
+                None
+            };
+            if let Some(len) = expected_len
+                && bytes.len() - (end - 1) < len
+            {
+                end -= 1;
+            } else {
+                end = bytes.len();
+            }
+        }
+        &bytes[..end]
+    } else {
+        bytes
+    };
+    String::from_utf8_lossy(slice).trim().to_owned()
+}
+
+async fn read_bounded_error_body(mut resp: reqwest::Response, max_bytes: usize) -> String {
+    let mut buf = Vec::with_capacity(max_bytes.min(1024));
+    let mut truncated = false;
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            truncated = true;
+            break;
+        }
+        if chunk.len() > remaining {
+            buf.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+        if buf.len() >= max_bytes {
+            truncated = true;
+            break;
+        }
+    }
+    decode_bounded_error_utf8(&buf, truncated)
+}
+
+fn build_rfc8058_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(RFC8058_CONNECT_TIMEOUT)
+        .timeout(RFC8058_REQUEST_TIMEOUT)
+        .user_agent("Plume-Mail/0.1")
+}
+
+async fn resolve_unsubscribe_addrs_with_timeout<F, I>(
+    domain: &str,
+    timeout: std::time::Duration,
+    lookup: F,
+) -> Result<Vec<std::net::SocketAddr>, String>
+where
+    F: std::future::Future<Output = std::io::Result<I>>,
+    I: Iterator<Item = std::net::SocketAddr>,
+{
+    let resolved: Vec<std::net::SocketAddr> = tokio::time::timeout(timeout, lookup)
+        .await
+        .map_err(|_| format!("DNS resolution timed out for unsubscribe host '{domain}'"))?
+        .map_err(|e| format!("DNS resolution failed for unsubscribe host '{domain}': {e}"))?
+        .collect();
+    if resolved.is_empty() {
+        return Err(format!(
+            "unsubscribe host '{domain}' resolved to no addresses"
+        ));
+    }
+    for addr in &resolved {
+        if plume_core::unsubscribe::is_disallowed_ip(addr.ip()) {
+            return Err(format!(
+                "blocked unsubscribe host '{domain}' resolving to disallowed IP {}",
+                addr.ip()
+            ));
+        }
+    }
+    Ok(resolved)
+}
+
 pub(crate) async fn execute_rfc8058_post(
     url: &str,
     client: &reqwest::Client,
@@ -5357,10 +5458,16 @@ pub(crate) async fn execute_rfc8058_post(
         .send()
         .await
         .map_err(|e| format!("one-click unsubscribe POST failed: {e}"))?;
-    if !resp.status().is_success() {
+    let status = resp.status();
+    if !status.is_success() {
+        let body_snippet = read_bounded_error_body(resp, RFC8058_ERROR_BODY_MAX_BYTES).await;
+        if body_snippet.is_empty() {
+            return Err(format!(
+                "one-click unsubscribe endpoint returned HTTP {status}"
+            ));
+        }
         return Err(format!(
-            "one-click unsubscribe endpoint returned HTTP {}",
-            resp.status()
+            "one-click unsubscribe endpoint returned HTTP {status}: {body_snippet}"
         ));
     }
     Ok(())
@@ -5372,11 +5479,7 @@ async fn perform_ssrf_safe_rfc8058_post(raw_url: &str) -> Result<String, String>
         url::Url::parse(&validated).map_err(|e| format!("invalid unsubscribe URL: {e}"))?;
     let port = parsed.port_or_known_default().unwrap_or(443);
 
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent("Plume-Mail/0.1");
+    let mut builder = build_rfc8058_client_builder();
 
     match parsed.host() {
         Some(url::Host::Ipv4(v4)) => {
@@ -5392,25 +5495,12 @@ async fn perform_ssrf_safe_rfc8058_post(raw_url: &str) -> Result<String, String>
             }
         }
         Some(url::Host::Domain(domain)) => {
-            let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host((domain, port))
-                .await
-                .map_err(|e| {
-                    format!("DNS resolution failed for unsubscribe host '{domain}': {e}")
-                })?
-                .collect();
-            if resolved.is_empty() {
-                return Err(format!(
-                    "unsubscribe host '{domain}' resolved to no addresses"
-                ));
-            }
-            for addr in &resolved {
-                if plume_core::unsubscribe::is_disallowed_ip(addr.ip()) {
-                    return Err(format!(
-                        "blocked unsubscribe host '{domain}' resolving to disallowed IP {}",
-                        addr.ip()
-                    ));
-                }
-            }
+            let resolved = resolve_unsubscribe_addrs_with_timeout(
+                domain,
+                RFC8058_DNS_TIMEOUT,
+                tokio::net::lookup_host((domain, port)),
+            )
+            .await?;
             builder = builder.resolve(domain, resolved[0]);
         }
         None => return Err("unsubscribe URL missing host".to_owned()),
@@ -8643,5 +8733,144 @@ mod serialization_tests {
         let rpc_err = err.error.expect("failing Serialize must produce RpcError");
         assert_eq!(rpc_err.code, ERR_INTERNAL);
         assert!(rpc_err.message.contains("intentional serialization failure"));
+    }
+}
+
+#[cfg(test)]
+mod rfc8058_hardening_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn rfc8058_post_caps_oversized_error_body_and_preserves_utf8_boundary() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // 1. 4094 ASCII bytes + 3-byte '中' (straddling byte 4096) + trailing marker
+            let mut body1 = "a".repeat(4094);
+            body1.push('中');
+            body1.push_str("OVERFLOW_MARKER");
+            let resp1 = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body1.len(),
+                body1
+            );
+
+            // 2. 16 KiB ASCII error body + trailing marker
+            let mut body2 = "x".repeat(16 * 1024);
+            body2.push_str("TAIL_MARKER");
+            let resp2 = format!(
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body2.len(),
+                body2
+            );
+
+            for resp in [resp1, resp2] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 2048];
+                let _ = sock.read(&mut req_buf).await;
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let url = format!("http://{addr}/unsub");
+
+        let err1 = execute_rfc8058_post(&url, &client).await.unwrap_err();
+        assert!(err1.contains("500"), "expected 500 in error: {err1}");
+        assert!(
+            !err1.contains("OVERFLOW_MARKER"),
+            "error must cap body before OVERFLOW_MARKER"
+        );
+        assert!(
+            !err1.contains('\u{FFFD}'),
+            "UTF-8 truncation must not emit replacement char"
+        );
+        let snippet1 = err1.split_once(": ").map(|(_, s)| s).unwrap_or("");
+        assert_eq!(snippet1.len(), 4094);
+
+        let err2 = execute_rfc8058_post(&url, &client).await.unwrap_err();
+        assert!(err2.contains("502"), "expected 502 in error: {err2}");
+        assert!(
+            !err2.contains("TAIL_MARKER"),
+            "error must cap body before TAIL_MARKER"
+        );
+        let snippet2 = err2.split_once(": ").map(|(_, s)| s).unwrap_or("");
+        assert_eq!(snippet2.len(), RFC8058_ERROR_BODY_MAX_BYTES);
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rfc8058_post_times_out_on_stalled_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_millis(100))
+            .timeout(std::time::Duration::from_millis(120))
+            .build()
+            .unwrap();
+        let url = format!("http://{addr}/unsub");
+
+        let err = execute_rfc8058_post(&url, &client).await.unwrap_err();
+        assert!(
+            err.contains("one-click unsubscribe POST failed"),
+            "expected POST timeout failure, got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rfc8058_dns_resolution_timeout_and_client_builder() {
+        assert_eq!(RFC8058_DNS_TIMEOUT, std::time::Duration::from_secs(5));
+        assert_eq!(RFC8058_CONNECT_TIMEOUT, std::time::Duration::from_secs(5));
+        assert_eq!(RFC8058_ERROR_BODY_MAX_BYTES, 4096);
+
+        let err = resolve_unsubscribe_addrs_with_timeout(
+            "slow.example",
+            std::time::Duration::from_millis(80),
+            std::future::pending::<std::io::Result<std::vec::IntoIter<std::net::SocketAddr>>>(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("DNS resolution timed out") && err.contains("slow.example"),
+            "unexpected DNS timeout error: {err}"
+        );
+
+        let private_ip: std::net::SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let ssrf_err = resolve_unsubscribe_addrs_with_timeout(
+            "rebind.example",
+            std::time::Duration::from_secs(1),
+            std::future::ready(Ok(vec![private_ip].into_iter())),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            ssrf_err.contains("disallowed IP"),
+            "unexpected SSRF error: {ssrf_err}"
+        );
+
+        let public_ip: std::net::SocketAddr = "93.184.216.34:443".parse().unwrap();
+        let ok_addrs = resolve_unsubscribe_addrs_with_timeout(
+            "example.com",
+            std::time::Duration::from_secs(1),
+            std::future::ready(Ok(vec![public_ip].into_iter())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_addrs, vec![public_ip]);
+        assert!(build_rfc8058_client_builder().build().is_ok());
     }
 }

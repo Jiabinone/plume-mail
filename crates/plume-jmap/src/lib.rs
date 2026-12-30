@@ -29,23 +29,39 @@ struct DiscoveredSession {
     account_id: String,
 }
 
+const JMAP_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const JMAP_HTTP_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn build_jmap_http_client(
+    proxy: Option<&str>,
+    connect_timeout: std::time::Duration,
+    request_timeout: std::time::Duration,
+) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(connect_timeout)
+        .timeout(request_timeout)
+        .user_agent("Plume-JMAP/0.1");
+    if let Some(p) = proxy.filter(|s| !s.trim().is_empty()) {
+        let proxy = reqwest::Proxy::all(p)
+            .map_err(|e| CoreError::Proxy(format!("invalid jmap proxy: {e}")))?;
+        builder = builder.proxy(proxy);
+    }
+    builder
+        .build()
+        .map_err(|e| CoreError::Network(format!("build jmap client: {e}")))
+}
+
 impl JmapBackend {
     pub fn new(account: AccountConfig, token: SecretValue) -> Result<Self> {
         let session_url = account
             .jmap_session_url
             .clone()
             .unwrap_or_else(|| "https://api.fastmail.com/jmap/session".to_owned());
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .user_agent("Plume-JMAP/0.1");
-        if let Some(p) = account.proxy.as_deref().filter(|s| !s.trim().is_empty()) {
-            let proxy = reqwest::Proxy::all(p)
-                .map_err(|e| CoreError::Proxy(format!("invalid jmap proxy: {e}")))?;
-            builder = builder.proxy(proxy);
-        }
-        let http = builder
-            .build()
-            .map_err(|e| CoreError::Network(format!("build jmap client: {e}")))?;
+        let http = build_jmap_http_client(
+            account.proxy.as_deref(),
+            JMAP_HTTP_CONNECT_TIMEOUT,
+            JMAP_HTTP_REQUEST_TIMEOUT,
+        )?;
         Ok(Self {
             account,
             token,
@@ -912,5 +928,81 @@ mod tests {
         assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
         assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Pass);
         assert_eq!(msg.reply_to.as_deref(), Some("ops@reply.example"));
+    }
+
+    fn sample_jmap_account(proxy: Option<&str>, session_url: Option<&str>) -> AccountConfig {
+        AccountConfig {
+            id: AccountId::new("fastmail"),
+            display_name: "Fastmail".to_owned(),
+            email: EmailAddress::new(None, "me@fastmail.com"),
+            color: AccountColor::Purple,
+            protocol: AccountProtocol::Jmap,
+            enabled: true,
+            proxy: proxy.map(str::to_owned),
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: session_url.map(str::to_owned),
+            oauth: None,
+            secret: None,
+            signature: None,
+        }
+    }
+
+    #[test]
+    fn jmap_client_initialization_accepts_valid_config_and_rejects_invalid_proxy() {
+        let default_backend =
+            JmapBackend::new(sample_jmap_account(None, None), SecretValue::new("tok")).unwrap();
+        assert_eq!(
+            default_backend.session_url,
+            "https://api.fastmail.com/jmap/session"
+        );
+        assert!(
+            JmapBackend::new(sample_jmap_account(Some("   "), None), SecretValue::new("tok"))
+                .is_ok()
+        );
+        assert!(
+            JmapBackend::new(
+                sample_jmap_account(Some("http://127.0.0.1:8080"), None),
+                SecretValue::new("tok"),
+            )
+            .is_ok()
+        );
+
+        let err = JmapBackend::new(
+            sample_jmap_account(Some("://bad-proxy"), None),
+            SecretValue::new("tok"),
+        )
+        .err()
+        .expect("invalid proxy URL must return Proxy error");
+        assert!(
+            matches!(err, CoreError::Proxy(_)),
+            "expected CoreError::Proxy, got: {err:?}"
+        );
+        assert_eq!(JMAP_HTTP_CONNECT_TIMEOUT, std::time::Duration::from_secs(15));
+        assert_eq!(JMAP_HTTP_REQUEST_TIMEOUT, std::time::Duration::from_secs(30));
+    }
+
+    #[tokio::test]
+    async fn jmap_http_client_times_out_stalled_endpoint() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        });
+
+        let client = build_jmap_http_client(
+            None,
+            std::time::Duration::from_millis(100),
+            std::time::Duration::from_millis(150),
+        )
+        .unwrap();
+        let err = client
+            .get(format!("http://{addr}/jmap/session"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.is_timeout(), "expected timeout error, got: {err}");
     }
 }

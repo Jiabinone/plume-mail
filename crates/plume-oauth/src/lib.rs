@@ -262,65 +262,121 @@ pub async fn bind_loopback_listener(preferred_port: Option<u16>) -> Result<(TcpL
     Ok((listener, port))
 }
 
+const OAUTH_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const OAUTH_HTTP_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const LOOPBACK_PER_CONN_READ_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Accepts a single OAuth2 redirect callback on a pre-bound loopback listener with a timeout.
 pub async fn accept_loopback_code(
     listener: TcpListener,
     expected_state: &str,
     timeout: std::time::Duration,
 ) -> Result<String> {
-    let (mut sock, _) = tokio::time::timeout(timeout, listener.accept())
-        .await
-        .map_err(|_| CoreError::Auth("oauth authorization timed out waiting for browser".to_owned()))??;
-    let mut buf = vec![0u8; 4096];
-    let n = sock.read(&mut buf).await?;
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let path = req
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
-    let url = Url::parse(&format!("http://localhost{path}"))
-        .map_err(|e| CoreError::Auth(format!("invalid callback url: {e}")))?;
-
-    let mut code = None;
-    let mut state = None;
-    let mut err_code = None;
-    let mut err_desc = None;
-    for (k, v) in url.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => state = Some(v.into_owned()),
-            "error" => err_code = Some(v.into_owned()),
-            "error_description" => err_desc = Some(v.into_owned()),
-            _ => {}
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(CoreError::Auth(
+                "oauth authorization timed out waiting for browser".to_owned(),
+            ));
         }
-    }
 
-    let ok_html = err_code.is_none() && code.is_some();
-    let response_body = if ok_html {
-        "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Plume Mail authorization complete</h2><p>You may close this tab and return to Plume Mail.</p></body></html>"
-    } else {
-        "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Authorization did not complete</h2><p>You may close this tab and return to Plume Mail for details.</p></body></html>"
-    };
-    let http_resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        response_body.len(),
-        response_body
-    );
-    let _ = sock.write_all(http_resp.as_bytes()).await;
+        let (mut sock, _) = tokio::time::timeout(remaining, listener.accept())
+            .await
+            .map_err(|_| {
+                CoreError::Auth("oauth authorization timed out waiting for browser".to_owned())
+            })??;
 
-    if let Some(ec) = err_code {
-        let detail = err_desc.unwrap_or_default();
-        return Err(CoreError::Auth(if detail.is_empty() {
-            format!("oauth provider rejected authorization: {ec}")
+        let read_remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if read_remaining.is_zero() {
+            return Err(CoreError::Auth(
+                "oauth authorization timed out waiting for browser".to_owned(),
+            ));
+        }
+        let read_timeout = read_remaining.min(LOOPBACK_PER_CONN_READ_CAP);
+
+        let mut buf = vec![0u8; 4096];
+        let n = match tokio::time::timeout(read_timeout, sock.read(&mut buf)).await {
+            Ok(Ok(0)) => continue,
+            Ok(Ok(n)) => n,
+            Ok(Err(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                continue;
+            }
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(CoreError::Auth(
+                        "oauth authorization timed out waiting for browser".to_owned(),
+                    ));
+                }
+                continue;
+            }
+        };
+
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let path = req
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .unwrap_or("/");
+        let url = Url::parse(&format!("http://localhost{path}"))
+            .map_err(|e| CoreError::Auth(format!("invalid callback url: {e}")))?;
+
+        if url.path() == "/favicon.ico" {
+            let not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = sock.write_all(not_found.as_bytes()).await;
+            let _ = sock.shutdown().await;
+            continue;
+        }
+
+        let mut code = None;
+        let mut state = None;
+        let mut err_code = None;
+        let mut err_desc = None;
+        for (k, v) in url.query_pairs() {
+            match k.as_ref() {
+                "code" => code = Some(v.into_owned()),
+                "state" => state = Some(v.into_owned()),
+                "error" => err_code = Some(v.into_owned()),
+                "error_description" => err_desc = Some(v.into_owned()),
+                _ => {}
+            }
+        }
+
+        let ok_html = err_code.is_none() && code.is_some();
+        let response_body = if ok_html {
+            "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Plume Mail authorization complete</h2><p>You may close this tab and return to Plume Mail.</p></body></html>"
         } else {
-            format!("oauth provider error ({ec}): {detail}")
-        }));
+            "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Authorization did not complete</h2><p>You may close this tab and return to Plume Mail for details.</p></body></html>"
+        };
+        let http_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            response_body.len(),
+            response_body
+        );
+        let _ = sock.write_all(http_resp.as_bytes()).await;
+        let _ = sock.shutdown().await;
+
+        if let Some(ec) = err_code {
+            let detail = err_desc.unwrap_or_default();
+            return Err(CoreError::Auth(if detail.is_empty() {
+                format!("oauth provider rejected authorization: {ec}")
+            } else {
+                format!("oauth provider error ({ec}): {detail}")
+            }));
+        }
+        if state.as_deref() != Some(expected_state) {
+            return Err(CoreError::Auth("oauth state mismatch".to_owned()));
+        }
+        return code.ok_or_else(|| {
+            CoreError::Auth("oauth callback missing code parameter".to_owned())
+        });
     }
-    if state.as_deref() != Some(expected_state) {
-        return Err(CoreError::Auth("oauth state mismatch".to_owned()));
-    }
-    code.ok_or_else(|| CoreError::Auth("oauth callback missing code parameter".to_owned()))
 }
 
 /// Captures a single OAuth2 redirect callback on a loopback listener (e.g. `127.0.0.1:8765`).
@@ -331,7 +387,8 @@ pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> R
 
 pub fn build_http_client(proxy: Option<&str>) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(OAUTH_HTTP_CONNECT_TIMEOUT)
+        .timeout(OAUTH_HTTP_REQUEST_TIMEOUT)
         .user_agent("Plume/0.1");
     if let Some(p) = proxy.filter(|s| !s.trim().is_empty()) {
         let req_proxy = reqwest::Proxy::all(p)
@@ -400,5 +457,86 @@ mod tests {
 
         let code = server.await.unwrap().unwrap();
         assert_eq!(code, "auth-code-99");
+    }
+
+    #[tokio::test]
+    async fn loopback_listener_ignores_eof_preconnect_and_favicon_then_captures_code() {
+        let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
+        let expected_state = "state-favicon";
+        let server = tokio::spawn(async move {
+            accept_loopback_code(listener, expected_state, std::time::Duration::from_secs(5)).await
+        });
+
+        // 1. Speculative 0-byte EOF preconnect probe
+        let preconnect = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        drop(preconnect);
+
+        // 2. Browser /favicon.ico request must receive 404 Not Found without aborting flow
+        let mut fav_client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        fav_client
+            .write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut fav_resp = vec![0u8; 512];
+        let fav_n = fav_client.read(&mut fav_resp).await.unwrap();
+        let fav_resp_str = String::from_utf8_lossy(&fav_resp[..fav_n]);
+        assert!(
+            fav_resp_str.starts_with("HTTP/1.1 404 Not Found"),
+            "expected 404 response for /favicon.ico, got: {fav_resp_str}"
+        );
+
+        // 3. Real OAuth callback succeeds
+        let mut cb_client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        cb_client
+            .write_all(b"GET /callback?code=real-code-42&state=state-favicon HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut cb_resp = vec![0u8; 512];
+        let _ = cb_client.read(&mut cb_resp).await;
+
+        let code = server.await.unwrap().unwrap();
+        assert_eq!(code, "real-code-42");
+    }
+
+    #[tokio::test]
+    async fn loopback_listener_times_out_silent_client_read() {
+        let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
+        let server = tokio::spawn(async move {
+            accept_loopback_code(listener, "state-timeout", std::time::Duration::from_millis(150))
+                .await
+        });
+
+        // Connect and hold socket open without writing any bytes
+        let _silent = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+
+        let err = tokio::time::timeout(std::time::Duration::from_secs(2), server)
+            .await
+            .expect("accept_loopback_code must not hang on silent client")
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Auth(ref msg) if msg.contains("timed out")),
+            "expected Auth timeout error, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn build_http_client_handles_valid_and_invalid_proxy_urls() {
+        assert!(build_http_client(None).is_ok());
+        assert!(build_http_client(Some("   ")).is_ok());
+        assert!(build_http_client(Some("http://127.0.0.1:8080")).is_ok());
+        let err = build_http_client(Some("://bad-proxy")).unwrap_err();
+        assert!(
+            matches!(err, CoreError::Proxy(_)),
+            "expected Proxy error, got: {err:?}"
+        );
     }
 }

@@ -228,7 +228,8 @@ public struct OfflineQueueSidebarPresentation: Sendable, Equatable {
             secondaryText = nil
             fullSummary = primaryText
         } else {
-            primaryText = L10n.format("offline_queue.sidebar.pending", localeCode: localeCode, snapshot.pendingCount)
+            let effectivePending = snapshot.pendingCount > 0 ? snapshot.pendingCount : snapshot.totalCount
+            primaryText = L10n.format("offline_queue.sidebar.pending", localeCode: localeCode, effectivePending)
             secondaryText = nil
             fullSummary = primaryText
         }

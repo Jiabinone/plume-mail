@@ -300,14 +300,13 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
 
     let largePayload = Data(repeating: 0x7A, count: 512 * 1024)
     do {
+        let runner = UnixRpcRunner(
+            path: sockPath,
+            payload: largePayload,
+            timeoutSeconds: 2.0
+        )
         _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-            let runner = UnixRpcRunner(
-                path: sockPath,
-                payload: largePayload,
-                timeoutSeconds: 2.0,
-                continuation: continuation
-            )
-            runner.start()
+            runner.start(continuation: continuation)
         }
         Issue.record("Expected broken pipe error when peer closed socket")
     } catch let error as PlumeClientError {
@@ -540,4 +539,91 @@ private func waitForClientEof(conn: Int32, timeoutMs: Int32 = 5_000) -> Bool {
     let pollRes = Darwin.poll(&pfd, 1, 50)
     #expect(pollRes == 0)
     #expect(elapsed < 0.5)
+}
+
+@Test func makeSocketTimevalGuardsNonFiniteAndOutOfRangeValues() {
+    let defaultSec = Int(UnixRpcRunner.defaultTimeoutSeconds)
+
+    let nanTv = makeSocketTimeval(seconds: .nan)
+    #expect(nanTv.tv_sec == defaultSec)
+    #expect(nanTv.tv_usec == 0)
+
+    let posInfTv = makeSocketTimeval(seconds: .infinity)
+    #expect(posInfTv.tv_sec == defaultSec)
+    #expect(posInfTv.tv_usec == 0)
+
+    let negInfTv = makeSocketTimeval(seconds: -.infinity)
+    #expect(negInfTv.tv_sec == defaultSec)
+    #expect(negInfTv.tv_usec == 0)
+
+    let hugeTv = makeSocketTimeval(seconds: 1e20)
+    #expect(hugeTv.tv_sec == 86_400)
+    #expect(hugeTv.tv_usec == 0)
+
+    let tinyTv = makeSocketTimeval(seconds: -5.0)
+    #expect(tinyTv.tv_sec == 0)
+    #expect(tinyTv.tv_usec == 1_000)
+}
+
+@Test func unixRpcTaskCancellationAgainstSilentServerUnblocksAndClosesSocketWithinOneSecond() async throws {
+    let sockPath = makeTempSocketPath("rpc-cancel")
+    defer { unlink(sockPath) }
+
+    let listenFd = try bindListeningUnixSocket(at: sockPath)
+    defer { Darwin.close(listenFd) }
+
+    let (receivedReqStream, receivedReqCont) = AsyncStream<Void>.makeStream()
+    let (eofStream, eofCont) = AsyncStream<Bool>.makeStream()
+
+    let server = spawnBackgroundThread {
+        let conn = acceptWithTimeout(listenFd: listenFd)
+        guard conn >= 0 else {
+            receivedReqCont.finish()
+            eofCont.yield(false)
+            eofCont.finish()
+            return
+        }
+        defer { Darwin.close(conn) }
+
+        // Read the incoming RPC line, then stay completely silent until client closes.
+        _ = readLineTestBytes(fd: conn)
+        receivedReqCont.yield(())
+        receivedReqCont.finish()
+
+        eofCont.yield(waitForClientEof(conn: conn))
+        eofCont.finish()
+    }
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath), localSocketTimeoutSeconds: 30.0)
+    let rpcTask = Task {
+        try await client.status()
+    }
+
+    // Wait until the silent server has accepted the connection and read the request.
+    for await _ in receivedReqStream { break }
+
+    let cancelStartedAt = Date()
+    rpcTask.cancel()
+
+    var caughtCancellation = false
+    do {
+        _ = try await rpcTask.value
+        Issue.record("Expected CancellationError when cancelling in-flight Unix RPC")
+    } catch is CancellationError {
+        caughtCancellation = true
+    } catch {
+        Issue.record("Expected CancellationError, got \(error)")
+    }
+    let cancelElapsed = Date().timeIntervalSince(cancelStartedAt)
+
+    var sawEof = false
+    for await gotEof in eofStream {
+        sawEof = gotEof
+        break
+    }
+    await server.value
+
+    #expect(caughtCancellation)
+    #expect(sawEof)
+    #expect(cancelElapsed < 1.0)
 }

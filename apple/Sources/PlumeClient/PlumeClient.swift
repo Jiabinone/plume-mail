@@ -1197,15 +1197,17 @@ public actor PlumeAPIClient {
     }
 
     private func sendOverUnixSocket(path: String, payload: Data) async throws -> Data {
-        let timeoutSeconds = localSocketTimeoutSeconds
-        return try await withCheckedThrowingContinuation { continuation in
-            let runner = UnixRpcRunner(
-                path: path,
-                payload: payload,
-                timeoutSeconds: timeoutSeconds,
-                continuation: continuation
-            )
-            runner.start()
+        let runner = UnixRpcRunner(
+            path: path,
+            payload: payload,
+            timeoutSeconds: localSocketTimeoutSeconds
+        )
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                runner.start(continuation: continuation)
+            }
+        } onCancel: {
+            runner.cancel()
         }
     }
 

@@ -156,4 +156,26 @@ struct ViewPolishRegressionTests {
         #expect(zh?.accessibilityLabel.contains("1 项待同步 · 1 项失败") == true)
         #expect(zh?.accessibilityLabel.contains("查看") == true)
     }
+
+    @Test func sidebarPresentationUsesTotalCountWhenPendingAndFailedAreZero() {
+        let snapshot = OfflineQueueSnapshot(items: [], pendingCount: 0, failedCount: 0, totalCount: 4)
+
+        let en = OfflineQueueSidebarPresentation.make(from: snapshot, localeCode: "en")
+        #expect(en != nil)
+        #expect(en?.isMixed == false)
+        #expect(en?.hasFailed == false)
+        #expect(en?.primaryText == "4 pending sync")
+        #expect(en?.secondaryText == nil)
+        #expect(en?.fullSummary == "4 pending sync")
+        #expect(en?.accessibilityLabel.contains("4 pending sync") == true)
+
+        let zh = OfflineQueueSidebarPresentation.make(from: snapshot, localeCode: "zh-Hans")
+        #expect(zh != nil)
+        #expect(zh?.isMixed == false)
+        #expect(zh?.hasFailed == false)
+        #expect(zh?.primaryText == "4 项待同步")
+        #expect(zh?.secondaryText == nil)
+        #expect(zh?.fullSummary == "4 项待同步")
+        #expect(zh?.accessibilityLabel.contains("4 项待同步") == true)
+    }
 }

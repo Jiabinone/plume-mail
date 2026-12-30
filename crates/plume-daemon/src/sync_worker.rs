@@ -1,5 +1,5 @@
 use crate::{DaemonState, rpc};
-use plume_core::{AccountConfig, AccountId, AccountProtocol, FolderPath, SpecialUse};
+use plume_core::{AccountConfig, AccountId, AccountProtocol, FolderPath, SecretSource, SpecialUse};
 use plume_imap::{IdleEvent, ImapBackend};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,7 +22,9 @@ struct WorkerSignature {
     jmap_session_url: Option<String>,
     oauth_provider: Option<String>,
     oauth_client_id: Option<String>,
+    oauth_client_secret_key: Option<String>,
     oauth_token_file: Option<String>,
+    secret: Option<SecretSource>,
     proxy: Option<String>,
     imap_idle_enabled: bool,
     background_sync_interval_secs: u64,
@@ -43,7 +45,9 @@ impl WorkerSignature {
             jmap_session_url: cfg.jmap_session_url.clone(),
             oauth_provider: cfg.oauth.as_ref().map(|o| o.provider.clone()),
             oauth_client_id: cfg.oauth.as_ref().map(|o| o.client_id.clone()),
+            oauth_client_secret_key: cfg.oauth.as_ref().and_then(|o| o.client_secret_key.clone()),
             oauth_token_file: cfg.oauth.as_ref().map(|o| o.token_file.clone()),
+            secret: cfg.secret.clone(),
             proxy: cfg.proxy.clone(),
             imap_idle_enabled,
             background_sync_interval_secs: interval_secs,
@@ -417,6 +421,38 @@ mod tests {
             base_sig,
             WorkerSignature::from_config(&oauth_provider_changed, true, 120),
             "OAuth provider change must change WorkerSignature"
+        );
+
+        let mut oauth_secret_key_changed = base.clone();
+        oauth_secret_key_changed
+            .oauth
+            .as_mut()
+            .unwrap()
+            .client_secret_key = Some("oauth-secret-key".to_owned());
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&oauth_secret_key_changed, true, 120),
+            "OAuth client_secret_key change must change WorkerSignature"
+        );
+
+        let mut secret_changed = base.clone();
+        secret_changed.secret = Some(SecretSource::Env {
+            var: "PLUME_IMAP_PASSWORD".to_owned(),
+        });
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&secret_changed, true, 120),
+            "Account secret source change must change WorkerSignature"
+        );
+
+        let mut secret_variant_changed = secret_changed.clone();
+        secret_variant_changed.secret = Some(SecretSource::Vault {
+            key_id: "acct-1-password".to_owned(),
+        });
+        assert_ne!(
+            WorkerSignature::from_config(&secret_changed, true, 120),
+            WorkerSignature::from_config(&secret_variant_changed, true, 120),
+            "Switching SecretSource variant must change WorkerSignature"
         );
 
         let mut email_changed = base.clone();

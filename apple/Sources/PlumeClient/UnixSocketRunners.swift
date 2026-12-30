@@ -2,8 +2,10 @@ import Darwin
 import Foundation
 import PlumeModels
 
-private func makeSocketTimeval(seconds: TimeInterval) -> timeval {
-    let clamped = max(0.001, seconds)
+internal func makeSocketTimeval(seconds: TimeInterval) -> timeval {
+    let clamped = seconds.isFinite
+        ? min(max(0.001, seconds), 86_400.0)
+        : UnixRpcRunner.defaultTimeoutSeconds
     var wholeSeconds = Int(clamped)
     var micros = Int32(((clamped - Double(wholeSeconds)) * 1_000_000.0).rounded())
     if micros >= 1_000_000 {
@@ -173,40 +175,90 @@ final class UnixRpcRunner: @unchecked Sendable {
     private let payload: Data
     private let timeoutSeconds: TimeInterval
     private let maxFrameBytes: Int
-    private let continuation: CheckedContinuation<Data, Error>
+    private let lock = NSLock()
+    private var activeFd: Int32 = -1
+    private var cancelled = false
 
     init(
         path: String,
         payload: Data,
         timeoutSeconds: TimeInterval = UnixRpcRunner.defaultTimeoutSeconds,
-        maxFrameBytes: Int = UnixRpcRunner.defaultMaxFrameBytes,
-        continuation: CheckedContinuation<Data, Error>
+        maxFrameBytes: Int = UnixRpcRunner.defaultMaxFrameBytes
     ) {
         self.path = path
         self.payload = payload
         self.timeoutSeconds = timeoutSeconds
         self.maxFrameBytes = maxFrameBytes
-        self.continuation = continuation
     }
 
-    func start() {
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let fd = activeFd
+        if fd >= 0 {
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+        }
+        lock.unlock()
+    }
+
+    private func isCancelled() -> Bool {
+        lock.lock()
+        let value = cancelled
+        lock.unlock()
+        return value
+    }
+
+    func start(continuation: CheckedContinuation<Data, Error>) {
+        if isCancelled() {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
                 let response = try executeRpc()
-                continuation.resume(returning: response)
+                if isCancelled() {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    continuation.resume(returning: response)
+                }
             } catch {
-                continuation.resume(throwing: error)
+                if isCancelled() {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    continuation.resume(throwing: error)
+                }
             }
         }
     }
 
     private func executeRpc() throws -> Data {
+        if isCancelled() {
+            throw CancellationError()
+        }
         let fd = try connectUnixSocket(
             path: path,
             receiveTimeoutSeconds: timeoutSeconds,
             sendTimeoutSeconds: timeoutSeconds
         )
-        defer { Darwin.close(fd) }
+
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            Darwin.close(fd)
+            throw CancellationError()
+        }
+        activeFd = fd
+        lock.unlock()
+
+        defer {
+            lock.lock()
+            let fdToClose = activeFd
+            activeFd = -1
+            lock.unlock()
+            if fdToClose >= 0 {
+                Darwin.close(fdToClose)
+            }
+        }
 
         var framed = payload
         framed.append(0x0A)

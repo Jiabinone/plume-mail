@@ -59,9 +59,239 @@ public enum SecuritySignalKind: String, Codable, Sendable, CaseIterable, Hashabl
     case replyToMismatch = "reply_to_mismatch"
     case punycodeOrHomograph = "punycode_or_homograph"
     case mismatchedLinks = "mismatched_links"
+    case domainPolicySuspicious = "domain_policy_suspicious"
+    case domainPolicyBlocked = "domain_policy_blocked"
 
     public func localizedDescription(localeCode: String) -> String {
         L10n.string("security.signal.\(rawValue)", localeCode: localeCode)
+    }
+}
+
+public enum DomainTrustLevel: String, Codable, Sendable, CaseIterable, Hashable, Identifiable {
+    case trusted
+    case suspicious
+    case blocked
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(localeCode: String) -> String {
+        switch self {
+        case .trusted:
+            return L10n.string("security.policy.level.trusted", localeCode: localeCode)
+        case .suspicious:
+            return L10n.string("security.policy.level.suspicious", localeCode: localeCode)
+        case .blocked:
+            return L10n.string("security.policy.level.blocked", localeCode: localeCode)
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .trusted:
+            return "checkmark.shield.fill"
+        case .suspicious:
+            return "exclamationmark.shield.fill"
+        case .blocked:
+            return "xmark.shield.fill"
+        }
+    }
+}
+
+public struct DomainTrustPolicy: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { domain }
+    public var domain: String
+    public var level: DomainTrustLevel
+    public var note: String
+    public var createdAtTs: Int64
+    public var updatedAtTs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case domain, level, note
+        case createdAtTs = "created_at_ts"
+        case updatedAtTs = "updated_at_ts"
+    }
+
+    public init(
+        domain: String,
+        level: DomainTrustLevel,
+        note: String = "",
+        createdAtTs: Int64 = 0,
+        updatedAtTs: Int64 = 0
+    ) {
+        self.domain = domain
+        self.level = level
+        self.note = note
+        self.createdAtTs = createdAtTs
+        self.updatedAtTs = updatedAtTs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.domain = try c.decode(String.self, forKey: .domain)
+        self.level = try c.decode(DomainTrustLevel.self, forKey: .level)
+        self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        self.createdAtTs = try c.decodeIfPresent(Int64.self, forKey: .createdAtTs) ?? 0
+        self.updatedAtTs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtTs) ?? 0
+    }
+}
+
+public struct TrackerHostStat: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { host }
+    public var host: String
+    public var blockedCount: Int
+    public var messageCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case host
+        case blockedCount = "blocked_count"
+        case messageCount = "message_count"
+    }
+
+    public init(host: String, blockedCount: Int, messageCount: Int) {
+        self.host = host
+        self.blockedCount = blockedCount
+        self.messageCount = messageCount
+    }
+}
+
+public struct PrivacyShieldStats: Codable, Sendable, Hashable {
+    public var totalTrackersBlocked: Int
+    public var messagesScanned: Int
+    public var messagesWithTrackers: Int
+    public var topTrackerHosts: [TrackerHostStat]
+    public var trustedPolicyCount: Int
+    public var suspiciousPolicyCount: Int
+    public var blockedPolicyCount: Int
+
+    public static let empty = PrivacyShieldStats()
+
+    public var totalPolicyCount: Int {
+        trustedPolicyCount + suspiciousPolicyCount + blockedPolicyCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case totalTrackersBlocked = "total_trackers_blocked"
+        case messagesScanned = "messages_scanned"
+        case messagesWithTrackers = "messages_with_trackers"
+        case topTrackerHosts = "top_tracker_hosts"
+        case trustedPolicyCount = "trusted_policy_count"
+        case suspiciousPolicyCount = "suspicious_policy_count"
+        case blockedPolicyCount = "blocked_policy_count"
+    }
+
+    public init(
+        totalTrackersBlocked: Int = 0,
+        messagesScanned: Int = 0,
+        messagesWithTrackers: Int = 0,
+        topTrackerHosts: [TrackerHostStat] = [],
+        trustedPolicyCount: Int = 0,
+        suspiciousPolicyCount: Int = 0,
+        blockedPolicyCount: Int = 0
+    ) {
+        self.totalTrackersBlocked = totalTrackersBlocked
+        self.messagesScanned = messagesScanned
+        self.messagesWithTrackers = messagesWithTrackers
+        self.topTrackerHosts = topTrackerHosts
+        self.trustedPolicyCount = trustedPolicyCount
+        self.suspiciousPolicyCount = suspiciousPolicyCount
+        self.blockedPolicyCount = blockedPolicyCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.totalTrackersBlocked = try c.decodeIfPresent(Int.self, forKey: .totalTrackersBlocked) ?? 0
+        self.messagesScanned = try c.decodeIfPresent(Int.self, forKey: .messagesScanned) ?? 0
+        self.messagesWithTrackers = try c.decodeIfPresent(Int.self, forKey: .messagesWithTrackers) ?? 0
+        self.topTrackerHosts = try c.decodeIfPresent([TrackerHostStat].self, forKey: .topTrackerHosts) ?? []
+        self.trustedPolicyCount = try c.decodeIfPresent(Int.self, forKey: .trustedPolicyCount) ?? 0
+        self.suspiciousPolicyCount = try c.decodeIfPresent(Int.self, forKey: .suspiciousPolicyCount) ?? 0
+        self.blockedPolicyCount = try c.decodeIfPresent(Int.self, forKey: .blockedPolicyCount) ?? 0
+    }
+}
+
+public enum DomainTrustPolicyHelper {
+    /// Validates and normalizes a user-entered domain or email address for a domain policy.
+    /// Returns `nil` when malformed (empty, wildcard, scheme/path/port, IP literal, single-label).
+    public static func normalizeDomainInput(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let forbidden = ["://", "/", "?", "#", "*", ":"]
+        if forbidden.contains(where: { trimmed.contains($0) }) {
+            return nil
+        }
+
+        let hostCandidate: String
+        if trimmed.contains("@") {
+            guard let extracted = extractSenderDomain(from: trimmed) else {
+                return nil
+            }
+            hostCandidate = extracted
+        } else {
+            if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+                return nil
+            }
+            hostCandidate = trimmed
+        }
+
+        let clean = hostCandidate
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+            .lowercased()
+        guard !clean.isEmpty, clean.count <= 253 else { return nil }
+        if isIPv4Literal(clean) {
+            return nil
+        }
+
+        let labels = clean.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2 else { return nil }
+        for label in labels {
+            guard !label.isEmpty, label.count <= 63 else { return nil }
+            guard !label.hasPrefix("-"), !label.hasSuffix("-") else { return nil }
+            for scalar in label.unicodeScalars {
+                let v = scalar.value
+                let isLower = (0x61...0x7A).contains(v)
+                let isDigit = (0x30...0x39).contains(v)
+                let isHyphen = v == 0x2D
+                guard isLower || isDigit || isHyphen else { return nil }
+            }
+        }
+
+        let tld = String(labels[labels.count - 1])
+        let tldAllAlpha = tld.count >= 2 && tld.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) }
+        let tldPunycode = tld.hasPrefix("xn--") && tld.count >= 6
+        guard tldAllAlpha || tldPunycode else { return nil }
+
+        return clean
+    }
+
+    /// Extracts a normalized domain from an email address (e.g. `billing@stripe.com` -> `stripe.com`).
+    public static func extractSenderDomain(from address: String) -> String? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let atIdx = trimmed.lastIndex(of: "@") else { return nil }
+        let afterAt = trimmed[trimmed.index(after: atIdx)...]
+            .trimmingCharacters(in: CharacterSet(charactersIn: " <>\"'."))
+            .lowercased()
+        guard !afterAt.isEmpty, !afterAt.contains("@"),
+              afterAt.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return nil
+        }
+        return afterAt
+    }
+
+    /// Computes a safe, finite proportional bar fraction in `0.0...1.0` without NaN or division by zero.
+    public static func barWidthFraction(count: Int, maxCount: Int) -> Double {
+        guard count > 0, maxCount > 0 else { return 0.0 }
+        let ratio = Double(count) / Double(maxCount)
+        guard ratio.isFinite else { return 0.0 }
+        return min(1.0, max(0.0, ratio))
+    }
+
+    private static func isIPv4Literal(_ candidate: String) -> Bool {
+        let parts = candidate.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { part in
+            guard let num = Int(part), (0...255).contains(num) else { return false }
+            return !part.isEmpty
+        }
     }
 }
 
@@ -108,6 +338,8 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
     public var mismatchedLinks: [MismatchedLink]
     public var blockedTrackerCount: Int
     public var trackerHosts: [String]
+    public var appliedPolicy: DomainTrustLevel?
+    public var policyDomain: String?
 
     public static let empty = MessageSecurityReport()
 
@@ -118,6 +350,8 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
         case mismatchedLinks = "mismatched_links"
         case blockedTrackerCount = "blocked_tracker_count"
         case trackerHosts = "tracker_hosts"
+        case appliedPolicy = "applied_policy"
+        case policyDomain = "policy_domain"
     }
 
     public init(
@@ -127,7 +361,9 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
         signals: [SecuritySignal] = [],
         mismatchedLinks: [MismatchedLink] = [],
         blockedTrackerCount: Int = 0,
-        trackerHosts: [String] = []
+        trackerHosts: [String] = [],
+        appliedPolicy: DomainTrustLevel? = nil,
+        policyDomain: String? = nil
     ) {
         self.auth = auth
         self.replyTo = replyTo
@@ -136,6 +372,8 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
         self.mismatchedLinks = mismatchedLinks
         self.blockedTrackerCount = blockedTrackerCount
         self.trackerHosts = trackerHosts
+        self.appliedPolicy = appliedPolicy
+        self.policyDomain = policyDomain
     }
 
     public init(from decoder: Decoder) throws {
@@ -147,6 +385,8 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
         self.mismatchedLinks = try c.decodeIfPresent([MismatchedLink].self, forKey: .mismatchedLinks) ?? []
         self.blockedTrackerCount = try c.decodeIfPresent(Int.self, forKey: .blockedTrackerCount) ?? 0
         self.trackerHosts = try c.decodeIfPresent([String].self, forKey: .trackerHosts) ?? []
+        self.appliedPolicy = try c.decodeIfPresent(DomainTrustLevel.self, forKey: .appliedPolicy)
+        self.policyDomain = try c.decodeIfPresent(String.self, forKey: .policyDomain)
     }
 }
 

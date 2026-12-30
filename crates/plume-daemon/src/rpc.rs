@@ -37,8 +37,9 @@ use plume_protocol::{
     OutboxCancelParams, OutboxListParams,
     ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcRequest, RpcResponse,
     RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams, SavedSearchDeleteParams,
-    SavedSearchUpsertParams, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
-    SenderProfileParams, SenderVipSetParams, SnoozeSetParams,
+    SavedSearchUpsertParams, SecurityDeletePolicyParams, SecurityListPoliciesParams,
+    SecurityPrivacyStatsParams, SecurityUpsertPolicyParams, SenderPrefAddrParams, SenderPrefResult,
+    SenderPrefUpsertParams, SenderProfileParams, SenderVipSetParams, SnoozeSetParams,
     SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, ThreadMuteParams, TrustSenderParams, UpdateSettingsParams,
@@ -2899,6 +2900,58 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             let db_path = state.db_path();
             match state.store.vacuum_database(Some(db_path)).await {
                 Ok(res) => RpcResponse::ok(id, serde_json::to_value(res).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "security.list_policies" => {
+            let p: SecurityListPoliciesParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.list_domain_policies(p.level).await {
+                Ok(policies) => {
+                    RpcResponse::ok(id, serde_json::to_value(policies).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "security.upsert_policy" => {
+            let p: SecurityUpsertPolicyParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .upsert_domain_policy(p.domain, p.level, p.note, now)
+                .await
+            {
+                Ok(policy) => {
+                    RpcResponse::ok(id, serde_json::to_value(policy).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "security.delete_policy" => {
+            let p: SecurityDeletePolicyParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.delete_domain_policy(p.domain).await {
+                Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "security.privacy_stats" => {
+            let p: SecurityPrivacyStatsParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let limit = p.top_limit.unwrap_or(8);
+            match state.store.get_privacy_shield_stats(limit).await {
+                Ok(stats) => {
+                    RpcResponse::ok(id, serde_json::to_value(stats).unwrap_or(Value::Null))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -8447,6 +8500,96 @@ mod offline_queue_tests {
         )
         .await;
         assert!(null_resp.error.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn security_policy_rpc_demo_seed_crud_and_message_read_integration() {
+        let (state, dir) = build_state(true).await;
+
+        // 1. Demo mode seeds policies and privacy stats
+        let list_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("security.list_policies", Value::Null),
+        )
+        .await;
+        assert!(list_resp.error.is_none());
+        let seeded: Vec<plume_core::DomainTrustPolicy> =
+            serde_json::from_value(list_resp.result.unwrap()).unwrap();
+        assert!(seeded.len() >= 3);
+        assert!(seeded.iter().any(|p| p.domain == "stripe.com" && p.level == plume_core::DomainTrustLevel::Trusted));
+
+        let stats_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("security.privacy_stats", json!({ "top_limit": 5 })),
+        )
+        .await;
+        assert!(stats_resp.error.is_none());
+        let stats: plume_core::PrivacyShieldStats =
+            serde_json::from_value(stats_resp.result.unwrap()).unwrap();
+        assert!(stats.total_trackers_blocked > 0);
+        assert!(stats.messages_scanned > 0);
+        assert!(!stats.top_tracker_hosts.is_empty());
+
+        // 2. Reject invalid domain via RPC
+        let bad_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "security.upsert_policy",
+                json!({ "domain": "*.bad.com", "level": "blocked" }),
+            ),
+        )
+        .await;
+        assert_eq!(bad_resp.error.unwrap().code, ERR_INVALID_PARAMS);
+
+        // 3. Upsert policy for a demo sender domain and verify messages.read reflects it immediately
+        let upsert_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "security.upsert_policy",
+                json!({
+                    "domain": "github.com",
+                    "level": "blocked",
+                    "note": "Temporary test block"
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_resp.error.is_none());
+
+        let messages_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("messages.list", json!({ "limit": 30 })),
+        )
+        .await;
+        let msgs: Vec<MessageSummary> =
+            serde_json::from_value(messages_resp.result.unwrap()).unwrap();
+        if let Some(gh_msg) = msgs
+            .iter()
+            .find(|m| m.from.address.to_ascii_lowercase().ends_with("@github.com"))
+        {
+            let read_resp = dispatch_rpc(
+                &state,
+                RpcRequest::new("messages.read", json!({ "message_id": gh_msg.id })),
+            )
+            .await;
+            let detail: plume_core::MessageDetail =
+                serde_json::from_value(read_resp.result.unwrap()).unwrap();
+            assert_eq!(
+                detail.security.applied_policy,
+                Some(plume_core::DomainTrustLevel::Blocked)
+            );
+            assert_eq!(detail.security.risk_level, plume_core::SecurityRiskLevel::High);
+        }
+
+        // 4. Delete policy via RPC
+        let del_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("security.delete_policy", json!({ "domain": "github.com" })),
+        )
+        .await;
+        assert_eq!(del_resp.result.unwrap()["deleted"], true);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

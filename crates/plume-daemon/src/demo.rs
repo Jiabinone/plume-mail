@@ -1,8 +1,8 @@
 use crate::AccountSyncHealthTelemetry;
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
-    AttachmentMeta, EmailAddress, FolderInfo, FolderPath, MailLabel, MailRule, MessageFlagsUpdate,
-    MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
+    AttachmentMeta, DomainTrustLevel, EmailAddress, FolderInfo, FolderPath, MailLabel, MailRule,
+    MessageFlagsUpdate, MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
     OfflineMutationStatus, ReplyTemplate, RuleAction, RuleActionKind, RuleCondition,
     RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
     SyncHealthReport, SyncHealthState,
@@ -270,6 +270,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_labels_if_empty(store, now).await?;
         seed_demo_ai_cache_if_empty(store).await?;
         seed_demo_offline_queue_if_empty(store, now).await?;
+        seed_demo_security_policies_and_stats_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -1292,6 +1293,96 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_labels_if_empty(store, now).await?;
     seed_demo_ai_cache_if_empty(store).await?;
     seed_demo_offline_queue_if_empty(store, now).await?;
+    seed_demo_security_policies_and_stats_if_empty(store, now).await?;
+
+    Ok(())
+}
+
+async fn seed_demo_security_policies_and_stats_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if store.list_domain_policies(None).await?.is_empty() {
+        let policies = [
+            (
+                "stripe.com",
+                DomainTrustLevel::Trusted,
+                "Verified billing & payment partner",
+                now - 7200,
+            ),
+            (
+                "billing-notice.example",
+                DomainTrustLevel::Suspicious,
+                "Unverified invoice notifications",
+                now - 3600,
+            ),
+            (
+                "tracking-promo.example",
+                DomainTrustLevel::Blocked,
+                "Known aggressive tracking & spoofing domain",
+                now - 1800,
+            ),
+        ];
+        for (domain, level, note, ts) in policies {
+            let _ = store
+                .upsert_domain_policy(domain.to_owned(), level, note.to_owned(), ts)
+                .await;
+        }
+    }
+
+    let stats = store.get_privacy_shield_stats(5).await?;
+    if stats.messages_scanned == 0 {
+        let telemetry: &[(&str, &str, usize, &[&str], i64)] = &[
+            (
+                "gmail:INBOX:106",
+                "gmail",
+                4,
+                &["pixel.mailtrack.io", "open.hubspot.net"],
+                now - 5400,
+            ),
+            (
+                "gmail:INBOX:107",
+                "gmail",
+                3,
+                &["trk.klaviyomail.com"],
+                now - 4800,
+            ),
+            (
+                "gmail:INBOX:108",
+                "gmail",
+                3,
+                &["pixel.mailtrack.io"],
+                now - 4200,
+            ),
+            (
+                "gmail:INBOX:109",
+                "gmail",
+                2,
+                &["open.hubspot.net", "links.iterable.com"],
+                now - 3600,
+            ),
+            (
+                "work:INBOX:205",
+                "work",
+                2,
+                &["t.dripemail2.com"],
+                now - 2400,
+            ),
+            ("gmail:INBOX:110", "gmail", 0, &[], now - 1800),
+            ("work:INBOX:201", "work", 0, &[], now - 1200),
+        ];
+        for (msg_id, acct_id, count, hosts, ts) in telemetry {
+            let _ = store
+                .record_message_tracker_stats(
+                    (*msg_id).to_owned(),
+                    (*acct_id).to_owned(),
+                    *count,
+                    hosts.iter().map(|h| (*h).to_owned()).collect(),
+                    *ts,
+                )
+                .await;
+        }
+    }
 
     Ok(())
 }

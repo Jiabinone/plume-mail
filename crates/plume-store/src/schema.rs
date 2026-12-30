@@ -284,6 +284,28 @@ CREATE INDEX IF NOT EXISTS idx_pending_mutations_status_retry
     ON pending_mutations(status, next_retry_ts);
 CREATE INDEX IF NOT EXISTS idx_pending_mutations_account_msg
     ON pending_mutations(account_id, message_id);
+
+CREATE TABLE IF NOT EXISTS domain_policies (
+    domain TEXT PRIMARY KEY,
+    level TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_domain_policies_level_updated
+    ON domain_policies(level, updated_at_ts DESC, domain ASC);
+
+CREATE TABLE IF NOT EXISTS message_tracker_stats (
+    message_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    blocked_count INTEGER NOT NULL,
+    tracker_hosts_json TEXT NOT NULL,
+    scanned_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_tracker_stats_scanned
+    ON message_tracker_stats(scanned_at_ts DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -448,6 +470,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (9)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (10)",
         [],
     )?;
 

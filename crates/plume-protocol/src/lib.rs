@@ -1,9 +1,9 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
-    AppSettings, FolderPath, MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, OfflineQueueSnapshot, OtpRecord, OutboxId, OutboxItem,
-    ReplyTemplate, RulePreviewResult, SavedSearch, SenderPreference, SmartFolder,
-    SmartFolderCounts, TempMessage,
+    AppSettings, DomainTrustLevel, FolderPath, MailCategory, MailLabel, MailRule,
+    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OfflineQueueSnapshot, OtpRecord,
+    OutboxId, OutboxItem, ReplyTemplate, RulePreviewResult, SavedSearch, SenderPreference,
+    SmartFolder, SmartFolderCounts, TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -783,6 +783,36 @@ pub use plume_core::{
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityListPoliciesParams {
+    #[serde(default)]
+    pub level: Option<DomainTrustLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityUpsertPolicyParams {
+    pub domain: String,
+    pub level: DomainTrustLevel,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityDeletePolicyParams {
+    pub domain: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityPrivacyStatsParams {
+    #[serde(default)]
+    pub top_limit: Option<usize>,
+}
+
+pub use plume_core::{
+    DomainTrustLevel as ProtoDomainTrustLevel, DomainTrustPolicy as ProtoDomainTrustPolicy,
+    PrivacyShieldStats as ProtoPrivacyShieldStats, TrackerHostStat as ProtoTrackerHostStat,
+};
+
 fn default_limit() -> usize {
     50
 }
@@ -1502,5 +1532,61 @@ mod tests {
             DaemonEvent::OfflineQueueUpdated { snapshot } => assert_eq!(snapshot.total_count, 0),
             other => panic!("unexpected event variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn security_policy_rpc_params_roundtrip() {
+        let list_all: SecurityListPoliciesParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(list_all.level.is_none());
+
+        let list_blocked: SecurityListPoliciesParams =
+            serde_json::from_value(serde_json::json!({ "level": "blocked" })).unwrap();
+        assert_eq!(list_blocked.level, Some(DomainTrustLevel::Blocked));
+
+        let upsert: SecurityUpsertPolicyParams = serde_json::from_value(serde_json::json!({
+            "domain": "stripe.com",
+            "level": "trusted",
+            "note": "Billing partner"
+        }))
+        .unwrap();
+        assert_eq!(upsert.domain, "stripe.com");
+        assert_eq!(upsert.level, DomainTrustLevel::Trusted);
+        assert_eq!(upsert.note, "Billing partner");
+
+        let del: SecurityDeletePolicyParams =
+            serde_json::from_value(serde_json::json!({ "domain": "stripe.com" })).unwrap();
+        assert_eq!(del.domain, "stripe.com");
+
+        let stats: SecurityPrivacyStatsParams =
+            serde_json::from_value(serde_json::json!({ "top_limit": 5 })).unwrap();
+        assert_eq!(stats.top_limit, Some(5));
+
+        let sample_stats = plume_core::PrivacyShieldStats {
+            total_trackers_blocked: 12,
+            messages_scanned: 8,
+            messages_with_trackers: 5,
+            top_tracker_hosts: vec![plume_core::TrackerHostStat {
+                host: "pixel.mailtrack.io".to_owned(),
+                blocked_count: 6,
+                message_count: 3,
+            }],
+            trusted_policy_count: 1,
+            suspicious_policy_count: 1,
+            blocked_policy_count: 1,
+        };
+        let policy = plume_core::DomainTrustPolicy {
+            domain: "stripe.com".to_owned(),
+            level: DomainTrustLevel::Trusted,
+            note: "Billing".to_owned(),
+            created_at_ts: 100,
+            updated_at_ts: 100,
+        };
+        let stats_back: plume_core::PrivacyShieldStats =
+            serde_json::from_value(serde_json::to_value(&sample_stats).unwrap()).unwrap();
+        assert_eq!(stats_back, sample_stats);
+        let policy_back: plume_core::DomainTrustPolicy =
+            serde_json::from_value(serde_json::to_value(&policy).unwrap()).unwrap();
+        assert_eq!(policy_back, policy);
     }
 }

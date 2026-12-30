@@ -1,0 +1,138 @@
+import Foundation
+import XCTest
+@testable import PlumeModels
+
+final class DomainTrustPolicyTests: XCTestCase {
+    func testDomainTrustPolicyJSONRoundTrip() throws {
+        let rawJSON = """
+        {
+          "domain": "stripe.com",
+          "level": "trusted",
+          "note": "Verified billing partner",
+          "created_at_ts": 1767000000,
+          "updated_at_ts": 1767000100
+        }
+        """
+        let data = Data(rawJSON.utf8)
+        let decoded = try JSONDecoder().decode(DomainTrustPolicy.self, from: data)
+        XCTAssertEqual(decoded.domain, "stripe.com")
+        XCTAssertEqual(decoded.level, .trusted)
+        XCTAssertEqual(decoded.note, "Verified billing partner")
+        XCTAssertEqual(decoded.createdAtTs, 1_767_000_000)
+        XCTAssertEqual(decoded.updatedAtTs, 1_767_000_100)
+
+        let encoded = try JSONEncoder().encode(decoded)
+        let redecoded = try JSONDecoder().decode(DomainTrustPolicy.self, from: encoded)
+        XCTAssertEqual(redecoded, decoded)
+    }
+
+    func testPrivacyShieldStatsJSONRoundTrip() throws {
+        let rawJSON = """
+        {
+          "total_trackers_blocked": 14,
+          "messages_scanned": 7,
+          "messages_with_trackers": 5,
+          "top_tracker_hosts": [
+            { "host": "pixel.mailtrack.io", "blocked_count": 5, "message_count": 2 },
+            { "host": "open.hubspot.net", "blocked_count": 3, "message_count": 2 }
+          ],
+          "trusted_policy_count": 1,
+          "suspicious_policy_count": 1,
+          "blocked_policy_count": 1
+        }
+        """
+        let decoded = try JSONDecoder().decode(PrivacyShieldStats.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded.totalTrackersBlocked, 14)
+        XCTAssertEqual(decoded.messagesScanned, 7)
+        XCTAssertEqual(decoded.messagesWithTrackers, 5)
+        XCTAssertEqual(decoded.totalPolicyCount, 3)
+        XCTAssertEqual(decoded.topTrackerHosts.count, 2)
+        XCTAssertEqual(decoded.topTrackerHosts[0].host, "pixel.mailtrack.io")
+        XCTAssertEqual(decoded.topTrackerHosts[0].blockedCount, 5)
+    }
+
+    func testMessageSecurityReportPolicyFieldsDecode() throws {
+        let rawJSON = """
+        {
+          "auth": { "spf": "pass", "dkim": "pass", "dmarc": "pass" },
+          "risk_level": "high",
+          "signals": [
+            {
+              "kind": "domain_policy_blocked",
+              "severity": "high",
+              "detail": "Domain 'tracking-promo.example' is blocked by local policy"
+            }
+          ],
+          "mismatched_links": [],
+          "blocked_tracker_count": 2,
+          "tracker_hosts": ["pixel.mailtrack.io"],
+          "applied_policy": "blocked",
+          "policy_domain": "tracking-promo.example"
+        }
+        """
+        let report = try JSONDecoder().decode(MessageSecurityReport.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(report.appliedPolicy, .blocked)
+        XCTAssertEqual(report.policyDomain, "tracking-promo.example")
+        XCTAssertEqual(report.signals.first?.kind, .domainPolicyBlocked)
+        XCTAssertEqual(report.riskLevel, .high)
+    }
+
+    func testNormalizeDomainInputValidation() {
+        XCTAssertEqual(DomainTrustPolicyHelper.normalizeDomainInput("  Stripe.COM. "), "stripe.com")
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("billing@mail.Partner.CO.UK"),
+            "mail.partner.co.uk"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("sub-1.example.org"),
+            "sub-1.example.org"
+        )
+
+        let invalidInputs = [
+            "",
+            "   ",
+            "localhost",
+            "com",
+            "*.example.com",
+            "https://example.com",
+            "example.com/path",
+            "example.com:443",
+            "bad domain.com",
+            "192.168.1.1",
+            "-bad.example.com",
+            "bad-.example.com",
+            "a..b.com",
+            "foo.123",
+        ]
+        for invalid in invalidInputs {
+            XCTAssertNil(
+                DomainTrustPolicyHelper.normalizeDomainInput(invalid),
+                "Expected '\(invalid)' to be rejected"
+            )
+        }
+    }
+
+    func testBarWidthFractionIsSafeAndClamped() {
+        XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 0, maxCount: 0), 0.0)
+        XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 5, maxCount: 0), 0.0)
+        XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: -2, maxCount: 10), 0.0)
+        XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 5, maxCount: 10), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 20, maxCount: 10), 1.0, accuracy: 0.0001)
+        XCTAssertFalse(DomainTrustPolicyHelper.barWidthFraction(count: 0, maxCount: 0).isNaN)
+    }
+
+    func testLocalizedPolicyLabelsExistInEnglishAndChinese() {
+        for locale in ["en", "zh-Hans"] {
+            for level in DomainTrustLevel.allCases {
+                let title = level.localizedTitle(localeCode: locale)
+                XCTAssertFalse(title.isEmpty)
+                XCTAssertFalse(title.hasPrefix("security.policy.level."))
+            }
+            for kind in [SecuritySignalKind.domainPolicySuspicious, .domainPolicyBlocked] {
+                let desc = kind.localizedDescription(localeCode: locale)
+                XCTAssertFalse(desc.isEmpty)
+                XCTAssertFalse(desc.hasPrefix("security.signal."))
+            }
+        }
+    }
+}

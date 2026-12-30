@@ -4,20 +4,21 @@ use crate::{
 };
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountStorageSummary, AccountSyncState, AliasId,
-    AppSettings, AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress,
-    EmailAuthResults, FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailLabel,
-    MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid,
-    OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationItem, OfflineMutationKind,
-    OfflineMutationPayload, OfflineMutationStatus, OfflineQueueSnapshot, OtpRecord, OutboxId,
-    OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction, RuleActionKind,
-    RuleAffectedMessage, RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode,
-    RulePreviewResult, RuleRunResult, SavedSearch, SecurityAnalysisInput, SendRequest,
-    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SpecialUse, StorageBreakdown,
-    SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, VacuumResult,
-    analyze_message_security, classify_attachment, classify_message, coalesce_flag_values,
-    coalesce_label_diff, evaluate_rule, extract_rag_keywords, next_retry_delay_secs,
-    normalize_label, normalize_template_shortcut, parse_authentication_results, parse_search_query,
-    sanitize_email_html, validate_rule,
+    AppSettings, AttachmentCategory, AttachmentMeta, AuthCheckStatus, DomainTrustLevel,
+    DomainTrustPolicy, EmailAddress, EmailAuthResults, FolderInfo, FolderPath,
+    IndexedAttachmentItem, MailCategory, MailLabel, MailRule, MessageDetail, MessageFlagsUpdate,
+    MessageId, MessageSummary, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationItem,
+    OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus, OfflineQueueSnapshot,
+    OtpRecord, OutboxId, OutboxItem, OutboxStatus, PrivacyShieldStats, RagEmailCandidate,
+    ReplyTemplate, RuleAction, RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult,
+    RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult, RuleRunResult, SavedSearch,
+    SecurityAnalysisInput, SendRequest, SenderPreference, SenderProfile, SmartFolder,
+    SmartFolderCounts, SpecialUse, StorageBreakdown, SubscriptionSenderSummary, TempAlias,
+    TempMessage, TrackerHostStat, TriageInput, VacuumResult, analyze_message_security,
+    apply_domain_trust_policy, classify_attachment, classify_message, coalesce_flag_values,
+    coalesce_label_diff, domain_lookup_candidates, evaluate_rule, extract_rag_keywords,
+    next_retry_delay_secs, normalize_label, normalize_policy_domain, normalize_template_shortcut,
+    parse_authentication_results, parse_search_query, sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -52,6 +53,10 @@ pub fn delete_account(conn: &mut Connection, account_id: &AccountId) -> StoreRes
     )?;
     conn.execute(
         "DELETE FROM outbox WHERE account_id = ?1",
+        params![account_id.as_str()],
+    )?;
+    conn.execute(
+        "DELETE FROM message_tracker_stats WHERE account_id = ?1",
         params![account_id.as_str()],
     )?;
     conn.execute(
@@ -363,7 +368,7 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
     };
 
     let parsed_auth = parse_authentication_results(input.authentication_results.as_deref());
-    let security_report = analyze_message_security(&SecurityAnalysisInput {
+    let mut security_report = analyze_message_security(&SecurityAnalysisInput {
         auth: parsed_auth,
         from_name: input.from_name.as_deref(),
         from_addr: &input.from_addr,
@@ -372,6 +377,9 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
         blocked_tracker_count: 0,
         tracker_hosts: Vec::new(),
     });
+    if let Ok(Some(policy)) = resolve_domain_policy_for_sender(&tx, &input.from_addr) {
+        apply_domain_trust_policy(&mut security_report, Some(&policy));
+    }
     let auth_spf_col = (parsed_auth.spf != AuthCheckStatus::None).then_some(parsed_auth.spf.as_str());
     let auth_dkim_col = (parsed_auth.dkim != AuthCheckStatus::None).then_some(parsed_auth.dkim.as_str());
     let auth_dmarc_col = (parsed_auth.dmarc != AuthCheckStatus::None).then_some(parsed_auth.dmarc.as_str());
@@ -923,15 +931,25 @@ pub fn get_message_detail(
             .map(AuthCheckStatus::parse_loose)
             .unwrap_or(AuthCheckStatus::None),
     };
-    let security = analyze_message_security(&SecurityAnalysisInput {
+    let mut security = analyze_message_security(&SecurityAnalysisInput {
         auth,
         from_name: summary.from.name.as_deref(),
         from_addr: &summary.from.address,
         reply_to: reply_to_addr.as_deref(),
         html_body: html_body.as_deref(),
         blocked_tracker_count,
-        tracker_hosts,
+        tracker_hosts: tracker_hosts.clone(),
     });
+    let active_policy = resolve_domain_policy_for_sender(conn, &summary.from.address)?;
+    apply_domain_trust_policy(&mut security, active_policy.as_ref());
+    let _ = record_message_tracker_stats(
+        conn,
+        summary.id.as_str(),
+        summary.account_id.as_str(),
+        blocked_tracker_count,
+        &tracker_hosts,
+        now_unix(),
+    );
 
     Ok(MessageDetail {
         summary,
@@ -6782,6 +6800,249 @@ pub fn force_retry_offline_mutations(
 pub fn discard_offline_mutation(conn: &mut Connection, id: &str) -> StoreResult<bool> {
     let changed = conn.execute("DELETE FROM pending_mutations WHERE id = ?1", [id])?;
     Ok(changed > 0)
+}
+
+fn row_to_domain_policy(row: &Row<'_>) -> rusqlite::Result<DomainTrustPolicy> {
+    let level_raw: String = row.get(1)?;
+    let level = DomainTrustLevel::parse_strict(&level_raw).unwrap_or(DomainTrustLevel::Suspicious);
+    Ok(DomainTrustPolicy {
+        domain: row.get(0)?,
+        level,
+        note: row.get(2)?,
+        created_at_ts: row.get(3)?,
+        updated_at_ts: row.get(4)?,
+    })
+}
+
+pub fn list_domain_policies(
+    conn: &Connection,
+    level_filter: Option<DomainTrustLevel>,
+) -> StoreResult<Vec<DomainTrustPolicy>> {
+    if let Some(level) = level_filter {
+        let mut stmt = conn.prepare(
+            "SELECT domain, level, note, created_at_ts, updated_at_ts
+             FROM domain_policies
+             WHERE level = ?1
+             ORDER BY updated_at_ts DESC, domain ASC",
+        )?;
+        let rows = stmt
+            .query_map([level.as_str()], row_to_domain_policy)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT domain, level, note, created_at_ts, updated_at_ts
+             FROM domain_policies
+             ORDER BY updated_at_ts DESC, domain ASC",
+        )?;
+        let rows = stmt
+            .query_map([], row_to_domain_policy)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}
+
+pub fn upsert_domain_policy(
+    conn: &mut Connection,
+    raw_domain: &str,
+    level: DomainTrustLevel,
+    note: &str,
+    now_ts: i64,
+) -> StoreResult<DomainTrustPolicy> {
+    let domain = normalize_policy_domain(raw_domain).map_err(StoreError::InvalidState)?;
+    let clean_note = note.trim().to_owned();
+    let existing_created: Option<i64> = conn
+        .query_row(
+            "SELECT created_at_ts FROM domain_policies WHERE domain = ?1",
+            [&domain],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let created_at_ts = existing_created.unwrap_or(now_ts);
+
+    conn.execute(
+        "INSERT INTO domain_policies (domain, level, note, created_at_ts, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(domain) DO UPDATE SET
+             level = excluded.level,
+             note = excluded.note,
+             updated_at_ts = excluded.updated_at_ts",
+        params![domain, level.as_str(), clean_note, created_at_ts, now_ts],
+    )?;
+
+    Ok(DomainTrustPolicy {
+        domain,
+        level,
+        note: clean_note,
+        created_at_ts,
+        updated_at_ts: now_ts,
+    })
+}
+
+pub fn delete_domain_policy(conn: &mut Connection, raw_domain: &str) -> StoreResult<bool> {
+    let domain = normalize_policy_domain(raw_domain).map_err(StoreError::InvalidState)?;
+    let changed = conn.execute("DELETE FROM domain_policies WHERE domain = ?1", [domain])?;
+    Ok(changed > 0)
+}
+
+/// Resolves the most-specific active [`DomainTrustPolicy`] for a sender address or domain.
+///
+/// Exact domain matches take precedence over parent domain matches (e.g. `mail.partner.com`
+/// overrides `partner.com`). Public suffixes are never matched.
+pub fn resolve_domain_policy_for_sender(
+    conn: &Connection,
+    sender_or_domain: &str,
+) -> StoreResult<Option<DomainTrustPolicy>> {
+    let Ok(normalized) = normalize_policy_domain(sender_or_domain) else {
+        return Ok(None);
+    };
+    let candidates = domain_lookup_candidates(&normalized);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT domain, level, note, created_at_ts, updated_at_ts
+         FROM domain_policies
+         WHERE domain = ?1",
+    )?;
+    for candidate in candidates {
+        if let Some(policy) = stmt
+            .query_row([&candidate], row_to_domain_policy)
+            .optional()?
+        {
+            return Ok(Some(policy));
+        }
+    }
+    Ok(None)
+}
+
+pub fn record_message_tracker_stats(
+    conn: &mut Connection,
+    message_id: &str,
+    account_id: &str,
+    blocked_count: usize,
+    tracker_hosts: &[String],
+    scanned_at_ts: i64,
+) -> StoreResult<()> {
+    let mut normalized_hosts: Vec<String> = tracker_hosts
+        .iter()
+        .map(|h| h.trim().trim_matches('.').to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    normalized_hosts.sort();
+    normalized_hosts.dedup();
+    let hosts_json = serde_json::to_string(&normalized_hosts)?;
+    conn.execute(
+        "INSERT INTO message_tracker_stats (
+            message_id, account_id, blocked_count, tracker_hosts_json, scanned_at_ts
+         ) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(message_id) DO UPDATE SET
+             account_id = excluded.account_id,
+             blocked_count = excluded.blocked_count,
+             tracker_hosts_json = excluded.tracker_hosts_json,
+             scanned_at_ts = excluded.scanned_at_ts",
+        params![
+            message_id,
+            account_id,
+            blocked_count as i64,
+            hosts_json,
+            scanned_at_ts
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn get_privacy_shield_stats(
+    conn: &Connection,
+    top_limit: usize,
+) -> StoreResult<PrivacyShieldStats> {
+    let mut total_trackers_blocked: u64 = 0;
+    let mut messages_scanned: u64 = 0;
+    let mut messages_with_trackers: u64 = 0;
+    let mut host_totals: std::collections::HashMap<String, (u64, u64)> =
+        std::collections::HashMap::new();
+
+    {
+        let mut stmt = conn.prepare(
+            "SELECT blocked_count, tracker_hosts_json FROM message_tracker_stats",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let blocked_raw: i64 = row.get(0)?;
+            let blocked = blocked_raw.max(0) as u64;
+            let hosts_json: String = row.get(1)?;
+            let hosts: Vec<String> = serde_json::from_str(&hosts_json).unwrap_or_default();
+
+            messages_scanned += 1;
+            total_trackers_blocked += blocked;
+            if blocked > 0 {
+                messages_with_trackers += 1;
+            }
+            if !hosts.is_empty() && blocked > 0 {
+                if hosts.len() == 1 {
+                    let entry = host_totals.entry(hosts[0].clone()).or_insert((0, 0));
+                    entry.0 += blocked;
+                    entry.1 += 1;
+                } else {
+                    let host_count = hosts.len() as u64;
+                    let base = (blocked / host_count).max(1);
+                    let remainder = blocked.saturating_sub(base * host_count);
+                    for (idx, host) in hosts.into_iter().enumerate() {
+                        let extra = if (idx as u64) < remainder { 1 } else { 0 };
+                        let entry = host_totals.entry(host).or_insert((0, 0));
+                        entry.0 += base + extra;
+                        entry.1 += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut top_tracker_hosts: Vec<TrackerHostStat> = host_totals
+        .into_iter()
+        .map(|(host, (blocked_count, message_count))| TrackerHostStat {
+            host,
+            blocked_count,
+            message_count,
+        })
+        .collect();
+    top_tracker_hosts.sort_by(|a, b| {
+        b.blocked_count
+            .cmp(&a.blocked_count)
+            .then_with(|| a.host.cmp(&b.host))
+    });
+    let effective_limit = if top_limit == 0 { 8 } else { top_limit.min(50) };
+    top_tracker_hosts.truncate(effective_limit);
+
+    let mut trusted_policy_count = 0usize;
+    let mut suspicious_policy_count = 0usize;
+    let mut blocked_policy_count = 0usize;
+    {
+        let mut stmt = conn.prepare("SELECT level, COUNT(*) FROM domain_policies GROUP BY level")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let level: String = row.get(0)?;
+            let count: i64 = row.get(1)?;
+            match DomainTrustLevel::parse_strict(&level) {
+                Some(DomainTrustLevel::Trusted) => trusted_policy_count = count.max(0) as usize,
+                Some(DomainTrustLevel::Suspicious) => {
+                    suspicious_policy_count = count.max(0) as usize
+                }
+                Some(DomainTrustLevel::Blocked) => blocked_policy_count = count.max(0) as usize,
+                None => {}
+            }
+        }
+    }
+
+    Ok(PrivacyShieldStats {
+        total_trackers_blocked,
+        messages_scanned,
+        messages_with_trackers,
+        top_tracker_hosts,
+        trusted_policy_count,
+        suspicious_policy_count,
+        blocked_policy_count,
+    })
 }
 
 #[cfg(test)]
@@ -13948,5 +14209,128 @@ mod tests {
             !complete_offline_mutation(&mut conn, &mv2_initial.id, Some(mv2_claimed.updated_at_ts))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn schema_v10_domain_policies_crud_precedence_and_tracker_stats() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        // Idempotent second initialization
+        crate::schema::initialize_schema(&conn).unwrap();
+
+        let version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 10);
+
+        // Upsert parent & subdomain policies
+        let parent = upsert_domain_policy(
+            &mut conn,
+            "Partner.COM",
+            DomainTrustLevel::Trusted,
+            "Verified partner",
+            1000,
+        )
+        .unwrap();
+        assert_eq!(parent.domain, "partner.com");
+        assert_eq!(parent.created_at_ts, 1000);
+
+        let sub = upsert_domain_policy(
+            &mut conn,
+            "promo.partner.com",
+            DomainTrustLevel::Blocked,
+            "Marketing subdomain blocked",
+            1010,
+        )
+        .unwrap();
+        assert_eq!(sub.level, DomainTrustLevel::Blocked);
+
+        // Update preserves created_at_ts
+        let parent_updated = upsert_domain_policy(
+            &mut conn,
+            "partner.com",
+            DomainTrustLevel::Trusted,
+            "Updated note",
+            1020,
+        )
+        .unwrap();
+        assert_eq!(parent_updated.created_at_ts, 1000);
+        assert_eq!(parent_updated.updated_at_ts, 1020);
+        assert_eq!(parent_updated.note, "Updated note");
+
+        // Exact match wins over parent match
+        let resolved_sub =
+            resolve_domain_policy_for_sender(&conn, "deals@promo.partner.com")
+                .unwrap()
+                .unwrap();
+        assert_eq!(resolved_sub.domain, "promo.partner.com");
+        assert_eq!(resolved_sub.level, DomainTrustLevel::Blocked);
+
+        let resolved_parent =
+            resolve_domain_policy_for_sender(&conn, "billing@eu.partner.com")
+                .unwrap()
+                .unwrap();
+        assert_eq!(resolved_parent.domain, "partner.com");
+        assert_eq!(resolved_parent.level, DomainTrustLevel::Trusted);
+
+        // Invalid domain rejected
+        assert!(
+            upsert_domain_policy(&mut conn, "*.evil.com", DomainTrustLevel::Blocked, "", 1030)
+                .is_err()
+        );
+
+        // Filter listing
+        let all = list_domain_policies(&conn, None).unwrap();
+        assert_eq!(all.len(), 2);
+        let blocked_only = list_domain_policies(&conn, Some(DomainTrustLevel::Blocked)).unwrap();
+        assert_eq!(blocked_only.len(), 1);
+        assert_eq!(blocked_only[0].domain, "promo.partner.com");
+
+        // Record tracker telemetry and verify deterministic top_tracker_hosts ordering
+        record_message_tracker_stats(
+            &mut conn,
+            "acc:INBOX:1",
+            "acc",
+            3,
+            &["pixel.mailtrack.io".to_owned()],
+            2000,
+        )
+        .unwrap();
+        record_message_tracker_stats(
+            &mut conn,
+            "acc:INBOX:2",
+            "acc",
+            2,
+            &["open.hubspot.net".to_owned(), "a.tracker.net".to_owned()],
+            2010,
+        )
+        .unwrap();
+        record_message_tracker_stats(
+            &mut conn,
+            "acc:INBOX:3",
+            "acc",
+            0,
+            &[],
+            2020,
+        )
+        .unwrap();
+
+        let stats = get_privacy_shield_stats(&conn, 5).unwrap();
+        assert_eq!(stats.total_trackers_blocked, 5);
+        assert_eq!(stats.messages_scanned, 3);
+        assert_eq!(stats.messages_with_trackers, 2);
+        assert_eq!(stats.trusted_policy_count, 1);
+        assert_eq!(stats.blocked_policy_count, 1);
+        assert_eq!(stats.suspicious_policy_count, 0);
+        assert_eq!(stats.top_tracker_hosts.len(), 3);
+        assert_eq!(stats.top_tracker_hosts[0].host, "pixel.mailtrack.io");
+        assert_eq!(stats.top_tracker_hosts[0].blocked_count, 3);
+        // Tie-breaker: host ascending ("a.tracker.net" before "open.hubspot.net")
+        assert_eq!(stats.top_tracker_hosts[1].host, "a.tracker.net");
+        assert_eq!(stats.top_tracker_hosts[2].host, "open.hubspot.net");
+
+        // Delete policy
+        assert!(delete_domain_policy(&mut conn, "promo.partner.com").unwrap());
+        assert!(!delete_domain_policy(&mut conn, "promo.partner.com").unwrap());
     }
 }

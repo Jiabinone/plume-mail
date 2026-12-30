@@ -57,9 +57,10 @@ pub use search::{
 };
 pub use secret::{SecretValue, Vault};
 pub use security::{
-    AuthCheckStatus, EmailAuthResults, MessageSecurityReport, MismatchedLink,
-    SecurityAnalysisInput, SecurityRiskLevel, SecuritySignal, SecuritySignalKind,
-    analyze_message_security, parse_authentication_results, parse_mailbox,
+    AuthCheckStatus, DomainTrustLevel, DomainTrustPolicy, EmailAuthResults, MessageSecurityReport,
+    MismatchedLink, PrivacyShieldStats, SecurityAnalysisInput, SecurityRiskLevel, SecuritySignal,
+    SecuritySignalKind, TrackerHostStat, analyze_message_security, apply_domain_trust_policy,
+    domain_lookup_candidates, normalize_policy_domain, parse_authentication_results, parse_mailbox,
 };
 pub use templates::*;
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};

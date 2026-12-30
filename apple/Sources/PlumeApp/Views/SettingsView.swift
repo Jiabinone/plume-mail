@@ -1967,6 +1967,8 @@ private struct PrivacySettingsTab: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
+                PrivacyPolicyDashboardView(store: store)
+
                 SettingsSectionCard(
                     title: store.l("settings.privacy.section"),
                     footer: store.l("settings.privacy.block_remote_hint")

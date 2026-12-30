@@ -1,0 +1,431 @@
+import PlumeClient
+import PlumeModels
+import SwiftUI
+
+struct PrivacyPolicyDashboardView: View {
+    @Bindable var store: AppStore
+    @Environment(\.plumePalette) private var palette
+
+    private enum PolicyFilter: String, CaseIterable, Identifiable {
+        case all
+        case trusted
+        case suspicious
+        case blocked
+
+        var id: String { rawValue }
+
+        var trustLevel: DomainTrustLevel? {
+            switch self {
+            case .all: return nil
+            case .trusted: return .trusted
+            case .suspicious: return .suspicious
+            case .blocked: return .blocked
+            }
+        }
+    }
+
+    @State private var stats: PrivacyShieldStats = .empty
+    @State private var policies: [DomainTrustPolicy] = []
+    @State private var selectedFilter: PolicyFilter = .all
+    @State private var newDomain: String = ""
+    @State private var newLevel: DomainTrustLevel = .trusted
+    @State private var newNote: String = ""
+    @State private var validationError: String? = nil
+    @State private var isLoading: Bool = false
+    @State private var isSubmitting: Bool = false
+
+    private var filteredPolicies: [DomainTrustPolicy] {
+        guard let target = selectedFilter.trustLevel else { return policies }
+        return policies.filter { $0.level == target }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+            privacyShieldOverviewCard
+            domainPoliciesCard
+        }
+        .task {
+            await reloadAll()
+        }
+    }
+
+    // MARK: - Privacy Shield Overview
+
+    private var privacyShieldOverviewCard: some View {
+        SettingsSectionCard(
+            title: store.l("privacy.dashboard.shield_section"),
+            footer: store.l("privacy.dashboard.shield_footer")
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                HStack(spacing: PlumeMetrics.space2 + 2) {
+                    kpiTile(
+                        title: store.l("privacy.dashboard.kpi.trackers_blocked"),
+                        value: "\(stats.totalTrackersBlocked)",
+                        icon: "eye.slash.fill",
+                        tint: palette.accentDanger
+                    )
+                    kpiTile(
+                        title: store.l("privacy.dashboard.kpi.messages_scanned"),
+                        value: "\(stats.messagesScanned)",
+                        icon: "envelope.badge.shield.half.filled",
+                        tint: palette.accentPrimary
+                    )
+                    kpiTile(
+                        title: store.l("privacy.dashboard.kpi.active_policies"),
+                        value: "\(stats.totalPolicyCount)",
+                        icon: "checkmark.shield.fill",
+                        tint: palette.accentSuccess
+                    )
+                }
+
+                SettingsRowDivider()
+
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                    HStack {
+                        Text(store.l("privacy.dashboard.top_hosts_title"))
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer()
+                        Button {
+                            Task { await reloadAll() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(store.l("privacy.dashboard.refresh"))
+                                    .plumeFont(PlumeTypography.timestamp)
+                            }
+                            .foregroundStyle(palette.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isLoading)
+                    }
+
+                    if stats.topTrackerHosts.isEmpty {
+                        Text(store.l("privacy.dashboard.top_hosts_empty"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkTertiary)
+                            .padding(.vertical, PlumeMetrics.space1)
+                    } else {
+                        let maxHits = stats.topTrackerHosts.map(\.blockedCount).max() ?? 1
+                        VStack(spacing: 8) {
+                            ForEach(stats.topTrackerHosts) { stat in
+                                trackerHostRow(stat, maxCount: maxHits)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func kpiTile(title: String, value: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(palette.inkPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .fill(palette.surfaceSubtle.opacity(0.75))
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private func trackerHostRow(_ stat: TrackerHostStat, maxCount: Int) -> some View {
+        let fraction = DomainTrustPolicyHelper.barWidthFraction(count: stat.blockedCount, maxCount: maxCount)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(stat.host)
+                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(store.lf("privacy.dashboard.host_hits", Int64(stat.blockedCount), Int64(stat.messageCount)))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(palette.surfaceSubtle)
+                        .frame(height: 5)
+                    Capsule()
+                        .fill(palette.accentDanger.opacity(0.75))
+                        .frame(width: max(6, geo.size.width * fraction), height: 5)
+                }
+            }
+            .frame(height: 5)
+        }
+    }
+
+    // MARK: - Domain Trust Policies
+
+    private var domainPoliciesCard: some View {
+        SettingsSectionCard(
+            title: store.lf("privacy.dashboard.policies_section", Int64(policies.count)),
+            footer: store.l("privacy.dashboard.policies_footer")
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                addPolicyForm
+
+                SettingsRowDivider()
+
+                Picker("", selection: $selectedFilter) {
+                    Text(store.l("security.policy.filter.all")).tag(PolicyFilter.all)
+                    Text(DomainTrustLevel.trusted.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .tag(PolicyFilter.trusted)
+                    Text(DomainTrustLevel.suspicious.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .tag(PolicyFilter.suspicious)
+                    Text(DomainTrustLevel.blocked.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .tag(PolicyFilter.blocked)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                if filteredPolicies.isEmpty {
+                    VStack(spacing: PlumeMetrics.space2) {
+                        ZStack {
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+                                .fill(palette.surfaceSubtle)
+                                .frame(width: 38, height: 38)
+                            Image(systemName: "checkmark.shield")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Text(store.l("privacy.dashboard.policies_empty_title"))
+                            .plumeFont(PlumeTypography.cardTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(store.l("privacy.dashboard.policies_empty_desc"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 360)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, PlumeMetrics.space3)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(filteredPolicies.enumerated()), id: \.element.id) { idx, policy in
+                            if idx > 0 {
+                                SettingsRowDivider()
+                                    .padding(.vertical, 6)
+                            }
+                            policyRow(policy)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var addPolicyForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField(store.l("privacy.dashboard.domain_placeholder"), text: $newDomain)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5))
+                    .onChange(of: newDomain) { _, _ in
+                        if validationError != nil {
+                            validationError = nil
+                        }
+                    }
+                    .onSubmit {
+                        Task { await submitNewPolicy() }
+                    }
+
+                Picker("", selection: $newLevel) {
+                    ForEach(DomainTrustLevel.allCases) { level in
+                        Text(level.localizedTitle(localeCode: store.effectiveLocaleCode))
+                            .tag(level)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 112)
+
+                Button(store.l("privacy.dashboard.add_policy")) {
+                    Task { await submitNewPolicy() }
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
+                .disabled(isSubmitting || newDomain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            TextField(store.l("privacy.dashboard.note_placeholder"), text: $newNote)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .onSubmit {
+                    Task { await submitNewPolicy() }
+                }
+
+            if let err = validationError {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5))
+                    Text(err)
+                        .plumeFont(PlumeTypography.timestamp)
+                }
+                .foregroundStyle(palette.accentDanger)
+            }
+        }
+    }
+
+    private func policyRow(_ policy: DomainTrustPolicy) -> some View {
+        HStack(alignment: .center, spacing: PlumeMetrics.space2 + 2) {
+            Image(systemName: policy.level.symbolName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(color(for: policy.level))
+                .frame(width: 22)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(policy.domain)
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !policy.note.isEmpty {
+                    Text(policy.note)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
+            Spacer(minLength: PlumeMetrics.space2)
+
+            Menu {
+                ForEach(DomainTrustLevel.allCases) { level in
+                    Button {
+                        Task { await updatePolicyLevel(policy, to: level) }
+                    } label: {
+                        Label(
+                            level.localizedTitle(localeCode: store.effectiveLocaleCode),
+                            systemImage: level.symbolName
+                        )
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(policy.level.localizedTitle(localeCode: store.effectiveLocaleCode))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+                .foregroundStyle(color(for: policy.level))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                        .fill(softBackground(for: policy.level))
+                )
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                        .strokeBorder(color(for: policy.level).opacity(0.25), lineWidth: 1)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            Button(store.l("action.remove"), role: .destructive) {
+                Task { await deletePolicy(policy.domain) }
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .destructive, compact: true))
+        }
+    }
+
+    // MARK: - Helpers & Actions
+
+    private func color(for level: DomainTrustLevel) -> Color {
+        switch level {
+        case .trusted: return palette.accentSuccess
+        case .suspicious: return palette.accentWarning
+        case .blocked: return palette.accentDanger
+        }
+    }
+
+    private func softBackground(for level: DomainTrustLevel) -> Color {
+        switch level {
+        case .trusted: return palette.accentSuccessSoft
+        case .suspicious: return palette.accentWarningSoft
+        case .blocked: return palette.accentDangerSoft
+        }
+    }
+
+    private func reloadAll() async {
+        isLoading = true
+        defer { isLoading = false }
+        async let fetchedStats = try? store.client.privacyShieldStats(topLimit: 6)
+        async let fetchedPolicies = try? store.client.listDomainTrustPolicies(level: nil)
+        if let s = await fetchedStats {
+            stats = s
+        }
+        if let p = await fetchedPolicies {
+            policies = p
+        }
+    }
+
+    private func submitNewPolicy() async {
+        guard let normalized = DomainTrustPolicyHelper.normalizeDomainInput(newDomain) else {
+            validationError = store.l("privacy.dashboard.invalid_domain")
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        do {
+            _ = try await store.client.upsertDomainTrustPolicy(
+                domain: normalized,
+                level: newLevel,
+                note: newNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            newDomain = ""
+            newNote = ""
+            validationError = nil
+            await reloadAll()
+        } catch {
+            validationError = error.localizedDescription
+        }
+    }
+
+    private func updatePolicyLevel(_ policy: DomainTrustPolicy, to level: DomainTrustLevel) async {
+        guard policy.level != level else { return }
+        do {
+            _ = try await store.client.upsertDomainTrustPolicy(
+                domain: policy.domain,
+                level: level,
+                note: policy.note
+            )
+            await reloadAll()
+        } catch {
+            validationError = error.localizedDescription
+        }
+    }
+
+    private func deletePolicy(_ domain: String) async {
+        do {
+            _ = try await store.client.deleteDomainTrustPolicy(domain: domain)
+            await reloadAll()
+        } catch {
+            validationError = error.localizedDescription
+        }
+    }
+}

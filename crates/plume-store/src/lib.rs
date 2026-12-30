@@ -3,13 +3,14 @@ pub mod schema;
 
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
-    AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
-    MailCategory, MailLabel, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationItem, OfflineMutationPayload,
-    OfflineMutationStatus, OfflineQueueSnapshot, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
-    RagEmailCandidate, ReplyTemplate, RuleApplyMessageResult, RulePreviewResult, RuleRunResult,
-    SavedSearch, SendRequest, SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts,
-    StorageBreakdown, SubscriptionSenderSummary, TempAlias, TempMessage, VacuumResult,
+    AttachmentCategory, AttachmentMeta, DomainTrustLevel, DomainTrustPolicy, FolderInfo,
+    FolderPath, IndexedAttachmentItem, MailCategory, MailLabel, MailRule, MessageDetail,
+    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS,
+    OfflineMutationItem, OfflineMutationPayload, OfflineMutationStatus, OfflineQueueSnapshot,
+    OtpRecord, OutboxId, OutboxItem, OutboxStatus, PrivacyShieldStats, RagEmailCandidate,
+    ReplyTemplate, RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SavedSearch,
+    SendRequest, SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, StorageBreakdown,
+    SubscriptionSenderSummary, TempAlias, TempMessage, VacuumResult,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -1006,6 +1007,59 @@ impl Store {
 
     pub async fn discard_offline_mutation(&self, id: String) -> StoreResult<bool> {
         self.exec(move |conn| ops::discard_offline_mutation(conn, &id))
+            .await
+    }
+
+    pub async fn list_domain_policies(
+        &self,
+        level_filter: Option<DomainTrustLevel>,
+    ) -> StoreResult<Vec<DomainTrustPolicy>> {
+        self.exec(move |conn| ops::list_domain_policies(conn, level_filter))
+            .await
+    }
+
+    pub async fn upsert_domain_policy(
+        &self,
+        domain: String,
+        level: DomainTrustLevel,
+        note: String,
+        now_ts: i64,
+    ) -> StoreResult<DomainTrustPolicy> {
+        self.exec(move |conn| ops::upsert_domain_policy(conn, &domain, level, &note, now_ts))
+            .await
+    }
+
+    pub async fn delete_domain_policy(&self, domain: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_domain_policy(conn, &domain))
+            .await
+    }
+
+    pub async fn record_message_tracker_stats(
+        &self,
+        message_id: String,
+        account_id: String,
+        blocked_count: usize,
+        tracker_hosts: Vec<String>,
+        scanned_at_ts: i64,
+    ) -> StoreResult<()> {
+        self.exec(move |conn| {
+            ops::record_message_tracker_stats(
+                conn,
+                &message_id,
+                &account_id,
+                blocked_count,
+                &tracker_hosts,
+                scanned_at_ts,
+            )
+        })
+        .await
+    }
+
+    pub async fn get_privacy_shield_stats(
+        &self,
+        top_limit: usize,
+    ) -> StoreResult<PrivacyShieldStats> {
+        self.exec(move |conn| ops::get_privacy_shield_stats(conn, top_limit))
             .await
     }
 }

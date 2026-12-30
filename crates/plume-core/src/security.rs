@@ -321,6 +321,91 @@ pub enum SecuritySignalKind {
     PunycodeOrHomograph,
     /// HTML anchor visible text claims a different host than its `href` destination.
     MismatchedLinks,
+    /// Sender domain is explicitly marked as suspicious by a local Domain Trust Policy.
+    DomainPolicySuspicious,
+    /// Sender domain is explicitly blocked by a local Domain Trust Policy.
+    DomainPolicyBlocked,
+}
+
+/// User-configured trust classification for a sender domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DomainTrustLevel {
+    /// Partner or internal domain: suppresses benign Reply-To/display-name false positives
+    /// while strictly preserving hard auth/IDN/link-mismatch defenses.
+    Trusted,
+    /// Domain flagged for caution: elevates message risk to at least `Caution`.
+    Suspicious,
+    /// Domain flagged as abusive or impersonated: elevates message risk to `High`.
+    Blocked,
+}
+
+impl DomainTrustLevel {
+    /// Returns the canonical snake_case string representation for storage.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trusted => "trusted",
+            Self::Suspicious => "suspicious",
+            Self::Blocked => "blocked",
+        }
+    }
+
+    /// Strictly parses a canonical domain trust level string.
+    pub fn parse_strict(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "trusted" => Some(Self::Trusted),
+            "suspicious" => Some(Self::Suspicious),
+            "blocked" => Some(Self::Blocked),
+            _ => None,
+        }
+    }
+}
+
+/// Persistent domain trust rule configured by the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainTrustPolicy {
+    /// Normalized lowercase domain (e.g. `stripe.com` or `mail.partner.co.uk`).
+    pub domain: String,
+    /// Applied trust classification.
+    pub level: DomainTrustLevel,
+    /// Optional user note explaining why this rule exists.
+    #[serde(default)]
+    pub note: String,
+    /// Unix timestamp (seconds) when the policy was created.
+    pub created_at_ts: i64,
+    /// Unix timestamp (seconds) when the policy was last updated.
+    pub updated_at_ts: i64,
+}
+
+/// Aggregated tracker-blocking statistics for a single tracker hostname.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackerHostStat {
+    /// Normalized tracker hostname (e.g. `pixel.mailtrack.io`).
+    pub host: String,
+    /// Total tracking requests/pixels neutralized for this host.
+    pub blocked_count: u64,
+    /// Number of scanned messages containing this tracker host.
+    pub message_count: u64,
+}
+
+/// Aggregated Privacy Shield analytics returned by `security.privacy_stats`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PrivacyShieldStats {
+    /// Cumulative number of remote trackers blocked across scanned messages.
+    pub total_trackers_blocked: u64,
+    /// Total number of messages scanned for tracker telemetry.
+    pub messages_scanned: u64,
+    /// Number of scanned messages that contained at least one blocked tracker.
+    pub messages_with_trackers: u64,
+    /// Most frequent tracker hosts ordered by `blocked_count` desc, then `host` asc.
+    #[serde(default)]
+    pub top_tracker_hosts: Vec<TrackerHostStat>,
+    /// Count of active `Trusted` domain policies.
+    pub trusted_policy_count: usize,
+    /// Count of active `Suspicious` domain policies.
+    pub suspicious_policy_count: usize,
+    /// Count of active `Blocked` domain policies.
+    pub blocked_policy_count: usize,
 }
 
 /// Individual security finding attached to a [`MessageSecurityReport`].
@@ -371,6 +456,12 @@ pub struct MessageSecurityReport {
     /// Deduplicated tracker hostnames blocked during HTML sanitization.
     #[serde(default)]
     pub tracker_hosts: Vec<String>,
+    /// Active domain trust policy level applied to this message, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_policy: Option<DomainTrustLevel>,
+    /// Normalized domain of the policy rule that matched this sender, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_domain: Option<String>,
 }
 
 /// Inputs required to run deterministic local security analysis on a message.
@@ -1073,7 +1164,221 @@ pub fn analyze_message_security(input: &SecurityAnalysisInput<'_>) -> MessageSec
         mismatched_links,
         blocked_tracker_count: input.blocked_tracker_count,
         tracker_hosts: input.tracker_hosts.clone(),
+        applied_policy: None,
+        policy_domain: None,
     }
+}
+
+/// Validates and normalizes a domain or email address for a [`DomainTrustPolicy`].
+///
+/// Extracts the host if an email address or RFC 5322 mailbox is provided, trims whitespace,
+/// lowercases ASCII, strips leading/trailing dots, and rejects empty strings, wildcards,
+/// URLs/schemes/paths, spaces, IP literals, and single-label or malformed hostnames.
+pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Domain cannot be empty".to_owned());
+    }
+    if trimmed.contains("://")
+        || trimmed.contains('/')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains('*')
+        || trimmed.contains(':')
+    {
+        return Err("Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned());
+    }
+
+    let host_candidate = if trimmed.contains('@') {
+        if let Some((_, addr)) = {
+            let (name, addr) = parse_mailbox(trimmed);
+            addr.map(|a| (name, a))
+        } {
+            let (_, dom) = addr
+                .rsplit_once('@')
+                .ok_or_else(|| "Invalid email address".to_owned())?;
+            dom.to_owned()
+        } else {
+            return Err("Invalid email address".to_owned());
+        }
+    } else {
+        if trimmed.chars().any(char::is_whitespace) {
+            return Err("Domain cannot contain whitespace".to_owned());
+        }
+        trimmed.to_owned()
+    };
+
+    let clean = host_candidate
+        .trim()
+        .trim_matches('.')
+        .to_ascii_lowercase();
+    if clean.is_empty() || clean.len() > 253 {
+        return Err("Invalid domain length".to_owned());
+    }
+    if clean.parse::<std::net::IpAddr>().is_ok() {
+        return Err("IP addresses are not supported as domain policies".to_owned());
+    }
+
+    let labels: Vec<&str> = clean.split('.').collect();
+    if labels.len() < 2 {
+        return Err("Domain must include at least two labels (e.g. example.com)".to_owned());
+    }
+    for label in &labels {
+        if label.is_empty() || label.len() > 63 {
+            return Err("Domain contains an empty or overly long label".to_owned());
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err("Domain labels cannot start or end with a hyphen".to_owned());
+        }
+        if !label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err("Domain contains unsupported characters".to_owned());
+        }
+    }
+
+    let tld = labels[labels.len() - 1];
+    let valid_tld = (tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_lowercase()))
+        || (tld.starts_with("xn--") && tld.len() >= 6);
+    if !valid_tld {
+        return Err("Domain must end with a valid top-level domain".to_owned());
+    }
+
+    Ok(clean)
+}
+
+/// Returns ordered domain lookup candidates from most-specific to least-specific,
+/// stopping before single-label TLDs and common multi-part public suffixes (e.g. `com.cn`, `co.uk`).
+pub fn domain_lookup_candidates(domain: &str) -> Vec<String> {
+    let clean = domain.trim().trim_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = clean.split('.').filter(|s| !s.is_empty()).collect();
+    if labels.len() < 2 {
+        return Vec::new();
+    }
+
+    let last_two = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]);
+    let min_labels = if MULTIPART_PUBLIC_SUFFIXES.contains(&last_two.as_str()) {
+        3
+    } else {
+        2
+    };
+    if labels.len() < min_labels {
+        return Vec::new();
+    }
+
+    let mut out = Vec::with_capacity(labels.len() - min_labels + 1);
+    for start in 0..=(labels.len() - min_labels) {
+        out.push(labels[start..].join("."));
+    }
+    out
+}
+
+fn is_hard_security_signal(kind: SecuritySignalKind) -> bool {
+    matches!(
+        kind,
+        SecuritySignalKind::DmarcFail
+            | SecuritySignalKind::SpfFail
+            | SecuritySignalKind::DkimFail
+            | SecuritySignalKind::PunycodeOrHomograph
+            | SecuritySignalKind::MismatchedLinks
+    )
+}
+
+/// Deterministically applies a [`DomainTrustPolicy`] to an evaluated [`MessageSecurityReport`].
+///
+/// Safety invariants:
+/// - `Trusted` suppresses benign soft signals (`ReplyToMismatch`, `DisplayNameSpoof`) ONLY when
+///   no hard authentication, Punycode/IDN, or link-mismatch failure exists. It **never** removes
+///   or downgrades `SPF`/`DKIM`/`DMARC` failures, Punycode/homograph warnings, or mismatched links.
+/// - `Suspicious` appends a `DomainPolicySuspicious` signal and elevates risk to at least `Caution`.
+/// - `Blocked` appends a `DomainPolicyBlocked` signal and elevates risk to `High`.
+pub fn apply_domain_trust_policy(
+    report: &mut MessageSecurityReport,
+    policy: Option<&DomainTrustPolicy>,
+) {
+    report.signals.retain(|s| {
+        !matches!(
+            s.kind,
+            SecuritySignalKind::DomainPolicySuspicious | SecuritySignalKind::DomainPolicyBlocked
+        )
+    });
+
+    let Some(policy) = policy else {
+        report.applied_policy = None;
+        report.policy_domain = None;
+        report.risk_level = report
+            .signals
+            .iter()
+            .map(|s| s.severity)
+            .max()
+            .unwrap_or(SecurityRiskLevel::None);
+        return;
+    };
+
+    report.applied_policy = Some(policy.level);
+    report.policy_domain = Some(policy.domain.clone());
+
+    match policy.level {
+        DomainTrustLevel::Trusted => {
+            let has_hard_failure = report
+                .signals
+                .iter()
+                .any(|s| is_hard_security_signal(s.kind))
+                || report.auth.spf == AuthCheckStatus::Fail
+                || report.auth.dkim == AuthCheckStatus::Fail
+                || report.auth.dmarc == AuthCheckStatus::Fail
+                || !report.mismatched_links.is_empty();
+
+            if !has_hard_failure {
+                report.signals.retain(|s| {
+                    !matches!(
+                        s.kind,
+                        SecuritySignalKind::ReplyToMismatch | SecuritySignalKind::DisplayNameSpoof
+                    )
+                });
+            }
+        }
+        DomainTrustLevel::Suspicious => {
+            let detail = if policy.note.trim().is_empty() {
+                format!("Domain '{}' is marked suspicious by local policy", policy.domain)
+            } else {
+                format!(
+                    "Domain '{}' is marked suspicious by local policy: {}",
+                    policy.domain,
+                    policy.note.trim()
+                )
+            };
+            report.signals.push(SecuritySignal {
+                kind: SecuritySignalKind::DomainPolicySuspicious,
+                severity: SecurityRiskLevel::Caution,
+                detail,
+            });
+        }
+        DomainTrustLevel::Blocked => {
+            let detail = if policy.note.trim().is_empty() {
+                format!("Domain '{}' is blocked by local policy", policy.domain)
+            } else {
+                format!(
+                    "Domain '{}' is blocked by local policy: {}",
+                    policy.domain,
+                    policy.note.trim()
+                )
+            };
+            report.signals.push(SecuritySignal {
+                kind: SecuritySignalKind::DomainPolicyBlocked,
+                severity: SecurityRiskLevel::High,
+                detail,
+            });
+        }
+    }
+
+    report.risk_level = report
+        .signals
+        .iter()
+        .map(|s| s.severity)
+        .max()
+        .unwrap_or(SecurityRiskLevel::None);
 }
 
 #[cfg(test)]
@@ -1515,6 +1820,8 @@ mod tests {
             }],
             blocked_tracker_count: 2,
             tracker_hosts: vec!["track.example.com".to_owned()],
+            applied_policy: None,
+            policy_domain: None,
         };
         let val = serde_json::to_value(&report).expect("serialize report");
         assert_eq!(val["auth"]["spf"], "softfail");
@@ -1530,5 +1837,235 @@ mod tests {
         let roundtrip: MessageSecurityReport =
             serde_json::from_value(val).expect("deserialize report");
         assert_eq!(roundtrip, report);
+    }
+
+    #[test]
+    fn normalizes_policy_domains_and_rejects_invalid_inputs() {
+        assert_eq!(
+            normalize_policy_domain("  Stripe.COM. ").unwrap(),
+            "stripe.com"
+        );
+        assert_eq!(
+            normalize_policy_domain("billing@mail.Partner.CO.UK").unwrap(),
+            "mail.partner.co.uk"
+        );
+        assert_eq!(
+            normalize_policy_domain("Support <support@sub-1.example.org>").unwrap(),
+            "sub-1.example.org"
+        );
+        assert_eq!(
+            normalize_policy_domain(".example.com.").unwrap(),
+            "example.com"
+        );
+
+        for invalid in [
+            "",
+            "   ",
+            "localhost",
+            "com",
+            "*.example.com",
+            "https://example.com",
+            "example.com/path",
+            "example.com:443",
+            "bad domain.com",
+            "192.168.1.1",
+            "[::1]",
+            "-bad.example.com",
+            "bad-.example.com",
+            "a..b.com",
+            "user@",
+            "@",
+            "foo.123",
+        ] {
+            assert!(
+                normalize_policy_domain(invalid).is_err(),
+                "expected '{invalid}' to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn computes_domain_lookup_candidates_without_public_suffixes() {
+        assert_eq!(
+            domain_lookup_candidates("a.b.partner.com"),
+            vec!["a.b.partner.com", "b.partner.com", "partner.com"]
+        );
+        assert_eq!(
+            domain_lookup_candidates("mail.corp.com.cn"),
+            vec!["mail.corp.com.cn", "corp.com.cn"]
+        );
+        assert_eq!(
+            domain_lookup_candidates("stripe.com"),
+            vec!["stripe.com"]
+        );
+    }
+
+    #[test]
+    fn trusted_policy_suppresses_benign_reply_to_and_display_noise() {
+        let mut report = analyze_message_security(&SecurityAnalysisInput {
+            auth: EmailAuthResults {
+                spf: AuthCheckStatus::Pass,
+                dkim: AuthCheckStatus::Pass,
+                dmarc: AuthCheckStatus::Pass,
+            },
+            from_name: Some("Partner Billing"),
+            from_addr: "billing@partner.com",
+            reply_to: Some("support@partner-helpdesk.io"),
+            ..Default::default()
+        });
+        assert_eq!(report.risk_level, SecurityRiskLevel::Caution);
+        assert!(report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch));
+
+        let trusted = DomainTrustPolicy {
+            domain: "partner.com".to_owned(),
+            level: DomainTrustLevel::Trusted,
+            note: "Official partner".to_owned(),
+            created_at_ts: 100,
+            updated_at_ts: 100,
+        };
+        apply_domain_trust_policy(&mut report, Some(&trusted));
+        assert_eq!(report.applied_policy, Some(DomainTrustLevel::Trusted));
+        assert_eq!(report.policy_domain.as_deref(), Some("partner.com"));
+        assert_eq!(report.risk_level, SecurityRiskLevel::None);
+        assert!(report.signals.is_empty());
+    }
+
+    #[test]
+    fn trusted_policy_never_suppresses_hard_phishing_or_auth_failures() {
+        let trusted = DomainTrustPolicy {
+            domain: "stripe.com".to_owned(),
+            level: DomainTrustLevel::Trusted,
+            note: "Verified partner".to_owned(),
+            created_at_ts: 100,
+            updated_at_ts: 100,
+        };
+
+        // 1. DMARC fail must NEVER be suppressed
+        let mut dmarc_report = analyze_message_security(&SecurityAnalysisInput {
+            auth: EmailAuthResults {
+                spf: AuthCheckStatus::Pass,
+                dkim: AuthCheckStatus::Pass,
+                dmarc: AuthCheckStatus::Fail,
+            },
+            from_addr: "billing@stripe.com",
+            ..Default::default()
+        });
+        apply_domain_trust_policy(&mut dmarc_report, Some(&trusted));
+        assert_eq!(dmarc_report.risk_level, SecurityRiskLevel::High);
+        assert!(dmarc_report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::DmarcFail));
+
+        // 2. Single SPF fail must NEVER be suppressed
+        let mut spf_report = analyze_message_security(&SecurityAnalysisInput {
+            auth: EmailAuthResults {
+                spf: AuthCheckStatus::Fail,
+                dkim: AuthCheckStatus::Pass,
+                dmarc: AuthCheckStatus::Pass,
+            },
+            from_addr: "billing@stripe.com",
+            ..Default::default()
+        });
+        apply_domain_trust_policy(&mut spf_report, Some(&trusted));
+        assert_eq!(spf_report.risk_level, SecurityRiskLevel::Caution);
+        assert!(spf_report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::SpfFail));
+
+        // 3. Single DKIM fail must NEVER be suppressed
+        let mut dkim_report = analyze_message_security(&SecurityAnalysisInput {
+            auth: EmailAuthResults {
+                spf: AuthCheckStatus::Pass,
+                dkim: AuthCheckStatus::Fail,
+                dmarc: AuthCheckStatus::Pass,
+            },
+            from_addr: "billing@stripe.com",
+            ..Default::default()
+        });
+        apply_domain_trust_policy(&mut dkim_report, Some(&trusted));
+        assert_eq!(dkim_report.risk_level, SecurityRiskLevel::Caution);
+        assert!(dkim_report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::DkimFail));
+
+        // 4. Punycode / homograph must NEVER be suppressed
+        let mut idn_report = analyze_message_security(&SecurityAnalysisInput {
+            from_addr: "billing@stripe.com",
+            html_body: Some(r#"<a href="https://xn--pypal-4ve.com/login">Verify</a>"#),
+            ..Default::default()
+        });
+        apply_domain_trust_policy(&mut idn_report, Some(&trusted));
+        assert_eq!(idn_report.risk_level, SecurityRiskLevel::High);
+        assert!(idn_report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph));
+
+        // 5. Deceptive mismatched link must NEVER be suppressed
+        let mut link_report = analyze_message_security(&SecurityAnalysisInput {
+            from_addr: "billing@stripe.com",
+            html_body: Some(r#"<a href="https://evil.example/steal">https://stripe.com/pay</a>"#),
+            ..Default::default()
+        });
+        apply_domain_trust_policy(&mut link_report, Some(&trusted));
+        assert_eq!(link_report.risk_level, SecurityRiskLevel::High);
+        assert!(link_report
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::MismatchedLinks));
+    }
+
+    #[test]
+    fn suspicious_and_blocked_policies_elevate_risk_and_record_signal() {
+        let mut clean = analyze_message_security(&SecurityAnalysisInput {
+            auth: EmailAuthResults {
+                spf: AuthCheckStatus::Pass,
+                dkim: AuthCheckStatus::Pass,
+                dmarc: AuthCheckStatus::Pass,
+            },
+            from_addr: "alerts@sketchy.example",
+            ..Default::default()
+        });
+        assert_eq!(clean.risk_level, SecurityRiskLevel::None);
+
+        let suspicious = DomainTrustPolicy {
+            domain: "sketchy.example".to_owned(),
+            level: DomainTrustLevel::Suspicious,
+            note: "Repeated cold outreach".to_owned(),
+            created_at_ts: 100,
+            updated_at_ts: 100,
+        };
+        apply_domain_trust_policy(&mut clean, Some(&suspicious));
+        assert_eq!(clean.risk_level, SecurityRiskLevel::Caution);
+        assert_eq!(clean.applied_policy, Some(DomainTrustLevel::Suspicious));
+        assert!(clean
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious));
+
+        let blocked = DomainTrustPolicy {
+            domain: "sketchy.example".to_owned(),
+            level: DomainTrustLevel::Blocked,
+            note: "Confirmed spammer".to_owned(),
+            created_at_ts: 100,
+            updated_at_ts: 200,
+        };
+        apply_domain_trust_policy(&mut clean, Some(&blocked));
+        assert_eq!(clean.risk_level, SecurityRiskLevel::High);
+        assert_eq!(clean.applied_policy, Some(DomainTrustLevel::Blocked));
+        assert!(!clean
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious));
+        assert!(clean
+            .signals
+            .iter()
+            .any(|s| s.kind == SecuritySignalKind::DomainPolicyBlocked));
     }
 }

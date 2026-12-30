@@ -831,7 +831,9 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             from_addr: "digest@cloudweekly.example".to_owned(),
             to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
             cc: vec![],
-            date_ts: now - 2 * 86_400,
+            // Keep clearly outside the default 48h briefing window so clock-second
+            // boundaries right after seeding cannot flip candidate inclusion.
+            date_ts: now - (2 * 86_400 + 3_600),
             snippet: "Top stories: running SQLite WAL at the edge, Rust async cancellation pitfalls, and FinOps benchmarks.".to_owned(),
             text_body: "Cloud Weekly #214\n\nTop stories this week:\n1. Zero-downtime SQLite WAL replication patterns\n2. Avoiding async cancellation bugs in Rust network services\n3. 2026 ARM64 spot instance cost benchmarks.\n\nUnsubscribe anytime with one click.".to_owned(),
             html_body: None,

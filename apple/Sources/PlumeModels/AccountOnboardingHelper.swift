@@ -188,10 +188,18 @@ public enum AccountOnboardingHelper {
             guard trailing.isEmpty else {
                 return EmailAddress(name: nil, address: token)
             }
-            let name = token[..<open]
+            var name = token[..<open]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.count >= 2, name.first == "\"", name.last == "\"" {
+                name = String(name.dropFirst().dropLast())
+                    .replacingOccurrences(of: "\\\"", with: "\"")
+                    .replacingOccurrences(of: "\\\\", with: "\\")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                name = name
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             let addr = token[token.index(after: open)..<close]
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return EmailAddress(name: name.isEmpty ? nil : name, address: addr)
@@ -199,9 +207,95 @@ public enum AccountOnboardingHelper {
         return EmailAddress(name: nil, address: token)
     }
 
+    /// Splits a comma/semicolon-delimited recipient list while respecting RFC 5322
+    /// double-quoted display names (e.g. `"Doe, Jane" <jane@acme.com>`) and angle-bracketed addresses.
+    public static func splitRecipientList(_ raw: String) -> [String] {
+        var segments: [String] = []
+        var current = ""
+        var inQuotes = false
+        var escaped = false
+        var angleDepth = 0
+
+        for ch in raw {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" && inQuotes {
+                current.append(ch)
+                escaped = true
+                continue
+            }
+            if ch == "\"" {
+                inQuotes.toggle()
+                current.append(ch)
+                continue
+            }
+            if !inQuotes {
+                if ch == "<" {
+                    angleDepth += 1
+                    current.append(ch)
+                    continue
+                }
+                if ch == ">" && angleDepth > 0 {
+                    angleDepth -= 1
+                    current.append(ch)
+                    continue
+                }
+                if (ch == "," || ch == ";") && angleDepth == 0 {
+                    let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        segments.append(trimmed)
+                    }
+                    current = ""
+                    continue
+                }
+            }
+            current.append(ch)
+        }
+
+        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            segments.append(tail)
+        }
+        return segments
+    }
+
+    /// Returns true if `raw` contains an unquoted, outside-angle-bracket `,` or `;` delimiter.
+    public static func hasUnquotedRecipientDelimiter(_ raw: String) -> Bool {
+        var inQuotes = false
+        var escaped = false
+        var angleDepth = 0
+
+        for ch in raw {
+            if escaped {
+                escaped = false
+                continue
+            }
+            if ch == "\\" && inQuotes {
+                escaped = true
+                continue
+            }
+            if ch == "\"" {
+                inQuotes.toggle()
+                continue
+            }
+            if !inQuotes {
+                if ch == "<" {
+                    angleDepth += 1
+                } else if ch == ">" && angleDepth > 0 {
+                    angleDepth -= 1
+                } else if (ch == "," || ch == ";") && angleDepth == 0 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     public static func parseRecipientAddresses(_ raw: String) -> [EmailAddress] {
-        raw.split(whereSeparator: { $0 == "," || $0 == ";" })
-            .compactMap { parseRecipientAddress(String($0)) }
+        splitRecipientList(raw).compactMap { parseRecipientAddress($0) }
     }
 
     public static func detectPreset(forEmail email: String, in presets: [ProviderPreset]) -> ProviderPreset? {

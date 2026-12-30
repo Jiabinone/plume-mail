@@ -63,8 +63,14 @@ public struct LocalDraftSnapshot: Codable, Sendable, Equatable, Identifiable, Ha
                 .first { !$0.isEmpty } ?? ""
         }
 
-        guard candidate.count > maxLength, maxLength > 1 else {
+        guard maxLength > 0 else {
+            return ""
+        }
+        guard candidate.count > maxLength else {
             return candidate
+        }
+        if maxLength == 1 {
+            return String(candidate.prefix(1))
         }
         return String(candidate.prefix(maxLength - 1)) + "…"
     }

@@ -164,7 +164,9 @@ struct MainSplitView: View {
                     case .archive:
                         await store.archiveMessage(summary)
                     case .star:
-                        await store.toggleStar(summary)
+                        if !summary.isStarred {
+                            await store.toggleStar(summary)
+                        }
                     case .snoozeOneHour:
                         await store.snoozeMessage(summary, hours: 1)
                     case .open:

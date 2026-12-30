@@ -92,6 +92,7 @@ pub struct DaemonState {
     pub oauth_sessions: Mutex<HashMap<String, OAuthSessionEntry>>,
     pub active_ai_streams: Mutex<HashMap<String, ActiveAiStream>>,
     pub label_sync_locks: std::sync::Mutex<HashMap<AccountId, Arc<Mutex<()>>>>,
+    pub offline_queue_lock: Mutex<()>,
     pub sync_health: std::sync::Mutex<HashMap<AccountId, AccountSyncHealthTelemetry>>,
 }
 
@@ -224,6 +225,23 @@ pub async fn run_daemon(
     if config.demo_mode {
         demo::seed_demo_data(&store).await?;
         demo::seed_demo_attachment_cache(&attachment_cache_dir);
+    } else {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        match store.requeue_stale_retrying_mutations(None, now).await {
+            Ok(recovered) if recovered > 0 => {
+                tracing::info!(
+                    recovered,
+                    "recovered stale retrying offline mutations on daemon startup"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "failed to recover stale retrying offline mutations on daemon startup"
+                );
+            }
+        }
     }
 
     let (events_tx, _) = broadcast::channel(512);
@@ -245,6 +263,7 @@ pub async fn run_daemon(
         oauth_sessions: Mutex::new(HashMap::new()),
         active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
     });
 
@@ -440,6 +459,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -542,6 +562,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -624,6 +645,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -809,6 +831,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -907,6 +930,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1050,6 +1074,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1292,6 +1317,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1521,6 +1547,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1710,6 +1737,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1809,6 +1837,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -1930,6 +1959,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -2036,6 +2066,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -2208,6 +2239,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -2442,6 +2474,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -2625,6 +2658,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         let mut demo_rx = demo_state.events_tx.subscribe();
@@ -2700,6 +2734,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -2841,6 +2876,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         demo::seed_demo_data(&state.store).await.unwrap();
@@ -2936,6 +2972,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3036,6 +3073,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3240,6 +3278,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3376,6 +3415,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3526,6 +3566,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3647,6 +3688,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3785,6 +3827,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -3959,6 +4002,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -4088,6 +4132,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -4385,6 +4430,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -4563,6 +4609,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -4642,6 +4689,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5031,6 +5079,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5124,6 +5173,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5264,6 +5314,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5538,6 +5589,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5619,6 +5671,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5693,6 +5746,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -5820,6 +5874,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -6034,6 +6089,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -6224,6 +6280,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -6331,6 +6388,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -6743,6 +6801,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -6927,6 +6986,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7126,6 +7186,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7284,6 +7345,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7504,6 +7566,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7609,6 +7672,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7725,6 +7789,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -7927,6 +7992,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8047,6 +8113,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8174,6 +8241,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8344,6 +8412,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8447,6 +8516,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8578,6 +8648,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -8781,6 +8852,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -9002,6 +9074,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -9371,6 +9444,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        offline_queue_lock: Mutex::new(()),
         sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -9538,6 +9612,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
             label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
             sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -9660,6 +9735,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
             label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
             sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
@@ -9838,6 +9914,7 @@ mod tests {
                 oauth_sessions: Mutex::new(HashMap::new()),
                 active_ai_streams: Mutex::new(HashMap::new()),
                 label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+                offline_queue_lock: Mutex::new(()),
                 sync_health: std::sync::Mutex::new(HashMap::new()),
             });
 

@@ -334,3 +334,25 @@ private func makeMessage(
     #expect(MenuBarNotificationL10n.format("menubar.feedback.marked_all_read", localeCode: "en", Int64(3)) == "Marked 3 as read")
     #expect(MenuBarNotificationL10n.format("menubar.feedback.marked_all_read", localeCode: "zh-Hans", Int64(3)) == "已将 3 封标为已读")
 }
+
+@Test func menuBarTriageFilterUnreadMergesNewlyMarkedUnreadFromMessages() {
+    let existingRecent = makeMessage(id: "u-recent", dateTs: 2000, isRead: false)
+    let newlyMarkedUnreadInMessages = makeMessage(id: "u-fresh-in-list", dateTs: 3000, isRead: false)
+    let readInMessages = makeMessage(id: "r-read", dateTs: 4000, isRead: true)
+    let draftInMessages = makeMessage(id: "d-draft", dateTs: 5000, isRead: false, isDraft: true)
+
+    let filtered = MenuBarTriageFilter.filter(
+        messages: [newlyMarkedUnreadInMessages, readInMessages, draftInMessages],
+        recentUnread: [existingRecent],
+        tab: .unread,
+        limit: 5
+    )
+
+    #expect(filtered.map(\.id) == ["u-fresh-in-list", "u-recent"])
+
+    let counts = MenuBarTriageFilter.counts(
+        messages: [newlyMarkedUnreadInMessages, readInMessages, draftInMessages],
+        recentUnread: [existingRecent]
+    )
+    #expect(counts.unread == 2)
+}

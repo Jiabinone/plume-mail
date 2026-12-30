@@ -341,5 +341,82 @@ private func makeSummary(
     #expect(preview.hasSuffix("…"))
 }
 
+@Test func contactFormattedRecipientEscapesDelimitersAndRoundTripsThroughParser() {
+    let commaContact = ContactSuggestion(email: "jane@acme.com", displayName: "Doe, Jane")
+    let semicolonContact = ContactSuggestion(email: "ops@acme.com", displayName: "Ops; EMEA <Team>\r\n")
+    let quotedContact = ContactSuggestion(email: "bob@acme.com", displayName: "Bob \"B\" Smith")
+
+    #expect(commaContact.formattedRecipient == "\"Doe, Jane\" <jane@acme.com>")
+    #expect(semicolonContact.formattedRecipient == "\"Ops; EMEA Team\" <ops@acme.com>")
+    #expect(quotedContact.formattedRecipient == "\"Bob \\\"B\\\" Smith\" <bob@acme.com>")
+
+    let combined = [
+        commaContact.formattedRecipient,
+        semicolonContact.formattedRecipient,
+        quotedContact.formattedRecipient,
+        "plain@acme.com",
+    ].joined(separator: ", ")
+
+    let parsed = AccountOnboardingHelper.parseRecipientAddresses(combined)
+    #expect(parsed.count == 4)
+    #expect(parsed[0] == EmailAddress(name: "Doe, Jane", address: "jane@acme.com"))
+    #expect(parsed[1] == EmailAddress(name: "Ops; EMEA Team", address: "ops@acme.com"))
+    #expect(parsed[2] == EmailAddress(name: "Bob \"B\" Smith", address: "bob@acme.com"))
+    #expect(parsed[3] == EmailAddress(name: nil, address: "plain@acme.com"))
+
+    #expect(AccountOnboardingHelper.hasUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com>") == false)
+    #expect(AccountOnboardingHelper.hasUnquotedRecipientDelimiter("\"Doe, Jane\" <jane@acme.com>, ") == true)
+}
+
+@Test func contactStoreSearchesWithUnicodeDiacriticFolding() throws {
+    let dir = try makeTempDir(prefix: "plume-contacts-diacritics")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let store = ContactAutocompleteStore(storageURL: dir.appendingPathComponent("compose-contacts.json"))
+    store.ingestMessages([
+        makeSummary(
+            id: "d1",
+            from: EmailAddress(name: "José García", address: "jose.garcia@acme.dev"),
+            to: [EmailAddress(name: "Lukas Müller", address: "lukas.mueller@berlin.de")],
+            dateTs: 1_767_000_500
+        ),
+    ])
+
+    let joseByAscii = store.search(query: "jose", excluding: [], limit: 8, now: 1_767_000_600)
+    #expect(joseByAscii.map(\.email) == ["jose.garcia@acme.dev"])
+
+    let joseByAccented = store.search(query: "José", excluding: [], limit: 8, now: 1_767_000_600)
+    #expect(joseByAccented.map(\.email) == ["jose.garcia@acme.dev"])
+
+    let mullerByAscii = store.search(query: "muller", excluding: [], limit: 8, now: 1_767_000_600)
+    #expect(mullerByAscii.map(\.email) == ["lukas.mueller@berlin.de"])
+
+    let garciaByAscii = store.search(query: "garcia", excluding: [], limit: 8, now: 1_767_000_600)
+    #expect(garciaByAscii.map(\.email) == ["jose.garcia@acme.dev"])
+}
+
+@Test func localDraftSnapshotPreviewTextEnforcesMaxLengthZeroAndOneBounds() {
+    let snapshot = LocalDraftSnapshot(
+        sessionKey: "s-bounds",
+        accountId: "work",
+        to: "a@b.com",
+        cc: "",
+        bcc: "",
+        subject: "Quarterly Review",
+        body: "Detailed notes for the meeting.",
+        updatedAtTs: 1_767_000_000
+    )
+
+    #expect(snapshot.previewText(maxLength: -5) == "")
+    #expect(snapshot.previewText(maxLength: 0) == "")
+    let len1 = snapshot.previewText(maxLength: 1)
+    #expect(len1.count == 1)
+    #expect(len1 == "Q")
+
+    let len2 = snapshot.previewText(maxLength: 2)
+    #expect(len2.count == 2)
+    #expect(len2 == "Q…")
+}
+
 
 

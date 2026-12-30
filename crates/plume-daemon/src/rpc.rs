@@ -1192,7 +1192,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         );
                         let now = time::OffsetDateTime::now_utc().unix_timestamp();
                         for msg in &perm_msgs {
-                            let _ = state
+                            if let Err(enqueue_err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput::new(
@@ -1206,7 +1206,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     ),
                                     now,
                                 )
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    account_id = %acct_id,
+                                    message_id = %msg.id,
+                                    error = %enqueue_err,
+                                    "failed to enqueue offline delete mutation"
+                                );
+                            }
                         }
                         emit_offline_queue_updated(state).await;
                     }
@@ -1241,7 +1249,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         );
                         let now = time::OffsetDateTime::now_utc().unix_timestamp();
                         for msg in &trash_msgs {
-                            let _ = state
+                            if let Err(enqueue_err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput::new(
@@ -1257,7 +1265,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     ),
                                     now,
                                 )
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    account_id = %acct_id,
+                                    message_id = %msg.id,
+                                    error = %enqueue_err,
+                                    "failed to enqueue offline move-to-trash mutation"
+                                );
+                            }
                         }
                         emit_offline_queue_updated(state).await;
                     }
@@ -1341,7 +1357,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         );
                         let now = time::OffsetDateTime::now_utc().unix_timestamp();
                         for msg in &msgs {
-                            let _ = state
+                            if let Err(enqueue_err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput::new(
@@ -1357,7 +1373,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     ),
                                     now,
                                 )
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    account_id = %acct_id,
+                                    message_id = %msg.id,
+                                    error = %enqueue_err,
+                                    "failed to enqueue offline batch move mutation"
+                                );
+                            }
                         }
                         emit_offline_queue_updated(state).await;
                     }
@@ -1443,7 +1467,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         );
                         let now = time::OffsetDateTime::now_utc().unix_timestamp();
                         for msg in &msgs {
-                            let _ = state
+                            if let Err(enqueue_err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput::new(
@@ -1460,7 +1484,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     ),
                                     now,
                                 )
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    account_id = %acct_id,
+                                    message_id = %msg.id,
+                                    error = %enqueue_err,
+                                    "failed to enqueue offline batch set_flags mutation"
+                                );
+                            }
                         }
                         emit_offline_queue_updated(state).await;
                     }
@@ -2622,7 +2654,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             Err(e) => map_store_err(&id, e),
         },
         "offline_queue.retry_now" => {
-            let p: OfflineQueueRetryParams = parse_params(req.params).unwrap_or_default();
+            let p: OfflineQueueRetryParams = if req.params.is_null() {
+                OfflineQueueRetryParams::default()
+            } else {
+                match parse_params(req.params) {
+                    Ok(v) => v,
+                    Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+                }
+            };
+            let _queue_guard = state.offline_queue_lock.lock().await;
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
             if state.config.demo_mode {
@@ -2643,12 +2683,23 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 for item in targets {
                     match item.status {
                         OfflineMutationStatus::Pending | OfflineMutationStatus::Retrying => {
-                            let _ = state.store.complete_offline_mutation(item.id).await;
+                            if let Err(err) = state
+                                .store
+                                .complete_offline_mutation(item.id.clone(), None)
+                                .await
+                            {
+                                tracing::warn!(
+                                    mutation_id = %item.id,
+                                    error = %err,
+                                    "failed to complete demo offline mutation"
+                                );
+                            }
                         }
                         OfflineMutationStatus::Failed => {
                             // Transition failed demo item back into pending retry so users/QA
                             // observe the recovery state transition; a subsequent retry completes it.
-                            let _ = state
+                            let item_id = item.id.clone();
+                            if let Err(err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput {
@@ -2667,7 +2718,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     },
                                     now,
                                 )
-                                .await;
+                                .await
+                            {
+                                tracing::warn!(
+                                    mutation_id = %item_id,
+                                    error = %err,
+                                    "failed to re-enqueue demo offline mutation"
+                                );
+                            }
                         }
                     }
                 }
@@ -2693,20 +2751,56 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
 
                 for item in items {
                     let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
-                    let _ = state
+                    let claimed = match state
                         .store
                         .mark_offline_mutation_retrying(item.id.clone(), step_now)
-                        .await;
-                    match crate::scheduler::replay_offline_mutation(state, &item).await {
+                        .await
+                    {
+                        Ok(Some(claimed)) => claimed,
+                        Ok(None) => continue,
+                        Err(err) => {
+                            tracing::warn!(
+                                mutation_id = %item.id,
+                                error = %err,
+                                "failed to claim offline mutation during retry_now"
+                            );
+                            continue;
+                        }
+                    };
+
+                    let expected_ts = Some(claimed.updated_at_ts);
+                    match crate::scheduler::replay_offline_mutation(state, &claimed).await {
                         Ok(()) => {
-                            let _ = state.store.complete_offline_mutation(item.id).await;
+                            if let Err(err) = state
+                                .store
+                                .complete_offline_mutation(claimed.id.clone(), expected_ts)
+                                .await
+                            {
+                                tracing::warn!(
+                                    mutation_id = %claimed.id,
+                                    error = %err,
+                                    "failed to complete offline mutation during retry_now"
+                                );
+                            }
                         }
                         Err(err) => {
                             let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
-                            let _ = state
+                            if let Err(store_err) = state
                                 .store
-                                .reschedule_offline_mutation(item.id, err, fail_now)
-                                .await;
+                                .reschedule_offline_mutation(
+                                    claimed.id.clone(),
+                                    err,
+                                    fail_now,
+                                    expected_ts,
+                                )
+                                .await
+                            {
+                                tracing::warn!(
+                                    mutation_id = %claimed.id,
+                                    error = %store_err,
+                                    "failed to reschedule offline mutation during retry_now"
+                                );
+                            }
                         }
                     }
                 }
@@ -8031,7 +8125,8 @@ async fn sync_labels_to_remote_best_effort(
                                 error = %err,
                                 "best-effort remote label sync failed; queueing offline mutation"
                             );
-                            let _ = state
+                            let msg_id = diff.message_id.clone();
+                            if let Err(enqueue_err) = state
                                 .store
                                 .enqueue_offline_mutation(
                                     EnqueueOfflineMutationInput::new(
@@ -8049,8 +8144,17 @@ async fn sync_labels_to_remote_best_effort(
                                     ),
                                     now,
                                 )
-                                .await;
-                            queued_any = true;
+                                .await
+                            {
+                                tracing::warn!(
+                                    account_id = %account_id,
+                                    message_id = %msg_id,
+                                    error = %enqueue_err,
+                                    "failed to enqueue offline label mutation"
+                                );
+                            } else {
+                                queued_any = true;
+                            }
                         }
                     }
                     backend.close().await;
@@ -8062,7 +8166,8 @@ async fn sync_labels_to_remote_best_effort(
                         "remote label sync backend unavailable; queueing offline mutations"
                     );
                     for diff in diffs {
-                        let _ = state
+                        let msg_id = diff.message_id.clone();
+                        if let Err(enqueue_err) = state
                             .store
                             .enqueue_offline_mutation(
                                 EnqueueOfflineMutationInput::new(
@@ -8080,8 +8185,17 @@ async fn sync_labels_to_remote_best_effort(
                                 ),
                                 now,
                             )
-                            .await;
-                        queued_any = true;
+                            .await
+                        {
+                            tracing::warn!(
+                                account_id = %account_id,
+                                message_id = %msg_id,
+                                error = %enqueue_err,
+                                "failed to enqueue offline label mutation"
+                            );
+                        } else {
+                            queued_any = true;
+                        }
                     }
                 }
             }
@@ -8106,8 +8220,16 @@ async fn enqueue_offline_mutation_and_notify(
     input: EnqueueOfflineMutationInput,
 ) {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    if state.store.enqueue_offline_mutation(input, now).await.is_ok() {
-        emit_offline_queue_updated(state).await;
+    let msg_id = input.message_id.clone();
+    match state.store.enqueue_offline_mutation(input, now).await {
+        Ok(_) => emit_offline_queue_updated(state).await,
+        Err(err) => {
+            tracing::warn!(
+                message_id = %msg_id,
+                error = %err,
+                "failed to enqueue offline mutation"
+            );
+        }
     }
 }
 
@@ -8175,6 +8297,7 @@ mod offline_queue_tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
             label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
             sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         (state, dir)
@@ -8291,6 +8414,39 @@ mod offline_queue_tests {
                 starred: Some(true),
             }
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn offline_queue_retry_now_rejects_invalid_params_and_accepts_null() {
+        let (state, dir) = build_state(true).await;
+
+        let before = state.store.list_offline_mutations().await.unwrap();
+        assert_eq!(before.total_count, 2);
+
+        // Malformed params (wrong field type) must return ERR_INVALID_PARAMS and NOT retry all items.
+        let bad_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": 12345 })),
+        )
+        .await;
+        let err = bad_resp.error.expect("invalid params must return RPC error");
+        assert_eq!(err.code, ERR_INVALID_PARAMS);
+
+        // Queue state must be untouched after invalid params error.
+        let after_bad = state.store.list_offline_mutations().await.unwrap();
+        assert_eq!(after_bad.total_count, 2);
+        assert_eq!(after_bad.pending_count, 1);
+        assert_eq!(after_bad.failed_count, 1);
+
+        // Null params must still work as "retry all".
+        let null_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.retry_now", Value::Null),
+        )
+        .await;
+        assert!(null_resp.error.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

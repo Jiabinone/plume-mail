@@ -31,6 +31,8 @@ struct ComposeWindowView: View {
     @State private var localSnapshotTask: Task<Void, Never>? = nil
     @State private var activeComposeSessionKey: String = ""
     @State private var skipSnapshotForSessionId: UUID? = nil
+    @State private var mirroredDraftSnapshot: LocalDraftSnapshot? = nil
+    @State private var mirroredDraftSignature: String? = nil
     @State private var autocompleteRevision: Int = 0
 
     // Compose Translation state
@@ -462,6 +464,7 @@ struct ComposeWindowView: View {
         .onAppear {
             targetLanguage = defaultTargetLanguage
             activeComposeSessionKey = store.composeState.sessionId.uuidString
+            captureCurrentDraftSnapshotMirror()
             if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 showBccField = true
             }
@@ -473,8 +476,10 @@ struct ComposeWindowView: View {
             syncContactAutocompleteIndex()
         }
         .onChange(of: store.composeState.sessionId) { oldSessionId, newSessionId in
+            localSnapshotTask?.cancel()
+            localSnapshotTask = nil
             if skipSnapshotForSessionId != oldSessionId {
-                flushLocalDraftSnapshotIfNeeded(sessionKey: oldSessionId.uuidString)
+                flushMirroredDraftSnapshot(expectedSessionKey: oldSessionId.uuidString)
             }
             draftSaved = false
             sendError = nil
@@ -487,6 +492,9 @@ struct ComposeWindowView: View {
             pendingCloudPolishStyle = nil
             showCloudPolishConfirmAlert = false
             activeComposeSessionKey = newSessionId.uuidString
+            mirroredDraftSnapshot = nil
+            mirroredDraftSignature = nil
+            captureCurrentDraftSnapshotMirror()
             if skipSnapshotForSessionId == oldSessionId {
                 skipSnapshotForSessionId = nil
                 recoveryStatus = .none
@@ -531,8 +539,10 @@ struct ComposeWindowView: View {
             translationConfiguration = nil
             autosaveTask?.cancel()
             localSnapshotTask?.cancel()
+            localSnapshotTask = nil
             if skipSnapshotForSessionId != store.composeState.sessionId {
-                flushLocalDraftSnapshotIfNeeded(sessionKey: store.composeState.sessionId.uuidString)
+                captureCurrentDraftSnapshotMirror()
+                flushMirroredDraftSnapshot(expectedSessionKey: store.composeState.sessionId.uuidString)
             }
         }
         .alert(store.l("compose.polish.cloud_alert.title"), isPresented: $showCloudPolishConfirmAlert) {
@@ -2507,6 +2517,9 @@ struct ComposeWindowView: View {
             contactStore.recordSentRecipients(sentRecipients)
             autocompleteRevision += 1
             localSnapshotTask?.cancel()
+            localSnapshotTask = nil
+            mirroredDraftSnapshot = nil
+            mirroredDraftSignature = nil
             recoveryStore.clearSnapshot(sessionKey: sentSessionKey)
             if let uid = sentDraftUid {
                 recoveryStore.clearSnapshot(remoteDraftId: "\(sentAccountId):\(uid)")
@@ -2561,24 +2574,11 @@ struct ComposeWindowView: View {
         }
     }
 
-    private func scheduleLocalDraftSnapshot() {
-        let targetSessionId = store.composeState.sessionId
-        let targetSessionKey = targetSessionId.uuidString
-        localSnapshotTask?.cancel()
-        localSnapshotTask = Task {
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled,
-                  store.composeState.sessionId == targetSessionId,
-                  skipSnapshotForSessionId != targetSessionId else {
-                return
-            }
-            flushLocalDraftSnapshotIfNeeded(sessionKey: targetSessionKey)
-        }
-    }
-
-    private func flushLocalDraftSnapshotIfNeeded(sessionKey: String) {
-        let snapshot = LocalDraftSnapshot(
-            sessionKey: sessionKey,
+    private func captureCurrentDraftSnapshotMirror() {
+        let currentSessionKey = store.composeState.sessionId.uuidString
+        guard currentSessionKey == activeComposeSessionKey else { return }
+        mirroredDraftSnapshot = LocalDraftSnapshot(
+            sessionKey: currentSessionKey,
             accountId: store.composeState.accountId,
             to: store.composeState.to,
             cc: store.composeState.cc,
@@ -2589,7 +2589,32 @@ struct ComposeWindowView: View {
             remoteDraftId: currentRemoteDraftId(),
             remoteDraftUpdatedAtTs: store.composeState.remoteDraftUpdatedAtTs
         )
-        _ = recoveryStore.saveSnapshot(snapshot, ignoringSignature: store.activeComposeSignature)
+        mirroredDraftSignature = store.activeComposeSignature
+    }
+
+    private func flushMirroredDraftSnapshot(expectedSessionKey: String) {
+        guard let snapshot = mirroredDraftSnapshot,
+              snapshot.sessionKey == expectedSessionKey else {
+            return
+        }
+        _ = recoveryStore.saveSnapshot(snapshot, ignoringSignature: mirroredDraftSignature)
+    }
+
+    private func scheduleLocalDraftSnapshot() {
+        let targetSessionId = store.composeState.sessionId
+        let targetSessionKey = targetSessionId.uuidString
+        captureCurrentDraftSnapshotMirror()
+        localSnapshotTask?.cancel()
+        localSnapshotTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled,
+                  store.composeState.sessionId == targetSessionId,
+                  skipSnapshotForSessionId != targetSessionId else {
+                return
+            }
+            captureCurrentDraftSnapshotMirror()
+            flushMirroredDraftSnapshot(expectedSessionKey: targetSessionKey)
+        }
     }
 
     private func restoreDraftSnapshot(_ snapshot: LocalDraftSnapshot) {
@@ -2733,7 +2758,7 @@ private struct PlumeRecipientField: View {
                                 dismissedQuery = nil
                             }
                             highlightedIndex = 0
-                            if newValue.contains(",") || newValue.contains(";") {
+                            if AccountOnboardingHelper.hasUnquotedRecipientDelimiter(newValue) {
                                 commitDelimitedDraft(newValue)
                             } else {
                                 publishCombined()
@@ -2850,18 +2875,18 @@ private struct PlumeRecipientField: View {
 
     private func commitDelimitedDraft(_ raw: String) {
         let endsWithDelimiter = raw.last == "," || raw.last == ";"
-        let parts = raw.split(whereSeparator: { $0 == "," || $0 == ";" })
+        let parts = AccountOnboardingHelper.splitRecipientList(raw)
 
         if endsWithDelimiter {
             for part in parts {
-                _ = appendTokenIfNeeded(String(part))
+                _ = appendTokenIfNeeded(part)
             }
             draftInput = ""
         } else {
             for part in parts.dropLast() {
-                _ = appendTokenIfNeeded(String(part))
+                _ = appendTokenIfNeeded(part)
             }
-            draftInput = String(parts.last ?? "").trimmingCharacters(in: .whitespaces)
+            draftInput = (parts.last ?? "").trimmingCharacters(in: .whitespaces)
         }
 
         publishCombined()
@@ -2870,11 +2895,11 @@ private struct PlumeRecipientField: View {
     private func commitDraftInput() {
         let trimmed = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let parts = trimmed.split(whereSeparator: { $0 == "," || $0 == ";" })
+        let parts = AccountOnboardingHelper.splitRecipientList(trimmed)
         // Strictly 0ms on keyboard Enter/Return commit
         PlumeMotion.perform(PlumeMotion.keyboard) {
             for part in parts {
-                _ = appendTokenIfNeeded(String(part))
+                _ = appendTokenIfNeeded(part)
             }
             draftInput = ""
         }
@@ -2893,7 +2918,7 @@ private struct PlumeRecipientField: View {
 
     private func parseTokens(_ raw: String) -> [String] {
         var result: [String] = []
-        for part in raw.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+        for part in AccountOnboardingHelper.splitRecipientList(raw) {
             let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
             if !result.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {

@@ -54,7 +54,7 @@ struct MenuBarView: View {
            !store.messages.isEmpty {
             return store.messages
         }
-        return inboxSnapshot.isEmpty ? store.messages : inboxSnapshot
+        return inboxSnapshot
     }
 
     private var tabCounts: MenuBarTriageCounts {
@@ -262,6 +262,10 @@ struct MenuBarView: View {
         .frame(width: 344)
         .task(id: store.totalUnread) {
             await refreshInboxSnapshot()
+        }
+        .onDisappear {
+            feedbackTask?.cancel()
+            feedbackTask = nil
         }
     }
 

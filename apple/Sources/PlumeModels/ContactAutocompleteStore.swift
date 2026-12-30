@@ -32,12 +32,25 @@ public struct ContactSuggestion: Codable, Sendable, Equatable, Identifiable, Has
     }
 
     public var formattedRecipient: String {
-        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty,
-              trimmedName.caseInsensitiveCompare(email) != .orderedSame else {
+        let sanitizedName = displayName
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "<", with: "")
+            .replacingOccurrences(of: ">", with: "")
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sanitizedName.isEmpty,
+              sanitizedName.caseInsensitiveCompare(email) != .orderedSame else {
             return email
         }
-        return "\(trimmedName) <\(email)>"
+        if sanitizedName.contains(where: { $0 == "," || $0 == ";" || $0 == "\"" || $0 == "\\" }) {
+            let escaped = sanitizedName
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\" <\(email)>"
+        }
+        return "\(sanitizedName) <\(email)>"
     }
 }
 
@@ -218,7 +231,7 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty, limit > 0 else { return [] }
 
-        let q = trimmedQuery.lowercased()
+        let q = Self.foldSearchText(trimmedQuery)
         let excludedEmails = Self.normalizeExcludedEmails(excluding)
 
         lock.lock()
@@ -228,7 +241,7 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
         var scored: [(suggestion: ContactSuggestion, tier: MatchTier, score: Double)] = []
         for contact in candidates {
             guard !excludedEmails.contains(contact.email) else { continue }
-            guard let tier = Self.matchTier(for: contact, lowercasedQuery: q) else { continue }
+            guard let tier = Self.matchTier(for: contact, foldedQuery: q) else { continue }
             let score = Self.recencyWeightedScore(for: contact, now: now)
             scored.append((contact, tier, score))
         }
@@ -341,9 +354,13 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
         return cleanExisting
     }
 
-    private static func matchTier(for contact: ContactSuggestion, lowercasedQuery q: String) -> MatchTier? {
-        let email = contact.email
-        let name = contact.displayName.lowercased()
+    private static func foldSearchText(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    private static func matchTier(for contact: ContactSuggestion, foldedQuery q: String) -> MatchTier? {
+        let email = foldSearchText(contact.email)
+        let name = foldSearchText(contact.displayName)
         let emailParts = email.split(separator: "@", maxSplits: 1)
         let localPart = emailParts.first.map(String.init) ?? email
         let domainPart = emailParts.count > 1 ? String(emailParts[1]) : ""

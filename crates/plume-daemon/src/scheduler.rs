@@ -300,13 +300,45 @@ pub(crate) async fn process_maintenance_tick(state: &Arc<DaemonState>) {
     gc_orphan_uploads(state).await;
 }
 
+const OFFLINE_MUTATION_RETRY_LEASE_SECS: i64 = 300;
+
 pub(crate) async fn process_offline_queue_tick(state: &Arc<DaemonState>) -> usize {
     if state.config.demo_mode {
         return 0;
     }
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let Ok(due) = state.store.list_due_offline_mutations(now, 20).await else {
+    let Ok(_queue_guard) = state.offline_queue_lock.try_lock() else {
         return 0;
+    };
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let stale_cutoff = now.saturating_sub(OFFLINE_MUTATION_RETRY_LEASE_SECS);
+    match state
+        .store
+        .requeue_stale_retrying_mutations(Some(stale_cutoff), now)
+        .await
+    {
+        Ok(recovered) if recovered > 0 => {
+            tracing::warn!(
+                recovered,
+                lease_secs = OFFLINE_MUTATION_RETRY_LEASE_SECS,
+                "requeued stale retrying offline mutations after lease expiry"
+            );
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                "failed to requeue stale retrying offline mutations"
+            );
+        }
+    }
+
+    let due = match state.store.list_due_offline_mutations(now, 20).await {
+        Ok(items) => items,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to list due offline mutations");
+            return 0;
+        }
     };
     if due.is_empty() {
         return 0;
@@ -315,30 +347,78 @@ pub(crate) async fn process_offline_queue_tick(state: &Arc<DaemonState>) -> usiz
     let mut processed = 0usize;
     for item in due {
         let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let _ = state
+        let claimed = match state
             .store
             .mark_offline_mutation_retrying(item.id.clone(), step_now)
-            .await;
-        match replay_offline_mutation(state, &item).await {
-            Ok(()) => {
-                let _ = state.store.complete_offline_mutation(item.id.clone()).await;
-                tracing::info!(
+            .await
+        {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => continue,
+            Err(err) => {
+                tracing::warn!(
                     mutation_id = %item.id,
-                    account_id = %item.account_id,
-                    kind = %item.kind.as_str(),
-                    "replayed queued offline mutation"
+                    error = %err,
+                    "failed to claim offline mutation for replay"
                 );
+                continue;
+            }
+        };
+
+        let expected_ts = Some(claimed.updated_at_ts);
+        match replay_offline_mutation(state, &claimed).await {
+            Ok(()) => {
+                match state
+                    .store
+                    .complete_offline_mutation(claimed.id.clone(), expected_ts)
+                    .await
+                {
+                    Ok(true) => {
+                        tracing::info!(
+                            mutation_id = %claimed.id,
+                            account_id = %claimed.account_id,
+                            kind = %claimed.kind.as_str(),
+                            "replayed queued offline mutation"
+                        );
+                    }
+                    Ok(false) => {
+                        tracing::info!(
+                            mutation_id = %claimed.id,
+                            account_id = %claimed.account_id,
+                            kind = %claimed.kind.as_str(),
+                            "offline mutation coalesced during replay; keeping updated row pending"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            mutation_id = %claimed.id,
+                            error = %err,
+                            "failed to mark replayed offline mutation complete"
+                        );
+                    }
+                }
             }
             Err(err) => {
                 let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
-                let _ = state
+                if let Err(store_err) = state
                     .store
-                    .reschedule_offline_mutation(item.id.clone(), err.clone(), fail_now)
-                    .await;
+                    .reschedule_offline_mutation(
+                        claimed.id.clone(),
+                        err.clone(),
+                        fail_now,
+                        expected_ts,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        mutation_id = %claimed.id,
+                        error = %store_err,
+                        "failed to reschedule offline mutation after replay error"
+                    );
+                }
                 tracing::warn!(
-                    mutation_id = %item.id,
-                    account_id = %item.account_id,
-                    kind = %item.kind.as_str(),
+                    mutation_id = %claimed.id,
+                    account_id = %claimed.account_id,
+                    kind = %claimed.kind.as_str(),
                     error = %err,
                     "offline mutation replay failed; rescheduled"
                 );

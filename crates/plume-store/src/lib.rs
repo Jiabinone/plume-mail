@@ -927,7 +927,7 @@ impl Store {
         &self,
         input: EnqueueOfflineMutationInput,
         now_ts: i64,
-    ) -> StoreResult<OfflineMutationItem> {
+    ) -> StoreResult<Option<OfflineMutationItem>> {
         self.exec(move |conn| ops::enqueue_offline_mutation(conn, &input, now_ts))
             .await
     }
@@ -962,8 +962,21 @@ impl Store {
             .await
     }
 
-    pub async fn complete_offline_mutation(&self, id: String) -> StoreResult<bool> {
-        self.exec(move |conn| ops::complete_offline_mutation(conn, &id))
+    pub async fn requeue_stale_retrying_mutations(
+        &self,
+        stale_before_ts: Option<i64>,
+        now_ts: i64,
+    ) -> StoreResult<usize> {
+        self.exec(move |conn| ops::requeue_stale_retrying_mutations(conn, stale_before_ts, now_ts))
+            .await
+    }
+
+    pub async fn complete_offline_mutation(
+        &self,
+        id: String,
+        expected_updated_at_ts: Option<i64>,
+    ) -> StoreResult<bool> {
+        self.exec(move |conn| ops::complete_offline_mutation(conn, &id, expected_updated_at_ts))
             .await
     }
 
@@ -972,9 +985,12 @@ impl Store {
         id: String,
         error: String,
         now_ts: i64,
+        expected_updated_at_ts: Option<i64>,
     ) -> StoreResult<Option<OfflineMutationItem>> {
-        self.exec(move |conn| ops::reschedule_offline_mutation(conn, &id, &error, now_ts))
-            .await
+        self.exec(move |conn| {
+            ops::reschedule_offline_mutation(conn, &id, &error, now_ts, expected_updated_at_ts)
+        })
+        .await
     }
 
     pub async fn force_retry_offline_mutations(

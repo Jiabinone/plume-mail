@@ -131,16 +131,10 @@ public enum MenuBarTriageFilter {
 
         switch tab {
         case .unread:
-            let freshById = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-            var seen: Set<String> = []
-            var candidates: [MessageSummary] = []
-            for item in recentUnread where seen.insert(item.id).inserted {
-                let resolved = freshById[item.id] ?? item
-                if !resolved.isRead && !resolved.isDraft {
-                    candidates.append(resolved)
-                }
-            }
-            return candidates.sorted(by: triageSort)
+            let pool = mergedPool(messages: messages, recentUnread: recentUnread)
+            return pool
+                .filter { !$0.isRead && !$0.isDraft }
+                .sorted(by: triageSort)
 
         case .vip:
             let pool = mergedPool(messages: messages, recentUnread: recentUnread)

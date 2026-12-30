@@ -242,12 +242,14 @@ struct MainSplitView: View {
                 && event.characters == "?"
             let disallowed: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
             let isEscape = event.modifierFlags.intersection(disallowed).isEmpty && event.keyCode == 53
+            let isCmdZ = event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
+                && event.charactersIgnoringModifiers?.lowercased() == "z"
             let keyChar = event.modifierFlags.intersection(disallowed).isEmpty
                 ? event.charactersIgnoringModifiers?.lowercased()
                 : nil
             let isNavKey = keyChar == "j" || keyChar == "k"
             let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
-            guard isQuestionMark || isNavKey || isReadingKey || isEscape else {
+            guard isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ else {
                 return event
             }
             guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm, !appStore.showBriefingSheet else {
@@ -275,6 +277,15 @@ struct MainSplitView: View {
             }
             if isEscape {
                 return appStore.handleEscapeShortcut() ? nil : event
+            }
+            if isCmdZ {
+                guard !appStore.showShortcutsSheet, appStore.canUndoTriage else {
+                    return event
+                }
+                Task { @MainActor in
+                    await appStore.performTriageUndo()
+                }
+                return nil
             }
             guard !appStore.showShortcutsSheet else {
                 return event

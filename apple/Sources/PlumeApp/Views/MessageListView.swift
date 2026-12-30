@@ -48,16 +48,37 @@ struct MessageListView: View {
             ZStack(alignment: .bottom) {
                 contentBody
 
-                if isBulkSelecting {
-                    bulkActionBar
-                        .padding(.horizontal, PlumeMetrics.space3)
-                        .padding(.bottom, PlumeMetrics.space3)
-                        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                VStack(spacing: PlumeMetrics.space2) {
+                    if let undoEntry = store.activeTriageUndoEntry {
+                        TriageUndoToastView(
+                            entry: undoEntry,
+                            localeCode: store.effectiveLocaleCode,
+                            isUndoing: store.isPerformingTriageUndo,
+                            onUndo: {
+                                Task { await store.performTriageUndo() }
+                            },
+                            onDismiss: {
+                                store.dismissTriageUndoToast()
+                            }
+                        )
+                        .transition(PlumeMotion.scaleRevealTransition(anchor: .bottom, reduceMotion: reduceMotion))
+                    }
+
+                    if isBulkSelecting {
+                        bulkActionBar
+                            .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                    }
                 }
+                .padding(.horizontal, PlumeMetrics.space3)
+                .padding(.bottom, PlumeMetrics.space3)
             }
             .animation(
                 PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
                 value: isBulkSelecting
+            )
+            .animation(
+                PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+                value: store.activeTriageUndoEntry?.id
             )
         }
         .background(palette.canvasList)
@@ -1048,65 +1069,90 @@ struct MessageListView: View {
         }
     }
 
+    @ViewBuilder
     private var contextualEmptyStateView: some View {
         if !store.searchText.isEmpty {
-            return PlumeListEmptyState(
+            PlumeListEmptyState(
                 systemImage: "magnifyingglass",
                 title: store.l("list.search_empty.title"),
                 subtitle: store.l("list.search_empty.description"),
                 actionTitle: store.l("list.search.clear"),
                 action: { store.clearSearch() }
             )
-        }
-        switch store.selection {
-        case .smart(.snoozed):
-            return PlumeListEmptyState(
-                systemImage: "clock",
-                title: store.l("snoozed.empty.title"),
-                subtitle: store.l("snoozed.empty.description"),
-                actionTitle: nil,
-                action: nil
-            )
-        case .smart(.followUp):
-            return PlumeListEmptyState(
-                systemImage: "bell.badge",
-                title: store.l("followup.empty.title"),
-                subtitle: store.l("followup.empty.description"),
-                actionTitle: nil,
-                action: nil
-            )
-        case .smart(.unifiedInbox) where store.inboxTriageFilter != .all:
-            let filter = store.inboxTriageFilter
-            let filterTitle = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
-            return PlumeListEmptyState(
-                systemImage: filter.systemImage,
-                title: store.lf("triage.filter.empty.title", filterTitle),
-                subtitle: store.l(
-                    filter == .vip
-                        ? "triage.filter.empty.vip_description"
-                        : "triage.filter.empty.description"
-                ),
-                actionTitle: store.l("triage.filter.empty.show_all"),
-                action: {
+        } else if InboxZeroEligibility.shouldShowInboxZero(
+            isUnifiedInbox: store.selection == .smart(.unifiedInbox),
+            searchText: store.searchText,
+            unreadOnly: store.unreadOnly,
+            isLoading: store.isLoadingMessages,
+            messageCount: store.messages.count
+        ) {
+            InboxZeroStateView(
+                localeCode: store.effectiveLocaleCode,
+                activeFilter: store.inboxTriageFilter,
+                todayTriagedCount: store.todayTriagedCount,
+                smartCounts: store.smartCounts,
+                isSyncing: store.isSyncing,
+                onJumpSmartFolder: { sf in
+                    store.selectSidebar(.smart(sf))
+                },
+                onShowAllInbox: {
                     Task { await store.setInboxTriageFilter(.all) }
+                },
+                onSyncNow: {
+                    Task { await store.syncAllAccounts() }
                 }
             )
-        case .label:
-            return PlumeListEmptyState(
-                systemImage: "tag",
-                title: store.l("list.empty.title"),
-                subtitle: store.l("list.empty.description"),
-                actionTitle: nil,
-                action: nil
-            )
-        default:
-            return PlumeListEmptyState(
-                systemImage: "tray",
-                title: store.l("list.empty.title"),
-                subtitle: store.l("list.empty.description"),
-                actionTitle: nil,
-                action: nil
-            )
+        } else {
+            switch store.selection {
+            case .smart(.snoozed):
+                PlumeListEmptyState(
+                    systemImage: "clock",
+                    title: store.l("snoozed.empty.title"),
+                    subtitle: store.l("snoozed.empty.description"),
+                    actionTitle: nil,
+                    action: nil
+                )
+            case .smart(.followUp):
+                PlumeListEmptyState(
+                    systemImage: "bell.badge",
+                    title: store.l("followup.empty.title"),
+                    subtitle: store.l("followup.empty.description"),
+                    actionTitle: nil,
+                    action: nil
+                )
+            case .smart(.unifiedInbox) where store.inboxTriageFilter != .all:
+                let filter = store.inboxTriageFilter
+                let filterTitle = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                PlumeListEmptyState(
+                    systemImage: filter.systemImage,
+                    title: store.lf("triage.filter.empty.title", filterTitle),
+                    subtitle: store.l(
+                        filter == .vip
+                            ? "triage.filter.empty.vip_description"
+                            : "triage.filter.empty.description"
+                    ),
+                    actionTitle: store.l("triage.filter.empty.show_all"),
+                    action: {
+                        Task { await store.setInboxTriageFilter(.all) }
+                    }
+                )
+            case .label:
+                PlumeListEmptyState(
+                    systemImage: "tag",
+                    title: store.l("list.empty.title"),
+                    subtitle: store.l("list.empty.description"),
+                    actionTitle: nil,
+                    action: nil
+                )
+            default:
+                PlumeListEmptyState(
+                    systemImage: "tray",
+                    title: store.l("list.empty.title"),
+                    subtitle: store.l("list.empty.description"),
+                    actionTitle: nil,
+                    action: nil
+                )
+            }
         }
     }
 
@@ -1393,9 +1439,9 @@ struct MessageListView: View {
                 }
             }
 
-            if bulkMode {
+            if bulkMode || store.activeTriageUndoEntry != nil {
                 Color.clear
-                    .frame(height: 54)
+                    .frame(height: bulkMode && store.activeTriageUndoEntry != nil ? 104 : 58)
                     .selectionDisabled(true)
                     .listRowSeparator(.hidden)
                     .listRowBackground(palette.canvasList)

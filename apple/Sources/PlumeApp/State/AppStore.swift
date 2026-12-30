@@ -469,6 +469,19 @@ final class AppStore {
     var activeUndoToast: UndoToast? = nil
     var copiedToastLabel: String? = nil
     var copiedToastValue: String? = nil
+
+    // Triage Action Undo Stack (⌘Z), Inbox Zero Progress & ⌘K Recents
+    var triageUndoStack: TriageUndoStack = TriageUndoStack()
+    var activeTriageUndoEntry: TriageUndoEntry? = nil
+    var isPerformingTriageUndo: Bool = false
+    var todayTriagedCount: Int = 0
+    let inboxZeroProgressStore: InboxZeroProgressStore
+    let commandPaletteRecentsStore: CommandPaletteRecentsStore
+    private var triageUndoDismissTask: Task<Void, Never>? = nil
+
+    var canUndoTriage: Bool {
+        !triageUndoStack.isEmpty && !isPerformingTriageUndo
+    }
     var actionError: String? = nil
     var lastComposeError: String? = nil
     var downloadingAttachmentKeys: Set<String> = []
@@ -615,6 +628,19 @@ final class AppStore {
         self.launchOpenDossier = launchOptions.openDossier
         self.launchOpenQuickReply = launchOptions.openQuickReply
         self.launchOpenShortcuts = launchOptions.openShortcuts
+
+        let triageDefaults: UserDefaults
+        if launchOptions.demoMode {
+            let demoSuite = "plume.demo.triage.\(ProcessInfo.processInfo.processIdentifier)"
+            let suiteDefaults = UserDefaults(suiteName: demoSuite) ?? defaults
+            suiteDefaults.removePersistentDomain(forName: demoSuite)
+            triageDefaults = suiteDefaults
+        } else {
+            triageDefaults = defaults
+        }
+        self.inboxZeroProgressStore = InboxZeroProgressStore(defaults: triageDefaults)
+        self.commandPaletteRecentsStore = CommandPaletteRecentsStore(defaults: triageDefaults)
+        self.todayTriagedCount = self.inboxZeroProgressStore.todayCount()
 
         let savedZoom = defaults.object(forKey: ReaderZoom.userDefaultsKey) as? Double ?? ReaderZoom.defaultValue
         self.launchReaderZoomOverride = launchOptions.readerZoom
@@ -2335,8 +2361,210 @@ final class AppStore {
         }
     }
 
+    private func makeUndoSnapshot(for msg: MessageSummary) -> TriageUndoItemSnapshot {
+        TriageUndoItemSnapshot(
+            messageId: msg.id,
+            accountId: msg.accountId,
+            previousFolder: msg.folderPath,
+            wasRead: msg.isRead,
+            wasStarred: msg.isStarred,
+            wasMuted: msg.isMuted,
+            threadId: msg.threadId,
+            wasNeedsReply: msg.needsReply
+        )
+    }
+
+    private func recordTriageUndo(kind: TriageUndoActionKind, snapshots: [TriageUndoItemSnapshot]) {
+        guard !snapshots.isEmpty else { return }
+        let entry = TriageUndoEntry(kind: kind, items: snapshots)
+        triageUndoStack.push(entry)
+        if kind.countsTowardDailyTriage {
+            todayTriagedCount = inboxZeroProgressStore.recordTriaged(count: snapshots.count)
+        }
+        triageUndoDismissTask?.cancel()
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+            activeTriageUndoEntry = entry
+        }
+        let entryId = entry.id
+        triageUndoDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self else { return }
+            if self.activeTriageUndoEntry?.id == entryId {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: self.shouldReduceMotion) {
+                    self.activeTriageUndoEntry = nil
+                }
+            }
+        }
+    }
+
+    func dismissTriageUndoToast() {
+        triageUndoDismissTask?.cancel()
+        triageUndoDismissTask = nil
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+            activeTriageUndoEntry = nil
+        }
+    }
+
+    func recordCommandPaletteUse(commandId: String) {
+        commandPaletteRecentsStore.recordUse(commandId: commandId)
+    }
+
+    func performTriageUndo() async {
+        guard !isPerformingTriageUndo else { return }
+        guard let entry = triageUndoStack.pop() else {
+            showActionToast(TriageFlowL10n.string("undo.toast.nothing", localeCode: effectiveLocaleCode))
+            return
+        }
+
+        triageUndoDismissTask?.cancel()
+        triageUndoDismissTask = nil
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
+            if activeTriageUndoEntry?.id == entry.id {
+                activeTriageUndoEntry = nil
+            }
+        }
+
+        isPerformingTriageUndo = true
+        defer { isPerformingTriageUndo = false }
+
+        var errors: [String] = []
+        var succeededCount = 0
+
+        switch entry.kind {
+        case .archive, .delete, .move:
+            var folderOrder: [String] = []
+            var byFolder: [String: [String]] = [:]
+            for item in entry.items {
+                if byFolder[item.previousFolder] == nil {
+                    folderOrder.append(item.previousFolder)
+                    byFolder[item.previousFolder] = []
+                }
+                byFolder[item.previousFolder, default: []].append(item.messageId)
+            }
+            for folder in folderOrder {
+                let ids = byFolder[folder] ?? []
+                guard !ids.isEmpty else { continue }
+                do {
+                    _ = try await client.batchMoveMessages(messageIds: ids, toFolder: folder)
+                    succeededCount += ids.count
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+
+        case .setRead:
+            let readIds = entry.items.filter(\.wasRead).map(\.messageId)
+            let unreadIds = entry.items.filter { !$0.wasRead }.map(\.messageId)
+            if !readIds.isEmpty {
+                do {
+                    _ = try await client.batchSetFlags(messageIds: readIds, read: true)
+                    succeededCount += readIds.count
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+            if !unreadIds.isEmpty {
+                do {
+                    _ = try await client.batchSetFlags(messageIds: unreadIds, read: false)
+                    succeededCount += unreadIds.count
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+
+        case .setStarred:
+            let starredIds = entry.items.filter(\.wasStarred).map(\.messageId)
+            let unstarredIds = entry.items.filter { !$0.wasStarred }.map(\.messageId)
+            if !starredIds.isEmpty {
+                do {
+                    _ = try await client.batchSetFlags(messageIds: starredIds, starred: true)
+                    succeededCount += starredIds.count
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+            if !unstarredIds.isEmpty {
+                do {
+                    _ = try await client.batchSetFlags(messageIds: unstarredIds, starred: false)
+                    succeededCount += unstarredIds.count
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+
+        case .setMuted(let newMuted):
+            var seenThreads: Set<String> = []
+            for item in entry.items {
+                let tid = item.threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !tid.isEmpty, seenThreads.insert(tid).inserted else { continue }
+                do {
+                    _ = try await client.setThreadMuted(threadId: tid, muted: item.wasMuted)
+                    succeededCount += 1
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+            if newMuted {
+                let restoreUnreadIds = entry.items.filter { !$0.wasRead }.map(\.messageId)
+                if !restoreUnreadIds.isEmpty {
+                    do {
+                        _ = try await client.batchSetFlags(messageIds: restoreUnreadIds, read: false)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+                let restoreNeedsReplyIds = entry.items.filter(\.wasNeedsReply).map(\.messageId)
+                if !restoreNeedsReplyIds.isEmpty {
+                    do {
+                        _ = try await client.batchSetFlags(messageIds: restoreNeedsReplyIds, needsReply: true)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+            }
+        }
+
+        if succeededCount > 0 && entry.kind.countsTowardDailyTriage {
+            let revertCount = min(entry.items.count, succeededCount)
+            todayTriagedCount = inboxZeroProgressStore.revertTriaged(count: revertCount)
+        }
+
+        if succeededCount == 0 && !errors.isEmpty {
+            triageUndoStack.push(entry)
+            showError(errors.joined(separator: "; "))
+            return
+        }
+
+        await refreshCounts()
+        let preserveId: String? = switch entry.kind {
+        case .archive, .delete, .move:
+            entry.items.first?.messageId
+        case .setRead, .setStarred, .setMuted:
+            selectedMessageId ?? entry.items.first?.messageId
+        }
+        await loadMessages(preservingMessageId: preserveId)
+
+        if errors.isEmpty {
+            let n = Int64(entry.items.count)
+            showActionToast(
+                n == 1
+                    ? TriageFlowL10n.string("undo.toast.restored_one", localeCode: effectiveLocaleCode)
+                    : TriageFlowL10n.format("undo.toast.restored_many", localeCode: effectiveLocaleCode, n)
+            )
+        } else {
+            showError(
+                TriageFlowL10n.format(
+                    "undo.toast.partial_failed",
+                    localeCode: effectiveLocaleCode,
+                    errors.joined(separator: "; ")
+                )
+            )
+        }
+    }
+
     func toggleStar(_ msg: MessageSummary) async {
         let newStarred = !msg.isStarred
+        let snapshot = makeUndoSnapshot(for: msg)
         let viewingStarred: Bool = {
             switch selection {
             case .smart(.starred):
@@ -2372,13 +2600,13 @@ final class AppStore {
             optimistic.isStarred = newStarred
             replaceMessage(optimistic)
         }
-        showActionToast(l(newStarred ? "toast.starred" : "toast.unstarred"))
 
         do {
             let updated = try await client.setFlags(messageId: msg.id, starred: newStarred)
             if !viewingStarred || updated.isStarred {
                 replaceMessage(updated)
             }
+            recordTriageUndo(kind: .setStarred(newStarred), snapshots: [snapshot])
             await refreshCounts()
         } catch {
             if viewingStarred && !newStarred {
@@ -2458,6 +2686,7 @@ final class AppStore {
     func setMessagesRead(_ targets: [MessageSummary], isRead: Bool) async {
         guard !targets.isEmpty else { return }
         let snapshots = targets
+        let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         let targetIds = Set(targets.map(\.id))
         if let pendingId = pendingMarkReadMessageId, targetIds.contains(pendingId) {
             pendingMarkReadTask?.cancel()
@@ -2472,12 +2701,10 @@ final class AppStore {
         if isRead {
             recentUnreadMessages.removeAll { targetIds.contains($0.id) }
         }
-        if targets.count > 1 {
-            showActionToast(l(isRead ? "toast.marked_read" : "toast.marked_unread"))
-        }
 
         do {
             _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), read: isRead)
+            recordTriageUndo(kind: .setRead(isRead), snapshots: undoSnapshots)
         } catch {
             for orig in snapshots {
                 replaceMessage(orig)
@@ -2495,14 +2722,15 @@ final class AppStore {
         }
         let targetStar = targets.contains { !$0.isStarred }
         let snapshots = targets
+        let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         for target in targets {
             var updated = target
             updated.isStarred = targetStar
             replaceMessage(updated)
         }
-        showActionToast(l(targetStar ? "toast.starred" : "toast.unstarred"))
         do {
             _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), starred: targetStar)
+            recordTriageUndo(kind: .setStarred(targetStar), snapshots: undoSnapshots)
         } catch {
             for orig in snapshots {
                 replaceMessage(orig)
@@ -2562,6 +2790,13 @@ final class AppStore {
         let previousAffected = messages.filter { $0.threadId == trimmed }
         let previousThreadAffected = threadMessages.filter { $0.threadId == trimmed }
         let previousSelectedSummary = selectedDetail?.summary.threadId == trimmed ? selectedDetail?.summary : nil
+        let undoSourceMessages: [MessageSummary] = {
+            if !previousAffected.isEmpty { return previousAffected }
+            if let sel = previousSelectedSummary { return [sel] }
+            if let firstThread = previousThreadAffected.first { return [firstThread] }
+            return []
+        }()
+        let undoSnapshots = undoSourceMessages.map(makeUndoSnapshot(for:))
 
         func applyMutedState(to msg: inout MessageSummary) {
             guard msg.threadId == trimmed else { return }
@@ -2583,10 +2818,13 @@ final class AppStore {
             selectedDetail?.summary = summary
         }
 
-        showActionToast(l(muted ? "toast.thread_muted" : "toast.thread_unmuted"))
-
         do {
             _ = try await client.setThreadMuted(threadId: trimmed, muted: muted)
+            if undoSnapshots.isEmpty {
+                showActionToast(l(muted ? "toast.thread_muted" : "toast.thread_unmuted"))
+            } else {
+                recordTriageUndo(kind: .setMuted(muted), snapshots: undoSnapshots)
+            }
             let parsedSearch = SearchQueryParser.parse(searchText)
             let shouldPruneList =
                 (muted && isUnreadFilterActive)
@@ -2738,15 +2976,12 @@ final class AppStore {
     func archiveMessages(_ targets: [MessageSummary]) async {
         guard !targets.isEmpty else { return }
         let ids = Set(targets.map(\.id))
+        let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         let removed = optimisticallyRemove(ids: ids)
-        showActionToast(
-            targets.count == 1
-                ? l("toast.archived")
-                : lf("toast.batch_archived", Int64(targets.count))
-        )
 
         do {
             _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: "Archive")
+            recordTriageUndo(kind: .archive, snapshots: undoSnapshots)
         } catch {
             rollbackRemoved(removed)
             showError(error.localizedDescription)
@@ -2909,17 +3144,18 @@ final class AppStore {
     }
 
     func moveMessagesToInbox(_ targets: [MessageSummary]) async {
+        await moveMessages(targets, toFolder: "INBOX")
+    }
+
+    func moveMessages(_ targets: [MessageSummary], toFolder: String) async {
         guard !targets.isEmpty else { return }
         let ids = Set(targets.map(\.id))
+        let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         let removed = optimisticallyRemove(ids: ids)
-        showActionToast(
-            targets.count == 1
-                ? l("toast.moved_to_inbox")
-                : lf("toast.batch_moved_to_inbox", Int64(targets.count))
-        )
 
         do {
-            _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: "INBOX")
+            _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: toFolder)
+            recordTriageUndo(kind: .move(toFolder: toFolder), snapshots: undoSnapshots)
         } catch {
             rollbackRemoved(removed)
             showError(error.localizedDescription)
@@ -2934,16 +3170,28 @@ final class AppStore {
     func deleteMessages(_ targets: [MessageSummary]) async {
         guard !targets.isEmpty else { return }
         let allPermanent = targets.allSatisfy { isMessageInTrash($0) || $0.isDraft }
+        let reversibleSnapshots = targets
+            .filter { !isMessageInTrash($0) && !$0.isDraft }
+            .map(makeUndoSnapshot(for:))
         let ids = Set(targets.map(\.id))
         let removed = optimisticallyRemove(ids: ids)
-        if targets.count == 1 {
-            showActionToast(l(allPermanent ? "toast.deleted_permanently" : "toast.moved_to_trash"))
-        } else {
-            showActionToast(lf(allPermanent ? "toast.batch_deleted_permanently" : "toast.batch_deleted", Int64(targets.count)))
+        if allPermanent {
+            if targets.count == 1 {
+                showActionToast(l("toast.deleted_permanently"))
+            } else {
+                showActionToast(lf("toast.batch_deleted_permanently", Int64(targets.count)))
+            }
         }
 
         do {
             _ = try await client.batchDeleteMessages(messageIds: targets.map(\.id))
+            if !reversibleSnapshots.isEmpty {
+                recordTriageUndo(kind: .delete, snapshots: reversibleSnapshots)
+            }
+            let permanentCount = targets.count - reversibleSnapshots.count
+            if permanentCount > 0 {
+                todayTriagedCount = inboxZeroProgressStore.recordTriaged(count: permanentCount)
+            }
         } catch {
             rollbackRemoved(removed)
             showError(error.localizedDescription)
@@ -3019,6 +3267,7 @@ final class AppStore {
             if viewingSnoozed {
                 replaceMessage(serverSummary)
             }
+            todayTriagedCount = inboxZeroProgressStore.recordTriaged(count: 1)
             await refreshCounts()
         } catch {
             if viewingSnoozed {

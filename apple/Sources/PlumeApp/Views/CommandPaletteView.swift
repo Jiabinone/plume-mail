@@ -16,6 +16,7 @@ struct CommandPaletteView: View {
     @FocusState private var searchFocused: Bool
 
     private enum PaletteGroup {
+        case selection
         case action
         case view
     }
@@ -33,12 +34,13 @@ struct CommandPaletteView: View {
 
     var body: some View {
         let items = filteredItems
+        let selectionItems = items.enumerated().filter { $0.element.group == .selection }
         let actionItems = items.enumerated().filter { $0.element.group == .action }
         let viewItems = items.enumerated().filter { $0.element.group == .view }
-        let sectionCount = (actionItems.isEmpty ? 0 : 1) + (viewItems.isEmpty ? 0 : 1)
+        let sectionCount = (selectionItems.isEmpty ? 0 : 1) + (actionItems.isEmpty ? 0 : 1) + (viewItems.isEmpty ? 0 : 1)
         let computedHeight: CGFloat = items.isEmpty
             ? 84
-            : min(312, CGFloat(items.count) * 48 + CGFloat(sectionCount) * 24 + 8)
+            : min(348, CGFloat(items.count) * 48 + CGFloat(sectionCount) * 24 + 8)
 
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -103,8 +105,16 @@ struct CommandPaletteView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 2) {
+                                if !selectionItems.isEmpty {
+                                    sectionHeader(selectionSectionTitle)
+                                    ForEach(selectionItems, id: \.element.id) { entry in
+                                        paletteRow(item: entry.element, index: entry.offset)
+                                    }
+                                }
+
                                 if !actionItems.isEmpty {
                                     sectionHeader(store.l("palette.section.actions"))
+                                        .padding(.top, selectionItems.isEmpty ? 0 : PlumeMetrics.space2)
                                     ForEach(actionItems, id: \.element.id) { entry in
                                         paletteRow(item: entry.element, index: entry.offset)
                                     }
@@ -112,7 +122,7 @@ struct CommandPaletteView: View {
 
                                 if !viewItems.isEmpty {
                                     sectionHeader(store.l("palette.section.views"))
-                                        .padding(.top, actionItems.isEmpty ? 0 : PlumeMetrics.space2)
+                                        .padding(.top, (selectionItems.isEmpty && actionItems.isEmpty) ? 0 : PlumeMetrics.space2)
                                     ForEach(viewItems, id: \.element.id) { entry in
                                         paletteRow(item: entry.element, index: entry.offset)
                                     }
@@ -201,6 +211,7 @@ struct CommandPaletteView: View {
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
 
         Button {
+            store.recordCommandPaletteUse(commandId: item.id)
             closePalette()
             item.action()
         } label: {
@@ -281,8 +292,23 @@ struct CommandPaletteView: View {
     private func executeSelected(from items: [PaletteItem]) {
         guard items.indices.contains(selectedIndex) else { return }
         let target = items[selectedIndex]
+        store.recordCommandPaletteUse(commandId: target.id)
         closePalette()
         target.action()
+    }
+
+    private var selectionSectionTitle: String {
+        let targets = store.selectedMessages
+        let localeCode = store.effectiveLocaleCode
+        if targets.count > 1 {
+            return TriageFlowL10n.format("palette.section.selection_batch", localeCode: localeCode, Int64(targets.count))
+        }
+        return TriageFlowL10n.string("palette.section.selection", localeCode: localeCode)
+    }
+
+    private func tomorrowNineAm() -> Date {
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86400)
+        return Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) ?? tomorrow
     }
 
     private func runExport(_ operation: @escaping @MainActor () async throws -> URL?) {
@@ -309,7 +335,160 @@ struct CommandPaletteView: View {
     }
 
     private var filteredItems: [PaletteItem] {
-        var all: [PaletteItem] = [
+        let localeCode = store.effectiveLocaleCode
+        let selectedTargets = store.selectedMessages
+        var selectionCommands: [PaletteItem] = []
+
+        if !selectedTargets.isEmpty {
+            let selectionSubtitle: String = selectedTargets.count == 1
+                ? (selectedTargets[0].subject.isEmpty ? store.l("common.no_subject") : selectedTargets[0].subject)
+                : TriageFlowL10n.format("palette.section.selection_batch", localeCode: localeCode, Int64(selectedTargets.count))
+            let allInTrashOrArchive = selectedTargets.allSatisfy {
+                store.isMessageInTrash($0) || store.isMessageInArchive($0)
+            }
+            let allInTrash = selectedTargets.allSatisfy { store.isMessageInTrash($0) }
+            let shouldMarkRead = selectedTargets.contains { !$0.isRead }
+            let allStarred = selectedTargets.allSatisfy(\.isStarred)
+
+            if store.canUndoTriage {
+                let undoSummary = store.triageUndoStack.peek?.localizedSummary(localeCode: localeCode) ?? ""
+                selectionCommands.append(
+                    PaletteItem(
+                        id: "triage-undo",
+                        group: .selection,
+                        title: TriageFlowL10n.string("palette.action.undo_triage", localeCode: localeCode),
+                        subtitle: undoSummary,
+                        searchKeywords: "undo triage revert restore cmdz 撤销 恢复 整理",
+                        icon: "arrow.uturn.backward",
+                        shortcut: "⌘Z"
+                    ) {
+                        Task { await store.performTriageUndo() }
+                    }
+                )
+            }
+
+            selectionCommands.append(
+                PaletteItem(
+                    id: allInTrashOrArchive ? "sel-move-inbox" : "sel-archive",
+                    group: .selection,
+                    title: TriageFlowL10n.string(
+                        allInTrashOrArchive ? "palette.action.move_to_inbox" : "palette.action.archive",
+                        localeCode: localeCode
+                    ),
+                    subtitle: selectionSubtitle,
+                    searchKeywords: allInTrashOrArchive
+                        ? "move inbox restore 移回收件箱 恢复"
+                        : "archive done triage 归档 完成 整理",
+                    icon: allInTrashOrArchive ? "tray.and.arrow.down" : "archivebox",
+                    shortcut: allInTrashOrArchive ? nil : "⌘E"
+                ) {
+                    Task {
+                        if allInTrashOrArchive {
+                            await store.moveMessagesToInbox(selectedTargets)
+                        } else {
+                            await store.archiveMessages(selectedTargets)
+                        }
+                    }
+                }
+            )
+
+            selectionCommands.append(
+                PaletteItem(
+                    id: "sel-toggle-read",
+                    group: .selection,
+                    title: TriageFlowL10n.string(
+                        shouldMarkRead ? "palette.action.mark_read" : "palette.action.mark_unread",
+                        localeCode: localeCode
+                    ),
+                    subtitle: selectionSubtitle,
+                    searchKeywords: "mark read unread 已读 未读 标记",
+                    icon: shouldMarkRead ? "envelope.open" : "envelope.badge",
+                    shortcut: "⌘U"
+                ) {
+                    Task { await store.setMessagesRead(selectedTargets, isRead: shouldMarkRead) }
+                }
+            )
+
+            selectionCommands.append(
+                PaletteItem(
+                    id: "sel-toggle-star",
+                    group: .selection,
+                    title: TriageFlowL10n.string(
+                        allStarred ? "palette.action.unstar" : "palette.action.star",
+                        localeCode: localeCode
+                    ),
+                    subtitle: selectionSubtitle,
+                    searchKeywords: "star unstar favorite flag 星标 取消星标 收藏",
+                    icon: allStarred ? "star.slash" : "star",
+                    shortcut: "⇧⌘L"
+                ) {
+                    Task { await store.toggleStar(selectedTargets) }
+                }
+            )
+
+            if selectedTargets.count == 1, let only = selectedTargets.first {
+                selectionCommands.append(
+                    PaletteItem(
+                        id: "sel-toggle-mute",
+                        group: .selection,
+                        title: store.l(only.isMuted ? "palette.action.unmute_thread" : "palette.action.mute_thread"),
+                        subtitle: selectionSubtitle,
+                        searchKeywords: "mute unmute ignore thread silence 静音 忽略 会话 取消静音",
+                        icon: only.isMuted ? "bell" : "bell.slash",
+                        shortcut: "⇧⌘M"
+                    ) {
+                        Task { await store.toggleThreadMute(for: only) }
+                    }
+                )
+
+                if !only.isDraft {
+                    selectionCommands.append(
+                        PaletteItem(
+                            id: "sel-snooze-later",
+                            group: .selection,
+                            title: TriageFlowL10n.string("palette.action.snooze_later_today", localeCode: localeCode),
+                            subtitle: selectionSubtitle,
+                            searchKeywords: "snooze later today 4h remind 稍后 提醒 今天",
+                            icon: "clock",
+                            shortcut: nil
+                        ) {
+                            Task { await store.snoozeMessage(only, hours: 4) }
+                        }
+                    )
+                    selectionCommands.append(
+                        PaletteItem(
+                            id: "sel-snooze-tomorrow",
+                            group: .selection,
+                            title: TriageFlowL10n.string("palette.action.snooze_tomorrow", localeCode: localeCode),
+                            subtitle: selectionSubtitle,
+                            searchKeywords: "snooze tomorrow 9am morning remind 稍后 提醒 明天 上午",
+                            icon: "sunrise",
+                            shortcut: nil
+                        ) {
+                            Task { await store.snoozeMessage(only, until: tomorrowNineAm()) }
+                        }
+                    )
+                }
+            }
+
+            selectionCommands.append(
+                PaletteItem(
+                    id: "sel-delete",
+                    group: .selection,
+                    title: TriageFlowL10n.string("palette.action.delete", localeCode: localeCode),
+                    subtitle: selectionSubtitle,
+                    searchKeywords: allInTrash
+                        ? "delete permanently purge 永久删除 删除"
+                        : "delete trash remove 删除 废纸篓",
+                    icon: "trash",
+                    shortcut: "⌘⌫"
+                ) {
+                    Task { await store.deleteMessages(selectedTargets) }
+                }
+            )
+        }
+
+        var actionCommands: [PaletteItem] = [
             PaletteItem(
                 id: "compose",
                 group: .action,
@@ -396,6 +575,54 @@ struct CommandPaletteView: View {
                 openSettings()
             },
             PaletteItem(
+                id: "settings-accounts",
+                group: .action,
+                title: TriageFlowL10n.string("palette.action.settings_accounts", localeCode: localeCode),
+                subtitle: TriageFlowL10n.string("palette.action.settings_accounts_sub", localeCode: localeCode),
+                searchKeywords: "settings accounts imap smtp oauth signature 账户 设置 邮箱 签名",
+                icon: "person.crop.circle",
+                shortcut: nil
+            ) {
+                store.selectedSettingsTab = .accounts
+                openSettings()
+            },
+            PaletteItem(
+                id: "settings-ai",
+                group: .action,
+                title: TriageFlowL10n.string("palette.action.settings_ai", localeCode: localeCode),
+                subtitle: TriageFlowL10n.string("palette.action.settings_ai_sub", localeCode: localeCode),
+                searchKeywords: "settings ai model summary draft api 设置 智能 模型 摘要",
+                icon: "sparkles",
+                shortcut: nil
+            ) {
+                store.selectedSettingsTab = .ai
+                openSettings()
+            },
+            PaletteItem(
+                id: "settings-connection",
+                group: .action,
+                title: TriageFlowL10n.string("palette.action.settings_connection", localeCode: localeCode),
+                subtitle: TriageFlowL10n.string("palette.action.settings_connection_sub", localeCode: localeCode),
+                searchKeywords: "settings connection sync health daemon url 设置 连接 同步 健康",
+                icon: "antenna.radiowaves.left.and.right",
+                shortcut: nil
+            ) {
+                store.selectedSettingsTab = .connection
+                openSettings()
+            },
+            PaletteItem(
+                id: "settings-privacy",
+                group: .action,
+                title: TriageFlowL10n.string("palette.action.settings_privacy", localeCode: localeCode),
+                subtitle: TriageFlowL10n.string("palette.action.settings_privacy_sub", localeCode: localeCode),
+                searchKeywords: "settings privacy security images otp trusted 设置 隐私 安全 图片 验证码",
+                icon: "lock.shield",
+                shortcut: nil
+            ) {
+                store.selectedSettingsTab = .privacy
+                openSettings()
+            },
+            PaletteItem(
                 id: "manage-rules",
                 group: .action,
                 title: store.l("palette.rules.title"),
@@ -458,11 +685,27 @@ struct CommandPaletteView: View {
                 }
             },
         ]
+        if selectedTargets.isEmpty && store.canUndoTriage {
+            let undoSummary = store.triageUndoStack.peek?.localizedSummary(localeCode: localeCode) ?? ""
+            actionCommands.insert(
+                PaletteItem(
+                    id: "triage-undo",
+                    group: .action,
+                    title: TriageFlowL10n.string("palette.action.undo_triage", localeCode: localeCode),
+                    subtitle: undoSummary,
+                    searchKeywords: "undo triage revert restore cmdz 撤销 恢复 整理",
+                    icon: "arrow.uturn.backward",
+                    shortcut: "⌘Z"
+                ) {
+                    Task { await store.performTriageUndo() }
+                },
+                at: 0
+            )
+        }
         if let detail = store.selectedDetail {
             let isVip = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
             let labelNames = detail.summary.labels.map(\.name)
-            let localeCode = store.effectiveLocaleCode
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "export-eml",
                     group: .action,
@@ -478,7 +721,7 @@ struct CommandPaletteView: View {
                 },
                 at: 1
             )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "export-md",
                     group: .action,
@@ -498,7 +741,7 @@ struct CommandPaletteView: View {
                 },
                 at: 1
             )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "export-pdf",
                     group: .action,
@@ -518,7 +761,7 @@ struct CommandPaletteView: View {
                 },
                 at: 1
             )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "print-message",
                     group: .action,
@@ -543,7 +786,7 @@ struct CommandPaletteView: View {
                 at: 1
             )
             if !detail.summary.isDraft {
-                all.insert(
+                actionCommands.insert(
                     PaletteItem(
                         id: "focus-quick-reply",
                         group: .action,
@@ -558,21 +801,7 @@ struct CommandPaletteView: View {
                     at: 1
                 )
             }
-            all.insert(
-                PaletteItem(
-                    id: "toggle-thread-mute",
-                    group: .action,
-                    title: store.l(detail.summary.isMuted ? "palette.action.unmute_thread" : "palette.action.mute_thread"),
-                    subtitle: detail.summary.subject,
-                    searchKeywords: "mute unmute ignore thread silence 静音 忽略 会话 取消静音",
-                    icon: detail.summary.isMuted ? "bell" : "bell.slash",
-                    shortcut: "⇧⌘M"
-                ) {
-                    Task { await store.toggleThreadMute(for: detail.summary) }
-                },
-                at: 1
-            )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "toggle-message-pin",
                     group: .action,
@@ -586,7 +815,7 @@ struct CommandPaletteView: View {
                 },
                 at: 1
             )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "toggle-sender-vip",
                     group: .action,
@@ -605,7 +834,7 @@ struct CommandPaletteView: View {
                 },
                 at: 1
             )
-            all.insert(
+            actionCommands.insert(
                 PaletteItem(
                     id: "forward-selected",
                     group: .action,
@@ -622,7 +851,7 @@ struct CommandPaletteView: View {
             )
         }
         if store.isViewingTrash && !store.messages.isEmpty {
-            all.append(
+            actionCommands.append(
                 PaletteItem(
                     id: "empty-trash",
                     group: .action,
@@ -636,10 +865,12 @@ struct CommandPaletteView: View {
                 }
             )
         }
+
+        var viewCommands: [PaletteItem] = []
         for split in InboxTriageFilter.allCases {
             let localized = split.localizedTitle(localeCode: store.effectiveLocaleCode)
             let en = split.localizedTitle(localeCode: "en")
-            all.append(
+            viewCommands.append(
                 PaletteItem(
                     id: "split-\(split.id)",
                     group: .view,
@@ -661,7 +892,7 @@ struct CommandPaletteView: View {
             let extraKeywords: String = sf == .attachments
                 ? " receipts pdf invoice files quicklook 附件 票据 发票 文件"
                 : ""
-            all.append(
+            viewCommands.append(
                 PaletteItem(
                     id: "sf-\(sf.id)",
                     group: .view,
@@ -684,7 +915,7 @@ struct CommandPaletteView: View {
                 ?? inbox?.displayName
                 ?? SpecialUse.inbox.localizedTitle(localeCode: store.effectiveLocaleCode)
                 ?? "INBOX"
-            all.append(
+            viewCommands.append(
                 PaletteItem(
                     id: "acct-inbox-\(acct.id)",
                     group: .view,
@@ -699,7 +930,7 @@ struct CommandPaletteView: View {
             )
         }
         for saved in store.savedSearches {
-            all.append(
+            viewCommands.append(
                 PaletteItem(
                     id: "saved-view-\(saved.id)",
                     group: .view,
@@ -713,14 +944,32 @@ struct CommandPaletteView: View {
                 }
             )
         }
-        if query.trimmingCharacters(in: .whitespaces).isEmpty {
-            return all
+
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recents = store.commandPaletteRecentsStore
+
+        func rankGroup(_ groupItems: [PaletteItem], applyMruWhenEmpty: Bool) -> [PaletteItem] {
+            if trimmedQuery.isEmpty && !applyMruWhenEmpty {
+                return groupItems
+            }
+            let candidates = groupItems.map {
+                CommandPaletteRankCandidate(
+                    id: $0.id,
+                    title: $0.title,
+                    subtitle: $0.subtitle,
+                    keywords: $0.searchKeywords
+                )
+            }
+            let indices = CommandPaletteRanking.rankedIndices(
+                candidates: candidates,
+                query: trimmedQuery,
+                recents: recents
+            )
+            return indices.map { groupItems[$0] }
         }
-        let q = query.lowercased()
-        return all.filter {
-            $0.title.lowercased().contains(q)
-                || $0.subtitle.lowercased().contains(q)
-                || $0.searchKeywords.lowercased().contains(q)
-        }
+
+        return rankGroup(selectionCommands, applyMruWhenEmpty: false)
+            + rankGroup(actionCommands, applyMruWhenEmpty: true)
+            + rankGroup(viewCommands, applyMruWhenEmpty: true)
     }
 }

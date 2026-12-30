@@ -68,6 +68,19 @@ public struct TriageUndoEntry: Identifiable, Sendable, Equatable {
 
     public var count: Int { items.count }
 
+    /// Counts how many items in this undo entry belong to the given normalized thread ID.
+    /// Used when reverting thread-level actions (e.g. `.setMuted`) so multi-message threads
+    /// accurately decrement `todayTriagedCount` by the exact number of restored messages.
+    public func itemCount(forThreadId threadId: String) -> Int {
+        let target = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return 0 }
+        return items.reduce(into: 0) { acc, item in
+            if item.threadId.trimmingCharacters(in: .whitespacesAndNewlines) == target {
+                acc += 1
+            }
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         kind: TriageUndoActionKind,

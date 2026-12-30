@@ -357,3 +357,179 @@ import Testing
     #expect(captured.params?["undo_window_secs"] as? Int == 10)
     #expect(captured.params?["follow_up_after_secs"] as? Int == 259_200)
 }
+
+@Test func deepNestedBlockquotesDoNotOverflowAndStayEscaped() {
+    let deepQuote = String(repeating: "> ", count: 200) + "Deep <script>alert(1)</script> quote"
+    let emailHtml = MarkdownEmailRenderer.renderEmailHTML(markdown: deepQuote)
+    let previewHtml = MarkdownEmailRenderer.renderPreviewHTML(markdown: deepQuote, isDark: false)
+
+    let emailQuoteCount = emailHtml.components(separatedBy: "<blockquote").count - 1
+    let previewQuoteCount = previewHtml.components(separatedBy: "<blockquote>").count - 1
+    #expect(emailQuoteCount == 10)
+    #expect(previewQuoteCount == 10)
+    #expect(!emailHtml.contains("<script>"))
+    #expect(!previewHtml.contains("<script>"))
+    #expect(emailHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+    #expect(emailHtml.contains("Deep"))
+    #expect(emailHtml.contains("quote"))
+}
+
+@Test func deepNestedInlineFormattingStopsAtDepthLimitAndEscapesSafely() {
+    var openTokens = ""
+    var closeTokens = ""
+    for idx in 0..<80 {
+        switch idx % 3 {
+        case 0:
+            openTokens += "**"
+            closeTokens = "**" + closeTokens
+        case 1:
+            openTokens += "~~"
+            closeTokens = "~~" + closeTokens
+        default:
+            openTokens += "*"
+            closeTokens = "*" + closeTokens
+        }
+    }
+    let payload = "\(openTokens)<img src=x onerror=alert(1)>deep\(closeTokens)"
+    let emailHtml = MarkdownEmailRenderer.renderEmailHTML(markdown: payload)
+    let previewHtml = MarkdownEmailRenderer.renderPreviewHTML(markdown: payload, isDark: true)
+
+    #expect(!emailHtml.contains("<img"))
+    #expect(!previewHtml.contains("<img"))
+    #expect(emailHtml.contains("&lt;img src=x onerror=alert(1)&gt;deep"))
+    #expect(previewHtml.contains("&lt;img src=x onerror=alert(1)&gt;deep"))
+}
+
+@Test func markdownRichSendFollowedByUndoCancelRestoresDraftSnapshot() async throws {
+    let sockPath = "/tmp/plume-rich-undo-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8CString)
+    precondition(pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path))
+    withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { cPtr in
+            for (idx, ch) in pathBytes.enumerated() {
+                cPtr[idx] = ch
+            }
+        }
+    }
+    let addrLen = socklen_t(MemoryLayout<sa_family_t>.size + pathBytes.count)
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+            Darwin.bind(listenFd, saPtr, addrLen)
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 4) == 0)
+
+    final class CapturedCalls: @unchecked Sendable {
+        var methods: [String] = []
+        var enqueueHtmlBody: String?
+        var canceledOutboxId: String?
+    }
+    let captured = CapturedCalls()
+
+    let thread = Thread {
+        for _ in 0..<2 {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            guard conn >= 0 else { return }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &buf, buf.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: buf[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let line = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let id = reqObj["id"] as? String,
+                  let method = reqObj["method"] as? String else {
+                return
+            }
+            captured.methods.append(method)
+            let params = reqObj["params"] as? [String: Any]
+            let respObj: [String: Any]
+            if method == "send.enqueue" {
+                captured.enqueueHtmlBody = params?["html_body"] as? String
+                respObj = [
+                    "id": id,
+                    "result": [
+                        "id": "outbox-md-undo-1",
+                        "idempotency_key": params?["idempotency_key"] as? String ?? "k1",
+                        "account_id": "work",
+                        "subject": "Undoable Markdown Draft",
+                        "to": [["name": "Alex", "address": "alex@example.com"]],
+                        "status": "undo_window",
+                        "undo_until_ts": 1_767_000_010,
+                        "send_at_ts": NSNull(),
+                        "attempts": 0,
+                        "last_error": NSNull(),
+                        "created_at_ts": 1_767_000_000,
+                        "updated_at_ts": 1_767_000_000
+                    ]
+                ]
+            } else {
+                captured.canceledOutboxId = params?["outbox_id"] as? String
+                respObj = [
+                    "id": id,
+                    "result": [
+                        "id": "outbox-md-undo-1",
+                        "idempotency_key": "k1",
+                        "account_id": "work",
+                        "subject": "Undoable Markdown Draft",
+                        "to": [["name": "Alex", "address": "alex@example.com"]],
+                        "status": "canceled",
+                        "undo_until_ts": NSNull(),
+                        "send_at_ts": NSNull(),
+                        "attempts": 0,
+                        "last_error": NSNull(),
+                        "created_at_ts": 1_767_000_000,
+                        "updated_at_ts": 1_767_000_005
+                    ]
+                ]
+            }
+            if let respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                var framed = respData
+                framed.append(0x0A)
+                _ = framed.withUnsafeBytes { rawBuf in
+                    Darwin.write(conn, rawBuf.baseAddress, framed.count)
+                }
+            }
+        }
+    }
+    thread.start()
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let mdBody = "## Release Notes\n\n- **Zero** regressions"
+    let htmlBody = MarkdownEmailRenderer.renderEmailHTML(markdown: mdBody)
+    var sentDraftCache: [String: String] = [:]
+
+    let item = try await client.enqueueRichSend(
+        accountId: "work",
+        to: [EmailAddress(name: "Alex", address: "alex@example.com")],
+        subject: "Undoable Markdown Draft",
+        textBody: mdBody,
+        htmlBody: htmlBody,
+        undoWindowSecs: 10
+    )
+    sentDraftCache[item.id] = mdBody
+
+    let canceled = try await client.cancelSend(outboxId: item.id)
+    let restoredBody = sentDraftCache.removeValue(forKey: item.id)
+
+    #expect(canceled.id == "outbox-md-undo-1")
+    #expect(canceled.status == .canceled)
+    #expect(restoredBody == mdBody)
+    #expect(captured.methods == ["send.enqueue", "send.cancel"])
+    #expect(captured.enqueueHtmlBody == htmlBody)
+    #expect(captured.canceledOutboxId == "outbox-md-undo-1")
+}

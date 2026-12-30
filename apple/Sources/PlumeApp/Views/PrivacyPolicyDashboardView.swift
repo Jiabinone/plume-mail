@@ -31,6 +31,7 @@ struct PrivacyPolicyDashboardView: View {
     @State private var newLevel: DomainTrustLevel = .trusted
     @State private var newNote: String = ""
     @State private var validationError: String? = nil
+    @State private var loadError: String? = nil
     @State private var isLoading: Bool = false
     @State private var isSubmitting: Bool = false
 
@@ -100,6 +101,24 @@ struct PrivacyPolicyDashboardView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(isLoading)
+                    }
+
+                    if let loadError {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                            Text(loadError)
+                                .plumeFont(PlumeTypography.timestamp)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 8)
+                        }
+                        .foregroundStyle(palette.accentDanger)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                .fill(palette.accentDangerSoft)
+                        )
                     }
 
                     if stats.topTrackerHosts.isEmpty {
@@ -397,13 +416,15 @@ struct PrivacyPolicyDashboardView: View {
     private func reloadAll() async {
         isLoading = true
         defer { isLoading = false }
-        async let fetchedStats = try? store.client.privacyShieldStats(topLimit: 4)
-        async let fetchedPolicies = try? store.client.listDomainTrustPolicies(level: nil)
-        if let s = await fetchedStats {
+        do {
+            async let fetchedStats = store.client.privacyShieldStats(topLimit: 4)
+            async let fetchedPolicies = store.client.listDomainTrustPolicies(level: nil)
+            let (s, p) = try await (fetchedStats, fetchedPolicies)
             stats = s
-        }
-        if let p = await fetchedPolicies {
             policies = p
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
         }
     }
 

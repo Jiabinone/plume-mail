@@ -591,7 +591,14 @@ public enum MarkdownEmailRenderer: Sendable {
 
     // MARK: - Block Rendering
 
-    private static func renderBlocks(_ blocks: [Block], target: TargetStyle) -> String {
+    private static let maxBlockquoteDepth = 10
+    private static let maxInlineDepth = 16
+
+    private static func renderBlocks(
+        _ blocks: [Block],
+        target: TargetStyle,
+        blockquoteDepth: Int = 0
+    ) -> String {
         var out: [String] = []
         for block in blocks {
             switch block {
@@ -637,13 +644,28 @@ public enum MarkdownEmailRenderer: Sendable {
                 }
 
             case .blockquote(let lines):
-                let innerBlocks = parseBlocks(lines.joined(separator: "\n"))
-                let innerHTML = renderBlocks(innerBlocks, target: target)
-                switch target {
-                case .emailInline:
-                    out.append("<blockquote style=\"margin:12px 0;padding:8px 14px;border-left:3px solid #3B5BDB;background:#F6F7FB;color:#525560;\">\(innerHTML)</blockquote>")
-                case .previewDocument:
-                    out.append("<blockquote>\(innerHTML)</blockquote>")
+                if blockquoteDepth >= maxBlockquoteDepth {
+                    let escaped = escapeHTMLText(lines.joined(separator: "\n"))
+                        .replacingOccurrences(of: "\n", with: "<br />\n")
+                    switch target {
+                    case .emailInline:
+                        out.append("<p style=\"margin:0 0 12px 0;\">\(escaped)</p>")
+                    case .previewDocument:
+                        out.append("<p>\(escaped)</p>")
+                    }
+                } else {
+                    let innerBlocks = parseBlocks(lines.joined(separator: "\n"))
+                    let innerHTML = renderBlocks(
+                        innerBlocks,
+                        target: target,
+                        blockquoteDepth: blockquoteDepth + 1
+                    )
+                    switch target {
+                    case .emailInline:
+                        out.append("<blockquote style=\"margin:12px 0;padding:8px 14px;border-left:3px solid #3B5BDB;background:#F6F7FB;color:#525560;\">\(innerHTML)</blockquote>")
+                    case .previewDocument:
+                        out.append("<blockquote>\(innerHTML)</blockquote>")
+                    }
                 }
 
             case .codeBlock(let code):
@@ -669,7 +691,15 @@ public enum MarkdownEmailRenderer: Sendable {
 
     // MARK: - Inline Parsing & Strict XSS Escaping
 
-    private static func renderInline(_ text: String, target: TargetStyle, allowLinks: Bool = true) -> String {
+    private static func renderInline(
+        _ text: String,
+        target: TargetStyle,
+        allowLinks: Bool = true,
+        depth: Int = 0
+    ) -> String {
+        if depth >= maxInlineDepth {
+            return escapeHTMLText(text).replacingOccurrences(of: "\n", with: "<br />\n")
+        }
         var result = ""
         var i = text.startIndex
 
@@ -711,7 +741,12 @@ public enum MarkdownEmailRenderer: Sendable {
             if allowLinks, ch == "[", let parsedLink = parseLink(in: text, from: i) {
                 if let safeHref = sanitizedLinkURL(parsedLink.rawURL) {
                     let escapedHref = escapeHTMLAttribute(safeHref)
-                    let renderedLabel = renderInline(parsedLink.label, target: target, allowLinks: false)
+                    let renderedLabel = renderInline(
+                        parsedLink.label,
+                        target: target,
+                        allowLinks: false,
+                        depth: depth + 1
+                    )
                     switch target {
                     case .emailInline:
                         result.append("<a href=\"\(escapedHref)\" style=\"color:#3B5BDB;text-decoration:underline;\">\(renderedLabel)</a>")
@@ -735,7 +770,7 @@ public enum MarkdownEmailRenderer: Sendable {
                 if let closeRange = text.range(of: "**", range: afterOpen..<text.endIndex),
                    closeRange.lowerBound > afterOpen {
                     let inner = String(text[afterOpen..<closeRange.lowerBound])
-                    result.append("<strong>\(renderInline(inner, target: target, allowLinks: allowLinks))</strong>")
+                    result.append("<strong>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</strong>")
                     i = closeRange.upperBound
                     continue
                 }
@@ -747,7 +782,7 @@ public enum MarkdownEmailRenderer: Sendable {
                 if let closeRange = text.range(of: "~~", range: afterOpen..<text.endIndex),
                    closeRange.lowerBound > afterOpen {
                     let inner = String(text[afterOpen..<closeRange.lowerBound])
-                    result.append("<del>\(renderInline(inner, target: target, allowLinks: allowLinks))</del>")
+                    result.append("<del>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</del>")
                     i = closeRange.upperBound
                     continue
                 }
@@ -759,7 +794,7 @@ public enum MarkdownEmailRenderer: Sendable {
                 if let closeIdx = findClosingSingleAsterisk(in: text, from: afterOpen),
                    closeIdx > afterOpen {
                     let inner = String(text[afterOpen..<closeIdx])
-                    result.append("<em>\(renderInline(inner, target: target, allowLinks: allowLinks))</em>")
+                    result.append("<em>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</em>")
                     i = text.index(after: closeIdx)
                     continue
                 }

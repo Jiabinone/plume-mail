@@ -2125,10 +2125,14 @@ struct MessageDetailView: View {
     }
 
     private func applyDomainPolicy(domain: String, level: DomainTrustLevel, detail: MessageDetail) async {
+        if detail.security.appliedPolicy == level,
+           detail.security.policyDomain == domain {
+            return
+        }
         isUpdatingDomainPolicy = true
         defer { isUpdatingDomainPolicy = false }
         do {
-            _ = try await store.client.upsertDomainTrustPolicy(domain: domain, level: level, note: "")
+            _ = try await store.client.upsertDomainTrustPolicy(domain: domain, level: level, note: nil)
             await store.loadMessageDetail(id: detail.summary.id, allowRemote: detail.remoteAllowed)
         } catch {
             store.showActionToast(error.localizedDescription)

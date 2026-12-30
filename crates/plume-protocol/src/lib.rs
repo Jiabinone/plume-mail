@@ -794,7 +794,7 @@ pub struct SecurityUpsertPolicyParams {
     pub domain: String,
     pub level: DomainTrustLevel,
     #[serde(default)]
-    pub note: String,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1552,7 +1552,17 @@ mod tests {
         .unwrap();
         assert_eq!(upsert.domain, "stripe.com");
         assert_eq!(upsert.level, DomainTrustLevel::Trusted);
-        assert_eq!(upsert.note, "Billing partner");
+        assert_eq!(upsert.note.as_deref(), Some("Billing partner"));
+
+        let upsert_preserve_note: SecurityUpsertPolicyParams =
+            serde_json::from_value(serde_json::json!({
+                "domain": "stripe.com",
+                "level": "suspicious"
+            }))
+            .unwrap();
+        assert_eq!(upsert_preserve_note.domain, "stripe.com");
+        assert_eq!(upsert_preserve_note.level, DomainTrustLevel::Suspicious);
+        assert!(upsert_preserve_note.note.is_none());
 
         let del: SecurityDeletePolicyParams =
             serde_json::from_value(serde_json::json!({ "domain": "stripe.com" })).unwrap();

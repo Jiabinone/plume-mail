@@ -2499,7 +2499,7 @@ final class AppStore {
                 guard !tid.isEmpty, seenThreads.insert(tid).inserted else { continue }
                 do {
                     _ = try await client.setThreadMuted(threadId: tid, muted: item.wasMuted)
-                    succeededCount += 1
+                    succeededCount += entry.itemCount(forThreadId: tid)
                 } catch {
                     errors.append(error.localizedDescription)
                 }
@@ -4072,7 +4072,11 @@ final class AppStore {
         return true
     }
 
-    func sendComposedEmail(sendAt: Date? = nil, followUpDays: Int? = nil) async -> Bool {
+    func sendComposedEmail(
+        sendAt: Date? = nil,
+        followUpDays: Int? = nil,
+        htmlBody: String? = nil
+    ) async -> Bool {
         lastComposeError = nil
         if composeState.attachments.contains(where: \.isUploading) {
             let errMsg = l("compose.attach.error.uploading")
@@ -4107,20 +4111,39 @@ final class AppStore {
         draftSnapshot.accountId = acctId
 
         do {
-            let item = try await client.enqueueSend(
-                accountId: acctId,
-                to: recipients.to,
-                cc: recipients.cc,
-                bcc: recipients.bcc,
-                subject: composeState.subject,
-                textBody: composeState.body,
-                inReplyTo: composeState.inReplyTo,
-                references: composeState.references,
-                attachments: attachmentRefs,
-                undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
-                sendAtTs: sendAtTs,
-                followUpAfterSecs: followUpSecs
-            )
+            let item: OutboxItem
+            if let htmlBody, !htmlBody.isEmpty {
+                item = try await client.enqueueRichSend(
+                    accountId: acctId,
+                    to: recipients.to,
+                    cc: recipients.cc,
+                    bcc: recipients.bcc,
+                    subject: composeState.subject,
+                    textBody: composeState.body,
+                    htmlBody: htmlBody,
+                    inReplyTo: composeState.inReplyTo,
+                    references: composeState.references,
+                    attachments: attachmentRefs,
+                    undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
+                    sendAtTs: sendAtTs,
+                    followUpAfterSecs: followUpSecs
+                )
+            } else {
+                item = try await client.enqueueSend(
+                    accountId: acctId,
+                    to: recipients.to,
+                    cc: recipients.cc,
+                    bcc: recipients.bcc,
+                    subject: composeState.subject,
+                    textBody: composeState.body,
+                    inReplyTo: composeState.inReplyTo,
+                    references: composeState.references,
+                    attachments: attachmentRefs,
+                    undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
+                    sendAtTs: sendAtTs,
+                    followUpAfterSecs: followUpSecs
+                )
+            }
             handleEnqueuedOutboxItem(item, draftSnapshot: draftSnapshot)
             composeState = ComposeDraftState(accountId: acctId)
             await refreshCounts()

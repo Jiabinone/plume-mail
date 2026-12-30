@@ -2521,19 +2521,15 @@ struct ComposeWindowView: View {
         let sentRecipients = [store.composeState.to, store.composeState.cc, store.composeState.bcc]
         skipSnapshotForSessionId = sentSessionId
 
-        let ok: Bool
         let trimmedBody = store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if formatMode == .markdown && !trimmedBody.isEmpty {
-            ok = await performRichMarkdownSend(
-                sendAt: sendAt,
-                followUpDays: followUpEnabled ? followUpDays : nil
-            )
-        } else {
-            ok = await store.sendComposedEmail(
-                sendAt: sendAt,
-                followUpDays: followUpEnabled ? followUpDays : nil
-            )
-        }
+        let htmlBody: String? = (formatMode == .markdown && !trimmedBody.isEmpty)
+            ? MarkdownEmailRenderer.renderEmailHTML(markdown: store.composeState.body)
+            : nil
+        let ok = await store.sendComposedEmail(
+            sendAt: sendAt,
+            followUpDays: followUpEnabled ? followUpDays : nil,
+            htmlBody: htmlBody
+        )
         if ok {
             contactStore.recordSentRecipients(sentRecipients)
             autocompleteRevision += 1
@@ -2725,176 +2721,6 @@ struct ComposeWindowView: View {
         }
         draftSaved = false
         scheduleDraftAutosave()
-    }
-
-    private func performRichMarkdownSend(sendAt: Date?, followUpDays: Int?) async -> Bool {
-        store.lastComposeError = nil
-        let recipients = ComposeRecipientValidation.validate(
-            to: store.composeState.to,
-            cc: store.composeState.cc,
-            bcc: store.composeState.bcc
-        )
-        guard recipients.isValid else {
-            let errMsg = store.l("compose.error.invalid_recipient")
-            store.lastComposeError = errMsg
-            store.showError(errMsg)
-            return false
-        }
-
-        let acctId = store.composeState.accountId.isEmpty
-            ? (store.accounts.first?.id ?? "work")
-            : store.composeState.accountId
-        let sendAtTs = sendAt.map { Int64($0.timeIntervalSince1970) }
-        let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
-        let attachmentRefs = store.composeState.attachments.compactMap(\.outboxRef)
-        let htmlBody = MarkdownEmailRenderer.renderEmailHTML(markdown: store.composeState.body)
-
-        do {
-            let item = try await store.client.enqueueRichSend(
-                accountId: acctId,
-                to: recipients.to,
-                cc: recipients.cc,
-                bcc: recipients.bcc,
-                subject: store.composeState.subject,
-                textBody: store.composeState.body,
-                htmlBody: htmlBody,
-                inReplyTo: store.composeState.inReplyTo,
-                references: store.composeState.references,
-                attachments: attachmentRefs,
-                undoWindowSecs: sendAtTs == nil ? store.settings.defaultUndoWindowSecs : nil,
-                sendAtTs: sendAtTs,
-                followUpAfterSecs: followUpSecs
-            )
-            Self.applyEnqueuedRichOutboxItem(item, to: store, reduceMotion: reduceMotion)
-            store.composeState = ComposeDraftState(accountId: acctId)
-            await Self.refreshStoreCounts(store)
-            return true
-        } catch {
-            store.lastComposeError = error.localizedDescription
-            store.showError(error.localizedDescription)
-            return false
-        }
-    }
-
-    @MainActor
-    private static func applyEnqueuedRichOutboxItem(
-        _ item: OutboxItem,
-        to store: AppStore,
-        reduceMotion: Bool
-    ) {
-        let toastId = item.id
-        let toastSubject = item.subject
-
-        func scheduleAutoDismiss(delaySeconds: Double) {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
-                guard store.activeUndoToast?.id == toastId else { return }
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                    store.activeUndoToast = nil
-                }
-            }
-        }
-
-        func trackAfterUndo(initialDelaySecs: Int64) {
-            Task { @MainActor in
-                if initialDelaySecs > 0 {
-                    try? await Task.sleep(nanoseconds: UInt64(initialDelaySecs) * 1_000_000_000)
-                }
-                guard store.activeUndoToast?.id == toastId else { return }
-                if store.activeUndoToast?.phase == .undoWindow {
-                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                        store.activeUndoToast?.phase = .sending
-                    }
-                }
-                for _ in 0..<20 {
-                    guard store.activeUndoToast?.id == toastId else { return }
-                    if let items = try? await store.client.listOutbox(pendingOnly: false) {
-                        if case .smart(.scheduled) = store.selection {
-                            store.outboxItems = items.filter {
-                                [.undoWindow, .scheduled, .queued, .sending].contains($0.status)
-                            }
-                        } else {
-                            store.outboxItems = items
-                        }
-                        if let current = items.first(where: { $0.id == toastId }) {
-                            switch current.status {
-                            case .sent, .archivedInSent:
-                                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                                    store.activeUndoToast?.phase = .sent
-                                }
-                                await Self.refreshStoreCounts(store)
-                                scheduleAutoDismiss(delaySeconds: 1.8)
-                                return
-                            case .failed:
-                                let err = current.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                                    store.activeUndoToast?.phase = .failed(err)
-                                }
-                                await Self.refreshStoreCounts(store)
-                                return
-                            case .canceled:
-                                store.dismissUndoToast()
-                                return
-                            case .undoWindow, .queued, .sending, .scheduled:
-                                break
-                            }
-                        }
-                    }
-                    try? await Task.sleep(nanoseconds: 600_000_000)
-                }
-                if store.activeUndoToast?.id == toastId {
-                    store.dismissUndoToast()
-                }
-            }
-        }
-
-        switch item.status {
-        case .undoWindow:
-            let until = item.undoUntilTs
-            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: until, phase: .undoWindow)
-            }
-            let waitSecs = max(1, (until ?? Int64(Date().timeIntervalSince1970)) - Int64(Date().timeIntervalSince1970) + 1)
-            trackAfterUndo(initialDelaySecs: waitSecs)
-        case .scheduled:
-            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .scheduled)
-            }
-            scheduleAutoDismiss(delaySeconds: 2.0)
-        case .sent, .archivedInSent:
-            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sent)
-            }
-            scheduleAutoDismiss(delaySeconds: 1.8)
-        case .failed:
-            let err = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .failed(err))
-            }
-        case .queued, .sending:
-            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sending)
-            }
-            trackAfterUndo(initialDelaySecs: 0)
-        case .canceled:
-            break
-        }
-
-        if case .smart(.scheduled) = store.selection,
-           [.undoWindow, .scheduled, .queued, .sending].contains(item.status) {
-            Task { @MainActor in
-                store.outboxItems = (try? await store.client.listOutbox(pendingOnly: true)) ?? store.outboxItems
-            }
-        }
-    }
-
-    @MainActor
-    private static func refreshStoreCounts(_ store: AppStore) async {
-        if let st = try? await store.client.status() {
-            store.totalUnread = st.totalUnread
-            store.smartCounts = st.smartCounts
-            NSApplication.shared.dockTile.badgeLabel = st.totalUnread > 0 ? "\(st.totalUnread)" : nil
-        }
     }
 
     private func scheduleDraftAutosave() {

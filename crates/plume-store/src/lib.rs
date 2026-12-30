@@ -1022,11 +1022,13 @@ impl Store {
         &self,
         domain: String,
         level: DomainTrustLevel,
-        note: String,
+        note: Option<String>,
         now_ts: i64,
     ) -> StoreResult<DomainTrustPolicy> {
-        self.exec(move |conn| ops::upsert_domain_policy(conn, &domain, level, &note, now_ts))
-            .await
+        self.exec(move |conn| {
+            ops::upsert_domain_policy(conn, &domain, level, note.as_deref(), now_ts)
+        })
+        .await
     }
 
     pub async fn delete_domain_policy(&self, domain: String) -> StoreResult<bool> {

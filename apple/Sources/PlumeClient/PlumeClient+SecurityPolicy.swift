@@ -8,7 +8,7 @@ private struct SecurityListPoliciesParams: Encodable, Sendable {
 private struct SecurityUpsertPolicyParams: Encodable, Sendable {
     let domain: String
     let level: DomainTrustLevel
-    let note: String
+    let note: String?
 }
 
 private struct SecurityDeletePolicyParams: Encodable, Sendable {
@@ -34,7 +34,7 @@ extension PlumeAPIClient {
     public func upsertDomainTrustPolicy(
         domain: String,
         level: DomainTrustLevel,
-        note: String = ""
+        note: String? = nil
     ) async throws -> DomainTrustPolicy {
         try await call(
             method: "security.upsert_policy",

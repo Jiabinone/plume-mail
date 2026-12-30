@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import XCTest
+@testable import PlumeClient
 @testable import PlumeModels
 
 final class DomainTrustPolicyTests: XCTestCase {
@@ -87,12 +89,30 @@ final class DomainTrustPolicyTests: XCTestCase {
             DomainTrustPolicyHelper.normalizeDomainInput("sub-1.example.org"),
             "sub-1.example.org"
         )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("partner.co.uk"),
+            "partner.co.uk"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("shop.co.jp"),
+            "shop.co.jp"
+        )
 
         let invalidInputs = [
             "",
             "   ",
             "localhost",
             "com",
+            "co.uk",
+            "com.cn",
+            "co.jp",
+            "COM.AU",
+            "org.uk",
+            "edu.cn",
+            "com.hk",
+            "com.tw",
+            "billing@co.uk",
+            "alerts@com.cn",
             "*.example.com",
             "https://example.com",
             "example.com/path",
@@ -157,5 +177,88 @@ final class DomainTrustPolicyTests: XCTestCase {
             DomainTrustPolicyHelper.localizedNote("Custom partner note", localeCode: "zh-Hans"),
             "Custom partner note"
         )
+    }
+
+    func testUpsertDomainTrustPolicyWithNilNoteOmitsNoteFieldToPreserveExistingNote() async throws {
+        let sockPath = "/tmp/plume-policy-note-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(sockPath) }
+
+        let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(listenFd, 0)
+        defer { Darwin.close(listenFd) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(sockPath.utf8CString)
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { cPtr in
+                for (idx, ch) in pathBytes.enumerated() {
+                    cPtr[idx] = ch
+                }
+            }
+        }
+        let addrLen = socklen_t(MemoryLayout<sa_family_t>.size + pathBytes.count)
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.bind(listenFd, saPtr, addrLen)
+            }
+        }
+        XCTAssertEqual(bindRes, 0)
+        XCTAssertEqual(Darwin.listen(listenFd, 4), 0)
+
+        final class CapturedParams: @unchecked Sendable {
+            var params: [String: Any]?
+        }
+        let captured = CapturedParams()
+
+        let thread = Thread {
+            let conn = Darwin.accept(listenFd, nil, nil)
+            guard conn >= 0 else { return }
+            defer { Darwin.close(conn) }
+
+            var raw = Data()
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = Darwin.read(conn, &buf, buf.count)
+                if n <= 0 { break }
+                raw.append(contentsOf: buf[0..<n])
+                if raw.contains(0x0A) { break }
+            }
+            guard let line = raw.split(separator: 0x0A).first.map(Data.init),
+                  let reqObj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let id = reqObj["id"] as? String else {
+                return
+            }
+            captured.params = reqObj["params"] as? [String: Any]
+            let respObj: [String: Any] = [
+                "id": id,
+                "result": [
+                    "domain": "stripe.com",
+                    "level": "suspicious",
+                    "note": "Existing partner note",
+                    "created_at_ts": 1_767_000_000,
+                    "updated_at_ts": 1_767_000_200
+                ]
+            ]
+            if let respData = try? JSONSerialization.data(withJSONObject: respObj) {
+                var framed = respData
+                framed.append(0x0A)
+                _ = framed.withUnsafeBytes { rawBuf in
+                    Darwin.write(conn, rawBuf.baseAddress, framed.count)
+                }
+            }
+        }
+        thread.start()
+
+        let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+        let updated = try await client.upsertDomainTrustPolicy(
+            domain: "stripe.com",
+            level: .suspicious,
+            note: nil
+        )
+        XCTAssertEqual(updated.note, "Existing partner note")
+        XCTAssertEqual(captured.params?["domain"] as? String, "stripe.com")
+        XCTAssertEqual(captured.params?["level"] as? String, "suspicious")
+        XCTAssertNil(captured.params?["note"])
     }
 }

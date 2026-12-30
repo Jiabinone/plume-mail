@@ -1244,6 +1244,12 @@ pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
     if !valid_tld {
         return Err("Domain must end with a valid top-level domain".to_owned());
     }
+    if MULTIPART_PUBLIC_SUFFIXES.contains(&clean.as_str()) {
+        return Err(
+            "Domain cannot be a bare public suffix (include a registrable domain, e.g. example.co.uk)"
+                .to_owned(),
+        );
+    }
 
     Ok(clean)
 }
@@ -2067,5 +2073,39 @@ mod tests {
             .signals
             .iter()
             .any(|s| s.kind == SecuritySignalKind::DomainPolicyBlocked));
+    }
+
+    #[test]
+    fn normalize_policy_domain_rejects_bare_multipart_public_suffixes() {
+        for suffix in [
+            "co.uk",
+            "com.cn",
+            "co.jp",
+            "COM.AU",
+            "org.uk",
+            "edu.cn",
+            "com.hk",
+            "com.tw",
+            "billing@co.uk",
+            "alerts@com.cn",
+        ] {
+            assert!(
+                normalize_policy_domain(suffix).is_err(),
+                "Expected bare public suffix '{suffix}' to be rejected"
+            );
+        }
+
+        assert_eq!(
+            normalize_policy_domain("partner.co.uk").unwrap(),
+            "partner.co.uk"
+        );
+        assert_eq!(
+            normalize_policy_domain("mail.partner.com.cn").unwrap(),
+            "mail.partner.com.cn"
+        );
+        assert_eq!(
+            normalize_policy_domain("billing@shop.co.jp").unwrap(),
+            "shop.co.jp"
+        );
     }
 }

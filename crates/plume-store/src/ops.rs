@@ -6846,19 +6846,23 @@ pub fn upsert_domain_policy(
     conn: &mut Connection,
     raw_domain: &str,
     level: DomainTrustLevel,
-    note: &str,
+    note: Option<&str>,
     now_ts: i64,
 ) -> StoreResult<DomainTrustPolicy> {
     let domain = normalize_policy_domain(raw_domain).map_err(StoreError::InvalidState)?;
-    let clean_note = note.trim().to_owned();
-    let existing_created: Option<i64> = conn
+    let existing: Option<(i64, String)> = conn
         .query_row(
-            "SELECT created_at_ts FROM domain_policies WHERE domain = ?1",
+            "SELECT created_at_ts, note FROM domain_policies WHERE domain = ?1",
             [&domain],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let created_at_ts = existing_created.unwrap_or(now_ts);
+    let (created_at_ts, resolved_note) = match (existing, note) {
+        (Some((created, _)), Some(explicit)) => (created, explicit.trim().to_owned()),
+        (Some((created, existing_note)), None) => (created, existing_note),
+        (None, Some(explicit)) => (now_ts, explicit.trim().to_owned()),
+        (None, None) => (now_ts, String::new()),
+    };
 
     conn.execute(
         "INSERT INTO domain_policies (domain, level, note, created_at_ts, updated_at_ts)
@@ -6867,13 +6871,13 @@ pub fn upsert_domain_policy(
              level = excluded.level,
              note = excluded.note,
              updated_at_ts = excluded.updated_at_ts",
-        params![domain, level.as_str(), clean_note, created_at_ts, now_ts],
+        params![domain, level.as_str(), resolved_note, created_at_ts, now_ts],
     )?;
 
     Ok(DomainTrustPolicy {
         domain,
         level,
-        note: clean_note,
+        note: resolved_note,
         created_at_ts,
         updated_at_ts: now_ts,
     })
@@ -14228,7 +14232,7 @@ mod tests {
             &mut conn,
             "Partner.COM",
             DomainTrustLevel::Trusted,
-            "Verified partner",
+            Some("Verified partner"),
             1000,
         )
         .unwrap();
@@ -14239,18 +14243,32 @@ mod tests {
             &mut conn,
             "promo.partner.com",
             DomainTrustLevel::Blocked,
-            "Marketing subdomain blocked",
+            Some("Marketing subdomain blocked"),
             1010,
         )
         .unwrap();
         assert_eq!(sub.level, DomainTrustLevel::Blocked);
 
-        // Update preserves created_at_ts
+        // Quick-toggle with note: None preserves existing note and created_at_ts
+        let parent_toggled = upsert_domain_policy(
+            &mut conn,
+            "partner.com",
+            DomainTrustLevel::Suspicious,
+            None,
+            1015,
+        )
+        .unwrap();
+        assert_eq!(parent_toggled.created_at_ts, 1000);
+        assert_eq!(parent_toggled.updated_at_ts, 1015);
+        assert_eq!(parent_toggled.level, DomainTrustLevel::Suspicious);
+        assert_eq!(parent_toggled.note, "Verified partner");
+
+        // Update with explicit note preserves created_at_ts and replaces note
         let parent_updated = upsert_domain_policy(
             &mut conn,
             "partner.com",
             DomainTrustLevel::Trusted,
-            "Updated note",
+            Some("Updated note"),
             1020,
         )
         .unwrap();
@@ -14273,10 +14291,26 @@ mod tests {
         assert_eq!(resolved_parent.domain, "partner.com");
         assert_eq!(resolved_parent.level, DomainTrustLevel::Trusted);
 
-        // Invalid domain rejected
+        // Invalid domain and bare public suffixes rejected
         assert!(
-            upsert_domain_policy(&mut conn, "*.evil.com", DomainTrustLevel::Blocked, "", 1030)
-                .is_err()
+            upsert_domain_policy(
+                &mut conn,
+                "*.evil.com",
+                DomainTrustLevel::Blocked,
+                Some(""),
+                1030
+            )
+            .is_err()
+        );
+        assert!(
+            upsert_domain_policy(
+                &mut conn,
+                "co.uk",
+                DomainTrustLevel::Blocked,
+                None,
+                1031
+            )
+            .is_err()
         );
 
         // Filter listing

@@ -307,4 +307,42 @@ private func makeIsolatedDefaults(prefix: String) -> (defaults: UserDefaults, su
     #expect(!mute.localizedSummary(localeCode: "zh-Hans").isEmpty)
 }
 
+@Test func multiMessageMutedThreadUndoRevertsExactTriagedCount() {
+    let (defaults, suiteName) = makeIsolatedDefaults(prefix: "plume.test.muteundo")
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let progress = InboxZeroProgressStore(defaults: defaults, calendar: calendar)
+    let now = Date(timeIntervalSince1970: 1_767_100_000)
+
+    // 4 messages in thread-A, 2 messages in thread-B
+    let items = [
+        TriageUndoItemSnapshot(messageId: "m1", accountId: "a1", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false, threadId: "thread-A"),
+        TriageUndoItemSnapshot(messageId: "m2", accountId: "a1", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false, threadId: " thread-A "),
+        TriageUndoItemSnapshot(messageId: "m3", accountId: "a1", previousFolder: "INBOX", wasRead: true, wasStarred: false, wasMuted: false, threadId: "thread-A"),
+        TriageUndoItemSnapshot(messageId: "m4", accountId: "a1", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false, threadId: "thread-A"),
+        TriageUndoItemSnapshot(messageId: "m5", accountId: "a1", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false, threadId: "thread-B"),
+        TriageUndoItemSnapshot(messageId: "m6", accountId: "a1", previousFolder: "INBOX", wasRead: true, wasStarred: false, wasMuted: false, threadId: "thread-B"),
+    ]
+    let entry = TriageUndoEntry(kind: .setMuted(true), items: items)
+
+    #expect(entry.kind.countsTowardDailyTriage == true)
+    #expect(entry.itemCount(forThreadId: "thread-A") == 4)
+    #expect(entry.itemCount(forThreadId: "thread-B") == 2)
+    #expect(entry.itemCount(forThreadId: "   ") == 0)
+
+    // User mutes both threads -> records 6 triaged messages
+    #expect(progress.recordTriaged(count: items.count, on: now) == 6)
+
+    // Undo succeeds for thread-A only (4 messages): count must drop from 6 to 2 (not 5!)
+    let partialRevert = entry.itemCount(forThreadId: "thread-A")
+    #expect(progress.revertTriaged(count: partialRevert, on: now) == 2)
+
+    // Undo succeeds for thread-B (2 messages): count must drop from 2 to 0
+    let remainingRevert = entry.itemCount(forThreadId: "thread-B")
+    #expect(progress.revertTriaged(count: remainingRevert, on: now) == 0)
+}
+
+
 

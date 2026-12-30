@@ -210,8 +210,16 @@ public struct PrivacyShieldStats: Codable, Sendable, Hashable {
 }
 
 public enum DomainTrustPolicyHelper {
+    /// Common multi-part public suffixes matching Rust `MULTIPART_PUBLIC_SUFFIXES`.
+    private static let multipartPublicSuffixes: Set<String> = [
+        "com.cn", "org.cn", "net.cn", "gov.cn", "edu.cn",
+        "co.uk", "org.uk", "ac.uk", "co.jp", "com.au",
+        "com.hk", "com.tw",
+    ]
+
     /// Validates and normalizes a user-entered domain or email address for a domain policy.
-    /// Returns `nil` when malformed (empty, wildcard, scheme/path/port, IP literal, single-label).
+    /// Returns `nil` when malformed (empty, wildcard, scheme/path/port, IP literal, single-label,
+    /// or bare multi-part public suffix such as `co.uk` / `com.cn`).
     public static func normalizeDomainInput(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -259,6 +267,7 @@ public enum DomainTrustPolicyHelper {
         let tldAllAlpha = tld.count >= 2 && tld.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) }
         let tldPunycode = tld.hasPrefix("xn--") && tld.count >= 6
         guard tldAllAlpha || tldPunycode else { return nil }
+        guard !multipartPublicSuffixes.contains(clean) else { return nil }
 
         return clean
     }

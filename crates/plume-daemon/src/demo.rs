@@ -1324,9 +1324,9 @@ async fn seed_demo_security_policies_and_stats_if_empty(
             ),
         ];
         for (domain, level, note, ts) in policies {
-            let _ = store
-                .upsert_domain_policy(domain.to_owned(), level, note.to_owned(), ts)
-                .await;
+            store
+                .upsert_domain_policy(domain.to_owned(), level, Some(note.to_owned()), ts)
+                .await?;
         }
     }
 
@@ -1372,7 +1372,7 @@ async fn seed_demo_security_policies_and_stats_if_empty(
             ("work:INBOX:201", "work", 0, &[], now - 1200),
         ];
         for (msg_id, acct_id, count, hosts, ts) in telemetry {
-            let _ = store
+            store
                 .record_message_tracker_stats(
                     (*msg_id).to_owned(),
                     (*acct_id).to_owned(),
@@ -1380,7 +1380,7 @@ async fn seed_demo_security_policies_and_stats_if_empty(
                     hosts.iter().map(|h| (*h).to_owned()).collect(),
                     *ts,
                 )
-                .await;
+                .await?;
         }
     }
 
@@ -1931,5 +1931,42 @@ pub fn build_demo_sync_health(
     SyncHealthReport {
         generated_at_ts: now_ts,
         accounts: items,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn seed_demo_security_policies_and_stats_persists_without_swallowing_errors() {
+        let store = Store::open_in_memory().expect("open in-memory store");
+        let now = 1_767_000_000;
+        seed_demo_security_policies_and_stats_if_empty(&store, now)
+            .await
+            .expect("seed demo security policies and tracker stats");
+
+        let policies = store
+            .list_domain_policies(None)
+            .await
+            .expect("list seeded policies");
+        assert_eq!(policies.len(), 3);
+
+        let stats = store
+            .get_privacy_shield_stats(5)
+            .await
+            .expect("get privacy shield stats");
+        assert_eq!(stats.messages_scanned, 7);
+        assert_eq!(stats.messages_with_trackers, 5);
+        assert_eq!(stats.total_trackers_blocked, 14);
+
+        // Idempotent when already seeded
+        seed_demo_security_policies_and_stats_if_empty(&store, now + 60)
+            .await
+            .expect("idempotent second seed");
+        assert_eq!(
+            store.list_domain_policies(None).await.unwrap().len(),
+            3
+        );
     }
 }

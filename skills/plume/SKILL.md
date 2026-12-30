@@ -46,6 +46,32 @@ plume --json ai summarize <message_id>
 plume watch
 ```
 
+## Archive Export, Inspection & Vault-Safe Backup/Restore
+
+All archival and backup commands support `--json` and uphold Plume's **Zero Credential Exposure** invariant (never reading or exporting `master.key`, `vault.json`, `api.token`, passwords, or OAuth tokens):
+
+```bash
+# Batch-export messages to portable RFC 4155 MBOX
+plume --json export --format mbox --smart unified_inbox --output ./inbox.mbox
+plume --json export --format mbox --account work --folder INBOX --output ./work-inbox.mbox
+
+# Batch-export filtered messages to individual RFC 5322 .eml files + manifest.json
+plume --json export --format eml --query "has:attachment invoice" --output-dir ./invoices
+
+# Inspect and validate a local .mbox file, .eml file, or .eml directory (runs offline, no daemon required)
+plume --json archive inspect ./inbox.mbox
+plume --json archive inspect ./invoices
+
+# Snapshot non-credential productivity config (rules, saved views, labels, templates, sender prefs, trusted senders)
+plume --json backup --output ./plume-config.json
+
+# Preview restore (verifies schema_version and SHA-256 integrity without making changes)
+plume --json restore --input ./plume-config.json --dry-run
+
+# Idempotently apply backup configuration via daemon JSON-RPC
+plume --json restore --input ./plume-config.json
+```
+
 ## Remote HTTP Mode (`curl`)
 
 ```bash

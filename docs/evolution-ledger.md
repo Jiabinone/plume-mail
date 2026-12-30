@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 12,
+  "last_completed_wave": 13,
   "delivered": [
     {
       "wave": 2,
@@ -316,6 +316,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "Wave 12 R1 QA PASSED (5/5 screenshots PASS, exit_code=0, all visual_craft >= 3.2/4, zero fail/warn reasons). Scores: light_zh_inbox.png 3.42/4, dark_zh_inbox.png 3.52/4, light_en_inbox.png 3.45/4, dark_en_inbox.png 3.41/4, dark_zh_tempmail.png 3.28/4. Visually confirmed unified sidebar docked footer backdrop, crisp top hairline divider, clean scroll clipping without overlap in both light/dark and ZH/EN. Isolated PLUME_HOME and app processes cleaned up.",
       "audit": "零遗留清零通过 (R2): 已独立完成对 8b25b5bd02f6399cb42bcfdfa25801168b92f96d..HEAD（4 个提交、9 个文件）的零遗留风险终审审计：\n1. 边界条件与并发/状态机：plume-oauth（总超时 deadline、单连接 5s 读超时、0 字节 EOF/重置忽略、/favicon.ico 404 不中断、state 不匹配返回失败页）、plume-jmap（15s connect / 30s request 超时与代理校验）、plume-daemon RFC-8058（5s DNS/connect、10s request、4096B 错误体上限与 UTF-8 多字节安全回退）、AppStore（loadMessageDetailGeneration 覆盖读正文/拉线程/自动翻译/自动摘要/catch 及 disconnect、弱引用定时任务与句柄回收、断连恢复后重启事件循环）均无竞态、泄漏或非法状态迁移。\n2. Unicode 与本地化：UTF-8 截断安全回退已覆盖多字节字符跨界场景；SidebarFooterLayoutTests 与全量本地化测试确认 EN/ZH 键完整对齐且无换行/截断回退。\n3. 安全与依赖：workspace 强制 unsafe_code = \"forbid\"，无新增非测试 .unwrap()/.expect()/panic!；apple/Package.swift 保持零第三方 Swift 依赖。\n4. 代码洁净度：diff 中无 TODO/FIXME/unimplemented!/todo!/unsafe/panic! 及半成品。\n5. 实测验证：cargo test --workspace 全部通过，cargo clippy --workspace --all-targets -- -D warnings 零告警，swift test --package-path apple 全部通过（8 XCTest + 221 Swift Testing）。未发现任何可修复残留风险。"
+    },
+    {
+      "wave": 13,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "Stage 3 timeout rolled back",
+      "visual_qa": "跳过",
+      "audit": "跳过"
     }
   ]
 }
@@ -324,7 +333,7 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`12`
+- **最近完成 Wave**：`13`
 - **已清零交付项数**：`18`
 - **已剥离黑名单项数**：`12`
 - **延迟视觉验收队列数**：`0`
@@ -473,3 +482,4 @@ All isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified 
 3. 安全与依赖：workspace 强制 unsafe_code = "forbid"，无新增非测试 .unwrap()/.expect()/panic!；apple/Package.swift 保持零第三方 Swift 依赖。
 4. 代码洁净度：diff 中无 TODO/FIXME/unimplemented!/todo!/unsafe/panic! 及半成品。
 5. 实测验证：cargo test --workspace 全部通过，cargo clippy --workspace --all-targets -- -D warnings 零告警，swift test --package-path apple 全部通过（8 XCTest + 221 Swift Testing）。未发现任何可修复残留风险。 |
+| 13 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |

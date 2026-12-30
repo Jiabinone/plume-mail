@@ -24,6 +24,12 @@ struct ComposeWindowView: View {
     @State private var pasteMonitor: Any? = nil
     @State private var showTemplatesPopover: Bool = false
 
+    // Markdown Rich Compose state
+    @State private var formatPreferenceStore = ComposeFormatPreferenceStore()
+    @State private var formatMode: ComposeFormatMode = .plain
+    @State private var previewLayout: ComposePreviewLayout = .split
+    @State private var hasAppliedDemoMarkdownSample: Bool = false
+
     // Contact Autocomplete & Local Draft Recovery state
     @State private var contactStore = ContactAutocompleteStore()
     @State private var recoveryStore = LocalDraftRecoveryStore()
@@ -351,38 +357,31 @@ struct ComposeWindowView: View {
                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
-            // Distraction-free body writing studio
-            ZStack(alignment: .topLeading) {
-                if store.composeState.body.isEmpty {
-                    Text(store.l("compose.body_placeholder"))
-                        .plumeFont(PlumeTypography.body)
-                        .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
-                        .padding(.horizontal, PlumeMetrics.space5)
-                        .padding(.vertical, PlumeMetrics.space4)
-                        .allowsHitTesting(false)
-                }
-
-                TextEditor(text: $store.composeState.body)
-                    .plumeFont(PlumeTypography.body)
-                    .foregroundStyle(palette.inkPrimary)
-                    .scrollContentBackground(.hidden)
-                    .padding(.horizontal, PlumeMetrics.space5 - 5)
-                    .padding(.vertical, PlumeMetrics.space4)
-                    .onChange(of: store.composeState.body) { _, newValue in
-                        if store.isStreamingDraft {
-                            if newValue != store.lastStreamedDraftBody {
-                                store.notifyUserEditedDraftBody()
-                                draftSaved = false
-                                scheduleDraftAutosave()
-                            }
-                        } else {
-                            draftSaved = false
-                            scheduleDraftAutosave()
-                        }
+            ComposeMarkdownToolbarView(
+                mode: $formatMode,
+                previewLayout: $previewLayout,
+                localeCode: store.effectiveLocaleCode,
+                showDemoSampleButton: store.isDemoMode,
+                onModeChanged: { newMode in
+                    if !(store.isDemoMode && ProcessInfo.processInfo.environment["PLUME_DEMO_MARKDOWN"] == "1") {
+                        formatPreferenceStore.saveDefaultMode(newMode)
                     }
-            }
-            .frame(minHeight: 200)
-            .background(palette.canvasDetail)
+                    if newMode == .plain && previewLayout == .preview {
+                        previewLayout = .split
+                    }
+                },
+                onFormattingAction: { action in
+                    applyMarkdownFormatting(action)
+                },
+                onInsertDemoSample: {
+                    insertDemoMarkdownSample()
+                }
+            )
+
+            // Body writing studio (Plain or Markdown Edit / Split / Preview)
+            composeBodyStudio
+                .frame(minHeight: 220)
+                .background(palette.canvasDetail)
 
             // Non-destructive AI Polish Preview Drawer
             if store.polishPreviewVisible {
@@ -463,6 +462,7 @@ struct ComposeWindowView: View {
         .frame(minWidth: 580, minHeight: 480)
         .onAppear {
             targetLanguage = defaultTargetLanguage
+            applyLaunchMarkdownDemoIfNeeded()
             activeComposeSessionKey = store.composeState.sessionId.uuidString
             captureCurrentDraftSnapshotMirror()
             if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -471,6 +471,18 @@ struct ComposeWindowView: View {
             syncContactAutocompleteIndex()
             refreshDraftRecoveryStatus()
             installImagePasteMonitor()
+        }
+        .onChange(of: store.isDemoMode) { _, isDemo in
+            if isDemo {
+                applyLaunchMarkdownDemoIfNeeded()
+            }
+        }
+        .onChange(of: store.composeState.body) { _, _ in
+            if (store.isDemoMode || CommandLine.arguments.contains("--demo")),
+               ProcessInfo.processInfo.environment["PLUME_DEMO_MARKDOWN"] == "1",
+               formatMode == .markdown {
+                insertDemoMarkdownSampleIfDefault()
+            }
         }
         .onChange(of: store.messages) { _, _ in
             syncContactAutocompleteIndex()
@@ -2509,10 +2521,19 @@ struct ComposeWindowView: View {
         let sentRecipients = [store.composeState.to, store.composeState.cc, store.composeState.bcc]
         skipSnapshotForSessionId = sentSessionId
 
-        let ok = await store.sendComposedEmail(
-            sendAt: sendAt,
-            followUpDays: followUpEnabled ? followUpDays : nil
-        )
+        let ok: Bool
+        let trimmedBody = store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if formatMode == .markdown && !trimmedBody.isEmpty {
+            ok = await performRichMarkdownSend(
+                sendAt: sendAt,
+                followUpDays: followUpEnabled ? followUpDays : nil
+            )
+        } else {
+            ok = await store.sendComposedEmail(
+                sendAt: sendAt,
+                followUpDays: followUpEnabled ? followUpDays : nil
+            )
+        }
         if ok {
             contactStore.recordSentRecipients(sentRecipients)
             autocompleteRevision += 1
@@ -2533,6 +2554,346 @@ struct ComposeWindowView: View {
                 isSending = false
                 sendError = store.lastComposeError ?? store.l("compose.error.invalid_recipient")
             }
+        }
+    }
+
+    private var composeBodyEditor: some View {
+        ZStack(alignment: .topLeading) {
+            if store.composeState.body.isEmpty {
+                Text(store.l("compose.body_placeholder"))
+                    .plumeFont(PlumeTypography.body)
+                    .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
+                    .padding(.horizontal, PlumeMetrics.space5)
+                    .padding(.vertical, PlumeMetrics.space4)
+                    .allowsHitTesting(false)
+            }
+
+            TextEditor(text: $store.composeState.body)
+                .plumeFont(PlumeTypography.body)
+                .foregroundStyle(palette.inkPrimary)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, PlumeMetrics.space5 - 5)
+                .padding(.vertical, PlumeMetrics.space4)
+                .onChange(of: store.composeState.body) { _, newValue in
+                    if store.isStreamingDraft {
+                        if newValue != store.lastStreamedDraftBody {
+                            store.notifyUserEditedDraftBody()
+                            draftSaved = false
+                            scheduleDraftAutosave()
+                        }
+                    } else {
+                        draftSaved = false
+                        scheduleDraftAutosave()
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var composeBodyStudio: some View {
+        if formatMode == .plain || previewLayout == .edit {
+            composeBodyEditor
+        } else if previewLayout == .preview {
+            ComposeMarkdownPreviewView(
+                markdown: store.composeState.body,
+                localeCode: store.effectiveLocaleCode
+            )
+        } else {
+            HStack(spacing: 0) {
+                composeBodyEditor
+                    .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(width: 1)
+
+                ComposeMarkdownPreviewView(
+                    markdown: store.composeState.body,
+                    localeCode: store.effectiveLocaleCode
+                )
+                .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func applyMarkdownFormatting(_ action: MarkdownFormattingAction) {
+        if previewLayout == .preview {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                previewLayout = .split
+            }
+        }
+
+        let activeTextView = (NSApp.keyWindow?.firstResponder as? NSTextView)
+            .flatMap { tv in tv.string == store.composeState.body ? tv : nil }
+        let selection = activeTextView?.selectedRange()
+        let result = MarkdownFormattingHelper.apply(
+            action,
+            to: store.composeState.body,
+            selection: selection
+        )
+        store.composeState.body = result.text
+        draftSaved = false
+        scheduleDraftAutosave()
+
+        if let textView = activeTextView, let newRange = result.selectedRange {
+            DispatchQueue.main.async {
+                let len = (textView.string as NSString).length
+                if newRange.location <= len, newRange.location + newRange.length <= len {
+                    textView.setSelectedRange(newRange)
+                }
+            }
+        }
+    }
+
+    private func applyLaunchMarkdownDemoIfNeeded() {
+        let isDemoLaunch = store.isDemoMode || CommandLine.arguments.contains("--demo")
+        if isDemoLaunch,
+           ProcessInfo.processInfo.environment["PLUME_DEMO_MARKDOWN"] == "1" {
+            formatMode = .markdown
+            previewLayout = .split
+            insertDemoMarkdownSampleIfDefault()
+        } else {
+            formatMode = formatPreferenceStore.loadDefaultMode()
+        }
+    }
+
+    private func insertDemoMarkdownSampleIfDefault() {
+        guard !hasAppliedDemoMarkdownSample else { return }
+        let current = store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDefaultEn = current.hasPrefix("Hi Alex,") && current.contains("product launch review")
+        let isDefaultZh = current.hasPrefix("Alex 你好") && current.contains("产品发布评审议程")
+        if current.isEmpty || isDefaultEn || isDefaultZh {
+            hasAppliedDemoMarkdownSample = true
+            insertDemoMarkdownSample()
+        }
+    }
+
+    private func insertDemoMarkdownSample() {
+        let isZh = store.effectiveLocaleCode.hasPrefix("zh")
+        if isZh {
+            if store.composeState.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.composeState.to = "alex.chen@acme-partner.com"
+            }
+            if store.composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || store.composeState.subject == "关于下周产品发布会议的时间确认" {
+                store.composeState.subject = "Q4 发布评审议程与检查清单（Markdown 富文本）"
+            }
+            store.composeState.body = """
+            ## 发布评审议程
+
+            你好 **Alex**，已整理好下周二 *10:00* 的关键确认项：
+
+            - 完成 `send.enqueue` 多格式邮件端到端验证
+            - 核对 [发布说明](https://example.com/releases) 与回滚预案
+            - 确认客户端亮/暗色预览可读性
+
+            > 提示：正式发出前请确认附件与收件人列表无误。
+
+            ```bash
+            cargo test --workspace
+            ```
+
+            祝好，
+            **Jiabin**
+            """
+        } else {
+            if store.composeState.to.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.composeState.to = "alex.chen@acme-partner.com"
+            }
+            if store.composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || store.composeState.subject == "Confirming Next Week's Product Launch Sync" {
+                store.composeState.subject = "Q4 Launch Review Agenda & Checklist"
+            }
+            store.composeState.body = """
+            ## Launch Review Agenda
+
+            Hi **Alex**, here are the key items for *Tuesday at 10:00 AM*:
+
+            - Verify `send.enqueue` multipart delivery
+            - Review the [Release Notes](https://example.com/releases) and rollback plan
+            - Confirm Light & Dark mode email readability
+
+            > Note: Please double-check recipients and attachments before final sign-off.
+
+            ```bash
+            cargo test --workspace
+            ```
+
+            Best regards,
+            **Jiabin**
+            """
+        }
+        draftSaved = false
+        scheduleDraftAutosave()
+    }
+
+    private func performRichMarkdownSend(sendAt: Date?, followUpDays: Int?) async -> Bool {
+        store.lastComposeError = nil
+        let recipients = ComposeRecipientValidation.validate(
+            to: store.composeState.to,
+            cc: store.composeState.cc,
+            bcc: store.composeState.bcc
+        )
+        guard recipients.isValid else {
+            let errMsg = store.l("compose.error.invalid_recipient")
+            store.lastComposeError = errMsg
+            store.showError(errMsg)
+            return false
+        }
+
+        let acctId = store.composeState.accountId.isEmpty
+            ? (store.accounts.first?.id ?? "work")
+            : store.composeState.accountId
+        let sendAtTs = sendAt.map { Int64($0.timeIntervalSince1970) }
+        let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
+        let attachmentRefs = store.composeState.attachments.compactMap(\.outboxRef)
+        let htmlBody = MarkdownEmailRenderer.renderEmailHTML(markdown: store.composeState.body)
+
+        do {
+            let item = try await store.client.enqueueRichSend(
+                accountId: acctId,
+                to: recipients.to,
+                cc: recipients.cc,
+                bcc: recipients.bcc,
+                subject: store.composeState.subject,
+                textBody: store.composeState.body,
+                htmlBody: htmlBody,
+                inReplyTo: store.composeState.inReplyTo,
+                references: store.composeState.references,
+                attachments: attachmentRefs,
+                undoWindowSecs: sendAtTs == nil ? store.settings.defaultUndoWindowSecs : nil,
+                sendAtTs: sendAtTs,
+                followUpAfterSecs: followUpSecs
+            )
+            Self.applyEnqueuedRichOutboxItem(item, to: store, reduceMotion: reduceMotion)
+            store.composeState = ComposeDraftState(accountId: acctId)
+            await Self.refreshStoreCounts(store)
+            return true
+        } catch {
+            store.lastComposeError = error.localizedDescription
+            store.showError(error.localizedDescription)
+            return false
+        }
+    }
+
+    @MainActor
+    private static func applyEnqueuedRichOutboxItem(
+        _ item: OutboxItem,
+        to store: AppStore,
+        reduceMotion: Bool
+    ) {
+        let toastId = item.id
+        let toastSubject = item.subject
+
+        func scheduleAutoDismiss(delaySeconds: Double) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                guard store.activeUndoToast?.id == toastId else { return }
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                    store.activeUndoToast = nil
+                }
+            }
+        }
+
+        func trackAfterUndo(initialDelaySecs: Int64) {
+            Task { @MainActor in
+                if initialDelaySecs > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(initialDelaySecs) * 1_000_000_000)
+                }
+                guard store.activeUndoToast?.id == toastId else { return }
+                if store.activeUndoToast?.phase == .undoWindow {
+                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                        store.activeUndoToast?.phase = .sending
+                    }
+                }
+                for _ in 0..<20 {
+                    guard store.activeUndoToast?.id == toastId else { return }
+                    if let items = try? await store.client.listOutbox(pendingOnly: false) {
+                        if case .smart(.scheduled) = store.selection {
+                            store.outboxItems = items.filter {
+                                [.undoWindow, .scheduled, .queued, .sending].contains($0.status)
+                            }
+                        } else {
+                            store.outboxItems = items
+                        }
+                        if let current = items.first(where: { $0.id == toastId }) {
+                            switch current.status {
+                            case .sent, .archivedInSent:
+                                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                                    store.activeUndoToast?.phase = .sent
+                                }
+                                await Self.refreshStoreCounts(store)
+                                scheduleAutoDismiss(delaySeconds: 1.8)
+                                return
+                            case .failed:
+                                let err = current.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                                    store.activeUndoToast?.phase = .failed(err)
+                                }
+                                await Self.refreshStoreCounts(store)
+                                return
+                            case .canceled:
+                                store.dismissUndoToast()
+                                return
+                            case .undoWindow, .queued, .sending, .scheduled:
+                                break
+                            }
+                        }
+                    }
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                }
+                if store.activeUndoToast?.id == toastId {
+                    store.dismissUndoToast()
+                }
+            }
+        }
+
+        switch item.status {
+        case .undoWindow:
+            let until = item.undoUntilTs
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: until, phase: .undoWindow)
+            }
+            let waitSecs = max(1, (until ?? Int64(Date().timeIntervalSince1970)) - Int64(Date().timeIntervalSince1970) + 1)
+            trackAfterUndo(initialDelaySecs: waitSecs)
+        case .scheduled:
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .scheduled)
+            }
+            scheduleAutoDismiss(delaySeconds: 2.0)
+        case .sent, .archivedInSent:
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sent)
+            }
+            scheduleAutoDismiss(delaySeconds: 1.8)
+        case .failed:
+            let err = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .failed(err))
+            }
+        case .queued, .sending:
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                store.activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sending)
+            }
+            trackAfterUndo(initialDelaySecs: 0)
+        case .canceled:
+            break
+        }
+
+        if case .smart(.scheduled) = store.selection,
+           [.undoWindow, .scheduled, .queued, .sending].contains(item.status) {
+            Task { @MainActor in
+                store.outboxItems = (try? await store.client.listOutbox(pendingOnly: true)) ?? store.outboxItems
+            }
+        }
+    }
+
+    @MainActor
+    private static func refreshStoreCounts(_ store: AppStore) async {
+        if let st = try? await store.client.status() {
+            store.totalUnread = st.totalUnread
+            store.smartCounts = st.smartCounts
+            NSApplication.shared.dockTile.badgeLabel = st.totalUnread > 0 ? "\(st.totalUnread)" : nil
         }
     }
 

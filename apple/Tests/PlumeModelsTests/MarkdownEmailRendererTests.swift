@@ -1,0 +1,359 @@
+import Darwin
+import Foundation
+import Testing
+@testable import PlumeModels
+@testable import PlumeClient
+
+// MARK: - Block & Inline Rendering Tests
+
+@Test func rendersHeadingsParagraphsAndInlineFormattingForEmailHTML() {
+    let md = """
+    # Quarterly Update
+    ## Key Highlights
+    ### Next Steps
+
+    Hello **Alice**, please review *this draft* and ~~old notes~~ with `git status`.
+
+    Read the [Release Notes](https://example.com/releases?v=1&tag=latest) or contact [Support](mailto:support@example.com).
+    """
+
+    let html = MarkdownEmailRenderer.renderEmailHTML(markdown: md)
+    #expect(html.contains("<h1"))
+    #expect(html.contains("Quarterly Update</h1>"))
+    #expect(html.contains("<h2"))
+    #expect(html.contains("Key Highlights</h2>"))
+    #expect(html.contains("<h3"))
+    #expect(html.contains("Next Steps</h3>"))
+    #expect(html.contains("<strong>Alice</strong>"))
+    #expect(html.contains("<em>this draft</em>"))
+    #expect(html.contains("<del>old notes</del>"))
+    #expect(html.contains("<code"))
+    #expect(html.contains("git status</code>"))
+    #expect(html.contains("<a href=\"https://example.com/releases?v=1&amp;tag=latest\""))
+    #expect(html.contains(">Release Notes</a>"))
+    #expect(html.contains("<a href=\"mailto:support@example.com\""))
+    #expect(html.contains(">Support</a>"))
+}
+
+@Test func rendersListsBlockquotesFencedCodeAndHorizontalRules() {
+    let md = """
+    - First bullet
+    * Second bullet
+
+    1. Step one
+    2. Step two
+
+    > Quoted **important** line
+    > Second quoted line
+
+    ---
+
+    ```swift
+    let x = "<span>hi</span>"
+    if a < b && c > d { print(x) }
+    ```
+
+    ***
+    """
+
+    let html = MarkdownEmailRenderer.renderEmailHTML(markdown: md)
+    #expect(html.contains("<ul"))
+    #expect(html.contains("<li>First bullet</li>"))
+    #expect(html.contains("<li>Second bullet</li>"))
+    #expect(html.contains("</ul>"))
+
+    #expect(html.contains("<ol"))
+    #expect(html.contains("<li>Step one</li>"))
+    #expect(html.contains("<li>Step two</li>"))
+    #expect(html.contains("</ol>"))
+
+    #expect(html.contains("<blockquote"))
+    #expect(html.contains("<strong>important</strong>"))
+    #expect(html.contains("</blockquote>"))
+
+    #expect(html.contains("<hr"))
+    #expect(html.contains("<pre"))
+    #expect(html.contains("&lt;span&gt;hi&lt;/span&gt;"))
+    #expect(html.contains("a &lt; b &amp;&amp; c &gt; d"))
+    #expect(!html.contains("<span>hi</span>"))
+}
+
+@Test func rendersCjkAndUnicodePunctuationCleanly() {
+    let md = """
+    ## 周报同步（2026 年 Q4）
+
+    你好，**林知遥**：请查收「架构评审」结论——已完成 `v2.1` 验证。
+
+    - 第一项：性能优化（延迟降低 35%）
+    - 第二项：中英文混排测试
+    """
+
+    let html = MarkdownEmailRenderer.renderEmailHTML(markdown: md)
+    #expect(html.contains("周报同步（2026 年 Q4）</h2>"))
+    #expect(html.contains("<strong>林知遥</strong>"))
+    #expect(html.contains("v2.1</code>"))
+    #expect(html.contains("<li>第一项：性能优化（延迟降低 35%）</li>"))
+}
+
+// MARK: - Security & XSS Hardening Tests
+
+@Test func escapesRawHtmlTagsAndBlocksDangerousUrlSchemes() {
+    let malicious = """
+    <script>alert('xss')</script>
+    <img src="x" onerror="alert(1)">
+    **<b>bold raw</b>**
+    `<script>inline()</script>`
+
+    [Evil JS](javascript:alert(1))
+    [Evil Upper](JaVaScRiPt:alert(2))
+    [Evil Data](data:text/html,<script>alert(3)</script>)
+    [Evil VBS](vbscript:msgbox(4))
+    [Evil File](file:///etc/passwd)
+    [Attr Breakout](https://example.com/" onclick="alert(1))
+    """
+
+    let html = MarkdownEmailRenderer.renderEmailHTML(markdown: malicious)
+    #expect(!html.contains("<script"))
+    #expect(!html.contains("<img"))
+    #expect(!html.contains("<b>"))
+    #expect(!html.contains("<a "))
+    #expect(!html.contains("href="))
+    #expect(html.contains("&lt;img src=&quot;x&quot; onerror=&quot;alert(1)&quot;&gt;"))
+    #expect(html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"))
+    #expect(html.contains("<strong>&lt;b&gt;bold raw&lt;/b&gt;</strong>"))
+    #expect(html.contains("[Attr Breakout](https://example.com/&quot; onclick=&quot;alert(1))"))
+}
+
+@Test func rendersLightAndDarkPreviewHtmlWithCspAndThemeTokens() {
+    let md = "# Preview Title\n\nBody with `code` and > quote"
+    let lightDoc = MarkdownEmailRenderer.renderPreviewHTML(markdown: md, isDark: false)
+    let darkDoc = MarkdownEmailRenderer.renderPreviewHTML(markdown: md, isDark: true)
+
+    #expect(lightDoc.contains("<!doctype html>"))
+    #expect(lightDoc.contains("color-scheme: light"))
+    #expect(lightDoc.contains("Content-Security-Policy"))
+    #expect(lightDoc.contains("default-src 'none'"))
+    #expect(lightDoc.contains("Preview Title"))
+
+    #expect(darkDoc.contains("<!doctype html>"))
+    #expect(darkDoc.contains("color-scheme: dark"))
+    #expect(darkDoc != lightDoc)
+}
+
+// MARK: - Formatting Helper Tests
+
+@Test func formattingHelperAppliesAllActionsOnEmptySingleLineAndMultiline() {
+    // Empty input
+    #expect(MarkdownFormattingHelper.apply(.bold, to: "") == "**bold**")
+    #expect(MarkdownFormattingHelper.apply(.italic, to: "") == "*italic*")
+    #expect(MarkdownFormattingHelper.apply(.code, to: "") == "`code`")
+    #expect(MarkdownFormattingHelper.apply(.link, to: "") == "[link text](https://example.com)")
+    #expect(MarkdownFormattingHelper.apply(.bulletList, to: "") == "- List item")
+    #expect(MarkdownFormattingHelper.apply(.quote, to: "") == "> Quote")
+    #expect(MarkdownFormattingHelper.apply(.heading, to: "") == "## Heading")
+
+    // Single-line input without trailing newline
+    #expect(MarkdownFormattingHelper.apply(.bold, to: "Hello") == "Hello **bold**")
+    #expect(MarkdownFormattingHelper.apply(.bulletList, to: "Hello") == "Hello\n- List item")
+    #expect(MarkdownFormattingHelper.apply(.quote, to: "Hello") == "Hello\n> Quote")
+    #expect(MarkdownFormattingHelper.apply(.heading, to: "Hello") == "Hello\n\n## Heading")
+
+    // Trailing newline already present
+    #expect(MarkdownFormattingHelper.apply(.bulletList, to: "Line 1\n") == "Line 1\n- List item")
+    #expect(MarkdownFormattingHelper.apply(.quote, to: "Line 1\n") == "Line 1\n> Quote")
+    #expect(MarkdownFormattingHelper.apply(.heading, to: "Line 1\n\n") == "Line 1\n\n## Heading")
+
+    // Selection-based wrapping
+    let sample = "Hello world today"
+    let worldRange = (sample as NSString).range(of: "world")
+    let bolded = MarkdownFormattingHelper.apply(.bold, to: sample, selection: worldRange)
+    #expect(bolded.text == "Hello **world** today")
+
+    let linked = MarkdownFormattingHelper.apply(.link, to: sample, selection: worldRange)
+    #expect(linked.text == "Hello [world](https://example.com) today")
+
+    let multiline = "Alpha\nBeta"
+    let allRange = NSRange(location: 0, length: (multiline as NSString).length)
+    let listed = MarkdownFormattingHelper.apply(.bulletList, to: multiline, selection: allRange)
+    #expect(listed.text == "- Alpha\n- Beta")
+}
+
+// MARK: - Preference Store Tests
+
+@Test func formatPreferenceStorePersistsModeInIsolatedUserDefaults() throws {
+    let suiteName = "com.plume.tests.markdown-pref.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    let store = ComposeFormatPreferenceStore(userDefaults: defaults)
+    #expect(store.loadDefaultMode() == .plain)
+
+    store.saveDefaultMode(.markdown)
+    let reloaded = ComposeFormatPreferenceStore(userDefaults: defaults)
+    #expect(reloaded.loadDefaultMode() == .markdown)
+
+    reloaded.saveDefaultMode(.plain)
+    #expect(store.loadDefaultMode() == .plain)
+}
+
+// MARK: - Rich Send Payload Encoding Tests
+
+@Test func richSendParamsEncodesHtmlBodyAndAllSendEnqueueFields() throws {
+    let params = RichSendParams(
+        accountId: "work",
+        idempotencyKey: "idem-123",
+        to: [EmailAddress(name: "Alex", address: "alex@example.com")],
+        cc: [EmailAddress(name: nil, address: "cc@example.com")],
+        bcc: [],
+        subject: "Markdown Release",
+        textBody: "# Hello\n\n**World**",
+        htmlBody: "<div><h1>Hello</h1><p><strong>World</strong></p></div>",
+        inReplyTo: "<msg-1@example.com>",
+        references: ["<msg-1@example.com>"],
+        attachments: [],
+        undoWindowSecs: 10,
+        sendAtTs: 1_767_000_000,
+        followUpAfterSecs: 259_200
+    )
+
+    let data = try JSONEncoder().encode(params)
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(json["account_id"] as? String == "work")
+    #expect(json["idempotency_key"] as? String == "idem-123")
+    #expect(json["subject"] as? String == "Markdown Release")
+    #expect(json["text_body"] as? String == "# Hello\n\n**World**")
+    #expect(json["html_body"] as? String == "<div><h1>Hello</h1><p><strong>World</strong></p></div>")
+    #expect(json["in_reply_to"] as? String == "<msg-1@example.com>")
+    #expect(json["undo_window_secs"] as? Int == 10)
+    #expect(json["send_at_ts"] as? Int == 1_767_000_000)
+    #expect(json["follow_up_after_secs"] as? Int == 259_200)
+}
+
+// MARK: - ComposeMarkdownL10n Parity Tests
+
+@Test func composeMarkdownL10nHasCompleteEnZhKeyAndFormatParity() throws {
+    let enKeys = Set(ComposeMarkdownL10n.enTable.keys)
+    let zhKeys = Set(ComposeMarkdownL10n.zhHansTable.keys)
+    #expect(!enKeys.isEmpty)
+    #expect(enKeys == zhKeys)
+
+    let regex = try NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:ll)?[@dfu]")
+    func specifiers(in template: String) -> [String] {
+        let range = NSRange(template.startIndex..., in: template)
+        return regex.matches(in: template, range: range).compactMap { match in
+            Range(match.range, in: template).map { String(template[$0]) }
+        }
+    }
+
+    for key in enKeys.sorted() {
+        let en = ComposeMarkdownL10n.string(key, localeCode: "en")
+        let zh = ComposeMarkdownL10n.string(key, localeCode: "zh-Hans")
+        #expect(en != key && !en.isEmpty, "Missing EN translation for \(key)")
+        #expect(zh != key && !zh.isEmpty, "Missing ZH translation for \(key)")
+        #expect(specifiers(in: en) == specifiers(in: zh), "Format specifier mismatch for \(key)")
+    }
+}
+
+@Test func plumeApiClientEnqueueRichSendUnixSocketRoundTrip() async throws {
+    let sockPath = "/tmp/plume-rich-send-\(UUID().uuidString.prefix(8)).sock"
+    defer { unlink(sockPath) }
+
+    let listenFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    #expect(listenFd >= 0)
+    defer { Darwin.close(listenFd) }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(sockPath.utf8CString)
+    precondition(pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path))
+    withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { cPtr in
+            for (idx, ch) in pathBytes.enumerated() {
+                cPtr[idx] = ch
+            }
+        }
+    }
+    let addrLen = socklen_t(MemoryLayout<sa_family_t>.size + pathBytes.count)
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+            Darwin.bind(listenFd, saPtr, addrLen)
+        }
+    }
+    #expect(bindRes == 0)
+    #expect(Darwin.listen(listenFd, 4) == 0)
+
+    final class CapturedRequest: @unchecked Sendable {
+        var method: String?
+        var params: [String: Any]?
+    }
+    let captured = CapturedRequest()
+
+    let thread = Thread {
+        let conn = Darwin.accept(listenFd, nil, nil)
+        guard conn >= 0 else { return }
+        defer { Darwin.close(conn) }
+
+        var raw = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(conn, &buf, buf.count)
+            if n <= 0 { break }
+            raw.append(contentsOf: buf[0..<n])
+            if raw.contains(0x0A) { break }
+        }
+        guard let line = raw.split(separator: 0x0A).first.map(Data.init),
+              let reqObj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let id = reqObj["id"] as? String else {
+            return
+        }
+        captured.method = reqObj["method"] as? String
+        captured.params = reqObj["params"] as? [String: Any]
+
+        let respObj: [String: Any] = [
+            "id": id,
+            "result": [
+                "id": "outbox-rich-1",
+                "idempotency_key": captured.params?["idempotency_key"] as? String ?? "k1",
+                "account_id": "work",
+                "subject": "Rich Markdown Email",
+                "to": [["name": "Alex", "address": "alex@example.com"]],
+                "status": "undo_window",
+                "undo_until_ts": 1_767_000_010,
+                "send_at_ts": NSNull(),
+                "attempts": 0,
+                "last_error": NSNull(),
+                "created_at_ts": 1_767_000_000,
+                "updated_at_ts": 1_767_000_000
+            ]
+        ]
+        if let respData = try? JSONSerialization.data(withJSONObject: respObj) {
+            var framed = respData
+            framed.append(0x0A)
+            _ = framed.withUnsafeBytes { rawBuf in
+                Darwin.write(conn, rawBuf.baseAddress, framed.count)
+            }
+        }
+    }
+    thread.start()
+
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath))
+    let md = "# Hello\n\n**Rich** email with [link](https://example.com)."
+    let compiledHtml = MarkdownEmailRenderer.renderEmailHTML(markdown: md)
+    let item = try await client.enqueueRichSend(
+        accountId: "work",
+        to: [EmailAddress(name: "Alex", address: "alex@example.com")],
+        subject: "Rich Markdown Email",
+        textBody: md,
+        htmlBody: compiledHtml,
+        undoWindowSecs: 10,
+        followUpAfterSecs: 259_200
+    )
+
+    #expect(item.id == "outbox-rich-1")
+    #expect(item.status == .undoWindow)
+    #expect(captured.method == "send.enqueue")
+    #expect(captured.params?["text_body"] as? String == md)
+    #expect(captured.params?["html_body"] as? String == compiledHtml)
+    #expect(captured.params?["undo_window_secs"] as? Int == 10)
+    #expect(captured.params?["follow_up_after_secs"] as? Int == 259_200)
+}

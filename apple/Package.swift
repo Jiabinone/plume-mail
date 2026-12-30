@@ -32,6 +32,11 @@ let package = Package(
             path: "Sources/PlumeApp"
         ),
         .testTarget(
+            name: "PlumeModelsTests",
+            dependencies: ["PlumeModels", "PlumeClient"],
+            path: "Tests/PlumeModelsTests"
+        ),
+        .testTarget(
             name: "PlumeAppTests",
             dependencies: ["PlumeModels", "PlumeClient"],
             path: "Tests/PlumeAppTests"

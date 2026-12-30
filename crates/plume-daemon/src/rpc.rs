@@ -38,7 +38,7 @@ use plume_protocol::{
     SenderProfileParams, SenderVipSetParams, SnoozeSetParams,
     SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
-    TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
+    TempAliasIdParams, ThreadMuteParams, TrustSenderParams, UpdateSettingsParams,
 };
 use plume_store::{ListAttachmentsQuery, ListMessagesQuery, StoreError, UpsertMessageInput};
 use serde::de::DeserializeOwned;
@@ -1936,6 +1936,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            let prev_targets = if !state.config.demo_mode {
+                capture_remote_label_sync_targets(state, std::slice::from_ref(&p.message_id)).await
+            } else {
+                Vec::new()
+            };
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             match state
                 .store
@@ -1943,6 +1948,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .await
             {
                 Ok(labels) => {
+                    if !state.config.demo_mode && !prev_targets.is_empty() {
+                        sync_labels_to_remote_best_effort(Arc::clone(state), prev_targets).await;
+                    }
                     RpcResponse::ok(id, serde_json::to_value(labels).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
@@ -1952,6 +1960,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             let p: MessagesBatchSetLabelsParams = match parse_params(req.params) {
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let prev_targets = if !state.config.demo_mode {
+                capture_remote_label_sync_targets(state, &p.message_ids).await
+            } else {
+                Vec::new()
             };
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             match state
@@ -1964,10 +1977,42 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 )
                 .await
             {
-                Ok(count) => RpcResponse::ok(id, json!({ "updated": count })),
+                Ok(count) => {
+                    if !state.config.demo_mode && !prev_targets.is_empty() {
+                        sync_labels_to_remote_best_effort(Arc::clone(state), prev_targets).await;
+                    }
+                    RpcResponse::ok(id, json!({ "updated": count }))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
+        "threads.set_muted" => {
+            let p: ThreadMuteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .set_thread_muted(p.thread_id.clone(), p.muted, now)
+                .await
+            {
+                Ok(muted) => {
+                    emit_counts(state).await;
+                    RpcResponse::ok(
+                        id,
+                        json!({ "thread_id": p.thread_id, "muted": muted }),
+                    )
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "threads.list_muted" => match state.store.list_muted_threads().await {
+            Ok(list) => {
+                RpcResponse::ok(id, serde_json::to_value(list).unwrap_or_else(|_| json!([])))
+            }
+            Err(e) => map_store_err(&id, e),
+        },
         "sender_prefs.delete" => {
             let p: SenderPrefAddrParams = match parse_params(req.params) {
                 Ok(v) => v,
@@ -3867,9 +3912,15 @@ pub(crate) async fn sync_folder_with_backend(
             .or_else(|| m.in_reply_to.clone())
             .or_else(|| m.message_id_header.clone())
             .unwrap_or_else(|| msg_id.0.clone());
+        let thread_muted = state
+            .store
+            .is_thread_muted(thread_id.clone())
+            .await
+            .unwrap_or(false);
+        let effective_is_read = m.is_read || thread_muted;
         let needs_reply = plume_core::should_mark_needs_reply(&plume_core::NeedsReplyInput {
             is_inbox,
-            is_read: m.is_read,
+            is_read: effective_is_read,
             has_otp: otp.is_some(),
             is_automated_header: m.is_automated,
             from_addr: &m.from.address,
@@ -3893,60 +3944,62 @@ pub(crate) async fn sync_folder_with_backend(
         let has_list_unsubscribe =
             unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
 
-        let mut candidate_summary = if is_inbox && !is_initial_sync && !m.is_read && !existed_before
-        {
-            let triage = plume_core::classify_message(&plume_core::TriageInput {
-                has_otp: otp_code.is_some(),
-                is_automated_header: m.is_automated || has_list_unsubscribe,
-                has_list_unsubscribe,
-                from_addr: &m.from.address,
-                from_name: m.from.name.as_deref(),
-                own_account_addr: own_account_addr.as_deref(),
-                subject: &m.subject,
-                text_body: &m.text_body,
-                html_body: m.html_body.as_deref(),
-                in_reply_to: m.in_reply_to.as_deref(),
-                to_count: m.to.len(),
-            });
-            Some(plume_core::MessageSummary {
-                id: msg_id.clone(),
-                account_id: account_id.clone(),
-                folder_path: folder.clone(),
-                uid: m.uid,
-                message_id_header: m.message_id_header.clone(),
-                thread_id: thread_id.clone(),
-                subject: m.subject.clone(),
-                from: m.from.clone(),
-                to: m.to.clone(),
-                date_ts: m.date_ts,
-                snippet: m.snippet.clone(),
-                is_read: m.is_read,
-                is_starred,
-                is_draft,
-                has_attachments,
-                needs_reply,
-                snooze_until_ts: None,
-                follow_up_at_ts: None,
-                otp_code: otp_code.clone(),
-                otp_service: otp_service.clone(),
-                category: triage.category,
-                category_source: "rule".to_owned(),
-                unsubscribe_url: unsub_info.https_url.clone(),
-                unsubscribe_mailto: unsub_info.mailto.clone(),
-                unsubscribe_one_click: unsub_info.one_click,
-                is_vip: false,
-                is_pinned: false,
-                labels: Vec::new(),
-            })
-        } else {
-            None
-        };
+        let mut candidate_summary =
+            if is_inbox && !is_initial_sync && !effective_is_read && !existed_before {
+                let triage = plume_core::classify_message(&plume_core::TriageInput {
+                    has_otp: otp_code.is_some(),
+                    is_automated_header: m.is_automated || has_list_unsubscribe,
+                    has_list_unsubscribe,
+                    from_addr: &m.from.address,
+                    from_name: m.from.name.as_deref(),
+                    own_account_addr: own_account_addr.as_deref(),
+                    subject: &m.subject,
+                    text_body: &m.text_body,
+                    html_body: m.html_body.as_deref(),
+                    in_reply_to: m.in_reply_to.as_deref(),
+                    to_count: m.to.len(),
+                });
+                Some(plume_core::MessageSummary {
+                    id: msg_id.clone(),
+                    account_id: account_id.clone(),
+                    folder_path: folder.clone(),
+                    uid: m.uid,
+                    message_id_header: m.message_id_header.clone(),
+                    thread_id: thread_id.clone(),
+                    subject: m.subject.clone(),
+                    from: m.from.clone(),
+                    to: m.to.clone(),
+                    date_ts: m.date_ts,
+                    snippet: m.snippet.clone(),
+                    is_read: effective_is_read,
+                    is_starred,
+                    is_draft,
+                    has_attachments,
+                    needs_reply,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: otp_code.clone(),
+                    otp_service: otp_service.clone(),
+                    category: triage.category,
+                    category_source: "rule".to_owned(),
+                    unsubscribe_url: unsub_info.https_url.clone(),
+                    unsubscribe_mailto: unsub_info.mailto.clone(),
+                    unsubscribe_one_click: unsub_info.one_click,
+                    is_vip: false,
+                    is_pinned: false,
+                    is_muted: thread_muted,
+                    labels: Vec::new(),
+                })
+            } else {
+                None
+            };
 
         let thread_id_for_followup = thread_id.clone();
         let in_reply_to_for_followup = m.in_reply_to.clone();
         let references_for_followup = m.references.clone();
         let from_addr_for_followup = m.from.address.clone();
         let date_ts_for_followup = m.date_ts;
+        let remote_labels = m.remote_labels;
 
         let input = UpsertMessageInput {
             id: msg_id.clone(),
@@ -3967,7 +4020,7 @@ pub(crate) async fn sync_folder_with_backend(
             text_body: m.text_body,
             html_body: m.html_body,
             attachments: m.attachments,
-            is_read: m.is_read,
+            is_read: effective_is_read,
             is_starred,
             is_draft,
             needs_reply,
@@ -3983,9 +4036,69 @@ pub(crate) async fn sync_folder_with_backend(
             reply_to: m.reply_to,
             raw_size: m.raw_size,
         };
-        let _ = state.store.upsert_message(input).await;
+        if state.store.upsert_message(input).await.is_ok() && !remote_labels.is_empty() {
+            let label_now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+            let mut remote_label_ids = Vec::with_capacity(remote_labels.len());
+            for name in remote_labels {
+                match state
+                    .store
+                    .ensure_label_by_name(name.clone(), label_now_ts)
+                    .await
+                {
+                    Ok(label) => {
+                        if !remote_label_ids.contains(&label.id) {
+                            remote_label_ids.push(label.id);
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            account = %account_id,
+                            message_id = %msg_id,
+                            label = %name,
+                            error = %err,
+                            "skipping invalid remote label during sync"
+                        );
+                    }
+                }
+            }
+            if !remote_label_ids.is_empty()
+                && let Err(err) = state
+                    .store
+                    .batch_set_message_labels(
+                        vec![msg_id.clone()],
+                        remote_label_ids,
+                        Vec::new(),
+                        label_now_ts,
+                    )
+                    .await
+            {
+                tracing::warn!(
+                    account = %account_id,
+                    message_id = %msg_id,
+                    error = %err,
+                    "failed to merge remote labels onto synced message"
+                );
+            }
+        }
 
-        let mut suppress_new_message = false;
+        if thread_muted && !m.is_read && !state.config.demo_mode {
+            let flags = MessageFlagsUpdate {
+                read: Some(true),
+                starred: None,
+                needs_reply: None,
+                pinned: None,
+            };
+            if let Err(err) = backend.set_flags(folder, m.uid, flags).await {
+                tracing::warn!(
+                    account = %account_id,
+                    message_id = %msg_id,
+                    error = %err,
+                    "best-effort remote mark-read for muted thread failed"
+                );
+            }
+        }
+
+        let mut suppress_new_message = thread_muted;
         if is_inbox && !is_initial_sync && !existed_before && !is_draft {
             let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
             match state
@@ -5411,6 +5524,12 @@ pub(crate) fn summary_matches_structured_query(
         return false;
     }
 
+    if let Some(is_muted) = query.is_muted
+        && summary.is_muted != is_muted
+    {
+        return false;
+    }
+
     if let Some(category) = query.category
         && summary.category != category
     {
@@ -6753,6 +6872,8 @@ async fn handle_demo_simulate_incoming(
         from_address: String,
         subject: String,
         body: String,
+        #[serde(default)]
+        thread_id: Option<String>,
     }
 
     let p: Params = match serde_json::from_value(params) {
@@ -6783,6 +6904,18 @@ async fn handle_demo_simulate_incoming(
         .message_exists(msg_id.clone())
         .await
         .unwrap_or(false);
+    let thread_id = p
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| msg_id.0.clone());
+    let thread_muted = state
+        .store
+        .is_thread_muted(thread_id.clone())
+        .await
+        .unwrap_or(false);
     let from = plume_core::EmailAddress {
         name: p.from_name.clone(),
         address: p.from_address.clone(),
@@ -6792,7 +6925,7 @@ async fn handle_demo_simulate_incoming(
     let otp_service = otp.as_ref().and_then(|o| o.service.clone());
     let needs_reply = plume_core::should_mark_needs_reply(&plume_core::NeedsReplyInput {
         is_inbox: true,
-        is_read: false,
+        is_read: thread_muted,
         has_otp: otp.is_some(),
         is_automated_header: false,
         from_addr: &from.address,
@@ -6833,13 +6966,13 @@ async fn handle_demo_simulate_incoming(
         folder_path: folder.clone(),
         uid: plume_core::MessageUid(uid_num),
         message_id_header: Some(format!("<demo-{now}-{seq}@plume.local>")),
-        thread_id: msg_id.0.clone(),
+        thread_id: thread_id.clone(),
         subject: p.subject.clone(),
         from: from.clone(),
         to: vec![plume_core::EmailAddress::new(None, "jiabin@gmail.com")],
         date_ts: now,
         snippet: snippet.clone(),
-        is_read: false,
+        is_read: thread_muted,
         is_starred: false,
         is_draft: false,
         has_attachments: false,
@@ -6855,6 +6988,7 @@ async fn handle_demo_simulate_incoming(
         unsubscribe_one_click: false,
         is_vip: false,
         is_pinned: false,
+        is_muted: thread_muted,
         labels: Vec::new(),
     };
 
@@ -6864,7 +6998,7 @@ async fn handle_demo_simulate_incoming(
         folder_path: folder,
         uid: plume_core::MessageUid(uid_num),
         message_id_header: summary.message_id_header.clone(),
-        thread_id: summary.thread_id.clone(),
+        thread_id,
         in_reply_to: None,
         references: Vec::new(),
         subject: p.subject.clone(),
@@ -6877,7 +7011,7 @@ async fn handle_demo_simulate_incoming(
         text_body: p.body,
         html_body: None,
         attachments: Vec::new(),
-        is_read: false,
+        is_read: thread_muted,
         is_starred: false,
         is_draft: false,
         needs_reply,
@@ -6898,7 +7032,7 @@ async fn handle_demo_simulate_incoming(
         return RpcResponse::err(id, ERR_INTERNAL, e.to_string());
     }
 
-    let mut suppress_new_message = false;
+    let mut suppress_new_message = thread_muted;
     if !existed_before {
         match state
             .store
@@ -7144,4 +7278,136 @@ async fn populate_calendar_invites(
     }
 
     detail.calendar_invites = invites;
+}
+
+struct RemoteLabelSyncTarget {
+    message_id: MessageId,
+    account_id: AccountId,
+    folder_path: FolderPath,
+    uid: MessageUid,
+    message_id_header: Option<String>,
+    previous_label_names: Vec<String>,
+}
+
+struct RemoteLabelSyncDiff {
+    folder_path: FolderPath,
+    uid: MessageUid,
+    message_id_header: Option<String>,
+    added: Vec<String>,
+    removed: Vec<String>,
+}
+
+async fn capture_remote_label_sync_targets(
+    state: &Arc<DaemonState>,
+    message_ids: &[MessageId],
+) -> Vec<RemoteLabelSyncTarget> {
+    let mut seen = std::collections::HashSet::with_capacity(message_ids.len());
+    let mut targets = Vec::with_capacity(message_ids.len());
+    for msg_id in message_ids {
+        if !seen.insert(msg_id.clone()) {
+            continue;
+        }
+        if let Ok(summary) = state.store.get_message_summary(msg_id.clone()).await {
+            targets.push(RemoteLabelSyncTarget {
+                message_id: summary.id,
+                account_id: summary.account_id,
+                folder_path: summary.folder_path,
+                uid: summary.uid,
+                message_id_header: summary.message_id_header,
+                previous_label_names: summary.labels.into_iter().map(|l| l.name).collect(),
+            });
+        }
+    }
+    targets
+}
+
+async fn sync_labels_to_remote_best_effort(
+    state: Arc<DaemonState>,
+    targets: Vec<RemoteLabelSyncTarget>,
+) {
+    let mut by_account: std::collections::HashMap<AccountId, Vec<RemoteLabelSyncDiff>> =
+        std::collections::HashMap::new();
+
+    for target in targets {
+        let Ok(updated) = state.store.get_message_summary(target.message_id).await else {
+            continue;
+        };
+        let current_names: Vec<String> = updated.labels.into_iter().map(|l| l.name).collect();
+        let prev_set: std::collections::HashSet<&str> = target
+            .previous_label_names
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let curr_set: std::collections::HashSet<&str> =
+            current_names.iter().map(String::as_str).collect();
+
+        let added: Vec<String> = current_names
+            .iter()
+            .filter(|name| !prev_set.contains(name.as_str()))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = target
+            .previous_label_names
+            .iter()
+            .filter(|name| !curr_set.contains(name.as_str()))
+            .cloned()
+            .collect();
+
+        if added.is_empty() && removed.is_empty() {
+            continue;
+        }
+
+        by_account
+            .entry(target.account_id)
+            .or_default()
+            .push(RemoteLabelSyncDiff {
+                folder_path: target.folder_path,
+                uid: target.uid,
+                message_id_header: target.message_id_header,
+                added,
+                removed,
+            });
+    }
+
+    if by_account.is_empty() {
+        return;
+    }
+
+    tokio::spawn(async move {
+        for (account_id, diffs) in by_account {
+            let account_lock = state.account_label_sync_lock(&account_id);
+            let _guard = account_lock.lock().await;
+
+            let Ok(cfg) = state.store.get_account_config(account_id.clone()).await else {
+                continue;
+            };
+            let Ok(secret) = resolve_account_secret(&state, &cfg).await else {
+                continue;
+            };
+            let Ok(backend) = build_backend(&cfg, secret) else {
+                continue;
+            };
+            for diff in diffs {
+                if let Err(err) = backend
+                    .sync_message_labels(
+                        &diff.folder_path,
+                        diff.uid,
+                        diff.message_id_header.as_deref(),
+                        &diff.added,
+                        &diff.removed,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        account_id = %account_id,
+                        folder = %diff.folder_path,
+                        uid = diff.uid.0,
+                        error = %err,
+                        "best-effort remote label sync failed; local labels remain authoritative"
+                    );
+                }
+            }
+            backend.close().await;
+        }
+    });
 }

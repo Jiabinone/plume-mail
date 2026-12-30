@@ -39,6 +39,7 @@ pub struct FetchedMessage {
     pub reply_to: Option<String>,
     pub attachments: Vec<AttachmentMeta>,
     pub raw_size: u64,
+    pub remote_labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -126,6 +127,18 @@ pub trait MailBackend: Send + Sync {
 
     async fn append_sent(&self, raw_rfc822: &[u8]) -> Result<()> {
         let _ = raw_rfc822;
+        Ok(())
+    }
+
+    async fn sync_message_labels(
+        &self,
+        folder: &FolderPath,
+        uid: MessageUid,
+        message_id_header: Option<&str>,
+        add_labels: &[String],
+        remove_labels: &[String],
+    ) -> Result<()> {
+        let _ = (folder, uid, message_id_header, add_labels, remove_labels);
         Ok(())
     }
 

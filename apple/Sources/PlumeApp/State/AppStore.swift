@@ -320,6 +320,7 @@ final class AppStore {
     var quickReplyDrafts: [String: String] = [:]
     var launchOpenQuickReply: Bool = false
     var quickReplyFocusNonce: Int = 0
+    var hasCompletedLaunchRouting: Bool = false
 
     // Reader Preferences
     var readerZoom: Double = ReaderZoom.defaultValue
@@ -403,7 +404,21 @@ final class AppStore {
     // UI Overlays & Preferences
     var selectedAppearance: AppAppearance = .system
     var listDensity: ListDensity = .comfortable
-    var showCommandPalette: Bool = false
+    var showCommandPalette: Bool = false {
+        didSet {
+            if showCommandPalette {
+                showShortcutsSheet = false
+            }
+        }
+    }
+    var showShortcutsSheet: Bool = false {
+        didSet {
+            if showShortcutsSheet {
+                showCommandPalette = false
+            }
+        }
+    }
+    var launchOpenShortcuts: Bool = false
     var showEmptyTrashConfirm: Bool = false
     var snoozePopoverTriggerNonce: Int = 0
     var selectedSettingsTab: SettingsTab = .general
@@ -580,6 +595,7 @@ final class AppStore {
         self.launchExpandThread = launchOptions.expandThread
         self.launchOpenDossier = launchOptions.openDossier
         self.launchOpenQuickReply = launchOptions.openQuickReply
+        self.launchOpenShortcuts = launchOptions.openShortcuts
 
         let savedZoom = defaults.object(forKey: ReaderZoom.userDefaultsKey) as? Double ?? ReaderZoom.defaultValue
         self.launchReaderZoomOverride = launchOptions.readerZoom
@@ -1467,6 +1483,7 @@ final class AppStore {
         await refreshAll()
         if let targetId = launchSelectMessageId {
             if messages.contains(where: { $0.id == targetId }) {
+                suppressNextMultiSelectLoadForId = targetId
                 selectSingleMessage(targetId)
                 if selectedDetail?.summary.id != targetId {
                     await loadMessageDetail(id: targetId, allowRemote: false)
@@ -1478,15 +1495,13 @@ final class AppStore {
                   let subjectNeedle = launchSelectSubjectContains?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !subjectNeedle.isEmpty,
                   let matched = messages.first(where: { $0.subject.localizedCaseInsensitiveContains(subjectNeedle) }) {
+            suppressNextMultiSelectLoadForId = matched.id
             selectSingleMessage(matched.id)
             if selectedDetail?.summary.id != matched.id {
                 await loadMessageDetail(id: matched.id, allowRemote: false)
             }
-            if launchOpenQuickReply {
-                try? await Task.sleep(for: .milliseconds(120))
-                quickReplyFocusNonce &+= 1
-            }
         }
+        hasCompletedLaunchRouting = true
         if launchDemoSyncing {
             let demoAcct = accounts.first
             if let aid = demoAcct?.id {
@@ -2325,6 +2340,83 @@ final class AppStore {
         } catch {
             for orig in snapshots {
                 replaceMessage(orig)
+            }
+            showError(error.localizedDescription)
+        }
+    }
+
+    func toggleThreadMute(for summary: MessageSummary) async {
+        await setThreadMuted(threadId: summary.threadId, muted: !summary.isMuted)
+    }
+
+    func setThreadMuted(threadId: String, muted: Bool) async {
+        let trimmed = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let previousAffected = messages.filter { $0.threadId == trimmed }
+        let previousThreadAffected = threadMessages.filter { $0.threadId == trimmed }
+        let previousSelectedSummary = selectedDetail?.summary.threadId == trimmed ? selectedDetail?.summary : nil
+
+        func applyMutedState(to msg: inout MessageSummary) {
+            guard msg.threadId == trimmed else { return }
+            msg.isMuted = muted
+            if muted {
+                msg.isRead = true
+                msg.needsReply = false
+            }
+        }
+
+        for idx in messages.indices {
+            applyMutedState(to: &messages[idx])
+        }
+        for idx in threadMessages.indices {
+            applyMutedState(to: &threadMessages[idx])
+        }
+        if var summary = selectedDetail?.summary, summary.threadId == trimmed {
+            applyMutedState(to: &summary)
+            selectedDetail?.summary = summary
+        }
+
+        showActionToast(l(muted ? "toast.thread_muted" : "toast.thread_unmuted"))
+
+        do {
+            _ = try await client.setThreadMuted(threadId: trimmed, muted: muted)
+            let parsedSearch = SearchQueryParser.parse(searchText)
+            let shouldPruneList =
+                (muted && isUnreadFilterActive)
+                || (!muted && parsedSearch.isMuted == true)
+                || (muted && selection == .smart(.needsReply))
+            if shouldPruneList {
+                let removedSelected = selectedMessageId.map { id in
+                    messages.contains { $0.id == id && $0.threadId == trimmed }
+                } ?? false
+                messages.removeAll { $0.threadId == trimmed }
+                selectedMessageIds = selectedMessageIds.filter { id in
+                    messages.contains { $0.id == id }
+                }
+                if removedSelected {
+                    let nextId = messages.first?.id
+                    suppressNextMultiSelectLoadForId = nextId
+                    selectSingleMessage(nextId)
+                    if let nextId {
+                        await loadMessageDetail(id: nextId, allowRemote: false)
+                    } else {
+                        selectedDetail = nil
+                    }
+                }
+            }
+            await refreshCounts()
+        } catch {
+            for prev in previousAffected {
+                replaceMessage(prev)
+            }
+            for prev in previousThreadAffected {
+                if let tIdx = threadMessages.firstIndex(where: { $0.id == prev.id }) {
+                    threadMessages[tIdx] = prev
+                }
+            }
+            if let prev = previousSelectedSummary, selectedDetail?.summary.id == prev.id {
+                selectedDetail?.summary = prev
             }
             showError(error.localizedDescription)
         }
@@ -4562,6 +4654,12 @@ final class AppStore {
 
     @discardableResult
     func handleEscapeShortcut() -> Bool {
+        if showShortcutsSheet {
+            PlumeMotion.perform(PlumeMotion.keyboard) {
+                showShortcutsSheet = false
+            }
+            return true
+        }
         if isStreamingSummary {
             cancelActiveSummaryStream()
             return true

@@ -15,6 +15,7 @@ struct QuickReplyBarView: View {
     @State private var showTemplatesPopover: Bool = false
     @State private var lastUsedTemplateId: String? = nil
     @State private var isCollapsedHovering: Bool = false
+    @State private var launchExpandedMessageId: String? = nil
     @FocusState private var isEditorFocused: Bool
 
     private var messageId: String {
@@ -137,7 +138,12 @@ struct QuickReplyBarView: View {
             syncExpansionForCurrentMessage(consumeLaunchFlag: true)
         }
         .onChange(of: store.launchOpenQuickReply) { _, shouldOpen in
-            if shouldOpen {
+            if shouldOpen && store.hasCompletedLaunchRouting {
+                expandAndFocus(consumeLaunchFlag: true)
+            }
+        }
+        .onChange(of: store.hasCompletedLaunchRouting) { _, ready in
+            if ready && store.launchOpenQuickReply {
                 expandAndFocus(consumeLaunchFlag: true)
             }
         }
@@ -474,11 +480,22 @@ struct QuickReplyBarView: View {
 
     private func syncExpansionForCurrentMessage(consumeLaunchFlag: Bool) {
         let hasDraft = !draftText.isEmpty
+        if launchExpandedMessageId != messageId {
+            launchExpandedMessageId = nil
+        }
+        let shouldStayExpanded = hasDraft || launchExpandedMessageId == messageId
         if store.launchOpenQuickReply {
+            guard store.hasCompletedLaunchRouting else {
+                isExpanded = shouldStayExpanded
+                if !shouldStayExpanded {
+                    isEditorFocused = false
+                }
+                return
+            }
             expandAndFocus(consumeLaunchFlag: consumeLaunchFlag)
         } else {
-            isExpanded = hasDraft
-            if !hasDraft {
+            isExpanded = shouldStayExpanded
+            if !shouldStayExpanded {
                 isEditorFocused = false
             }
         }
@@ -487,6 +504,7 @@ struct QuickReplyBarView: View {
     private func expandAndFocus(consumeLaunchFlag: Bool) {
         if consumeLaunchFlag && store.launchOpenQuickReply {
             store.launchOpenQuickReply = false
+            launchExpandedMessageId = messageId
         }
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             isExpanded = true
@@ -497,6 +515,7 @@ struct QuickReplyBarView: View {
     }
 
     private func collapseEditor() {
+        launchExpandedMessageId = nil
         isEditorFocused = false
         showTemplatesPopover = false
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {

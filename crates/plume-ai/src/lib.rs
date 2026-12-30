@@ -1751,6 +1751,7 @@ impl AiClient {
             is_starred: draft.is_starred.filter(|&v| v),
             is_vip: draft.is_vip.filter(|&v| v),
             is_pinned: draft.is_pinned.filter(|&v| v),
+            is_muted: None,
             category,
             labels: Vec::new(),
             after_date: draft.after_date,

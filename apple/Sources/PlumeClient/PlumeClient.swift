@@ -1036,6 +1036,27 @@ public actor PlumeAPIClient {
         return res.updated
     }
 
+    // MARK: - Thread Mute / Ignore
+
+    public func setThreadMuted(threadId: String, muted: Bool) async throws -> Bool {
+        struct P: Encodable, Sendable {
+            let thread_id: String
+            let muted: Bool
+        }
+        struct Res: Decodable, Sendable {
+            let muted: Bool
+        }
+        let res: Res = try await call(
+            method: "threads.set_muted",
+            params: P(thread_id: threadId, muted: muted)
+        )
+        return res.muted
+    }
+
+    public func listMutedThreads() async throws -> [String] {
+        try await callEmpty(method: "threads.list_muted")
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

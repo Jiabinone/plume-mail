@@ -33,6 +33,9 @@ pub struct StructuredSearchQuery {
     /// Pinned state filter (`is:pinned` → `Some(true)`).
     #[serde(default)]
     pub is_pinned: Option<bool>,
+    /// Muted thread filter (`is:muted` → `Some(true)`).
+    #[serde(default)]
+    pub is_muted: Option<bool>,
     /// Triage category filter (`category:primary|promotions|newsletters|updates`).
     #[serde(default)]
     pub category: Option<MailCategory>,
@@ -85,6 +88,7 @@ impl StructuredSearchQuery {
             || self.is_starred.is_some()
             || self.is_vip.is_some()
             || self.is_pinned.is_some()
+            || self.is_muted.is_some()
             || self.category.is_some()
             || !self.labels.is_empty()
             || self.after_date.is_some()
@@ -181,6 +185,9 @@ impl StructuredSearchQuery {
         }
         if self.is_pinned == Some(true) {
             parts.push("is:pinned".to_owned());
+        }
+        if self.is_muted == Some(true) {
+            parts.push("is:muted".to_owned());
         }
         if let Some(category) = self.category {
             parts.push(format!("category:{}", category.as_str()));
@@ -510,6 +517,7 @@ pub fn parse_search_query(raw: &str) -> StructuredSearchQuery {
                         "starred" => out.is_starred = Some(true),
                         "vip" => out.is_vip = Some(true),
                         "pinned" => out.is_pinned = Some(true),
+                        "muted" => out.is_muted = Some(true),
                         _ => out.text_terms.push(raw_tok),
                     },
                     "category" => {
@@ -829,5 +837,25 @@ mod tests {
         };
         dirty.normalize();
         assert_eq!(dirty.labels, vec!["VIP", "重要客户"]);
+    }
+
+    #[test]
+    fn parses_and_serializes_is_muted_operator() {
+        let q = parse_search_query("IS:MUTED from:team@example.com digest");
+        assert_eq!(q.is_muted, Some(true));
+        assert_eq!(q.from, vec!["team@example.com"]);
+        assert_eq!(q.text_terms, vec!["digest"]);
+        assert!(q.has_structured_filters());
+        assert!(!q.is_empty());
+
+        let serialized = q.to_query_string();
+        assert_eq!(serialized, "from:team@example.com is:muted digest");
+        assert_eq!(parse_search_query(&serialized), q);
+
+        // Standalone is:muted
+        let only_muted = parse_search_query("is:muted");
+        assert_eq!(only_muted.is_muted, Some(true));
+        assert!(only_muted.has_structured_filters());
+        assert_eq!(only_muted.to_query_string(), "is:muted");
     }
 }

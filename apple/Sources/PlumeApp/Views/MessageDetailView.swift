@@ -576,6 +576,16 @@ struct MessageDetailView: View {
                     Task { await store.toggleNeedsReply(detail.summary) }
                 }
 
+                PlumeIconButton(
+                    systemImage: detail.summary.isMuted ? "bell.slash.fill" : "bell.slash",
+                    isActive: detail.summary.isMuted,
+                    activeTint: palette.accentWarning,
+                    helpText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread"),
+                    accessibilityLabelText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread")
+                ) {
+                    Task { await store.toggleThreadMute(for: detail.summary) }
+                }
+
                 TriageToolbarMenuButton(
                     currentCategory: detail.summary.category,
                     isClassifying: store.isClassifyingMessage,
@@ -1023,9 +1033,28 @@ struct MessageDetailView: View {
                 .fixedSize()
             }
 
-            if !detail.summary.labels.isEmpty {
+            if !detail.summary.labels.isEmpty || detail.summary.isMuted {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        if detail.summary.isMuted {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bell.slash.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(store.l("badge.muted"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                            }
+                            .foregroundStyle(palette.accentWarning)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(palette.accentWarningSoft))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24),
+                                    lineWidth: 1
+                                )
+                            )
+                        }
                         ForEach(detail.summary.labels) { label in
                             MailLabelPillView(label: label, compact: false)
                         }

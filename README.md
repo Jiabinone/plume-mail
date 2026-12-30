@@ -60,6 +60,18 @@
       <strong>HTML Dark Reader 2.0</strong> — Automatic Atelier Light Paper for baked-graphic commercial emails plus hue-preserving dark contrast lift.
     </td>
   </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/feature-calendar-labels.png" alt="Calendar Invites, Custom Labels & Inline Quick Reply" width="100%" />
+      <br />
+      <strong>Calendar Invites, Color Labels &amp; Quick Reply</strong> — Local RFC 5545 <code>.ics</code> invite cards with RSVP &amp; Join Meeting guard, color labels with IMAP/Gmail sync, and docked Quick Reply bar.
+    </td>
+    <td width="50%">
+      <img src="docs/assets/feature-shortcuts-sheet.png" alt="Keyboard Shortcuts Cheat Sheet" width="100%" />
+      <br />
+      <strong>Keyboard Shortcuts Cheat Sheet (<code>?</code> / <code>⌘/</code>)</strong> — Zero-latency Atelier reference overlay showing navigation, triage, zoom, AI, and live global OTP paste hotkeys.
+    </td>
+  </tr>
 </table>
 
 ---
@@ -87,8 +99,12 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 - **Split Inbox 2.0 & VIP Senders**: Six-way adaptive category bar (**Primary / VIP / Updates / Digests / Promos / All**) with `⌃1`–`⌃6` shortcuts, deterministic zero-token local classification, remembered per-sender routing, on-demand AI re-classification, and per-tab batch actions (*Archive All Promos*, *Mark All Read*).
 - **Pinned Emails & Interactive Thread Timeline**: Pin critical emails to a dedicated section above *Today*, and expand/step through multi-message conversations inline without losing context.
 - **Sender Dossier Popover**: Click any sender's avatar or name to inspect message/unread/attachment metrics, recent correspondence, VIP status, remote-image trust, and 1-click sender filtering or rule creation.
-- **Search 2.0 & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH substring matching) with structured operators (`from:`, `to:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `category:`, `after:`, `before:`, `account:`), editable chips, AI natural-language query parsing, and custom Sidebar Saved Views.
-- **Quick Reply Templates & Full Compose**: Reusable bilingual templates with deterministic variables (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`) and `/shortcut` expansion, standalone compose window with attachments, Bcc, per-account signatures, 2.5s draft auto-save, **Undo Send**, and **Scheduled Send**.
+- **Search 2.0 & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH & Unicode case-insensitive matching) with structured operators (`from:`, `to:`, `label:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `is:muted`, `category:`, `after:`, `before:`, `account:`), editable chips, AI natural-language query parsing, and custom Sidebar Saved Views.
+- **Custom Color Labels & IMAP/Gmail Sync**: Multi-label organization with 10 Atelier colors, sidebar counts, bulk labeling, `label:` filtering, and bidirectional protocol sync via RFC 3501 IMAP keywords (`$plume_*`) and Gmail user labels.
+- **Calendar `.ics` Invite Cards & RSVP**: Local Rust RFC 5545 parser renders structured meeting cards with timezone-aware schedules, conference link phishing guard, 1-click **Add to Calendar** / **Export `.ics`**, and Accept/Tentative/Decline RSVP replies attaching `METHOD:REPLY` `.ics`.
+- **Inline Quick Reply Bar, Templates & Full Compose**: Docked bottom quick reply bar with Reply/Reply All toggle, `/shortcut` template expansion (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`), `⌘↩` undo-send outbox queueing, and seamless expansion to the standalone Compose window (attachments, Bcc, per-account signatures, 2.5s auto-save, Scheduled Send).
+- **Thread Muting (`⇧⌘M`)**: Silence noisy discussion threads so future replies are automatically marked read and suppress desktop notifications, filterable anytime via `is:muted`.
+- **Native Print (`⌘P`), Multi-Format Export & Reader Preferences**: Print or export emails to light-paper PDF (with remote-tracker blocking), YAML-frontmatter Markdown, or RFC 5322 `.eml`, alongside persistent reading zoom (`85%`–`140%`), Standard/Wide reading width, and configurable mark-as-read delay.
 - **Smart Mail Rules Engine**: Multi-condition/action automation with dry-run preview, hit stats, and natural-language AI rule generation (non-destructive by design).
 - **Subscription Hub & One-Click Unsubscribe**: Aggregates newsletters and promotions with read-rate analytics, inactive-sender recommendations, RFC 8058 one-click unsubscribe, and AI Newsletter Digest.
 - **Attachments & Receipts Hub**: Cross-account SQLite attachment index grouped by *PDF & Invoices*, *Images*, *Documents*, and *Archives*, with embedded native macOS `QLPreviewView` QuickLook sheet.
@@ -112,11 +128,14 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 | Shortcut | Action |
 | --- | --- |
 | `⌘K` | Open Command Palette (0ms) |
+| `?` / `⌘/` | Toggle Keyboard Shortcuts Cheat Sheet (0ms) |
 | `⌃1` – `⌃6` | Switch Split Inbox tab (*Primary / VIP / Updates / Digests / Promos / All*) |
 | `⌘1` – `⌘5` | Jump to Smart Views (*Unified Inbox / Needs Reply / OTP / Starred / Temp Mail*) |
 | `j` / `k` | Next / Previous message |
 | `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | New message / Reply / Reply All / Forward |
-| `⌘E` / `⌘U` / `⇧⌘L` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Delete |
+| `⌘↩` | Send quick reply or composed message (with undo window) |
+| `⌘E` / `⌘U` / `⇧⌘L` / `⇧⌘M` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Mute Thread / Delete |
+| `⌘=` / `⌘-` / `⌘0` / `⌘P` | Zoom In / Zoom Out / Reset Reader Zoom / Print Message |
 | `t` / `s` / `h` | Cycle Translation / AI Summarize / Snooze |
 
 ---

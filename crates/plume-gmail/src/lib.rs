@@ -10,12 +10,16 @@ use plume_core::{
     SecretValue, SendRequest, SpecialUse, SyncDelta,
 };
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::RwLock;
 
 pub struct GmailBackend {
     account: AccountConfig,
     access_token: SecretValue,
     base_url: String,
     http: reqwest::Client,
+    uid_to_gmail_id: RwLock<HashMap<u32, String>>,
+    label_id_to_name: RwLock<HashMap<String, String>>,
 }
 
 impl GmailBackend {
@@ -38,7 +42,31 @@ impl GmailBackend {
             access_token,
             base_url,
             http,
+            uid_to_gmail_id: RwLock::new(HashMap::new()),
+            label_id_to_name: RwLock::new(HashMap::new()),
         })
+    }
+
+    async fn fetch_gmail_labels(&self) -> Result<Vec<GmailLabel>> {
+        let url = format!("{}/labels", self.base_url);
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(self.access_token.expose())
+            .send()
+            .await
+            .map_err(|e| CoreError::Network(format!("gmail labels: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Protocol(format!(
+                "gmail labels status {}",
+                resp.status()
+            )));
+        }
+        let parsed: LabelsResponse = resp
+            .json()
+            .await
+            .map_err(|e| CoreError::Protocol(format!("gmail labels json: {e}")))?;
+        Ok(parsed.labels)
     }
 
     fn uid_from_gmail_id(id: &str) -> u32 {
@@ -130,10 +158,21 @@ struct LabelsResponse {
 struct GmailLabel {
     id: String,
     name: String,
+    #[serde(rename = "type", default)]
+    r#type: Option<String>,
     #[serde(rename = "messagesUnread", default)]
     messages_unread: u64,
     #[serde(rename = "messagesTotal", default)]
     messages_total: u64,
+}
+
+fn is_user_gmail_label(label: &GmailLabel) -> bool {
+    match label.r#type.as_deref() {
+        Some(kind) => {
+            kind.eq_ignore_ascii_case("user") && !plume_core::is_system_gmail_label(&label.id)
+        }
+        None => !plume_core::is_system_gmail_label(&label.id),
+    }
 }
 
 #[derive(Deserialize)]
@@ -183,26 +222,8 @@ struct GmailBody {
 #[async_trait]
 impl MailBackend for GmailBackend {
     async fn list_folders(&self) -> Result<Vec<FolderInfo>> {
-        let url = format!("{}/labels", self.base_url);
-        let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(self.access_token.expose())
-            .send()
-            .await
-            .map_err(|e| CoreError::Network(format!("gmail labels: {e}")))?;
-        if !resp.status().is_success() {
-            return Err(CoreError::Protocol(format!(
-                "gmail labels status {}",
-                resp.status()
-            )));
-        }
-        let parsed: LabelsResponse = resp
-            .json()
-            .await
-            .map_err(|e| CoreError::Protocol(format!("gmail labels json: {e}")))?;
-        Ok(parsed
-            .labels
+        let labels = self.fetch_gmail_labels().await?;
+        Ok(labels
             .into_iter()
             .map(|l| {
                 let special_use = match l.id.as_str() {
@@ -232,6 +253,19 @@ impl MailBackend for GmailBackend {
         _since_uid: Option<u32>,
         limit: usize,
     ) -> Result<SyncDelta> {
+        // Best-effort refresh of Gmail user labels so inbound messages hydrate custom label names.
+        if let Ok(labels) = self.fetch_gmail_labels().await
+            && let Ok(mut map) = self.label_id_to_name.write()
+        {
+            for label in labels {
+                if is_user_gmail_label(&label)
+                    && let Ok(clean_name) = plume_core::validate_label_name(&label.name)
+                {
+                    map.insert(label.id, clean_name);
+                }
+            }
+        }
+
         let url = format!(
             "{}/messages?labelIds={}&maxResults={limit}",
             self.base_url,
@@ -269,6 +303,26 @@ impl MailBackend for GmailBackend {
             }
             if let Ok(raw) = mresp.json::<GmailMessageRaw>().await {
                 let uid = Self::uid_from_gmail_id(&raw.id);
+                if let Ok(mut map) = self.uid_to_gmail_id.write() {
+                    map.insert(uid, raw.id.clone());
+                }
+                let remote_labels = {
+                    let mut out = Vec::new();
+                    if let Ok(map) = self.label_id_to_name.read() {
+                        let mut seen = HashSet::new();
+                        for lid in &raw.label_ids {
+                            if plume_core::is_system_gmail_label(lid) {
+                                continue;
+                            }
+                            if let Some(name) = map.get(lid)
+                                && seen.insert(name.clone())
+                            {
+                                out.push(name.clone());
+                            }
+                        }
+                    }
+                    out
+                };
                 let headers = raw
                     .payload
                     .as_ref()
@@ -365,6 +419,7 @@ impl MailBackend for GmailBackend {
                     reply_to,
                     attachments: vec![],
                     raw_size: 0,
+                    remote_labels,
                 });
             }
         }
@@ -470,6 +525,201 @@ impl MailBackend for GmailBackend {
             time::OffsetDateTime::now_utc().unix_timestamp() as u32
         ))
     }
+
+    async fn sync_message_labels(
+        &self,
+        _folder: &FolderPath,
+        uid: MessageUid,
+        message_id_header: Option<&str>,
+        add_labels: &[String],
+        remove_labels: &[String],
+    ) -> Result<()> {
+        if add_labels.is_empty() && remove_labels.is_empty() {
+            return Ok(());
+        }
+
+        // Resolve Gmail string message ID from cache, falling back to rfc822msgid search.
+        let mut resolved_msg_id = self
+            .uid_to_gmail_id
+            .read()
+            .ok()
+            .and_then(|map| map.get(&uid.0).cloned());
+
+        if resolved_msg_id.is_none()
+            && let Some(raw_mid) = message_id_header
+            && let Some(clean_mid) = sanitize_rfc822_message_id(raw_mid)
+        {
+            let url = format!("{}/messages", self.base_url);
+            let query = format!("rfc822msgid:\"{clean_mid}\"");
+            if let Ok(resp) = self
+                .http
+                .get(&url)
+                .query(&[("q", query.as_str()), ("maxResults", "1")])
+                .bearer_auth(self.access_token.expose())
+                .send()
+                .await
+                && resp.status().is_success()
+                && let Ok(list) = resp.json::<ListMessagesResponse>().await
+                && let Some(first) = list.messages.into_iter().next()
+            {
+                if let Ok(mut map) = self.uid_to_gmail_id.write() {
+                    map.insert(uid.0, first.id.clone());
+                }
+                resolved_msg_id = Some(first.id);
+            }
+        }
+
+        let Some(msg_id) = resolved_msg_id else {
+            return Ok(());
+        };
+
+        // Fetch current Gmail labels and build case-insensitive name -> id map for user labels.
+        let labels = self.fetch_gmail_labels().await?;
+        let mut name_lower_to_id: HashMap<String, String> = HashMap::new();
+        {
+            let mut cache_guard = self.label_id_to_name.write().ok();
+            for label in labels {
+                if is_user_gmail_label(&label)
+                    && let Ok(clean_name) = plume_core::validate_label_name(&label.name)
+                {
+                    name_lower_to_id.insert(clean_name.to_lowercase(), label.id.clone());
+                    if let Some(ref mut cache) = cache_guard {
+                        cache.insert(label.id, clean_name);
+                    }
+                }
+            }
+        }
+
+        let mut add_ids = Vec::new();
+        let mut add_seen = HashSet::new();
+        for raw_name in add_labels {
+            let Ok(clean_name) = plume_core::validate_label_name(raw_name) else {
+                continue;
+            };
+            if plume_core::is_system_gmail_label(&clean_name) {
+                continue;
+            }
+            let key = clean_name.to_lowercase();
+            let label_id = if let Some(existing) = name_lower_to_id.get(&key) {
+                existing.clone()
+            } else {
+                let url = format!("{}/labels", self.base_url);
+                let resp = self
+                    .http
+                    .post(&url)
+                    .bearer_auth(self.access_token.expose())
+                    .json(&serde_json::json!({
+                        "name": clean_name,
+                        "labelListVisibility": "labelShow",
+                        "messageListVisibility": "show"
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| CoreError::Network(format!("gmail create label: {e}")))?;
+                if resp.status() == reqwest::StatusCode::CONFLICT {
+                    let refreshed = self.fetch_gmail_labels().await?;
+                    let mut cache_guard = self.label_id_to_name.write().ok();
+                    for label in refreshed {
+                        if is_user_gmail_label(&label)
+                            && let Ok(lbl_name) = plume_core::validate_label_name(&label.name)
+                        {
+                            name_lower_to_id.insert(lbl_name.to_lowercase(), label.id.clone());
+                            if let Some(ref mut cache) = cache_guard {
+                                cache.insert(label.id, lbl_name);
+                            }
+                        }
+                    }
+                    let Some(existing) = name_lower_to_id.get(&key).cloned() else {
+                        continue;
+                    };
+                    existing
+                } else if !resp.status().is_success() {
+                    return Err(CoreError::Protocol(format!(
+                        "gmail create label status {}",
+                        resp.status()
+                    )));
+                } else {
+                    let created: GmailLabel = resp.json().await.map_err(|e| {
+                        CoreError::Protocol(format!("gmail create label json: {e}"))
+                    })?;
+                    name_lower_to_id.insert(key, created.id.clone());
+                    if let Ok(mut cache) = self.label_id_to_name.write() {
+                        cache.insert(created.id.clone(), created.name.clone());
+                    }
+                    created.id
+                }
+            };
+            if add_seen.insert(label_id.clone()) {
+                add_ids.push(label_id);
+            }
+        }
+
+        let mut remove_ids = Vec::new();
+        let mut remove_seen = HashSet::new();
+        for raw_name in remove_labels {
+            let Ok(clean_name) = plume_core::validate_label_name(raw_name) else {
+                continue;
+            };
+            if plume_core::is_system_gmail_label(&clean_name) {
+                continue;
+            }
+            if let Some(existing) = name_lower_to_id.get(&clean_name.to_lowercase())
+                && remove_seen.insert(existing.clone())
+            {
+                remove_ids.push(existing.clone());
+            }
+        }
+
+        if add_ids.is_empty() && remove_ids.is_empty() {
+            return Ok(());
+        }
+
+        let url = format!("{}/messages/{}/modify", self.base_url, msg_id);
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(self.access_token.expose())
+            .json(&serde_json::json!({
+                "addLabelIds": add_ids,
+                "removeLabelIds": remove_ids
+            }))
+            .send()
+            .await
+            .map_err(|e| CoreError::Network(format!("gmail modify labels: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(CoreError::Protocol(format!(
+                "gmail modify labels status {}",
+                resp.status()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Extracts and validates an RFC 822 `Message-ID` token for safe use in a Gmail
+/// `rfc822msgid:"..."` search query.
+///
+/// If both `<` and `>` exist, extracts the substring inside the first `<...>`.
+/// Rejects empty values or any whitespace, control character, `"`, `\`, `<`, `>`,
+/// `(`, `)`, `{`, or `}` to prevent Gmail search operator injection.
+fn sanitize_rfc822_message_id(raw_mid: &str) -> Option<&str> {
+    let candidate = if let Some(start) = raw_mid.find('<')
+        && let Some(rel_end) = raw_mid[start + 1..].find('>')
+    {
+        &raw_mid[start + 1..start + 1 + rel_end]
+    } else {
+        raw_mid.trim()
+    };
+    if candidate.is_empty()
+        || candidate.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '"' | '\\' | '<' | '>' | '(' | ')' | '{' | '}')
+        })
+    {
+        return None;
+    }
+    Some(candidate)
 }
 
 #[async_trait]
@@ -811,13 +1061,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let mut buf = [0u8; 4096];
                 let n = sock.read(&mut buf).await.unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let first_line = req.lines().next().unwrap_or("");
-                let body = if first_line.starts_with("GET /messages?") {
+                let body = if first_line.starts_with("GET /labels") {
+                    r#"{"labels":[]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages?") {
                     r#"{"messages":[{"id":"m-sec-1"}]}"#.to_owned()
                 } else if first_line.starts_with("GET /messages/m-sec-1") {
                     serde_json::json!({
@@ -892,13 +1144,15 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let mut buf = [0u8; 4096];
                 let n = sock.read(&mut buf).await.unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let first_line = req.lines().next().unwrap_or("");
-                let body = if first_line.starts_with("GET /messages?") {
+                let body = if first_line.starts_with("GET /labels") {
+                    r#"{"labels":[]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages?") {
                     r#"{"messages":[{"id":"m-spoof-1"}]}"#.to_owned()
                 } else if first_line.starts_with("GET /messages/m-spoof-1") {
                     serde_json::json!({
@@ -970,5 +1224,495 @@ mod tests {
             .signals
             .iter()
             .any(|s| s.kind == plume_core::SecuritySignalKind::DisplayNameSpoof));
+    }
+
+    async fn read_http_request(sock: &mut tokio::net::TcpStream) -> (String, String) {
+        let mut req_buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = sock.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            req_buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let headers_str = String::from_utf8_lossy(&req_buf[..pos]).into_owned();
+                let content_len = headers_str
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let body_start = pos + 4;
+                if req_buf.len() >= body_start + content_len {
+                    let first_line = headers_str.lines().next().unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(
+                        &req_buf[body_start..body_start + content_len],
+                    )
+                    .into_owned();
+                    return (first_line, body);
+                }
+            }
+        }
+        (String::new(), String::new())
+    }
+
+    fn test_gmail_account() -> AccountConfig {
+        AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(None, "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn sync_folder_hydrates_user_labels_and_skips_system_labels() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let (first_line, _) = read_http_request(&mut sock).await;
+                let body = if first_line.starts_with("GET /labels") {
+                    serde_json::json!({
+                        "labels": [
+                            { "id": "INBOX", "name": "INBOX", "type": "system" },
+                            { "id": "UNREAD", "name": "UNREAD", "type": "system" },
+                            { "id": "CATEGORY_PERSONAL", "name": "Personal", "type": "system" },
+                            { "id": "Label_vip", "name": "VIP", "type": "user" },
+                            { "id": "Label_cn", "name": "重要项目", "type": "user" }
+                        ]
+                    })
+                    .to_string()
+                } else if first_line.starts_with("GET /messages?") {
+                    r#"{"messages":[{"id":"m-lbl-1"}]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages/m-lbl-1") {
+                    serde_json::json!({
+                        "id": "m-lbl-1",
+                        "snippet": "Quarterly update",
+                        "labelIds": ["INBOX", "UNREAD", "CATEGORY_PERSONAL", "Label_vip", "Label_cn", "Label_vip"],
+                        "internalDate": "1700000000000",
+                        "payload": {
+                            "headers": [
+                                { "name": "From", "value": "boss@example.com" },
+                                { "name": "Subject", "value": "Q4 Review" }
+                            ],
+                            "body": { "data": URL_SAFE_NO_PAD.encode("Body text") }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let backend = GmailBackend::with_base_url(
+            test_gmail_account(),
+            SecretValue::new("tok"),
+            format!("http://{addr}"),
+        )
+        .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(delta.messages.len(), 1);
+        assert_eq!(
+            delta.messages[0].remote_labels,
+            vec!["VIP".to_owned(), "重要项目".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_message_labels_resolves_creates_and_modifies_cached_uid() {
+        let captured_create = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let create_srv = captured_create.clone();
+        let modify_srv = captured_modify.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // 3 requests for sync_folder + 3 requests for sync_message_labels (GET /labels, POST /labels, POST /modify)
+            for _ in 0..6 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let (first_line, req_body) = read_http_request(&mut sock).await;
+                let body = if first_line.starts_with("GET /labels") {
+                    serde_json::json!({
+                        "labels": [
+                            { "id": "INBOX", "name": "INBOX", "type": "system" },
+                            { "id": "Label_vip", "name": "VIP", "type": "user" },
+                            { "id": "Label_old", "name": "Old Tag", "type": "user" }
+                        ]
+                    })
+                    .to_string()
+                } else if first_line.starts_with("GET /messages?") {
+                    r#"{"messages":[{"id":"m-cached-1"}]}"#.to_owned()
+                } else if first_line.starts_with("GET /messages/m-cached-1") {
+                    serde_json::json!({
+                        "id": "m-cached-1",
+                        "snippet": "Hello",
+                        "labelIds": ["INBOX", "Label_old"],
+                        "internalDate": "1700000000000",
+                        "payload": {
+                            "headers": [
+                                { "name": "From", "value": "alice@example.com" },
+                                { "name": "Subject", "value": "Hi" }
+                            ],
+                            "body": { "data": URL_SAFE_NO_PAD.encode("Hi") }
+                        }
+                    })
+                    .to_string()
+                } else if first_line.starts_with("POST /labels") {
+                    *create_srv.lock().await = Some(serde_json::from_str(&req_body).unwrap());
+                    serde_json::json!({
+                        "id": "Label_new",
+                        "name": "重要项目",
+                        "type": "user"
+                    })
+                    .to_string()
+                } else if first_line.starts_with("POST /messages/m-cached-1/modify") {
+                    *modify_srv.lock().await = Some(serde_json::from_str(&req_body).unwrap());
+                    r#"{"id":"m-cached-1"}"#.to_owned()
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let backend = GmailBackend::with_base_url(
+            test_gmail_account(),
+            SecretValue::new("tok"),
+            format!("http://{addr}"),
+        )
+        .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        let uid = delta.messages[0].uid;
+
+        backend
+            .sync_message_labels(
+                &FolderPath::new("INBOX"),
+                uid,
+                None,
+                &["vip".to_owned(), "重要项目".to_owned()],
+                &["old tag".to_owned()],
+            )
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let created_req = captured_create
+            .lock()
+            .await
+            .clone()
+            .expect("POST /labels should be called for missing label");
+        assert_eq!(created_req["name"], "重要项目");
+        assert_eq!(created_req["labelListVisibility"], "labelShow");
+        assert_eq!(created_req["messageListVisibility"], "show");
+
+        let modify_req = captured_modify
+            .lock()
+            .await
+            .clone()
+            .expect("POST /messages/{id}/modify should be called");
+        assert_eq!(
+            modify_req["addLabelIds"],
+            serde_json::json!(["Label_vip", "Label_new"])
+        );
+        assert_eq!(
+            modify_req["removeLabelIds"],
+            serde_json::json!(["Label_old"])
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_message_labels_falls_back_to_rfc822msgid_lookup() {
+        let captured_query = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let query_srv = captured_query.clone();
+        let modify_srv = captured_modify.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // 3 requests: GET /messages?q=rfc822msgid..., GET /labels, POST /messages/m-fb-42/modify
+            for _ in 0..3 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let (first_line, req_body) = read_http_request(&mut sock).await;
+                let body = if first_line.starts_with("GET /messages?") {
+                    *query_srv.lock().await = first_line.clone();
+                    r#"{"messages":[{"id":"m-fb-42"}]}"#.to_owned()
+                } else if first_line.starts_with("GET /labels") {
+                    serde_json::json!({
+                        "labels": [
+                            { "id": "Label_vip", "name": "VIP", "type": "user" }
+                        ]
+                    })
+                    .to_string()
+                } else if first_line.starts_with("POST /messages/m-fb-42/modify") {
+                    *modify_srv.lock().await = Some(serde_json::from_str(&req_body).unwrap());
+                    r#"{"id":"m-fb-42"}"#.to_owned()
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let backend = GmailBackend::with_base_url(
+            test_gmail_account(),
+            SecretValue::new("tok"),
+            format!("http://{addr}"),
+        )
+        .unwrap();
+
+        backend
+            .sync_message_labels(
+                &FolderPath::new("INBOX"),
+                MessageUid(99999),
+                Some("<msg-abc-123@example.com>"),
+                &["VIP".to_owned()],
+                &[],
+            )
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let query_line = captured_query.lock().await.clone();
+        assert!(
+            query_line.contains("rfc822msgid") && query_line.contains("msg-abc-123"),
+            "fallback query should search by rfc822msgid: {query_line}"
+        );
+        assert!(
+            !query_line.contains("%3C") && !query_line.contains('<'),
+            "angle brackets should be stripped from rfc822msgid: {query_line}"
+        );
+
+        let modify_req = captured_modify
+            .lock()
+            .await
+            .clone()
+            .expect("POST /messages/m-fb-42/modify should be called");
+        assert_eq!(modify_req["addLabelIds"], serde_json::json!(["Label_vip"]));
+        assert_eq!(modify_req["removeLabelIds"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn sync_message_labels_rejects_hostile_rfc822msgid_without_issuing_http_requests() {
+        let request_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count_srv = request_count.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok(Ok((mut sock, _))) =
+                tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept()).await
+            {
+                count_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = read_http_request(&mut sock).await;
+                let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let backend = GmailBackend::with_base_url(
+            test_gmail_account(),
+            SecretValue::new("tok"),
+            format!("http://{addr}"),
+        )
+        .unwrap();
+
+        for hostile in [
+            "<x@y OR is:starred>",
+            "<x@y\" OR is:starred>",
+            "<x@y\r\n>",
+            "<>",
+            "   ",
+            "<a@b(c)>",
+            "<a@b\\c>",
+        ] {
+            backend
+                .sync_message_labels(
+                    &FolderPath::new("INBOX"),
+                    MessageUid(88888),
+                    Some(hostile),
+                    &["VIP".to_owned()],
+                    &[],
+                )
+                .await
+                .unwrap();
+        }
+        server.await.unwrap();
+
+        assert_eq!(
+            request_count.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "hostile Message-ID must be rejected before issuing any Gmail HTTP request"
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_message_labels_skips_system_labels_and_recovers_on_409_conflict() {
+        let created_names = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let created_srv = created_names.clone();
+        let modify_srv = captured_modify.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut get_labels_calls = 0usize;
+            // 3 requests for sync_folder + 4 requests for sync_message_labels:
+            // GET /labels (initial), POST /labels (Finance -> 409), GET /labels (refetch), POST /modify
+            for _ in 0..7 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let (first_line, req_body) = read_http_request(&mut sock).await;
+                let (status, body) = if first_line.starts_with("GET /labels") {
+                    get_labels_calls += 1;
+                    if get_labels_calls <= 2 {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "labels": [
+                                    { "id": "INBOX", "name": "INBOX", "type": "system" },
+                                    { "id": "IMPORTANT", "name": "IMPORTANT", "type": "system" }
+                                ]
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "labels": [
+                                    { "id": "INBOX", "name": "INBOX", "type": "system" },
+                                    { "id": "IMPORTANT", "name": "IMPORTANT", "type": "system" },
+                                    { "id": "Label_fin", "name": "Finance", "type": "user" }
+                                ]
+                            })
+                            .to_string(),
+                        )
+                    }
+                } else if first_line.starts_with("GET /messages?") {
+                    ("200 OK", r#"{"messages":[{"id":"m-sys-1"}]}"#.to_owned())
+                } else if first_line.starts_with("GET /messages/m-sys-1") {
+                    (
+                        "200 OK",
+                        serde_json::json!({
+                            "id": "m-sys-1",
+                            "snippet": "Hello",
+                            "labelIds": ["INBOX"],
+                            "internalDate": "1700000000000",
+                            "payload": {
+                                "headers": [
+                                    { "name": "From", "value": "alice@example.com" },
+                                    { "name": "Subject", "value": "Hi" }
+                                ],
+                                "body": { "data": URL_SAFE_NO_PAD.encode("Hi") }
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else if first_line.starts_with("POST /labels") {
+                    let v: serde_json::Value = serde_json::from_str(&req_body).unwrap();
+                    created_srv
+                        .lock()
+                        .await
+                        .push(v["name"].as_str().unwrap_or_default().to_owned());
+                    (
+                        "409 Conflict",
+                        r#"{"error":{"code":409,"message":"Label name exists or conflicts"}}"#
+                            .to_owned(),
+                    )
+                } else if first_line.starts_with("POST /messages/m-sys-1/modify") {
+                    *modify_srv.lock().await = Some(serde_json::from_str(&req_body).unwrap());
+                    ("200 OK", r#"{"id":"m-sys-1"}"#.to_owned())
+                } else {
+                    panic!("unexpected gmail request: {first_line}");
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+
+        let backend = GmailBackend::with_base_url(
+            test_gmail_account(),
+            SecretValue::new("tok"),
+            format!("http://{addr}"),
+        )
+        .unwrap();
+        let delta = backend
+            .sync_folder(&FolderPath::new("INBOX"), None, 10)
+            .await
+            .unwrap();
+        let uid = delta.messages[0].uid;
+
+        backend
+            .sync_message_labels(
+                &FolderPath::new("INBOX"),
+                uid,
+                None,
+                &["Important".to_owned(), "Finance".to_owned()],
+                &["Starred".to_owned()],
+            )
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let posted = created_names.lock().await.clone();
+        assert_eq!(
+            posted,
+            vec!["Finance".to_owned()],
+            "must skip system label 'Important' and only POST /labels for 'Finance'"
+        );
+
+        let modify_req = captured_modify
+            .lock()
+            .await
+            .clone()
+            .expect("POST /messages/m-sys-1/modify should be called after 409 recovery");
+        assert_eq!(modify_req["addLabelIds"], serde_json::json!(["Label_fin"]));
+        assert_eq!(modify_req["removeLabelIds"], serde_json::json!([]));
     }
 }

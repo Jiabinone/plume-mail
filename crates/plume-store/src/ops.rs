@@ -788,6 +788,7 @@ pub fn list_messages(
     }
     drop(stmt);
     hydrate_message_labels(conn, &mut out)?;
+    hydrate_muted_threads(conn, &mut out)?;
     Ok(out)
 }
 
@@ -843,6 +844,7 @@ pub fn get_message_detail(
         reply_to_addr,
     ) = row.ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
     hydrate_message_labels(conn, std::slice::from_mut(&mut summary))?;
+    hydrate_muted_threads(conn, std::slice::from_mut(&mut summary))?;
 
     let cc: Vec<EmailAddress> = serde_json::from_str(&cc_json).unwrap_or_default();
     let references: Vec<String> = serde_json::from_str(&refs_json).unwrap_or_default();
@@ -961,6 +963,7 @@ pub fn get_thread(
     }
     drop(stmt);
     hydrate_message_labels(conn, &mut out)?;
+    hydrate_muted_threads(conn, &mut out)?;
     Ok(out)
 }
 
@@ -1045,20 +1048,20 @@ pub fn search_messages(
     }
 
     for sender in &parsed.from {
-        let pat = format!("%{}%", escape_like(&sender.to_ascii_lowercase()));
+        let pat = format!("%{}%", escape_like(&sender.to_lowercase()));
         bind_vals.push(rusqlite::types::Value::Text(pat));
         let idx = bind_vals.len();
         clauses.push(format!(
-            "(lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR lower(m.from_addr) LIKE ?{idx} ESCAPE '\\')"
+            "(unicode_lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.from_addr) LIKE ?{idx} ESCAPE '\\')"
         ));
     }
 
     for recipient in &parsed.to {
-        let pat = format!("%{}%", escape_like(&recipient.to_ascii_lowercase()));
+        let pat = format!("%{}%", escape_like(&recipient.to_lowercase()));
         bind_vals.push(rusqlite::types::Value::Text(pat));
         let idx = bind_vals.len();
         clauses.push(format!(
-            "(EXISTS (SELECT 1 FROM json_each(m.to_json) AS je WHERE lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\') OR EXISTS (SELECT 1 FROM json_each(m.cc_json) AS je WHERE lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\'))"
+            "(EXISTS (SELECT 1 FROM json_each(m.to_json) AS je WHERE unicode_lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\') OR EXISTS (SELECT 1 FROM json_each(m.cc_json) AS je WHERE unicode_lower(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ?{idx} ESCAPE '\\'))"
         ));
     }
 
@@ -1087,6 +1090,19 @@ pub fn search_messages(
     if let Some(is_pinned) = parsed.is_pinned {
         clauses.push(format!("m.is_pinned = {}", i32::from(is_pinned)));
     }
+    if let Some(is_muted) = parsed.is_muted {
+        if is_muted {
+            clauses.push(
+                "EXISTS (SELECT 1 FROM muted_threads mt WHERE mt.thread_id = m.thread_id)"
+                    .to_owned(),
+            );
+        } else {
+            clauses.push(
+                "NOT EXISTS (SELECT 1 FROM muted_threads mt WHERE mt.thread_id = m.thread_id)"
+                    .to_owned(),
+            );
+        }
+    }
     if let Some(category) = parsed.category {
         bind_vals.push(rusqlite::types::Value::Text(category.as_str().to_owned()));
         clauses.push(format!("m.mail_category = ?{}", bind_vals.len()));
@@ -1097,7 +1113,7 @@ pub fn search_messages(
             bind_vals.push(rusqlite::types::Value::Text(trimmed.to_owned()));
             let idx = bind_vals.len();
             clauses.push(format!(
-                "EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.message_id = m.id AND (LOWER(l.name) = LOWER(?{idx}) OR LOWER(l.id) = LOWER(?{idx})))"
+                "EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.message_id = m.id AND (unicode_lower(l.name) = unicode_lower(?{idx}) OR unicode_lower(l.id) = unicode_lower(?{idx})))"
             ));
         }
     }
@@ -1135,11 +1151,11 @@ pub fn search_messages(
     };
 
     for short in short_terms {
-        let pat = format!("%{}%", escape_like(&short.to_ascii_lowercase()));
+        let pat = format!("%{}%", escape_like(&short.to_lowercase()));
         bind_vals.push(rusqlite::types::Value::Text(pat));
         let idx = bind_vals.len();
         clauses.push(format!(
-            "(lower(m.subject) LIKE ?{idx} ESCAPE '\\' OR lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' OR lower(m.snippet) LIKE ?{idx} ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages_fts f_s WHERE f_s.message_id = m.id AND lower(f_s.text_body) LIKE ?{idx} ESCAPE '\\'))"
+            "(unicode_lower(m.subject) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.snippet) LIKE ?{idx} ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages_fts f_s WHERE f_s.message_id = m.id AND unicode_lower(f_s.text_body) LIKE ?{idx} ESCAPE '\\'))"
         ));
     }
 
@@ -1173,6 +1189,7 @@ pub fn search_messages(
     }
     drop(stmt);
     hydrate_message_labels(conn, &mut out)?;
+    hydrate_muted_threads(conn, &mut out)?;
     Ok(out)
 }
 
@@ -4774,6 +4791,7 @@ pub fn get_message_summary(
         .optional()?
         .ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
     hydrate_message_labels(conn, std::slice::from_mut(&mut summary))?;
+    hydrate_muted_threads(conn, std::slice::from_mut(&mut summary))?;
     Ok(summary)
 }
 
@@ -4848,6 +4866,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         unsubscribe_one_click,
         is_vip,
         is_pinned,
+        is_muted: false,
         labels: Vec::new(),
     })
 }
@@ -5083,7 +5102,7 @@ pub fn hydrate_message_labels(
              FROM message_labels ml
              JOIN labels l ON l.id = ml.label_id
              WHERE ml.message_id IN ({placeholders})
-             ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC"
+             ORDER BY l.position ASC, unicode_lower(l.name) ASC, l.id ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
@@ -5115,6 +5134,104 @@ pub fn hydrate_message_labels(
     Ok(())
 }
 
+pub fn hydrate_muted_threads(
+    conn: &Connection,
+    summaries: &mut [MessageSummary],
+) -> StoreResult<()> {
+    if summaries.is_empty() {
+        return Ok(());
+    }
+
+    let mut unique_threads: Vec<String> = Vec::with_capacity(summaries.len());
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for s in summaries.iter() {
+        if !s.thread_id.is_empty() && seen.insert(s.thread_id.as_str()) {
+            unique_threads.push(s.thread_id.clone());
+        }
+    }
+
+    let mut muted_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for chunk in unique_threads.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT thread_id FROM muted_threads WHERE thread_id IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            r.get::<_, String>(0)
+        })?;
+        for row in rows {
+            muted_set.insert(row?);
+        }
+    }
+
+    for s in summaries.iter_mut() {
+        s.is_muted = muted_set.contains(s.thread_id.as_str());
+    }
+    Ok(())
+}
+
+pub fn set_thread_muted(
+    conn: &mut Connection,
+    thread_id: &str,
+    muted: bool,
+    now_ts: i64,
+) -> StoreResult<bool> {
+    let trimmed = thread_id.trim();
+    if trimmed.is_empty() {
+        return Err(StoreError::InvalidState(
+            "thread_id cannot be empty".to_owned(),
+        ));
+    }
+    if muted {
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO muted_threads (thread_id, muted_at_ts) VALUES (?1, ?2)",
+            params![trimmed, now_ts],
+        )?;
+        tx.execute(
+            "UPDATE messages SET is_read = 1, needs_reply = 0 WHERE thread_id = ?1 AND (is_read = 0 OR needs_reply = 1)",
+            params![trimmed],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    } else {
+        conn.execute(
+            "DELETE FROM muted_threads WHERE thread_id = ?1",
+            params![trimmed],
+        )?;
+        Ok(false)
+    }
+}
+
+pub fn is_thread_muted(conn: &mut Connection, thread_id: &str) -> StoreResult<bool> {
+    let trimmed = thread_id.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let muted: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM muted_threads WHERE thread_id = ?1)",
+        params![trimmed],
+        |r| Ok(r.get::<_, i32>(0)? != 0),
+    )?;
+    Ok(muted)
+}
+
+pub fn list_muted_threads(conn: &mut Connection) -> StoreResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT thread_id FROM muted_threads ORDER BY muted_at_ts DESC, thread_id ASC",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
 pub fn list_labels(conn: &mut Connection) -> StoreResult<Vec<MailLabel>> {
     let mut stmt = conn.prepare(
         "SELECT l.id, l.name, l.color, l.position,
@@ -5136,7 +5253,7 @@ pub fn list_labels(conn: &mut Connection) -> StoreResult<Vec<MailLabel>> {
                 AND f.special_use = 'trash'
           )
          GROUP BY l.id
-         ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC",
+         ORDER BY l.position ASC, unicode_lower(l.name) ASC, l.id ASC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(MailLabel {
@@ -5260,6 +5377,43 @@ pub fn delete_label(conn: &mut Connection, id: &str) -> StoreResult<bool> {
     Ok(affected > 0)
 }
 
+pub fn ensure_label_by_name(
+    conn: &mut Connection,
+    name: &str,
+    now_ts: i64,
+) -> StoreResult<MailLabel> {
+    let validated = plume_core::validate_label_name(name).map_err(StoreError::InvalidState)?;
+    let target_lower = validated.to_lowercase();
+    for existing in list_labels(conn)? {
+        if existing.name.to_lowercase() == target_lower {
+            return Ok(existing);
+        }
+    }
+
+    // Deterministic FNV-1a color selection from LABEL_PRESET_COLORS.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in target_lower.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let colors = plume_core::LABEL_PRESET_COLORS;
+    let color = colors[(hash as usize) % colors.len()];
+
+    upsert_label(
+        conn,
+        &MailLabel {
+            id: String::new(),
+            name: validated,
+            color: color.to_owned(),
+            position: 0,
+            message_count: 0,
+            created_at_ts: now_ts,
+            updated_at_ts: now_ts,
+        },
+        now_ts,
+    )
+}
+
 pub fn set_message_labels(
     conn: &mut Connection,
     message_id: &MessageId,
@@ -5315,7 +5469,7 @@ pub fn set_message_labels(
          FROM message_labels ml
          JOIN labels l ON l.id = ml.label_id
          WHERE ml.message_id = ?1
-         ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC",
+         ORDER BY l.position ASC, unicode_lower(l.name) ASC, l.id ASC",
     )?;
     let rows = stmt.query_map(params![message_id.as_str()], |r| {
         Ok(MailLabel {
@@ -5719,6 +5873,7 @@ pub fn get_sender_profile(
     }
     drop(stmt);
     hydrate_message_labels(conn, &mut recent_messages)?;
+    hydrate_muted_threads(conn, &mut recent_messages)?;
 
     Ok(SenderProfile {
         sender_addr: normalized,
@@ -11392,7 +11547,7 @@ mod tests {
         let max_version: i64 = conn
             .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(max_version, 7);
+        assert!(max_version >= 7);
 
         let acct = AccountId::new("work");
         upsert_account(&mut conn, &sample_account()).unwrap();
@@ -11690,5 +11845,334 @@ mod tests {
         let m1_after_del = get_message_summary(&mut conn, &m1).unwrap();
         assert_eq!(m1_after_del.labels.len(), 1);
         assert_eq!(m1_after_del.labels[0].id, "lbl-finance");
+    }
+
+    #[tokio::test]
+    async fn unicode_label_folding_and_ensure_label_by_name() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let acct = AccountId::new("work");
+        let msg_id = MessageId::new("work:INBOX:10");
+        upsert_message(
+            &mut conn,
+            &UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: acct.clone(),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(10),
+                message_id_header: Some("<uni-10@example.com>".to_owned()),
+                thread_id: "thread-uni".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Réunion Équipe".to_owned(),
+                from_name: Some("Claire".to_owned()),
+                from_addr: "claire@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "me@example.com")],
+                cc: vec![],
+                date_ts: 1_767_100_000,
+                snippet: "Agenda".to_owned(),
+                text_body: "Agenda details".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 128,
+            },
+        )
+        .unwrap();
+
+        // Create "Équipe" with explicit color "teal"
+        let equipe = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: "lbl-equipe".to_owned(),
+                name: "Équipe".to_owned(),
+                color: "teal".to_owned(),
+                position: 3,
+                message_count: 0,
+                created_at_ts: 1_767_100_000,
+                updated_at_ts: 1_767_100_000,
+            },
+            1_767_100_000,
+        )
+        .unwrap();
+
+        // Unicode duplicate rejection: "équipe" must be rejected!
+        let dup_err = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: String::new(),
+                name: "équipe".to_owned(),
+                color: "red".to_owned(),
+                position: 0,
+                message_count: 0,
+                created_at_ts: 1_767_100_010,
+                updated_at_ts: 1_767_100_010,
+            },
+            1_767_100_010,
+        );
+        assert!(dup_err.is_err(), "lowercase Unicode duplicate must be rejected");
+
+        // Attach "Équipe" to message and search with lowercase "label:équipe"
+        set_message_labels(&mut conn, &msg_id, std::slice::from_ref(&equipe.id), 1_767_100_020)
+            .unwrap();
+        let found = search_messages(&mut conn, "label:équipe", None, 20).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, msg_id);
+
+        // ensure_label_by_name reuses existing Unicode label preserving color & position
+        let reused = ensure_label_by_name(&mut conn, "équipe", 1_767_100_030).unwrap();
+        assert_eq!(reused.id, equipe.id);
+        assert_eq!(reused.name, "Équipe");
+        assert_eq!(reused.color, "teal");
+        assert_eq!(reused.position, 3);
+
+        // ensure_label_by_name creates a new label with deterministic preset color
+        let created_a = ensure_label_by_name(&mut conn, "重要项目", 1_767_100_040).unwrap();
+        assert_eq!(created_a.name, "重要项目");
+        assert!(plume_core::LABEL_PRESET_COLORS.contains(&created_a.color.as_str()));
+        let created_again = ensure_label_by_name(&mut conn, "重要项目", 1_767_100_050).unwrap();
+        assert_eq!(created_again.id, created_a.id);
+        assert_eq!(created_again.color, created_a.color);
+    }
+
+    #[tokio::test]
+    async fn schema_v8_muted_threads_crud_hydration_and_search() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        let max_version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(max_version, 8);
+
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let acct = AccountId::new("work");
+        let mk_msg = |uid: u32, thread_id: &str, subject: &str, is_read: bool| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: acct.clone(),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<mute-{uid}@example.com>")),
+            thread_id: thread_id.to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some("Noisy Group".to_owned()),
+            from_addr: "group@example.com".to_owned(),
+            to: vec![EmailAddress::new(None, "me@example.com")],
+            cc: vec![],
+            date_ts: 1_767_200_000 + (uid as i64) * 60,
+            snippet: format!("Snippet {subject}"),
+            text_body: format!("Body {subject}"),
+            html_body: None,
+            attachments: vec![],
+            is_read,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
+            raw_size: 128,
+        };
+
+        let m1 = MessageId::new("work:INBOX:1");
+        let m2 = MessageId::new("work:INBOX:2");
+        let m3 = MessageId::new("work:INBOX:3");
+        let mut m1_input = mk_msg(1, "thread-noisy", "All-hands CC", false);
+        m1_input.needs_reply = true;
+        store.upsert_message(m1_input).await.unwrap();
+        let mut m2_input = mk_msg(2, "thread-noisy", "Re: All-hands CC", true);
+        m2_input.needs_reply = true;
+        store.upsert_message(m2_input).await.unwrap();
+        store
+            .upsert_message(mk_msg(3, "thread-quiet", "Direct Note", false))
+            .await
+            .unwrap();
+
+        // Empty thread_id is rejected
+        assert!(
+            store
+                .set_thread_muted("   ".to_owned(), true, 1_767_200_500)
+                .await
+                .is_err()
+        );
+        assert!(!store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert!(store.list_muted_threads().await.unwrap().is_empty());
+
+        // Mute thread-noisy: marks existing unread messages read and hydrates is_muted = true
+        let muted = store
+            .set_thread_muted("thread-noisy".to_owned(), true, 1_767_200_500)
+            .await
+            .unwrap();
+        assert!(muted);
+        assert!(store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert_eq!(
+            store.list_muted_threads().await.unwrap(),
+            vec!["thread-noisy".to_owned()]
+        );
+
+        let s1 = store.get_message_summary(m1.clone()).await.unwrap();
+        assert!(s1.is_muted);
+        assert!(s1.is_read, "muting must mark existing unread messages read");
+        assert!(
+            !s1.needs_reply,
+            "muting must clear needs_reply on existing messages"
+        );
+
+        let d2 = store
+            .get_message_detail(m2.clone(), false, true)
+            .await
+            .unwrap();
+        assert!(d2.summary.is_muted);
+        assert!(d2.summary.is_read);
+        assert!(
+            !d2.summary.needs_reply,
+            "muting must clear needs_reply even on already-read messages"
+        );
+
+        let thread = store.get_thread(m1.clone()).await.unwrap();
+        assert_eq!(thread.len(), 2);
+        assert!(thread.iter().all(|m| m.is_muted && m.is_read && !m.needs_reply));
+
+        let listed = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: None,
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                label_id: None,
+                limit: 20,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        let m3_listed = listed.iter().find(|m| m.id == m3).unwrap();
+        assert!(!m3_listed.is_muted);
+        assert!(!m3_listed.is_read);
+
+        let profile = store
+            .get_sender_profile("group@example.com".to_owned(), 10)
+            .await
+            .unwrap();
+        assert!(
+            profile
+                .recent_messages
+                .iter()
+                .find(|m| m.id == m1)
+                .unwrap()
+                .is_muted
+        );
+
+        // Search `is:muted` returns only the muted thread's messages
+        let found_muted = store
+            .search_messages("is:muted".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(found_muted.len(), 2);
+        assert!(found_muted.iter().all(|m| m.thread_id == "thread-noisy" && m.is_muted));
+
+        // Unmute clears muted state
+        let unmuted = store
+            .set_thread_muted("thread-noisy".to_owned(), false, 1_767_200_600)
+            .await
+            .unwrap();
+        assert!(!unmuted);
+        assert!(!store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert!(store.list_muted_threads().await.unwrap().is_empty());
+
+        let s1_after = store.get_message_summary(m1).await.unwrap();
+        assert!(!s1_after.is_muted);
+
+        let found_after_unmute = store
+            .search_messages("is:muted".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert!(found_after_unmute.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_from_unicode_case_folding_matches_accented_sender_name() {
+        let store = Store::open_in_memory().unwrap();
+        store.upsert_account(sample_account()).await.unwrap();
+
+        let acct = AccountId::new("work");
+        store
+            .upsert_message(UpsertMessageInput {
+                id: MessageId::new("work:INBOX:701"),
+                account_id: acct.clone(),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(701),
+                message_id_header: Some("<uni-701@example.com>".to_owned()),
+                thread_id: "thread-uni-701".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Bonjour".to_owned(),
+                from_name: Some("Équipe Produit".to_owned()),
+                from_addr: "team@example.com".to_owned(),
+                to: vec![EmailAddress::new(Some("Élodie".to_owned()), "elodie@example.com")],
+                cc: vec![],
+                date_ts: 1_767_300_000,
+                snippet: "Mise à jour".to_owned(),
+                text_body: "Bonjour".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 128,
+            })
+            .await
+            .unwrap();
+
+        let found_from = store
+            .search_messages("from:équipe".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(found_from.len(), 1);
+        assert_eq!(found_from[0].id, MessageId::new("work:INBOX:701"));
+
+        let found_to = store
+            .search_messages("to:élodie".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(found_to.len(), 1);
+        assert_eq!(found_to[0].id, MessageId::new("work:INBOX:701"));
     }
 }

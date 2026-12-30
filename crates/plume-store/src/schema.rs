@@ -255,6 +255,11 @@ CREATE TABLE IF NOT EXISTS message_labels (
 
 CREATE INDEX IF NOT EXISTS idx_message_labels_label_msg
     ON message_labels(label_id, message_id);
+
+CREATE TABLE IF NOT EXISTS muted_threads (
+    thread_id TEXT PRIMARY KEY,
+    muted_at_ts INTEGER NOT NULL
+);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -269,7 +274,30 @@ fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<
     Ok(false)
 }
 
+pub fn register_unicode_helpers(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    use rusqlite::types::ValueRef;
+
+    conn.create_scalar_function(
+        "unicode_lower",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| match ctx.get_raw(0) {
+            ValueRef::Null => Ok(None::<String>),
+            ValueRef::Text(b) => Ok(Some(String::from_utf8_lossy(b).to_lowercase())),
+            ValueRef::Integer(i) => Ok(Some(i.to_string())),
+            ValueRef::Real(f) => Ok(Some(f.to_string())),
+            ValueRef::Blob(b) => Ok(Some(String::from_utf8_lossy(b).to_lowercase())),
+        },
+    )?;
+    conn.create_collation("UNICODE_NOCASE", |a, b| {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    })?;
+    Ok(())
+}
+
 pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
+    register_unicode_helpers(conn)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
@@ -388,6 +416,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (7)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (8)",
         [],
     )?;
     Ok(())

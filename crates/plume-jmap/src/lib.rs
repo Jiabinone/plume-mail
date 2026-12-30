@@ -293,6 +293,7 @@ impl MailBackend for JmapBackend {
                     reply_to,
                     attachments: vec![],
                     raw_size: e["size"].as_u64().unwrap_or(0),
+                    remote_labels: Vec::new(),
                 })
             })
             .collect();

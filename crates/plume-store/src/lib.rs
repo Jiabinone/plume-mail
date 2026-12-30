@@ -826,4 +826,28 @@ impl Store {
         })
         .await
     }
+
+    pub async fn ensure_label_by_name(&self, name: String, now_ts: i64) -> StoreResult<MailLabel> {
+        self.exec(move |conn| ops::ensure_label_by_name(conn, &name, now_ts))
+            .await
+    }
+
+    pub async fn set_thread_muted(
+        &self,
+        thread_id: String,
+        muted: bool,
+        now_ts: i64,
+    ) -> StoreResult<bool> {
+        self.exec(move |conn| ops::set_thread_muted(conn, &thread_id, muted, now_ts))
+            .await
+    }
+
+    pub async fn is_thread_muted(&self, thread_id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::is_thread_muted(conn, &thread_id))
+            .await
+    }
+
+    pub async fn list_muted_threads(&self) -> StoreResult<Vec<String>> {
+        self.exec(ops::list_muted_threads).await
+    }
 }

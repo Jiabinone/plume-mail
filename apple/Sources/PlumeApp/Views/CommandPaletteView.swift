@@ -444,6 +444,19 @@ struct CommandPaletteView: View {
                     store.labelPopoverTriggerNonce &+= 1
                 }
             },
+            PaletteItem(
+                id: "keyboard-shortcuts",
+                group: .action,
+                title: store.l("palette.action.shortcuts"),
+                subtitle: store.l("shortcuts.subtitle"),
+                searchKeywords: "keyboard shortcuts cheatsheet help hotkeys 快捷键 指南 帮助 ?",
+                icon: "keyboard",
+                shortcut: "?"
+            ) {
+                PlumeMotion.perform(PlumeMotion.keyboard) {
+                    store.showShortcutsSheet = true
+                }
+            },
         ]
         if let detail = store.selectedDetail {
             let isVip = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
@@ -545,6 +558,20 @@ struct CommandPaletteView: View {
                     at: 1
                 )
             }
+            all.insert(
+                PaletteItem(
+                    id: "toggle-thread-mute",
+                    group: .action,
+                    title: store.l(detail.summary.isMuted ? "palette.action.unmute_thread" : "palette.action.mute_thread"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "mute unmute ignore thread silence 静音 忽略 会话 取消静音",
+                    icon: detail.summary.isMuted ? "bell" : "bell.slash",
+                    shortcut: "⇧⌘M"
+                ) {
+                    Task { await store.toggleThreadMute(for: detail.summary) }
+                },
+                at: 1
+            )
             all.insert(
                 PaletteItem(
                     id: "toggle-message-pin",

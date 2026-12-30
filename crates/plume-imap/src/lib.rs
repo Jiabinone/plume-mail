@@ -429,7 +429,7 @@ impl ImapBackend {
                     let is_draft = flags
                         .iter()
                         .any(|fl| matches!(fl, async_imap::types::Flag::Draft));
-                    let parsed = parse_rfc822(
+                    let mut parsed = parse_rfc822(
                         uid,
                         raw,
                         is_read,
@@ -437,6 +437,7 @@ impl ImapBackend {
                         is_draft,
                         u64::from(f.size.unwrap_or(0)),
                     );
+                    parsed.remote_labels = extract_remote_labels_from_flags(&flags);
                     messages.push(parsed);
                 }
             }
@@ -447,6 +448,31 @@ impl ImapBackend {
             highest_uid: Some(highest_uid),
             messages,
         })
+    }
+
+    async fn sync_message_labels_on_session(
+        &self,
+        session: &mut async_imap::Session<TlsStream<TcpStream>>,
+        folder: &FolderPath,
+        uid: MessageUid,
+        commands: &[String],
+    ) -> Result<()> {
+        session
+            .select(folder.as_str())
+            .await
+            .map_err(|e| CoreError::Protocol(format!("imap select: {e}")))?;
+        let uid_str = uid.0.to_string();
+        for cmd in commands {
+            let stream = session
+                .uid_store(&uid_str, cmd)
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap uid_store keyword: {e}")))?;
+            let _: Vec<_> = stream
+                .try_collect()
+                .await
+                .map_err(|e| CoreError::Protocol(format!("imap uid_store keyword: {e}")))?;
+        }
+        Ok(())
     }
 }
 
@@ -534,14 +560,16 @@ impl MailBackend for ImapBackend {
         let is_draft = flags
             .iter()
             .any(|fl| matches!(fl, async_imap::types::Flag::Draft));
-        Ok(parse_rfc822(
+        let mut parsed = parse_rfc822(
             uid.0,
             f.body().unwrap_or_default(),
             is_read,
             is_starred,
             is_draft,
             u64::from(f.size.unwrap_or(0)),
-        ))
+        );
+        parsed.remote_labels = extract_remote_labels_from_flags(&flags);
+        Ok(parsed)
     }
 
     async fn fetch_attachment(
@@ -883,6 +911,90 @@ impl MailBackend for ImapBackend {
         let _ = session.logout().await;
         Ok(())
     }
+
+    async fn sync_message_labels(
+        &self,
+        folder: &FolderPath,
+        uid: MessageUid,
+        _message_id_header: Option<&str>,
+        add_labels: &[String],
+        remove_labels: &[String],
+    ) -> Result<()> {
+        if uid.0 == 0 {
+            return Ok(());
+        }
+        let commands = build_imap_keyword_store_commands(add_labels, remove_labels);
+        if commands.is_empty() {
+            return Ok(());
+        }
+        let (mut session, reused) = self.take_or_connect_session().await?;
+        match self
+            .sync_message_labels_on_session(&mut session, folder, uid, &commands)
+            .await
+        {
+            Ok(()) => {
+                self.put_session(session).await;
+                Ok(())
+            }
+            Err(_) if reused => {
+                drop(session);
+                let mut fresh = self.connect_session().await?;
+                self.sync_message_labels_on_session(&mut fresh, folder, uid, &commands)
+                    .await?;
+                self.put_session(fresh).await;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
+/// Extracts Plume custom label names from IMAP flags, decoding `$plume_*` keywords
+/// while ignoring system flags and non-Plume custom keywords, deduplicated in order.
+pub fn extract_remote_labels_from_flags<'a>(flags: &[async_imap::types::Flag<'a>]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for flag in flags {
+        if let async_imap::types::Flag::Custom(cow) = flag
+            && let Some(label) = plume_core::decode_imap_keyword(cow.as_ref())
+            && seen.insert(label.clone())
+        {
+            out.push(label);
+        }
+    }
+    out
+}
+
+/// Builds RFC 3501 `UID STORE` flag command strings (`+FLAGS.SILENT (...)` / `-FLAGS.SILENT (...)`)
+/// for Plume custom labels, strictly validating every encoded keyword atom.
+pub fn build_imap_keyword_store_commands(
+    add_labels: &[String],
+    remove_labels: &[String],
+) -> Vec<String> {
+    let encode_unique_atoms = |labels: &[String]| -> Vec<String> {
+        let mut atoms = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for label in labels {
+            if let Ok(atom) = plume_core::encode_imap_keyword(label)
+                && plume_core::is_valid_imap_atom(&atom)
+                && seen.insert(atom.clone())
+            {
+                atoms.push(atom);
+            }
+        }
+        atoms
+    };
+
+    let mut commands = Vec::new();
+    let add_atoms = encode_unique_atoms(add_labels);
+    if !add_atoms.is_empty() {
+        commands.push(format!("+FLAGS.SILENT ({})", add_atoms.join(" ")));
+    }
+    let remove_atoms = encode_unique_atoms(remove_labels);
+    if !remove_atoms.is_empty() {
+        commands.push(format!("-FLAGS.SILENT ({})", remove_atoms.join(" ")));
+    }
+    commands
 }
 
 async fn find_special_mailbox(
@@ -944,6 +1056,7 @@ pub fn parse_rfc822(
             reply_to: None,
             attachments: vec![],
             raw_size,
+            remote_labels: vec![],
         };
     };
 
@@ -1075,6 +1188,7 @@ pub fn parse_rfc822(
         reply_to,
         attachments,
         raw_size,
+        remote_labels: vec![],
     }
 }
 
@@ -1378,5 +1492,79 @@ mod tests {
         assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
         assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Pass);
         assert_eq!(parsed.reply_to.as_deref(), Some("support@reply.example.com"));
+    }
+
+    #[test]
+    fn extract_remote_labels_from_flags_decodes_plume_keywords_and_ignores_others() {
+        use async_imap::types::Flag;
+        use std::borrow::Cow;
+
+        let cn_kw = plume_core::encode_imap_keyword("重要项目").unwrap();
+        let mixed_kw = plume_core::encode_imap_keyword("Q4 Launch").unwrap();
+        let flags = vec![
+            Flag::Seen,
+            Flag::Flagged,
+            Flag::Draft,
+            Flag::Custom(Cow::Borrowed("$Forwarded")),
+            Flag::Custom(Cow::Borrowed("NonJunk")),
+            Flag::Custom(Cow::Borrowed("$plume_finance")),
+            Flag::Custom(Cow::Owned(cn_kw)),
+            Flag::Custom(Cow::Owned(mixed_kw)),
+            Flag::Custom(Cow::Borrowed("$plume_finance")),
+            Flag::Custom(Cow::Borrowed("$plume_u_zzzz")),
+            Flag::Custom(Cow::Borrowed("$plume_bad atom)")),
+        ];
+
+        let labels = extract_remote_labels_from_flags(&flags);
+        assert_eq!(
+            labels,
+            vec![
+                "finance".to_owned(),
+                "重要项目".to_owned(),
+                "Q4 Launch".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_imap_keyword_store_commands_enforces_atom_safety_dedup_and_empty_noop() {
+        assert!(build_imap_keyword_store_commands(&[], &[]).is_empty());
+
+        // Hostile / invalid label names are strictly skipped.
+        let invalid = vec![
+            "".to_owned(),
+            "   ".to_owned(),
+            "bad\r\nLOGOUT".to_owned(),
+            "null\0byte".to_owned(),
+        ];
+        assert!(build_imap_keyword_store_commands(&invalid, &invalid).is_empty());
+
+        let add = vec![
+            "finance".to_owned(),
+            "重要项目".to_owned(),
+            "finance".to_owned(),
+            "bad\nline".to_owned(),
+        ];
+        let remove = vec!["Q4 Launch".to_owned(), "Q4 Launch".to_owned()];
+
+        let cmds = build_imap_keyword_store_commands(&add, &remove);
+        assert_eq!(cmds.len(), 2);
+
+        let cn_kw = plume_core::encode_imap_keyword("重要项目").unwrap();
+        let q4_kw = plume_core::encode_imap_keyword("Q4 Launch").unwrap();
+        assert_eq!(cmds[0], format!("+FLAGS.SILENT ($plume_finance {cn_kw})"));
+        assert_eq!(cmds[1], format!("-FLAGS.SILENT ({q4_kw})"));
+
+        // Verify every emitted token inside parentheses is a strict RFC 3501 atom.
+        for cmd in &cmds {
+            let start = cmd.find('(').unwrap() + 1;
+            let end = cmd.rfind(')').unwrap();
+            for token in cmd[start..end].split(' ') {
+                assert!(
+                    plume_core::is_valid_imap_atom(token),
+                    "emitted token must be valid RFC 3501 atom: {token}"
+                );
+            }
+        }
     }
 }

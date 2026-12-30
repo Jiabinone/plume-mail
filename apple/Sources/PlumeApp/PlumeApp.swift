@@ -7,14 +7,14 @@ struct PlumeMailApp: App {
     @State private var store = AppStore()
     @Environment(\.openWindow) private var openWindow
 
-    /// True when focus is inside a text input (Search, Compose, Settings, Command Palette) or outside the main window.
+    /// True when focus is inside a text input (Search, Compose, Settings, Command Palette, Shortcuts Sheet) or outside the main window.
     private var isEditingTextInput: Bool {
-        if store.showCommandPalette { return true }
+        if store.showCommandPalette || store.showShortcutsSheet { return true }
         guard let keyWindow = NSApp.keyWindow else { return true }
-        if keyWindow.sheetParent != nil { return true }
-        if let rawId = keyWindow.identifier?.rawValue {
-            let isMain = rawId == "main" || rawId.hasPrefix("main-")
-            if !isMain { return true }
+        if keyWindow.parent != nil || keyWindow.sheetParent != nil { return true }
+        guard let rawId = keyWindow.identifier?.rawValue,
+              rawId == "main" || rawId.hasPrefix("main-") else {
+            return true
         }
         if let responder = keyWindow.firstResponder,
            responder is NSTextView || responder is NSTextField {
@@ -116,6 +116,15 @@ struct PlumeMailApp: App {
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(store.selectedMessages.isEmpty)
+
+                Button(store.l(store.selectedDetail?.summary.isMuted == true ? "action.unmute_thread" : "action.mute_thread")) {
+                    guard !isEditingTextInput else { return }
+                    if let detail = store.selectedDetail {
+                        Task { await store.toggleThreadMute(for: detail.summary) }
+                    }
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil)
 
                 Button(store.l("menu.archive")) {
                     guard !isEditingTextInput else { return }
@@ -239,6 +248,19 @@ struct PlumeMailApp: App {
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Button(store.l("menu.shortcuts")) {
+                    if let mainWindow = NSApp.windows.first(where: {
+                        let rawId = $0.identifier?.rawValue ?? ""
+                        return rawId == "main" || rawId.hasPrefix("main-")
+                    }), NSApp.keyWindow !== mainWindow {
+                        mainWindow.makeKeyAndOrderFront(nil)
+                        store.showShortcutsSheet = true
+                    } else {
+                        store.showShortcutsSheet.toggle()
+                    }
+                }
+                .keyboardShortcut("/", modifiers: .command)
 
                 Divider()
 

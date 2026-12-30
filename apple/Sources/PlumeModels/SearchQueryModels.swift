@@ -11,6 +11,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
     public var isStarred: Bool?
     public var isVip: Bool?
     public var isPinned: Bool?
+    public var isMuted: Bool?
     public var category: MailCategory?
     public var labels: [String]
     public var afterDate: String?
@@ -28,6 +29,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         case isStarred = "is_starred"
         case isVip = "is_vip"
         case isPinned = "is_pinned"
+        case isMuted = "is_muted"
         case category
         case labels
         case afterDate = "after_date"
@@ -46,6 +48,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         isStarred: Bool? = nil,
         isVip: Bool? = nil,
         isPinned: Bool? = nil,
+        isMuted: Bool? = nil,
         category: MailCategory? = nil,
         labels: [String] = [],
         afterDate: String? = nil,
@@ -62,6 +65,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         self.isStarred = isStarred
         self.isVip = isVip
         self.isPinned = isPinned
+        self.isMuted = isMuted
         self.category = category
         self.labels = labels
         self.afterDate = afterDate
@@ -81,6 +85,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         self.isStarred = try c.decodeIfPresent(Bool.self, forKey: .isStarred)
         self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip)
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned)
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted)
         self.category = try c.decodeIfPresent(MailCategory.self, forKey: .category)
         self.labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
         self.afterDate = try c.decodeIfPresent(String.self, forKey: .afterDate)
@@ -103,6 +108,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
             || isStarred != nil
             || isVip != nil
             || isPinned != nil
+            || isMuted != nil
             || category != nil
             || !labels.isEmpty
             || afterDate != nil
@@ -171,6 +177,9 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         }
         if isPinned == true {
             parts.append("is:pinned")
+        }
+        if isMuted == true {
+            parts.append("is:muted")
         }
         if let category {
             parts.append("category:\(category.rawValue)")
@@ -266,6 +275,7 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         case starred
         case vip
         case pinned
+        case muted
         case category
         case label
         case after
@@ -285,6 +295,8 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         switch kind {
         case .from, .to, .label:
             self.id = "\(kind.rawValue):\(occurrenceIndex):\(value)"
+        case .muted:
+            self.id = "is:muted"
         default:
             self.id = kind.rawValue
         }
@@ -299,6 +311,7 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         case .starred: "star.fill"
         case .vip: "crown.fill"
         case .pinned: "pin.fill"
+        case .muted: "bell.slash.fill"
         case .category: "tag"
         case .label: "tag.fill"
         case .after: "calendar"
@@ -323,6 +336,8 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
             return L10n.string("search.chip.vip", localeCode: localeCode)
         case .pinned:
             return L10n.string("search.chip.pinned", localeCode: localeCode)
+        case .muted:
+            return L10n.string("search.chip.muted", localeCode: localeCode)
         case .category:
             let catTitle = MailCategory(rawValue: value)?.localizedTitle(localeCode: localeCode) ?? value
             return L10n.format("search.chip.category", localeCode: localeCode, catTitle)
@@ -392,6 +407,8 @@ public enum SearchQueryParser {
                         out.isVip = true
                     case "pinned":
                         out.isPinned = true
+                    case "muted":
+                        out.isMuted = true
                     default:
                         out.textTerms.append(rawTok)
                     }
@@ -512,6 +529,9 @@ public enum SearchQueryParser {
         if query.isPinned == true {
             chips.append(SearchFilterChip(kind: .pinned, value: "true"))
         }
+        if query.isMuted == true {
+            chips.append(SearchFilterChip(kind: .muted, value: "true"))
+        }
         if let category = query.category {
             chips.append(SearchFilterChip(kind: .category, value: category.rawValue))
         }
@@ -557,6 +577,8 @@ public enum SearchQueryParser {
             q.isVip = true
         case .pinned:
             q.isPinned = true
+        case .muted:
+            q.isMuted = true
         case .category:
             if let cat = parseCategoryAlias(trimmed) {
                 q.category = cat
@@ -621,6 +643,8 @@ public enum SearchQueryParser {
             q.isVip = (trimmed.lowercased() != "false") ? true : nil
         case .pinned:
             q.isPinned = (trimmed.lowercased() != "false") ? true : nil
+        case .muted:
+            q.isMuted = (trimmed.lowercased() != "false") ? true : nil
         case .category:
             if let cat = parseCategoryAlias(trimmed) {
                 q.category = cat
@@ -675,6 +699,8 @@ public enum SearchQueryParser {
             q.isVip = nil
         case .pinned:
             q.isPinned = nil
+        case .muted:
+            q.isMuted = nil
         case .category:
             q.category = nil
         case .label:

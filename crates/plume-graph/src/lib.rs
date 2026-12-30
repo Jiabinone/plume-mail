@@ -268,6 +268,7 @@ impl MailBackend for GraphBackend {
                     reply_to,
                     attachments: vec![],
                     raw_size: 0,
+                    remote_labels: Vec::new(),
                 }
             })
             .collect();

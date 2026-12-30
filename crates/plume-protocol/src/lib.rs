@@ -385,6 +385,12 @@ pub struct MessagesBatchSetLabelsParams {
     pub remove_label_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadMuteParams {
+    pub thread_id: String,
+    pub muted: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiMessageParams {
     pub message_id: MessageId,
@@ -1001,6 +1007,7 @@ mod tests {
             unsubscribe_one_click: false,
             is_vip: false,
             is_pinned: false,
+            is_muted: false,
             labels: Vec::new(),
         };
         let res = AiClassifyMessageResult {
@@ -1427,5 +1434,25 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(list_lbl.label_id.as_deref(), Some("lbl-finance"));
+    }
+
+    #[test]
+    fn thread_mute_params_roundtrip() {
+        let p = ThreadMuteParams {
+            thread_id: "thread-42".to_owned(),
+            muted: true,
+        };
+        let val = serde_json::to_value(&p).unwrap();
+        assert_eq!(val["thread_id"], "thread-42");
+        assert_eq!(val["muted"], true);
+        let back: ThreadMuteParams = serde_json::from_value(val).unwrap();
+        assert_eq!(back, p);
+
+        let unmute: ThreadMuteParams = serde_json::from_value(serde_json::json!({
+            "thread_id": "thread-42",
+            "muted": false
+        }))
+        .unwrap();
+        assert!(!unmute.muted);
     }
 }

@@ -91,7 +91,7 @@ struct MainSplitView: View {
                     }
                 }
             }
-            .disabled(store.showCommandPalette)
+            .disabled(store.showCommandPalette || store.showShortcutsSheet)
 
             // Command Palette Modal Overlay — strictly 0ms open/close, no transition
             if store.showCommandPalette {
@@ -106,6 +106,21 @@ struct MainSplitView: View {
                             .padding(.top, 52)
                         Spacer()
                     }
+                }
+            }
+
+            // Keyboard Shortcuts Cheat Sheet Overlay — strictly 0ms open/close, no transition
+            if store.showShortcutsSheet {
+                ZStack {
+                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                store.showShortcutsSheet = false
+                            }
+                        }
+                    ShortcutsCheatSheetView(store: store)
+                        .padding(PlumeMetrics.space5)
                 }
             }
         }
@@ -131,6 +146,10 @@ struct MainSplitView: View {
                 openWindow(id: "main")
             }
             await store.bootstrap()
+            if store.launchOpenShortcuts {
+                store.launchOpenShortcuts = false
+                store.showShortcutsSheet = true
+            }
             if store.isDemoMode && store.launchDemoTriggerAiSearch && !store.searchText.isEmpty {
                 await store.parseSearchWithAI()
             }
@@ -190,35 +209,46 @@ struct MainSplitView: View {
         guard keyDownMonitor == nil else { return }
         let appStore = store
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let isQuestionMark = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                && event.characters == "?"
             let disallowed: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
-            guard event.modifierFlags.intersection(disallowed).isEmpty else {
-                return event
-            }
-            let isEscape = event.keyCode == 53
-            let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            let isEscape = event.modifierFlags.intersection(disallowed).isEmpty && event.keyCode == 53
+            let keyChar = event.modifierFlags.intersection(disallowed).isEmpty
+                ? event.charactersIgnoringModifiers?.lowercased()
+                : nil
             let isNavKey = keyChar == "j" || keyChar == "k"
             let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
-            guard isNavKey || isReadingKey || isEscape else {
+            guard isQuestionMark || isNavKey || isReadingKey || isEscape else {
                 return event
             }
             guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm, !appStore.showBriefingSheet else {
                 return event
             }
             guard let keyWindow = NSApp.keyWindow,
+                  keyWindow.parent == nil,
                   keyWindow.sheetParent == nil,
                   keyWindow.attachedSheet == nil else {
                 return event
             }
-            if let rawId = keyWindow.identifier?.rawValue {
-                let isMain = rawId == "main" || rawId.hasPrefix("main-")
-                guard isMain else { return event }
+            guard let rawId = keyWindow.identifier?.rawValue,
+                  rawId == "main" || rawId.hasPrefix("main-") else {
+                return event
             }
             if let responder = keyWindow.firstResponder,
                responder is NSText || responder is NSTextView || responder is NSTextField {
                 return event
             }
+            if isQuestionMark {
+                PlumeMotion.perform(PlumeMotion.keyboard) {
+                    appStore.showShortcutsSheet.toggle()
+                }
+                return nil
+            }
             if isEscape {
                 return appStore.handleEscapeShortcut() ? nil : event
+            }
+            guard !appStore.showShortcutsSheet else {
+                return event
             }
             if case .smart(.tempMail) = appStore.selection { return event }
             if case .smart(.subscriptions) = appStore.selection { return event }

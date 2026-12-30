@@ -345,6 +345,8 @@ pub struct MessageSummary {
     #[serde(default)]
     pub is_pinned: bool,
     #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default)]
     pub labels: Vec<crate::labels::MailLabel>,
 }
 

@@ -47,6 +47,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var markReadDelay: MarkAsReadDelay?
     public var openQuickReply: Bool
     public var selectSubjectContains: String?
+    public var openShortcuts: Bool
 
     public init(
         language: AppLanguage? = nil,
@@ -74,7 +75,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         readerWidth: ReaderWidthMode? = nil,
         markReadDelay: MarkAsReadDelay? = nil,
         openQuickReply: Bool = false,
-        selectSubjectContains: String? = nil
+        selectSubjectContains: String? = nil,
+        openShortcuts: Bool = false
     ) {
         self.language = language
         self.appearance = appearance
@@ -102,6 +104,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.markReadDelay = markReadDelay
         self.openQuickReply = openQuickReply
         self.selectSubjectContains = selectSubjectContains
+        self.openShortcuts = openShortcuts
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -172,6 +175,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let markReadDelay = value(flag: "--mark-read-delay", envKey: "PLUME_MARK_READ_DELAY").flatMap { MarkAsReadDelay.parseStrict(code: $0) }
         let openQuickReply = boolFlag("--open-quick-reply", envKey: "PLUME_OPEN_QUICK_REPLY")
         let selectSubjectContains = value(flag: "--select-subject-contains", envKey: "PLUME_SELECT_SUBJECT_CONTAINS")
+        let openShortcuts = boolFlag("--open-shortcuts", envKey: "PLUME_OPEN_SHORTCUTS")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -199,7 +203,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             readerWidth: readerWidth,
             markReadDelay: markReadDelay,
             openQuickReply: openQuickReply,
-            selectSubjectContains: selectSubjectContains
+            selectSubjectContains: selectSubjectContains,
+            openShortcuts: openShortcuts
         )
     }
 }
@@ -733,6 +738,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var unsubscribeOneClick: Bool
     public var isVip: Bool
     public var isPinned: Bool
+    public var isMuted: Bool
     public var labels: [MailLabel]
 
     public var hasUnsubscribeAction: Bool {
@@ -761,6 +767,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         case unsubscribeOneClick = "unsubscribe_one_click"
         case isVip = "is_vip"
         case isPinned = "is_pinned"
+        case isMuted = "is_muted"
     }
 
     public init(
@@ -791,6 +798,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         unsubscribeOneClick: Bool = false,
         isVip: Bool = false,
         isPinned: Bool = false,
+        isMuted: Bool = false,
         labels: [MailLabel] = []
     ) {
         self.id = id
@@ -820,6 +828,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeOneClick = unsubscribeOneClick
         self.isVip = isVip
         self.isPinned = isPinned
+        self.isMuted = isMuted
         self.labels = labels
     }
 
@@ -852,6 +861,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
         self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip) ?? false
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         self.labels = try c.decodeIfPresent([MailLabel].self, forKey: .labels) ?? []
     }
 

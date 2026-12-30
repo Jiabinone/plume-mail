@@ -1272,6 +1272,14 @@ struct MessageListView: View {
                             )
                         }
                         if contextTargets.count == 1 {
+                            Button {
+                                Task { await store.toggleThreadMute(for: msg) }
+                            } label: {
+                                Label(
+                                    store.l(msg.isMuted ? "action.unmute_thread" : "action.mute_thread"),
+                                    systemImage: msg.isMuted ? "bell" : "bell.slash"
+                                )
+                            }
                             let isVip = msg.isVip || store.isSenderVip(address: msg.from.address)
                             Button {
                                 Task {
@@ -1763,6 +1771,11 @@ private struct MessageRowView: View {
 
                     // Trailing metadata recedes cleanly under the frosted hover rail
                     HStack(spacing: 5) {
+                        if message.isMuted {
+                            Image(systemName: "bell.slash.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.inkTertiary)
+                        }
                         if message.isPinned {
                             Image(systemName: "pin.fill")
                                 .font(.system(size: 10, weight: .semibold))
@@ -2212,6 +2225,9 @@ private struct SearchFilterChipView: View {
     }
 
     private var chipAccentColor: Color {
+        if chip.kind == .muted {
+            return palette.accentWarning
+        }
         if chip.kind == .label,
            let matched = store.labels.first(where: {
                $0.name.caseInsensitiveCompare(chip.value) == .orderedSame
@@ -2269,7 +2285,7 @@ private struct SearchFilterChipView: View {
             Capsule().fill(
                 chip.kind == .label
                     ? chipAccentColor.opacity(palette.isDark ? 0.18 : 0.115)
-                    : palette.accentPrimarySoft
+                    : (chip.kind == .muted ? palette.accentWarningSoft : palette.accentPrimarySoft)
             )
         )
         .overlay(
@@ -2467,7 +2483,7 @@ private struct SearchFilterChipView: View {
                     textEditorRow(placeholder: store.l("search.chip.edit.placeholder.account"))
                 }
 
-            case .hasAttachment, .starred, .vip, .pinned:
+            case .hasAttachment, .starred, .vip, .pinned, .muted:
                 Button(role: .destructive) {
                     store.removeSearchChip(chip)
                     showEditPopover = false

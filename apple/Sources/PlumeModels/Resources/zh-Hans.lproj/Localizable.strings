@@ -1228,3 +1228,42 @@
 "palette.action.quick_reply" = "聚焦快速回复";
 "palette.action.manage_labels" = "管理标签";
 "palette.action.toggle_width" = "切换阅读宽度";
+
+/* Thread Mute / Ignore */
+"action.mute_thread" = "静音会话";
+"action.unmute_thread" = "取消静音会话";
+"badge.muted" = "已静音";
+"toast.thread_muted" = "已静音该会话，后续回复将自动标为已读并静音";
+"toast.thread_unmuted" = "已取消会话静音";
+"search.chip.muted" = "已静音";
+"palette.action.mute_thread" = "静音当前会话";
+"palette.action.unmute_thread" = "取消静音当前会话";
+
+/* Keyboard Shortcuts Cheatsheet */
+"menu.shortcuts" = "键盘快捷键";
+"palette.action.shortcuts" = "键盘快捷键";
+"shortcuts.title" = "键盘快捷键";
+"shortcuts.subtitle" = "双手不离键盘，高效浏览、分拣与处理邮件";
+"shortcuts.footer" = "随时按 ? 打开或关闭此速查表 · 按 Esc 关闭";
+"shortcuts.group.navigation" = "导航与视图";
+"shortcuts.group.actions" = "邮件操作";
+"shortcuts.group.reading" = "阅读与导出";
+"shortcuts.group.ai_global" = "AI 与全局";
+"shortcuts.item.next_prev" = "下一封 / 上一封邮件";
+"shortcuts.item.command_palette" = "命令面板";
+"shortcuts.item.split_tabs" = "切换收件箱分栏";
+"shortcuts.item.smart_folders" = "切换智能文件夹";
+"shortcuts.item.compose" = "新建邮件";
+"shortcuts.item.reply_all_fwd" = "回复 / 回复全部 / 转发";
+"shortcuts.item.quick_send" = "发送邮件";
+"shortcuts.item.archive_delete" = "归档 / 删除";
+"shortcuts.item.read_star_mute" = "已读 / 星标 / 静音会话";
+"shortcuts.item.snooze" = "稍后提醒";
+"shortcuts.item.zoom" = "放大 / 缩小 / 重置缩放";
+"shortcuts.item.print" = "打印邮件";
+"shortcuts.item.translate" = "翻译邮件";
+"shortcuts.item.ai_summary_todos" = "AI 摘要与待办";
+"shortcuts.item.ai_draft" = "AI 起草回复";
+"shortcuts.item.otp_paste" = "一键填入最新验证码";
+"shortcuts.item.sync_all" = "同步全部账户";
+"shortcuts.item.cheatsheet" = "快捷键速查表";

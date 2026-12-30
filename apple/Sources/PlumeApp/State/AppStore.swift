@@ -43,6 +43,7 @@ public struct ComposeDraftState: Sendable {
     public var inReplyTo: String? = nil
     public var references: [String] = []
     public var draftUid: UInt32? = nil
+    public var remoteDraftUpdatedAtTs: Int64? = nil
     public var attachments: [ComposeAttachment] = []
     public var suggestedTranslateLanguage: TranslationTargetLanguage? = nil
 }
@@ -4307,6 +4308,7 @@ final class AppStore {
             body: detail.textBody,
             inReplyTo: nil,
             draftUid: detail.summary.uid,
+            remoteDraftUpdatedAtTs: detail.summary.dateTs,
             attachments: [],
             suggestedTranslateLanguage: detectedLanguage
         )

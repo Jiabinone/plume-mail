@@ -24,6 +24,15 @@ struct ComposeWindowView: View {
     @State private var pasteMonitor: Any? = nil
     @State private var showTemplatesPopover: Bool = false
 
+    // Contact Autocomplete & Local Draft Recovery state
+    @State private var contactStore = ContactAutocompleteStore()
+    @State private var recoveryStore = LocalDraftRecoveryStore()
+    @State private var recoveryStatus: DraftRecoveryStatus = .none
+    @State private var localSnapshotTask: Task<Void, Never>? = nil
+    @State private var activeComposeSessionKey: String = ""
+    @State private var skipSnapshotForSessionId: UUID? = nil
+    @State private var autocompleteRevision: Int = 0
+
     // Compose Translation state
     @State private var selectedEngine: TranslationEngine = .system
     @State private var targetLanguage: TranslationTargetLanguage = .en
@@ -218,12 +227,16 @@ struct ComposeWindowView: View {
                     PlumeRecipientField(
                         text: $store.composeState.to,
                         placeholder: store.l("compose.to_placeholder"),
-                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
+                        localeCode: store.effectiveLocaleCode,
+                        contactStore: contactStore,
+                        autocompleteRevision: $autocompleteRevision
                     ) {
                         draftSaved = false
                         scheduleDraftAutosave()
                     }
                 }
+                .zIndex(4)
 
                 hairlineDivider
 
@@ -232,7 +245,10 @@ struct ComposeWindowView: View {
                         PlumeRecipientField(
                             text: $store.composeState.cc,
                             placeholder: store.l("compose.cc_placeholder"),
-                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
+                            localeCode: store.effectiveLocaleCode,
+                            contactStore: contactStore,
+                            autocompleteRevision: $autocompleteRevision
                         ) {
                             draftSaved = false
                             scheduleDraftAutosave()
@@ -265,6 +281,7 @@ struct ComposeWindowView: View {
                         }
                     }
                 }
+                .zIndex(3)
 
                 if showBccField {
                     hairlineDivider
@@ -273,12 +290,16 @@ struct ComposeWindowView: View {
                         PlumeRecipientField(
                             text: $store.composeState.bcc,
                             placeholder: store.l("compose.bcc_placeholder"),
-                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) }
+                            removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
+                            localeCode: store.effectiveLocaleCode,
+                            contactStore: contactStore,
+                            autocompleteRevision: $autocompleteRevision
                         ) {
                             draftSaved = false
                             scheduleDraftAutosave()
                         }
                     }
+                    .zIndex(2)
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                 }
 
@@ -307,8 +328,26 @@ struct ComposeWindowView: View {
             .padding(.top, 2)
             .padding(.bottom, PlumeMetrics.space1)
             .background(palette.canvasList)
+            .zIndex(20)
 
             hairlineDivider
+
+            if recoveryStatus != .none {
+                DraftRecoveryBannerView(
+                    status: recoveryStatus,
+                    localeCode: store.effectiveLocaleCode,
+                    onRestore: { snapshot in
+                        restoreDraftSnapshot(snapshot)
+                    },
+                    onDiscard: { snapshot in
+                        discardDraftSnapshot(snapshot)
+                    }
+                )
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.top, PlumeMetrics.space3)
+                .background(palette.canvasDetail)
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
 
             // Distraction-free body writing studio
             ZStack(alignment: .topLeading) {
@@ -405,7 +444,7 @@ struct ComposeWindowView: View {
 
             // Floating Frosted Footer Toolbar
             footerToolbar
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .padding(.top, PlumeMetrics.space1)
                 .padding(.bottom, PlumeMetrics.space3)
         }
@@ -422,12 +461,21 @@ struct ComposeWindowView: View {
         .frame(minWidth: 580, minHeight: 480)
         .onAppear {
             targetLanguage = defaultTargetLanguage
+            activeComposeSessionKey = store.composeState.sessionId.uuidString
             if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 showBccField = true
             }
+            syncContactAutocompleteIndex()
+            refreshDraftRecoveryStatus()
             installImagePasteMonitor()
         }
-        .onChange(of: store.composeState.sessionId) { _, _ in
+        .onChange(of: store.messages) { _, _ in
+            syncContactAutocompleteIndex()
+        }
+        .onChange(of: store.composeState.sessionId) { oldSessionId, newSessionId in
+            if skipSnapshotForSessionId != oldSessionId {
+                flushLocalDraftSnapshotIfNeeded(sessionKey: oldSessionId.uuidString)
+            }
             draftSaved = false
             sendError = nil
             isSending = false
@@ -438,6 +486,13 @@ struct ComposeWindowView: View {
             copiedPolishPreview = false
             pendingCloudPolishStyle = nil
             showCloudPolishConfirmAlert = false
+            activeComposeSessionKey = newSessionId.uuidString
+            if skipSnapshotForSessionId == oldSessionId {
+                skipSnapshotForSessionId = nil
+                recoveryStatus = .none
+            } else {
+                refreshDraftRecoveryStatus()
+            }
         }
         .onChange(of: store.composeState.bcc) { _, newValue in
             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !showBccField {
@@ -475,6 +530,10 @@ struct ComposeWindowView: View {
             pendingSystemRequest = nil
             translationConfiguration = nil
             autosaveTask?.cancel()
+            localSnapshotTask?.cancel()
+            if skipSnapshotForSessionId != store.composeState.sessionId {
+                flushLocalDraftSnapshotIfNeeded(sessionKey: store.composeState.sessionId.uuidString)
+            }
         }
         .alert(store.l("compose.polish.cloud_alert.title"), isPresented: $showCloudPolishConfirmAlert) {
             Button(store.l("compose.polish.cloud_alert.confirm_once")) {
@@ -691,15 +750,17 @@ struct ComposeWindowView: View {
         PlumeFloatingBar(
             shape: .rounded(PlumeMetrics.radiusMd),
             borderColor: palette.isDark ? nil : palette.borderSubtle,
-            horizontalPadding: 10,
+            horizontalPadding: 9,
             verticalPadding: PlumeMetrics.space2
         ) {
-            HStack(spacing: PlumeMetrics.space2) {
+            HStack(spacing: 5) {
                 HStack(spacing: 6) {
                     Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
                         .toggleStyle(.checkbox)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.84) : palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     if followUpEnabled {
                         Picker("", selection: $followUpDays) {
                             ForEach([1, 3, 5, 7], id: \.self) { days in
@@ -708,11 +769,12 @@ struct ComposeWindowView: View {
                         }
                         .labelsHidden()
                         .controlSize(.small)
-                        .frame(width: 64)
+                        .frame(width: 60)
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
-                Spacer(minLength: PlumeMetrics.space2)
+                Spacer(minLength: 6)
 
                 if store.isStreamingDraft {
                     HStack(spacing: 6) {
@@ -844,7 +906,7 @@ struct ComposeWindowView: View {
                 }
             }
             .foregroundStyle(isActive ? palette.accentPrimary : palette.inkSecondary)
-            .padding(.horizontal, isActive ? 8 : 9)
+            .padding(.horizontal, isActive ? 7 : 8)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
@@ -879,7 +941,7 @@ struct ComposeWindowView: View {
                     .fontWeight(.medium)
             }
             .foregroundStyle(isActive ? palette.accentPrimary : palette.inkPrimary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
@@ -1101,7 +1163,7 @@ struct ComposeWindowView: View {
                     ? palette.inkOnAccent.opacity(palette.isDark ? 0.68 : 0.88)
                     : palette.inkOnAccent
             )
-            .padding(.horizontal, PlumeMetrics.space3 + 2)
+            .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(
@@ -1164,7 +1226,7 @@ struct ComposeWindowView: View {
                     ? palette.accentPrimary
                     : (isDisabled ? (palette.isDark ? Color.white : palette.inkPrimary) : palette.inkPrimary)
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(
@@ -1254,7 +1316,7 @@ struct ComposeWindowView: View {
                     ? palette.accentAi
                     : (isSubtleIdle ? palette.inkSecondary : palette.inkPrimary)
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isPolishActive ? palette.accentAiSoft : palette.surfaceSubtle)
@@ -1590,7 +1652,7 @@ struct ComposeWindowView: View {
                     ? palette.accentPrimary
                     : (isSubtleIdle ? palette.inkSecondary : palette.inkPrimary)
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isTranslateActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
@@ -2430,14 +2492,30 @@ struct ComposeWindowView: View {
             isSending = true
             sendError = nil
         }
+        let sentSessionId = store.composeState.sessionId
+        let sentSessionKey = sentSessionId.uuidString
+        let sentAccountId = store.composeState.accountId
+        let sentDraftUid = store.composeState.draftUid
+        let sentRecipients = [store.composeState.to, store.composeState.cc, store.composeState.bcc]
+        skipSnapshotForSessionId = sentSessionId
+
         let ok = await store.sendComposedEmail(
             sendAt: sendAt,
             followUpDays: followUpEnabled ? followUpDays : nil
         )
         if ok {
+            contactStore.recordSentRecipients(sentRecipients)
+            autocompleteRevision += 1
+            localSnapshotTask?.cancel()
+            recoveryStore.clearSnapshot(sessionKey: sentSessionKey)
+            if let uid = sentDraftUid {
+                recoveryStore.clearSnapshot(remoteDraftId: "\(sentAccountId):\(uid)")
+            }
+            recoveryStatus = .none
             isSending = false
             dismiss()
         } else {
+            skipSnapshotForSessionId = nil
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 isSending = false
                 sendError = store.lastComposeError ?? store.l("compose.error.invalid_recipient")
@@ -2446,6 +2524,7 @@ struct ComposeWindowView: View {
     }
 
     private func scheduleDraftAutosave() {
+        scheduleLocalDraftSnapshot()
         autosaveTask?.cancel()
         autosaveTask = Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -2453,6 +2532,97 @@ struct ComposeWindowView: View {
             if await store.saveCurrentComposeDraft() {
                 draftSaved = true
             }
+        }
+    }
+
+    private func syncContactAutocompleteIndex() {
+        var combined = store.messages
+        combined.append(contentsOf: store.recentUnreadMessages)
+        contactStore.ingestMessages(combined)
+        if let detail = store.selectedDetail {
+            contactStore.ingestMessageDetails([detail])
+        }
+        autocompleteRevision += 1
+    }
+
+    private func currentRemoteDraftId() -> String? {
+        guard let uid = store.composeState.draftUid else { return nil }
+        return "\(store.composeState.accountId):\(uid)"
+    }
+
+    private func refreshDraftRecoveryStatus() {
+        let status = recoveryStore.evaluateRecovery(
+            for: store.composeState.sessionId.uuidString,
+            remoteDraftId: currentRemoteDraftId(),
+            remoteUpdatedAtTs: store.composeState.remoteDraftUpdatedAtTs
+        )
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            recoveryStatus = status
+        }
+    }
+
+    private func scheduleLocalDraftSnapshot() {
+        let targetSessionId = store.composeState.sessionId
+        let targetSessionKey = targetSessionId.uuidString
+        localSnapshotTask?.cancel()
+        localSnapshotTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled,
+                  store.composeState.sessionId == targetSessionId,
+                  skipSnapshotForSessionId != targetSessionId else {
+                return
+            }
+            flushLocalDraftSnapshotIfNeeded(sessionKey: targetSessionKey)
+        }
+    }
+
+    private func flushLocalDraftSnapshotIfNeeded(sessionKey: String) {
+        let snapshot = LocalDraftSnapshot(
+            sessionKey: sessionKey,
+            accountId: store.composeState.accountId,
+            to: store.composeState.to,
+            cc: store.composeState.cc,
+            bcc: store.composeState.bcc,
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            updatedAtTs: Int64(Date().timeIntervalSince1970),
+            remoteDraftId: currentRemoteDraftId(),
+            remoteDraftUpdatedAtTs: store.composeState.remoteDraftUpdatedAtTs
+        )
+        _ = recoveryStore.saveSnapshot(snapshot, ignoringSignature: store.activeComposeSignature)
+    }
+
+    private func restoreDraftSnapshot(_ snapshot: LocalDraftSnapshot) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            if !snapshot.accountId.isEmpty,
+               store.accounts.contains(where: { $0.id == snapshot.accountId }) {
+                store.composeState.accountId = snapshot.accountId
+            }
+            store.composeState.to = snapshot.to
+            store.composeState.cc = snapshot.cc
+            store.composeState.bcc = snapshot.bcc
+            store.composeState.subject = snapshot.subject
+            store.composeState.body = snapshot.body
+            if !snapshot.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                showBccField = true
+            }
+            if snapshot.sessionKey != store.composeState.sessionId.uuidString {
+                recoveryStore.clearSnapshot(sessionKey: snapshot.sessionKey)
+            }
+            recoveryStatus = .none
+            draftSaved = false
+        }
+        scheduleDraftAutosave()
+    }
+
+    private func discardDraftSnapshot(_ snapshot: LocalDraftSnapshot) {
+        localSnapshotTask?.cancel()
+        recoveryStore.clearSnapshot(sessionKey: snapshot.sessionKey)
+        if let remoteId = snapshot.remoteDraftId {
+            recoveryStore.clearSnapshot(remoteDraftId: remoteId)
+        }
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            recoveryStatus = .none
         }
     }
 }
@@ -2463,6 +2633,9 @@ private struct PlumeRecipientField: View {
     @Binding var text: String
     let placeholder: String
     let removeAccessibilityFormat: (String) -> String
+    let localeCode: String
+    let contactStore: ContactAutocompleteStore
+    @Binding var autocompleteRevision: Int
     let onValueChanged: () -> Void
 
     @Environment(\.plumePalette) private var palette
@@ -2470,60 +2643,156 @@ private struct PlumeRecipientField: View {
     @State private var tokens: [String] = []
     @State private var draftInput: String = ""
     @State private var lastSyncedRaw: String = ""
+    @State private var highlightedIndex: Int = 0
+    @State private var dismissedQuery: String? = nil
+    @State private var isHoveringPopover: Bool = false
     @FocusState private var isFocused: Bool
 
-    var body: some View {
-        PlumeRecipientFlowLayout(horizontalSpacing: 6, verticalSpacing: 5, minTrailingFieldWidth: 120) {
-            ForEach(tokens, id: \.self) { token in
-                recipientChip(token)
-            }
+    private var activeSuggestions: [ContactSuggestion] {
+        _ = autocompleteRevision
+        let query = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, dismissedQuery != query else { return [] }
+        return contactStore.search(query: query, excluding: Set(tokens), limit: 6)
+    }
 
-            ZStack(alignment: .leading) {
-                if tokens.isEmpty && draftInput.isEmpty {
-                    Text(placeholder)
-                        .plumeFont(PlumeTypography.body)
-                        .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
+    private var isPopoverVisible: Bool {
+        (isFocused || isHoveringPopover) && !activeSuggestions.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PlumeRecipientFlowLayout(horizontalSpacing: 6, verticalSpacing: 5, minTrailingFieldWidth: 120) {
+                ForEach(tokens, id: \.self) { token in
+                    recipientChip(token)
                 }
-                TextField("", text: $draftInput)
-                    .textFieldStyle(.plain)
-                    .plumeFont(PlumeTypography.body)
-                    .foregroundStyle(palette.inkPrimary)
-                    .focused($isFocused)
-                    .onSubmit {
-                        commitDraftInput()
+
+                ZStack(alignment: .leading) {
+                    if tokens.isEmpty && draftInput.isEmpty {
+                        Text(placeholder)
+                            .plumeFont(PlumeTypography.body)
+                            .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
                     }
-                    .onKeyPress(.delete) {
-                        guard draftInput.isEmpty, !tokens.isEmpty else { return .ignored }
-                        // Strictly 0ms on keyboard backspace delete
-                        PlumeMotion.perform(PlumeMotion.keyboard) {
-                            _ = tokens.popLast()
+                    TextField("", text: $draftInput)
+                        .textFieldStyle(.plain)
+                        .plumeFont(PlumeTypography.body)
+                        .foregroundStyle(palette.inkPrimary)
+                        .focused($isFocused)
+                        .onSubmit {
+                            let suggestions = activeSuggestions
+                            if isPopoverVisible, !suggestions.isEmpty {
+                                let safeIndex = min(max(0, highlightedIndex), suggestions.count - 1)
+                                acceptSuggestion(suggestions[safeIndex])
+                            } else {
+                                commitDraftInput()
+                            }
                         }
-                        publishCombined()
-                        return .handled
-                    }
-                    .onChange(of: draftInput) { _, newValue in
-                        if newValue.contains(",") || newValue.contains(";") {
-                            commitDelimitedDraft(newValue)
-                        } else {
+                        .onKeyPress(.downArrow) {
+                            let suggestions = activeSuggestions
+                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                highlightedIndex = (highlightedIndex + 1) % suggestions.count
+                            }
+                            return .handled
+                        }
+                        .onKeyPress(.upArrow) {
+                            let suggestions = activeSuggestions
+                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                highlightedIndex = (highlightedIndex - 1 + suggestions.count) % suggestions.count
+                            }
+                            return .handled
+                        }
+                        .onKeyPress(.tab) {
+                            let suggestions = activeSuggestions
+                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
+                            let safeIndex = min(max(0, highlightedIndex), suggestions.count - 1)
+                            acceptSuggestion(suggestions[safeIndex])
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            guard isPopoverVisible else { return .ignored }
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                dismissedQuery = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            return .handled
+                        }
+                        .onKeyPress(.delete) {
+                            guard draftInput.isEmpty, !tokens.isEmpty else { return .ignored }
+                            // Strictly 0ms on keyboard backspace delete
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                _ = tokens.popLast()
+                            }
                             publishCombined()
+                            return .handled
                         }
-                    }
-                    .onChange(of: isFocused) { _, focused in
-                        if !focused && !draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            commitDraftInput()
+                        .onChange(of: draftInput) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if dismissedQuery != trimmed {
+                                dismissedQuery = nil
+                            }
+                            highlightedIndex = 0
+                            if newValue.contains(",") || newValue.contains(";") {
+                                commitDelimitedDraft(newValue)
+                            } else {
+                                publishCombined()
+                            }
                         }
-                    }
+                        .onChange(of: isFocused) { _, focused in
+                            if !focused && !isHoveringPopover && !draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                commitDraftInput()
+                            }
+                        }
+                }
             }
+            .frame(minHeight: 24, alignment: .leading)
+
+            Color.clear
+                .frame(height: 0)
+                .overlay(alignment: .topLeading) {
+                    if isPopoverVisible {
+                        let suggestions = activeSuggestions
+                        let safeIndex = min(max(0, highlightedIndex), max(0, suggestions.count - 1))
+                        ContactAutocompletePopoverView(
+                            suggestions: suggestions,
+                            highlightedIndex: safeIndex,
+                            localeCode: localeCode,
+                            onSelect: { suggestion in
+                                acceptSuggestion(suggestion)
+                            },
+                            onTogglePin: { suggestion in
+                                contactStore.togglePin(email: suggestion.email)
+                                autocompleteRevision += 1
+                                isFocused = true
+                            }
+                        )
+                        .padding(.top, 6)
+                        .onHover { hovering in
+                            isHoveringPopover = hovering
+                        }
+                        .transition(PlumeMotion.scaleRevealTransition(anchor: .topLeading, reduceMotion: reduceMotion))
+                    }
+                }
         }
-        .frame(minHeight: 24, alignment: .leading)
         .onAppear {
             syncFromExternalIfNeeded(text)
         }
         .onChange(of: text) { _, newValue in
             syncFromExternalIfNeeded(newValue)
         }
+    }
+
+    private func acceptSuggestion(_ suggestion: ContactSuggestion) {
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            _ = appendTokenIfNeeded(suggestion.formattedRecipient)
+            draftInput = ""
+            dismissedQuery = nil
+            highlightedIndex = 0
+            isHoveringPopover = false
+        }
+        publishCombined()
+        isFocused = true
     }
 
     @ViewBuilder

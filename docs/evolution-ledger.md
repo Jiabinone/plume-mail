@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 6,
+  "last_completed_wave": 7,
   "delivered": [
     {
       "wave": 2,
@@ -109,6 +109,24 @@
       "id": "motion-accessibility-and-l10n-polish-01",
       "title": "Motion Craft, Reduce-Motion Compliance, Formatter Caching & EN/ZH Localization Hygiene",
       "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 7,
+      "id": "send-as-aliases-and-identities-01",
+      "title": "Send-As Aliases, Per-Alias Identities & Reply-To Routing",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 7,
+      "id": "scoped-local-rag-and-citations-01",
+      "title": "Scoped Local FTS5 RAG Ask-Inbox, Session History & Interactive Citation Grounding",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 7,
+      "id": "reader-in-message-find-and-quote-folding-01",
+      "title": "Zero-JS In-Message Find (⌘F) & Collapsible Quoted Thread History",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
     }
   ],
   "ui_qa_deferred": [],
@@ -166,6 +184,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "Wave 6 Round 1 QA PASSED (4/4 screenshots PASS, exit_code=0, min visual_craft=3.226/4, avg=3.332/4):\n- main_light_zh.png (Unified Inbox, Light, zh-Hans): PASS (exit_code=0), visual_craft=3.385/4, layout_overlap_or_clip=0.166, contrast=0.046, dev_jargon=0.007, broken_media=0.008. Sidebar offline queue pill ('1 项待同步' / '查看' / '• 1 项失败') renders without truncation.\n- main_dark_en.png (Unified Inbox, Dark, en): PASS (exit_code=0), visual_craft=3.226/4, layout_overlap_or_clip=0.155, contrast=0.144, dev_jargon=0.015, broken_media=0.008. Sidebar offline queue pill ('1 pending' / 'Inspect' / '• 1 failed') renders cleanly.\n- settings_connection_light_zh.png (Settings -> Connection, Light, zh-Hans): PASS (exit_code=0), visual_craft=3.363/4, layout_overlap_or_clip=0.018, contrast=0.068, dev_jargon=0.087, broken_media=0.007. Sync Health, Offline Mutation Queue, and Local Storage & Cache sections verified.\n- settings_connection_dark_en.png (Settings -> Connection, Dark, en): PASS (exit_code=0), visual_craft=3.355/4, layout_overlap_or_clip=0.023, contrast=0.098, dev_jargon=0.045, broken_media=0.007. Sync Health, Offline Mutation Queue, and Local Storage & Cache sections verified.\nZero-Hijack isolation & cleanup verified (no leftover PlumeApp processes or /tmp/plume-qa-wave6-r1-* directories).",
       "audit": "零遗留清零通过 (R2): 已完成对 0e392f10dc6ee9488898a23cacf22c711d4fb7b3..HEAD 全部 4 个提交、21 个改动文件的逐行独立终审，并实测通过全量 Rust 与 Swift 验证（cargo test --workspace、cargo clippy --workspace --all-targets -- -D warnings 零告警、swift test --package-path apple 共 8 项 XCTest + 201 项 Swift Testing 全通过，含 EN/ZH 本地化键对齐与无孤立键检查）。Rust 侧零新增非测试 unwrap/panic、工作区级 unsafe_code = \"forbid\" 完整生效、Unix Socket 有界行读取与同步 Worker 凭据签名检测覆盖完备；Swift 侧零第三方依赖，Unix Socket 超时/帧上限/EINTR/SO_NOSIGPIPE 与任务取消同步（NSLock 保护 activeFd shutdown/close 无 FD 复用竞态）、DaemonLauncher 日志句柄回收、离线队列侧栏排版与相对时间格式化缓存均无遗留瑕疵，未发现任何 TODO/FIXME/unimplemented!/todo! 或半成品，判定通过。"
+    },
+    {
+      "wave": 7,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "Stage 3 timeout rolled back",
+      "visual_qa": "跳过",
+      "audit": "跳过"
     }
   ]
 }
@@ -174,9 +201,9 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`6`
+- **最近完成 Wave**：`7`
 - **已清零交付项数**：`12`
-- **已剥离黑名单项数**：`3`
+- **已剥离黑名单项数**：`6`
 - **延迟视觉验收队列数**：`0`
 
 ## 已清零交付的功能
@@ -201,6 +228,9 @@ LEDGER_STATE_END -->
 | 3 | `sqlite-10k-query-and-index-perf-01` | 10k-Message SQLite Index Optimization, Single-Pass Smart Counts & Store Hardening | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 3 | `swift-10k-list-pagination-and-cache-01` | 10k-Message Incremental Pagination, Cached Section Grouping & Zero-Allocation Formatting | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 3 | `motion-accessibility-and-l10n-polish-01` | Motion Craft, Reduce-Motion Compliance, Formatter Caching & EN/ZH Localization Hygiene | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 7 | `send-as-aliases-and-identities-01` | Send-As Aliases, Per-Alias Identities & Reply-To Routing | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 7 | `scoped-local-rag-and-citations-01` | Scoped Local FTS5 RAG Ask-Inbox, Session History & Interactive Citation Grounding | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 7 | `reader-in-message-find-and-quote-folding-01` | Zero-JS In-Message Find (⌘F) & Collapsible Quoted Thread History | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 
 ## UI_QA_DEFERRED 延迟视觉验收队列
 （暂无）
@@ -251,3 +281,4 @@ All isolated temporary PLUME_HOME directories and background PlumeApp/daemon pro
 - settings_connection_light_zh.png (Settings -> Connection, Light, zh-Hans): PASS (exit_code=0), visual_craft=3.363/4, layout_overlap_or_clip=0.018, contrast=0.068, dev_jargon=0.087, broken_media=0.007. Sync Health, Offline Mutation Queue, and Local Storage & Cache sections verified.
 - settings_connection_dark_en.png (Settings -> Connection, Dark, en): PASS (exit_code=0), visual_craft=3.355/4, layout_overlap_or_clip=0.023, contrast=0.098, dev_jargon=0.045, broken_media=0.007. Sync Health, Offline Mutation Queue, and Local Storage & Cache sections verified.
 Zero-Hijack isolation & cleanup verified (no leftover PlumeApp processes or /tmp/plume-qa-wave6-r1-* directories). | 零遗留清零通过 (R2): 已完成对 0e392f10dc6ee9488898a23cacf22c711d4fb7b3..HEAD 全部 4 个提交、21 个改动文件的逐行独立终审，并实测通过全量 Rust 与 Swift 验证（cargo test --workspace、cargo clippy --workspace --all-targets -- -D warnings 零告警、swift test --package-path apple 共 8 项 XCTest + 201 项 Swift Testing 全通过，含 EN/ZH 本地化键对齐与无孤立键检查）。Rust 侧零新增非测试 unwrap/panic、工作区级 unsafe_code = "forbid" 完整生效、Unix Socket 有界行读取与同步 Worker 凭据签名检测覆盖完备；Swift 侧零第三方依赖，Unix Socket 超时/帧上限/EINTR/SO_NOSIGPIPE 与任务取消同步（NSLock 保护 activeFd shutdown/close 无 FD 复用竞态）、DaemonLauncher 日志句柄回收、离线队列侧栏排版与相对时间格式化缓存均无遗留瑕疵，未发现任何 TODO/FIXME/unimplemented!/todo! 或半成品，判定通过。 |
+| 7 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |

@@ -2082,6 +2082,45 @@ final class AppStore {
         await refreshCounts()
     }
 
+    func togglePin(_ msg: MessageSummary) async {
+        let targetPin = !msg.isPinned
+        var optimistic = msg
+        optimistic.isPinned = targetPin
+        replaceMessage(optimistic)
+        showActionToast(l(targetPin ? "toast.pinned" : "toast.unpinned"))
+        do {
+            let updated = try await client.setFlags(messageId: msg.id, pinned: targetPin)
+            replaceMessage(updated)
+        } catch {
+            replaceMessage(msg)
+            showError(error.localizedDescription)
+        }
+    }
+
+    func togglePin(_ targets: [MessageSummary]) async {
+        guard !targets.isEmpty else { return }
+        if targets.count == 1, let only = targets.first {
+            await togglePin(only)
+            return
+        }
+        let targetPin = targets.contains { !$0.isPinned }
+        let snapshots = targets
+        for target in targets {
+            var updated = target
+            updated.isPinned = targetPin
+            replaceMessage(updated)
+        }
+        showActionToast(l(targetPin ? "toast.pinned" : "toast.unpinned"))
+        do {
+            _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), pinned: targetPin)
+        } catch {
+            for orig in snapshots {
+                replaceMessage(orig)
+            }
+            showError(error.localizedDescription)
+        }
+    }
+
     func isMessageInTrash(_ msg: MessageSummary) -> Bool {
         if let folder = folders.first(where: { $0.accountId == msg.accountId && $0.path == msg.folderPath }) {
             if folder.specialUse == .trash { return true }
@@ -2627,7 +2666,11 @@ final class AppStore {
         }
     }
 
-    func saveSenderLightPaperPreference(for senderAddr: String, forceLightPaper: Bool) async {
+    func saveSenderLightPaperPreference(
+        for senderAddr: String,
+        forceLightPaper: Bool,
+        autoRecommendedLightPaper: Bool = false
+    ) async {
         let norm = SenderPreference.normalizedAddress(senderAddr)
         guard !norm.isEmpty else { return }
 
@@ -2637,7 +2680,7 @@ final class AppStore {
         let previous = senderPreferencesByAddress[norm]
         var updated = previous ?? SenderPreference(senderAddr: norm)
         updated.senderAddr = norm
-        updated.forceLightPaper = forceLightPaper ? true : nil
+        updated.forceLightPaper = forceLightPaper ? true : (autoRecommendedLightPaper ? false : nil)
 
         upsertLocalSenderPreference(updated.isEmpty ? nil : updated, forNormalizedAddress: norm)
 

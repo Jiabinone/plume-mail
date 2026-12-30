@@ -944,6 +944,7 @@ mod tests {
             unsubscribe_mailto: None,
             unsubscribe_one_click: false,
             is_vip: false,
+            is_pinned: false,
         };
         let res = AiClassifyMessageResult {
             message: summary,

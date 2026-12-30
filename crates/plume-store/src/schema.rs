@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
     snippet TEXT NOT NULL DEFAULT '',
     is_read INTEGER NOT NULL DEFAULT 0,
     is_starred INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
     is_draft INTEGER NOT NULL DEFAULT 0,
     has_attachments INTEGER NOT NULL DEFAULT 0,
     needs_reply INTEGER NOT NULL DEFAULT 0,
@@ -299,6 +300,12 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     if !has_column(conn, "messages", "security_risk_level")? {
         conn.execute(
             "ALTER TABLE messages ADD COLUMN security_risk_level TEXT NOT NULL DEFAULT 'none'",
+            [],
+        )?;
+    }
+    if !has_column(conn, "messages", "is_pinned")? {
+        conn.execute(
+            "ALTER TABLE messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
     }

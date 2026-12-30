@@ -75,6 +75,8 @@
 "action.clear_needs_reply" = "Dismiss Needs Reply";
 "action.remove_star" = "Remove Star";
 "action.star" = "Star";
+"action.pin" = "Pin to Top";
+"action.unpin" = "Unpin";
 "action.snooze" = "Snooze";
 "action.snooze_help" = "Snooze (H / ⇧⌘H)";
 "action.unsnooze" = "Wake Now";
@@ -107,6 +109,8 @@
 "toast.batch_moved_to_inbox" = "Moved %lld messages to Inbox";
 "toast.moved_to_inbox" = "Moved to Inbox";
 "toast.starred" = "Starred";
+"toast.pinned" = "Pinned to top";
+"toast.unpinned" = "Unpinned";
 "toast.unstarred" = "Removed star";
 "toast.sending_subject" = "Sending \"%@\"...";
 "toast.sent" = "Sent";
@@ -730,6 +734,7 @@
 "density.picker" = "List Density";
 "density.comfortable" = "Comfortable";
 "density.compact" = "Compact";
+"date_group.pinned" = "Pinned";
 "date_group.today" = "Today";
 "date_group.yesterday" = "Yesterday";
 "date_group.this_week" = "This Week";
@@ -957,6 +962,7 @@
 "search.chip.read" = "Read";
 "search.chip.starred" = "Starred";
 "search.chip.vip" = "VIP";
+"search.chip.pinned" = "Pinned";
 "search.chip.category" = "Category: %@";
 "search.chip.after" = "After %@";
 "search.chip.before" = "Before %@";
@@ -980,6 +986,7 @@
 "search.filter.quick.has_attachment" = "Has Attachment";
 "search.filter.quick.starred" = "Starred";
 "search.filter.quick.vip" = "VIP Senders";
+"search.filter.quick.pinned" = "Pinned";
 "search.filter.quick.last_7_days" = "Last 7 Days";
 "search.filter.quick.from" = "From…";
 "search.filter.quick.from_prompt" = "Filter by sender";

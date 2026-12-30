@@ -286,19 +286,22 @@ struct PlumeKeycapBadge: View {
 struct PlumeDateDivider: View {
     let title: String
     var count: Int? = nil
+    var systemImage: String? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    init(title: String, count: Int? = nil) {
+    init(title: String, count: Int? = nil, systemImage: String? = nil) {
         self.title = title
         self.count = count
+        self.systemImage = systemImage
     }
 
     init(group: MessageDateGroup, localeCode: String, count: Int? = nil) {
         self.title = group.localizedTitle(localeCode: localeCode)
         self.count = count
+        self.systemImage = group == .pinned ? "pin.fill" : nil
     }
 
     private var palette: PlumePalette {
@@ -311,10 +314,17 @@ struct PlumeDateDivider: View {
 
     var body: some View {
         HStack(spacing: PlumeMetrics.space2) {
-            Text(title)
-                .plumeFont(PlumeTypography.sectionHeader)
-                .foregroundStyle(palette.inkTertiary)
-                .textCase(nil)
+            HStack(spacing: 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
+                }
+                Text(title)
+                    .plumeFont(PlumeTypography.sectionHeader)
+                    .foregroundStyle(systemImage != nil ? palette.accentPrimary : palette.inkTertiary)
+                    .textCase(nil)
+            }
 
             if let count, count > 0 {
                 Text("\(count)")

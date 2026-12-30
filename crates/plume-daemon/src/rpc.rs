@@ -1167,6 +1167,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 starred: Option<bool>,
                 #[serde(default)]
                 needs_reply: Option<bool>,
+                #[serde(default)]
+                pinned: Option<bool>,
             }
             let p: BatchSetFlagsParams = match parse_params(req.params) {
                 Ok(v) => v,
@@ -1189,6 +1191,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 read: p.read,
                 starred: p.starred,
                 needs_reply: p.needs_reply,
+                pinned: p.pinned,
             };
             let needs_remote_sync = flags.read.is_some() || flags.starred.is_some();
             let mut total_count: usize = 0;
@@ -3780,6 +3783,7 @@ pub(crate) async fn sync_folder_with_backend(
                 unsubscribe_mailto: unsub_info.mailto.clone(),
                 unsubscribe_one_click: unsub_info.one_click,
                 is_vip: false,
+                is_pinned: false,
             })
         } else {
             None
@@ -3843,6 +3847,7 @@ pub(crate) async fn sync_folder_with_backend(
                                 read: res.marked_read.then_some(true),
                                 starred: res.starred.then_some(true),
                                 needs_reply: None,
+                                pinned: None,
                             };
                             if let Err(err) = backend.set_flags(folder, m.uid, flags).await {
                                 tracing::warn!(
@@ -4671,6 +4676,7 @@ async fn propagate_rule_actions_remote(
                     read: item.marked_read.then_some(true),
                     starred: item.starred.then_some(true),
                     needs_reply: None,
+                    pinned: None,
                 };
                 if let Err(err) = backend
                     .set_flags(&item.original_folder, item.uid, flags)
@@ -5242,6 +5248,12 @@ pub(crate) fn summary_matches_structured_query(
 
     if let Some(is_vip) = query.is_vip
         && summary.is_vip != is_vip
+    {
+        return false;
+    }
+
+    if let Some(is_pinned) = query.is_pinned
+        && summary.is_pinned != is_pinned
     {
         return false;
     }
@@ -6679,6 +6691,7 @@ async fn handle_demo_simulate_incoming(
         unsubscribe_mailto: None,
         unsubscribe_one_click: false,
         is_vip: false,
+        is_pinned: false,
     };
 
     let input = UpsertMessageInput {

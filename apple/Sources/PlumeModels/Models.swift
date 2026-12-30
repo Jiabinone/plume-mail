@@ -697,6 +697,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var unsubscribeMailto: String?
     public var unsubscribeOneClick: Bool
     public var isVip: Bool
+    public var isPinned: Bool
 
     public var hasUnsubscribeAction: Bool {
         unsubscribeUrl != nil || unsubscribeMailto != nil
@@ -723,6 +724,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         case unsubscribeMailto = "unsubscribe_mailto"
         case unsubscribeOneClick = "unsubscribe_one_click"
         case isVip = "is_vip"
+        case isPinned = "is_pinned"
     }
 
     public init(
@@ -751,7 +753,8 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         unsubscribeUrl: String? = nil,
         unsubscribeMailto: String? = nil,
         unsubscribeOneClick: Bool = false,
-        isVip: Bool = false
+        isVip: Bool = false,
+        isPinned: Bool = false
     ) {
         self.id = id
         self.accountId = accountId
@@ -779,6 +782,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeMailto = unsubscribeMailto
         self.unsubscribeOneClick = unsubscribeOneClick
         self.isVip = isVip
+        self.isPinned = isPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -809,6 +813,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeMailto = try c.decodeIfPresent(String.self, forKey: .unsubscribeMailto)
         self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
         self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip) ?? false
+        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 
     public var date: Date {

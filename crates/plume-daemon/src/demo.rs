@@ -1,7 +1,8 @@
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountProtocol, AttachmentMeta, EmailAddress,
-    FolderInfo, FolderPath, MailRule, MessageId, MessageUid, RuleAction, RuleActionKind,
-    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, SendRequest, SpecialUse,
+    FolderInfo, FolderPath, MailRule, MessageFlagsUpdate, MessageId, MessageUid, RuleAction,
+    RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
+    SendRequest, SpecialUse,
 };
 use plume_store::{Store, UpsertMessageInput};
 
@@ -946,11 +947,71 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             reply_to: None,
             raw_size: 2640,
         },
+        UpsertMessageInput {
+            id: MessageId::new("gmail:INBOX:111"),
+            account_id: AccountId::new("gmail"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(111),
+            message_id_header: Some("<photonpay-terms-111@service.photonpay.com>".to_owned()),
+            thread_id: "thread-photonpay-terms-111".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "光子易协议更新通知".to_owned(),
+            from_name: Some("PhotonPay".to_owned()),
+            from_addr: "noreply@service.photonpay.com".to_owned(),
+            to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+            cc: vec![],
+            date_ts: now - 3500,
+            snippet: "感谢您一直以来对我们服务的信任与支持。本次协议更新将于 2027年1月5日 正式生效，请及时查阅。".to_owned(),
+            text_body: "尊敬的光子易会员：\n\n感谢您一直以来对我们服务的信任与支持。我们对《光子易主服务协议》及《光子易发卡服务专项协议》进行了修订与更新。\n\n本次协议更新将于 2027年1月5日 正式生效。如有疑问，请联系官方客服 400-859-9576。".to_owned(),
+            html_body: Some(r#"<div style="font-family:-apple-system,'PingFang SC',sans-serif;max-width:600px;color:#0F2342;background:#FFFFFF;padding:8px 4px">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 0 18px 0;border-bottom:1px solid #E5EAF2">
+                  <div style="font-weight:700;font-size:18px;color:#0B1F3A;letter-spacing:0.5px">PHOTON PAY · 光子易全球支付</div>
+                  <div style="font-size:12px;color:#2E5BFF">www.photonpay.com</div>
+                </div>
+                <p style="font-weight:600;color:#111827;margin-top:20px">尊敬的光子易会员：</p>
+                <p style="color:#1E293B;line-height:1.75">感谢您一直以来对我们服务的信任与支持。为了进一步提升服务质量，保障您的合法权益，我们对现有的 <a href="https://www.photonpay.com/terms" style="color:#2563EB">《光子易主服务协议》</a> 及 <a href="https://www.photonpay.com/card-terms" style="color:#2563EB">《光子易发卡服务专项协议》</a> 进行了修订与更新。</p>
+                <p style="color:#1E293B;line-height:1.75">本次协议更新将于 <strong style="color:#0F172A">2027年1月5日</strong> 正式生效。请您仔细阅读更新后的协议条款。</p>
+                <div style="margin-top:22px;padding:16px 18px;border-radius:10px;background-color:#F4F7FF;background-image:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%2290%22%3E%3Crect width=%22400%22 height=%2290%22 fill=%22%23F6F8FC%22/%3E%3Ccircle cx=%22360%22 cy=%2268%22 r=%2252%22 fill=%22%23E4ECFF%22/%3E%3C/svg%3E');background-repeat:no-repeat;background-position:right bottom;color:#1F2937">
+                  <div>如果您有任何疑问，欢迎点击 <a href="https://www.photonpay.com/support" style="color:#0284C7">官方客服</a> 与我们联系。</div>
+                  <div style="margin-top:4px;color:#0F2342">或致电 中国(大陆) +86 400 859 9576，我们将竭诚为您服务！</div>
+                </div>
+            </div>"#.to_owned()),
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: true,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.google.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
+            raw_size: 2800,
+        },
     ];
 
     for msg in demo_messages {
         store.upsert_message(msg).await?;
     }
+
+    // Pin Lin Zhiyao's active design review thread so Demo Mode showcases Pinned + VIP seamlessly
+    let _ = store
+        .set_message_flags(
+            MessageId::new("work:INBOX:201"),
+            MessageFlagsUpdate {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
 
     // Seed a scheduled send in outbox
     let scheduled = SendRequest {

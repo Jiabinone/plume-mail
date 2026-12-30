@@ -222,13 +222,28 @@ struct MessageDetailView: View {
             }
             return false
         }()
-        let effectiveForceLightPaper = (manualLightPaperOverride?.messageId == detail.summary.id)
-            ? manualLightPaperOverride!.value
-            : store.resolvedLightPaperDefault(for: detail.summary.from.address)
+        let effectiveHtmlForPaper: String? = (activeTranslatedHtml?.isEmpty == false)
+            ? activeTranslatedHtml
+            : detail.sanitizedHtml
+        let autoRecommendedLightPaper = EmailDarkModeAdapter.recommendsLightPaper(html: effectiveHtmlForPaper)
+        let effectiveForceLightPaper: Bool = {
+            if manualLightPaperOverride?.messageId == detail.summary.id {
+                return manualLightPaperOverride!.value
+            }
+            if let explicitPref = store.senderPreference(for: detail.summary.from.address)?.forceLightPaper {
+                return explicitPref
+            }
+            return autoRecommendedLightPaper
+        }()
 
         return VStack(spacing: 0) {
             // 1. Decoupled Translucent Borderless Action Bar
-            detailActionBar(detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper)
+            detailActionBar(
+                detail,
+                showingHtmlBody: showingHtmlBody,
+                effectiveForceLightPaper: effectiveForceLightPaper,
+                autoRecommendedLightPaper: autoRecommendedLightPaper
+            )
 
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
@@ -386,7 +401,12 @@ struct MessageDetailView: View {
 
     // MARK: - Top Decoupled Action Bar
 
-    private func detailActionBar(_ detail: MessageDetail, showingHtmlBody: Bool, effectiveForceLightPaper: Bool) -> some View {
+    private func detailActionBar(
+        _ detail: MessageDetail,
+        showingHtmlBody: Bool,
+        effectiveForceLightPaper: Bool,
+        autoRecommendedLightPaper: Bool
+    ) -> some View {
         HStack(spacing: PlumeMetrics.space1) {
             // Cluster 1: Reply / Draft
             if isDraftDetail(detail) {
@@ -481,6 +501,15 @@ struct MessageDetailView: View {
                 helpText: store.l(detail.summary.isStarred ? "action.remove_star" : "action.star")
             ) {
                 Task { await store.toggleStar(detail.summary) }
+            }
+
+            PlumeIconButton(
+                systemImage: detail.summary.isPinned ? "pin.fill" : "pin",
+                isActive: detail.summary.isPinned,
+                activeTint: palette.accentPrimary,
+                helpText: store.l(detail.summary.isPinned ? "action.unpin" : "action.pin")
+            ) {
+                Task { await store.togglePin(detail.summary) }
             }
 
             if !isDraftDetail(detail) {
@@ -623,7 +652,8 @@ struct MessageDetailView: View {
                     Task {
                         await store.saveSenderLightPaperPreference(
                             for: senderAddr,
-                            forceLightPaper: newLightPaper
+                            forceLightPaper: newLightPaper,
+                            autoRecommendedLightPaper: autoRecommendedLightPaper
                         )
                     }
                 }

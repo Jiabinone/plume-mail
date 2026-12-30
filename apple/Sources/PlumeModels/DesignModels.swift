@@ -27,6 +27,7 @@ public enum ListDensity: String, Codable, Sendable, CaseIterable, Identifiable {
 }
 
 public enum MessageDateGroup: String, Codable, Sendable, CaseIterable, Identifiable, Hashable {
+    case pinned = "pinned"
     case today = "today"
     case yesterday = "yesterday"
     case thisWeek = "this_week"
@@ -83,13 +84,21 @@ public enum MessageDateGroup: String, Codable, Sendable, CaseIterable, Identifia
         }
     }
 
-    /// Convenience helper for grouping `[MessageSummary]` directly by `.date`.
+    /// Convenience helper for grouping `[MessageSummary]` directly by pinned state first, then `.date`.
     public static func groupMessages(
         _ messages: [MessageSummary],
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [MessageDateSection<MessageSummary>] {
-        groupItems(messages, date: \.date, now: now, calendar: calendar)
+        guard !messages.isEmpty else { return [] }
+        let pinned = messages.filter(\.isPinned)
+        let regular = messages.filter { !$0.isPinned }
+        var sections: [MessageDateSection<MessageSummary>] = []
+        if !pinned.isEmpty {
+            sections.append(MessageDateSection(group: .pinned, items: pinned))
+        }
+        sections.append(contentsOf: groupItems(regular, date: \.date, now: now, calendar: calendar))
+        return sections
     }
 
     /// Filters search results by read state while preserving input ordering.
@@ -190,15 +199,74 @@ public enum EmailDarkModeAdapter {
     )
 
     private static let colorTokenRegex = try! NSRegularExpression(
-        pattern: #"(?:#[0-9a-fA-F]{3,8}\b|rgba?\s*\([^)]+\)|\b(?:white|black|whitesmoke|snow|ivory|ghostwhite|aliceblue|floralwhite|dimgray|dimgrey|darkslategray|darkslategrey)\b)"#,
+        pattern: #"(?:#[0-9a-fA-F]{3,8}\b|rgba?\s*\([^)]+\)|\b(?:white|black|whitesmoke|snow|ivory|ghostwhite|aliceblue|floralwhite|seashell|beige|linen|mintcream|azure|lavender|lavenderblush|oldlace|cornsilk|honeydew|lightyellow|lightcyan|gainsboro|lightgray|lightgrey|silver|gray|grey|darkgray|darkgrey|dimgray|dimgrey|darkslategray|darkslategrey|navy|midnightblue|darkblue|darkgreen|darkred|maroon|indigo)\b)"#,
         options: [.caseInsensitive]
     )
+
+    private static let cssUrlBackgroundRegex = try! NSRegularExpression(
+        pattern: #"(?<![a-zA-Z0-9-])background(?:-image)?\s*:[^;}"'<>]*url\s*\("#,
+        options: [.caseInsensitive]
+    )
+
+    private static let legacyBgAttrUrlRegex = try! NSRegularExpression(
+        pattern: #"<(?:table|td|tr|body)\b[^>]*\bbackground\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let imgTagRegex = try! NSRegularExpression(
+        pattern: #"<img\b"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Returns `true` when an HTML email relies on baked white-canvas graphics
+    /// (such as CSS `background-image: url(...)` / legacy `background="..."` containers
+    /// or multi-image light-card templates) where Light Paper provides superior contrast
+    /// and layout fidelity in Dark Mode unless the user explicitly prefers Dark Adaptive.
+    public static func recommendsLightPaper(html: String?) -> Bool {
+        guard let html, !html.isEmpty else { return false }
+        let ns = html as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        // 1. Baked CSS or legacy table background images almost always carry fixed light artwork
+        if cssUrlBackgroundRegex.firstMatch(in: html, range: fullRange) != nil {
+            return true
+        }
+        if legacyBgAttrUrlRegex.firstMatch(in: html, range: fullRange) != nil {
+            return true
+        }
+
+        // 2. Multi-image branded card templates with multiple explicit light backgrounds
+        let imgCount = imgTagRegex.numberOfMatches(in: html, range: fullRange)
+        if imgCount >= 2 {
+            var lightSurfaceHits = 0
+            for match in bgDeclRegex.matches(in: html, range: fullRange) {
+                let rawVal = ns.substring(with: match.range(at: 2))
+                for tokMatch in colorTokenRegex.matches(in: rawVal, range: NSRange(location: 0, length: (rawVal as NSString).length)) {
+                    let tok = (rawVal as NSString).substring(with: tokMatch.range)
+                    if adaptedDarkBackground(for: tok) != nil {
+                        lightSurfaceHits += 1
+                        break
+                    }
+                }
+                if lightSurfaceHits >= 3 { return true }
+            }
+            for match in bgAttrRegex.matches(in: html, range: fullRange) {
+                let rawVal = firstNonEmptyCapture(in: ns, match: match, groups: [1, 2, 3])
+                if adaptedDarkBackground(for: rawVal) != nil {
+                    lightSurfaceHits += 1
+                    if lightSurfaceHits >= 3 { return true }
+                }
+            }
+        }
+
+        return false
+    }
 
     public static func adaptHTMLForDarkMode(_ html: String) -> String {
         guard !html.isEmpty else { return html }
         var out = html
 
-        // 1. Lift dark neutral CSS `color:` declarations (preserves saturated colors & light text)
+        // 1. Lift dark CSS `color:` declarations (neutral darks AND dark tinted/navy brand text)
         out = replacingMatches(in: out, regex: colorDeclRegex) { full, match in
             let propRange = match.range(at: 1)
             let valRange = match.range(at: 2)
@@ -214,12 +282,30 @@ public enum EmailDarkModeAdapter {
             return "\(prop): \(replacement)\(hasImportant ? " !important" : "")"
         }
 
-        // 2. Neutralize near-white / light-gray CSS `background:` and `background-color:` tokens
+        // 2. Neutralize light CSS `background:` and `background-color:` tokens (including light gradients)
         out = replacingMatches(in: out, regex: bgDeclRegex) { full, match in
             let prop = full.substring(with: match.range(at: 1))
             let rawVal = full.substring(with: match.range(at: 2))
-            // Skip gradient values to avoid corrupting CSS gradient syntax
-            if rawVal.lowercased().contains("gradient(") { return nil }
+            let lowerVal = rawVal.lowercased()
+            let hasImportant = lowerVal.contains("!important")
+
+            if lowerVal.contains("gradient(") {
+                let rawNS = rawVal as NSString
+                let matches = colorTokenRegex.matches(in: rawVal, range: NSRange(location: 0, length: rawNS.length))
+                guard !matches.isEmpty else { return nil }
+                var parsedAny = false
+                for m in matches {
+                    let tok = rawNS.substring(with: m.range)
+                    guard let rgb = parseColor(tok), rgb.a > 0.25 else { continue }
+                    parsedAny = true
+                    if rgb.luminance <= 0.76 {
+                        return nil
+                    }
+                }
+                guard parsedAny else { return nil }
+                return "\(prop): rgba(255, 255, 255, 0.055)\(hasImportant ? " !important" : "")"
+            }
+
             var changed = false
             let updatedVal = replacingMatches(in: rawVal, regex: colorTokenRegex) { tokenStr, tokenMatch in
                 let token = tokenStr.substring(with: tokenMatch.range)
@@ -231,14 +317,14 @@ public enum EmailDarkModeAdapter {
             return "\(prop): \(updatedVal)"
         }
 
-        // 3. Neutralize legacy HTML `bgcolor="..."` light neutral fills
+        // 3. Neutralize legacy HTML `bgcolor="..."` light neutral/pastel fills
         out = replacingMatches(in: out, regex: bgAttrRegex) { full, match in
             let rawVal = firstNonEmptyCapture(in: full, match: match, groups: [1, 2, 3])
             guard adaptedDarkBackground(for: rawVal) != nil else { return nil }
             return ""
         }
 
-        // 4. Lift legacy HTML `color="..."` dark neutral text attributes
+        // 4. Lift legacy HTML `color="..."` dark text attributes
         out = replacingMatches(in: out, regex: colorAttrRegex) { full, match in
             let rawVal = firstNonEmptyCapture(in: full, match: match, groups: [1, 2])
             guard let replacement = adaptedDarkForeground(for: rawVal) else { return nil }
@@ -250,24 +336,51 @@ public enum EmailDarkModeAdapter {
 
     private static func adaptedDarkForeground(for raw: String) -> String? {
         guard let rgb = parseColor(raw), rgb.a > 0.25 else { return nil }
-        guard rgb.chroma <= 0.14, rgb.luminance < 0.42 else { return nil }
-        return rgb.luminance < 0.22 ? "#E8EAF0" : "#B8BDCB"
+        // Neutral/near-neutral dark text -> crisp light ink
+        if rgb.chroma <= 0.16 && rgb.luminance < 0.48 {
+            return rgb.luminance < 0.24 ? "#E8EAF0" : "#B8BDCB"
+        }
+        // Very dark tinted/brand text (e.g. #0B1F3A, #1E293B, navy, darkblue) -> hue-preserving high-contrast lift
+        if rgb.luminance < 0.28 {
+            let liftedR = Int(round(min(1.0, 0.62 + rgb.r * 0.36) * 255.0))
+            let liftedG = Int(round(min(1.0, 0.64 + rgb.g * 0.34) * 255.0))
+            let liftedB = Int(round(min(1.0, 0.68 + rgb.b * 0.32) * 255.0))
+            return String(format: "#%02X%02X%02X", liftedR, liftedG, liftedB)
+        }
+        return nil
     }
 
     private static func adaptedDarkBackground(for raw: String) -> String? {
         guard let rgb = parseColor(raw), rgb.a > 0.25 else { return nil }
-        guard rgb.chroma <= 0.12, rgb.luminance > 0.80 else { return nil }
-        return rgb.luminance > 0.96 ? "transparent" : "rgba(255, 255, 255, 0.055)"
+        guard rgb.chroma <= 0.22, rgb.luminance > 0.80 else { return nil }
+        if rgb.luminance > 0.95 && rgb.chroma <= 0.08 {
+            return "transparent"
+        }
+        return "rgba(255, 255, 255, 0.055)"
     }
 
     private static func parseColor(_ raw: String) -> RGB? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch trimmed {
         case "black": return RGB(r: 0, g: 0, b: 0, a: 1)
-        case "white", "snow", "ivory", "floralwhite": return RGB(r: 1, g: 1, b: 1, a: 1)
-        case "whitesmoke", "ghostwhite", "aliceblue": return RGB(r: 0.96, g: 0.96, b: 0.97, a: 1)
+        case "white", "snow", "ivory", "floralwhite", "mintcream", "azure", "honeydew":
+            return RGB(r: 1, g: 1, b: 1, a: 1)
+        case "whitesmoke", "ghostwhite", "aliceblue", "seashell", "beige", "linen",
+             "lavender", "lavenderblush", "oldlace", "cornsilk", "lightyellow", "lightcyan":
+            return RGB(r: 0.95, g: 0.96, b: 0.98, a: 1)
+        case "gainsboro", "lightgray", "lightgrey":
+            return RGB(r: 0.85, g: 0.85, b: 0.86, a: 1)
+        case "silver": return RGB(r: 0.75, g: 0.75, b: 0.75, a: 1)
+        case "gray", "grey": return RGB(r: 0.50, g: 0.50, b: 0.50, a: 1)
+        case "darkgray", "darkgrey": return RGB(r: 0.66, g: 0.66, b: 0.66, a: 1)
         case "dimgray", "dimgrey": return RGB(r: 0.41, g: 0.41, b: 0.41, a: 1)
         case "darkslategray", "darkslategrey": return RGB(r: 0.18, g: 0.31, b: 0.31, a: 1)
+        case "navy": return RGB(r: 0.0, g: 0.0, b: 0.50, a: 1)
+        case "midnightblue": return RGB(r: 0.10, g: 0.10, b: 0.44, a: 1)
+        case "darkblue": return RGB(r: 0.0, g: 0.0, b: 0.55, a: 1)
+        case "darkgreen": return RGB(r: 0.0, g: 0.39, b: 0.0, a: 1)
+        case "darkred", "maroon": return RGB(r: 0.50, g: 0.0, b: 0.0, a: 1)
+        case "indigo": return RGB(r: 0.29, g: 0.0, b: 0.51, a: 1)
         default: break
         }
 

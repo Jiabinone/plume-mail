@@ -411,6 +411,20 @@ struct CommandPaletteView: View {
             let isVip = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
             all.insert(
                 PaletteItem(
+                    id: "toggle-message-pin",
+                    group: .action,
+                    title: store.l(detail.summary.isPinned ? "action.unpin" : "action.pin"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "pin unpin top sticky 置顶 取消置顶",
+                    icon: detail.summary.isPinned ? "pin.slash" : "pin",
+                    shortcut: nil
+                ) {
+                    Task { await store.togglePin(detail.summary) }
+                },
+                at: 1
+            )
+            all.insert(
+                PaletteItem(
                     id: "toggle-sender-vip",
                     group: .action,
                     title: store.l(isVip ? "palette.vip.remove_title" : "palette.vip.add_title"),

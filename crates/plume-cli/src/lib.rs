@@ -449,6 +449,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                     read: *read,
                     starred: *starred,
                     needs_reply: None,
+                    pinned: None,
                 },
             })
             .unwrap(),

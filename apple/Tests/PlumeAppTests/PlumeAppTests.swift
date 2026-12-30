@@ -5741,3 +5741,87 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     #expect(reqs[1].params["account_id"] as? String == "work")
     #expect(reqs[1].params["locale"] as? String == "zh-Hans")
 }
+
+@Test func darkReader2LiftsDarkNavyNeutralizesLightGradientsAndDetectsBakedPaper() {
+    // 1. Dark navy / slate brand text (#0F2342, #1E293B, navy) is lifted for dark contrast
+    let commercialHtml = """
+    <div style="color: #0F2342; background: linear-gradient(90deg, #FFFFFF, #F2F6FF);">
+      <p style="color: navy;">如果您有任何疑问</p>
+      <div style="background-color: #F4F7FF; color: #1E293B;">400-859-9576</div>
+    </div>
+    """
+    let adapted = EmailDarkModeAdapter.adaptHTMLForDarkMode(commercialHtml)
+    #expect(!adapted.contains("#0F2342"))
+    #expect(!adapted.contains("#1E293B"))
+    #expect(!adapted.lowercased().contains("color: navy"))
+    #expect(!adapted.contains("linear-gradient(90deg, #FFFFFF, #F2F6FF)"))
+    #expect(adapted.contains("rgba(255, 255, 255, 0.055)"))
+
+    // 2. Baked background-image container triggers Auto Light Paper; simple OTP HTML does not
+    let photonStyleHtml = """
+    <div style="background-image: url('https://cdn.photonpay.com/footer-card.png'); color: #0F2342;">
+      欢迎点击官方客服
+    </div>
+    """
+    #expect(EmailDarkModeAdapter.recommendsLightPaper(html: photonStyleHtml))
+
+    let simpleOtpHtml = """
+    <div style="font-family: -apple-system, sans-serif;">
+      <h2>Verify your device</h2>
+      <p>Verification code: 482910</p>
+    </div>
+    """
+    #expect(!EmailDarkModeAdapter.recommendsLightPaper(html: simpleOtpHtml))
+}
+
+@Test func pinnedMessagesGroupBeforeTodayAndParseSearchOperator() {
+    let now = Date(timeIntervalSince1970: 1_767_000_000)
+    let regularToday = MessageSummary(
+        id: "m-today",
+        accountId: "gmail",
+        folderPath: "INBOX",
+        uid: 1,
+        threadId: "t1",
+        subject: "Recent",
+        from: EmailAddress(name: "A", address: "a@example.com"),
+        to: [],
+        dateTs: Int64(now.timeIntervalSince1970) - 60,
+        snippet: "",
+        isRead: false,
+        isStarred: false,
+        isDraft: false,
+        hasAttachments: false,
+        needsReply: false,
+        isPinned: false
+    )
+    let pinnedOlder = MessageSummary(
+        id: "m-pinned",
+        accountId: "work",
+        folderPath: "INBOX",
+        uid: 2,
+        threadId: "t2",
+        subject: "Pinned Spec",
+        from: EmailAddress(name: "Lin", address: "lin@example.com"),
+        to: [],
+        dateTs: Int64(now.timeIntervalSince1970) - 86_400 * 3,
+        snippet: "",
+        isRead: true,
+        isStarred: true,
+        isDraft: false,
+        hasAttachments: false,
+        needsReply: false,
+        isVip: true,
+        isPinned: true
+    )
+
+    let sections = MessageDateGroup.groupMessages([regularToday, pinnedOlder], now: now)
+    #expect(sections.map(\.group) == [.pinned, .today])
+    #expect(sections[0].items.map(\.id) == ["m-pinned"])
+    #expect(sections[1].items.map(\.id) == ["m-today"])
+
+    let parsed = SearchQueryParser.parse("is:pinned is:vip spec")
+    #expect(parsed.isPinned == true)
+    #expect(parsed.isVip == true)
+    #expect(parsed.toQueryString() == "is:vip is:pinned spec")
+    #expect(SearchQueryParser.extractChips(from: parsed).map(\.kind) == [.vip, .pinned])
+}

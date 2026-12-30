@@ -11,6 +11,8 @@ pub struct MessageFlagsUpdate {
     pub starred: Option<bool>,
     #[serde(default)]
     pub needs_reply: Option<bool>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Debug, Clone)]

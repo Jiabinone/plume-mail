@@ -159,6 +159,8 @@ struct AiParsedSearchDraft {
     #[serde(default)]
     is_vip: Option<bool>,
     #[serde(default)]
+    is_pinned: Option<bool>,
+    #[serde(default)]
     category: Option<String>,
     #[serde(default, alias = "after")]
     after_date: Option<String>,
@@ -1748,6 +1750,7 @@ impl AiClient {
             is_read: draft.is_read,
             is_starred: draft.is_starred.filter(|&v| v),
             is_vip: draft.is_vip.filter(|&v| v),
+            is_pinned: draft.is_pinned.filter(|&v| v),
             category,
             after_date: draft.after_date,
             after_ts: None,

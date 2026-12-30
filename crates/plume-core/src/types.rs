@@ -342,6 +342,8 @@ pub struct MessageSummary {
     pub unsubscribe_one_click: bool,
     #[serde(default)]
     pub is_vip: bool,
+    #[serde(default)]
+    pub is_pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -594,6 +594,13 @@ struct MessageListView: View {
                     showQuickFilterPopover = false
                 }
                 quickFilterRowButton(
+                    icon: "pin.fill",
+                    title: store.l("search.filter.quick.pinned")
+                ) {
+                    store.applySearchChip(SearchFilterChip(kind: .pinned, value: "true"))
+                    showQuickFilterPopover = false
+                }
+                quickFilterRowButton(
                     icon: "calendar",
                     title: store.l("search.filter.quick.last_7_days")
                 ) {
@@ -997,6 +1004,15 @@ struct MessageListView: View {
                             Label(
                                 store.l(contextTargets.allSatisfy(\.isStarred) ? "action.remove_star" : "action.star"),
                                 systemImage: "star"
+                            )
+                        }
+                        let allPinned = contextTargets.allSatisfy(\.isPinned)
+                        Button {
+                            Task { await store.togglePin(contextTargets) }
+                        } label: {
+                            Label(
+                                store.l(allPinned ? "action.unpin" : "action.pin"),
+                                systemImage: allPinned ? "pin.slash" : "pin"
                             )
                         }
                         let allNeedsReply = contextTargets.allSatisfy(\.needsReply)
@@ -1458,6 +1474,11 @@ private struct MessageRowView: View {
 
                     // Trailing metadata recedes cleanly under the frosted hover rail
                     HStack(spacing: 5) {
+                        if message.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.accentPrimary)
+                        }
                         if message.hasAttachments {
                             Image(systemName: "paperclip")
                                 .font(.system(size: 10.5, weight: .medium))
@@ -2068,7 +2089,7 @@ private struct SearchFilterChipView: View {
                     textEditorRow(placeholder: store.l("search.chip.edit.placeholder.account"))
                 }
 
-            case .hasAttachment, .starred, .vip:
+            case .hasAttachment, .starred, .vip, .pinned:
                 Button(role: .destructive) {
                     store.removeSearchChip(chip)
                     showEditPopover = false

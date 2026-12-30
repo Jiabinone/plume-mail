@@ -282,17 +282,19 @@ public actor PlumeAPIClient {
         messageId: String,
         read: Bool? = nil,
         starred: Bool? = nil,
-        needsReply: Bool? = nil
+        needsReply: Bool? = nil,
+        pinned: Bool? = nil
     ) async throws -> MessageSummary {
         struct F: Encodable, Sendable {
             let read: Bool?
             let starred: Bool?
             let needs_reply: Bool?
+            let pinned: Bool?
         }
         struct P: Encodable, Sendable { let message_id: String; let flags: F }
         return try await call(
             method: "messages.set_flags",
-            params: P(message_id: messageId, flags: F(read: read, starred: starred, needs_reply: needsReply))
+            params: P(message_id: messageId, flags: F(read: read, starred: starred, needs_reply: needsReply, pinned: pinned))
         )
     }
 
@@ -343,18 +345,20 @@ public actor PlumeAPIClient {
         messageIds: [String],
         read: Bool? = nil,
         starred: Bool? = nil,
-        needsReply: Bool? = nil
+        needsReply: Bool? = nil,
+        pinned: Bool? = nil
     ) async throws -> Int {
         struct P: Encodable, Sendable {
             let message_ids: [String]
             let read: Bool?
             let starred: Bool?
             let needs_reply: Bool?
+            let pinned: Bool?
         }
         struct R: Decodable, Sendable { let count: Int }
         let res: R = try await call(
             method: "messages.batch_set_flags",
-            params: P(message_ids: messageIds, read: read, starred: starred, needs_reply: needsReply)
+            params: P(message_ids: messageIds, read: read, starred: starred, needs_reply: needsReply, pinned: pinned)
         )
         return res.count
     }

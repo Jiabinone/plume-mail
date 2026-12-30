@@ -720,13 +720,14 @@ pub fn list_messages(
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                     mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                    is_vip
+                    is_vip, is_pinned
              FROM (
                  SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                         from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                         has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                         mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
                         EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                        is_pinned,
                         ROW_NUMBER() OVER (
                             PARTITION BY account_id, COALESCE(NULLIF(message_id_header, ''), id)
                             ORDER BY CASE WHEN lower(folder_path) = 'inbox' THEN 0 ELSE 1 END, date_ts DESC
@@ -735,7 +736,7 @@ pub fn list_messages(
                  WHERE {}
              )
              WHERE rn = 1
-             ORDER BY date_ts DESC
+             ORDER BY is_pinned DESC, date_ts DESC
              LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
             clauses.join(" AND ")
         )
@@ -745,10 +746,11 @@ pub fn list_messages(
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                     mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
+                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                    is_pinned
              FROM messages
              WHERE {}
-             ORDER BY date_ts DESC
+             ORDER BY is_pinned DESC, date_ts DESC
              LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
             clauses.join(" AND ")
         )
@@ -776,19 +778,20 @@ pub fn get_message_detail(
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                     mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
                     EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                    is_pinned,
                     cc_json, in_reply_to, references_json,
                     auth_spf, auth_dkim, auth_dmarc, reply_to_addr
              FROM messages WHERE id = ?1",
             params![message_id.as_str()],
             |r| {
                 let summary = map_message_summary(r)?;
-                let cc_json: String = r.get(27)?;
-                let in_reply_to: Option<String> = r.get(28)?;
-                let refs_json: String = r.get(29)?;
-                let auth_spf: Option<String> = r.get(30)?;
-                let auth_dkim: Option<String> = r.get(31)?;
-                let auth_dmarc: Option<String> = r.get(32)?;
-                let reply_to_addr: Option<String> = r.get(33)?;
+                let cc_json: String = r.get(28)?;
+                let in_reply_to: Option<String> = r.get(29)?;
+                let refs_json: String = r.get(30)?;
+                let auth_spf: Option<String> = r.get(31)?;
+                let auth_dkim: Option<String> = r.get(32)?;
+                let auth_dmarc: Option<String> = r.get(33)?;
+                let reply_to_addr: Option<String> = r.get(34)?;
                 Ok((
                     summary,
                     cc_json,
@@ -911,7 +914,8 @@ pub fn get_thread(
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                 has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                 mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                is_pinned
          FROM messages WHERE thread_id = ?1 ORDER BY date_ts ASC",
     )?;
     let rows = stmt.query_map(params![thread_id], map_message_summary)?;
@@ -1042,6 +1046,9 @@ pub fn search_messages(
             );
         }
     }
+    if let Some(is_pinned) = parsed.is_pinned {
+        clauses.push(format!("m.is_pinned = {}", i32::from(is_pinned)));
+    }
     if let Some(category) = parsed.category {
         bind_vals.push(rusqlite::types::Value::Text(category.as_str().to_owned()));
         clauses.push(format!("m.mail_category = ?{}", bind_vals.len()));
@@ -1102,10 +1109,11 @@ pub fn search_messages(
                 m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
                 m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
                 m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
-                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip,
+                m.is_pinned
          {from_clause}
          WHERE {where_clause}
-         ORDER BY m.date_ts DESC
+         ORDER BY m.is_pinned DESC, m.date_ts DESC
          LIMIT ?{limit_idx}"
     );
 
@@ -1823,6 +1831,18 @@ pub fn set_message_flags(
             )?;
         }
     }
+    if let Some(pinned) = flags.pinned {
+        conn.execute(
+            "UPDATE messages SET is_pinned = ?2 WHERE id = ?1",
+            params![message_id.as_str(), i32::from(pinned)],
+        )?;
+        if let Some(hdr) = sibling_mid {
+            conn.execute(
+                "UPDATE messages SET is_pinned = ?3 WHERE account_id = ?1 AND message_id_header = ?2",
+                params![existing.account_id.as_str(), hdr, i32::from(pinned)],
+            )?;
+        }
+    }
     get_message_summary(conn, message_id).or_else(|_| {
         let mut updated = existing;
         if let Some(r) = flags.read {
@@ -1833,6 +1853,9 @@ pub fn set_message_flags(
         }
         if let Some(nr) = flags.needs_reply {
             updated.needs_reply = nr;
+        }
+        if let Some(p) = flags.pinned {
+            updated.is_pinned = p;
         }
         Ok(updated)
     })
@@ -4046,6 +4069,7 @@ fn load_inbox_rule_candidates(
                 m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
                 m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
                 EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip,
+                m.is_pinned,
                 COALESCE(b.text_body, '')
          FROM messages m
          LEFT JOIN message_bodies b
@@ -4071,7 +4095,7 @@ fn load_inbox_rule_candidates(
 
     let map_row = |r: &Row<'_>| -> rusqlite::Result<RuleCandidateRow> {
         let summary = map_message_summary(r)?;
-        let text_body: String = r.get(27)?;
+        let text_body: String = r.get(28)?;
         Ok(RuleCandidateRow { summary, text_body })
     };
 
@@ -4565,6 +4589,7 @@ pub fn apply_enabled_rules_to_message(
                     m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
                     m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
                     EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip,
+                    m.is_pinned,
                     COALESCE(b.text_body, '')
              FROM messages m
              LEFT JOIN message_bodies b
@@ -4574,7 +4599,7 @@ pub fn apply_enabled_rules_to_message(
             params![message_id.as_str()],
             |r| {
                 let summary = map_message_summary(r)?;
-                let text_body: String = r.get(27)?;
+                let text_body: String = r.get(28)?;
                 Ok(RuleCandidateRow { summary, text_body })
             },
         )
@@ -4689,7 +4714,8 @@ pub fn get_message_summary(
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                 has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                 mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                is_pinned
          FROM messages WHERE id = ?1",
         params![message_id.as_str()],
         map_message_summary,
@@ -4737,6 +4763,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     let unsubscribe_one_click =
         unsubscribe_url.is_some() && r.get::<_, i32>(25).unwrap_or(0) != 0;
     let is_vip = r.get::<_, i32>(26).unwrap_or(0) != 0;
+    let is_pinned = r.get::<_, i32>(27).unwrap_or(0) != 0;
     Ok(MessageSummary {
         id: MessageId::new(r.get::<_, String>(0)?),
         account_id: AccountId::new(r.get::<_, String>(1)?),
@@ -4767,6 +4794,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         unsubscribe_mailto,
         unsubscribe_one_click,
         is_vip,
+        is_pinned,
     })
 }
 
@@ -5182,6 +5210,7 @@ mod tests {
                     read: None,
                     starred: Some(true),
                     needs_reply: None,
+                    pinned: None,
                 },
             )
             .await
@@ -5225,6 +5254,7 @@ mod tests {
                     read: None,
                     starred: Some(false),
                     needs_reply: None,
+                    pinned: None,
                 },
             )
             .await
@@ -5395,6 +5425,7 @@ mod tests {
                     read: None,
                     starred: None,
                     needs_reply: Some(true),
+                    pinned: None,
                 },
             )
             .await
@@ -5408,6 +5439,7 @@ mod tests {
                     read: None,
                     starred: None,
                     needs_reply: Some(false),
+                    pinned: None,
                 },
             )
             .await
@@ -9923,5 +9955,127 @@ mod tests {
             .unwrap();
         assert_eq!(res_orion.len(), 1);
         assert_eq!(res_orion[0].message_id, MessageId::new("work:INBOX:900"));
+    }
+
+    #[tokio::test]
+    async fn pinned_messages_sort_first_and_vip_filter_and_search_work_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("plume-pin-vip-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(&dir.join("test.db")).unwrap();
+        let now = 1_767_000_000i64;
+
+        let acct = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(None, "me@work.example"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        store.upsert_account(acct).await.unwrap();
+
+        let older_vip = make_attachment_msg(
+            "work:INBOX:1",
+            "work",
+            "INBOX",
+            1,
+            "Quarterly Architecture Review",
+            Some("Lin"),
+            "lin@work.example",
+            now - 3600,
+            false,
+            vec![],
+        );
+        let newer_regular = make_attachment_msg(
+            "work:INBOX:2",
+            "work",
+            "INBOX",
+            2,
+            "Status Update",
+            Some("Bob"),
+            "bob@work.example",
+            now - 60,
+            false,
+            vec![],
+        );
+        store.upsert_message(older_vip).await.unwrap();
+        store.upsert_message(newer_regular).await.unwrap();
+
+        // Mark older message pinned and sender VIP
+        let pinned_summary = store
+            .set_message_flags(
+                MessageId::new("work:INBOX:1"),
+                MessageFlagsUpdate {
+                    pinned: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(pinned_summary.is_pinned);
+
+        let vip_pref = store
+            .set_sender_vip("LIN@work.example".to_owned(), true, now)
+            .await
+            .unwrap()
+            .expect("vip preference stored");
+        assert_eq!(vip_pref.is_vip, Some(true));
+
+        // 1. Unified inbox sorts pinned message before newer unpinned message
+        let listed = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                limit: 20,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id.as_str(), "work:INBOX:1");
+        assert!(listed[0].is_pinned);
+        assert!(listed[0].is_vip);
+
+        // 2. category_filter = "vip" and SmartFolderCounts.inbox_vip reflect VIP state
+        let vip_only = store
+            .list_messages(ListMessagesQuery {
+                smart_folder: Some(SmartFolder::UnifiedInbox),
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: Some("vip".to_owned()),
+                limit: 20,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(vip_only.len(), 1);
+        assert_eq!(vip_only[0].id.as_str(), "work:INBOX:1");
+
+        let (_, counts) = store.smart_folder_counts().await.unwrap();
+        assert_eq!(counts.inbox_vip, 1);
+
+        // 3. Search 2.0 supports both is:pinned and is:vip
+        let found = store
+            .search_messages("is:pinned is:vip".to_owned(), None, 20)
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id.as_str(), "work:INBOX:1");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

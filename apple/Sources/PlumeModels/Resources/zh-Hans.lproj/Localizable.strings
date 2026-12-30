@@ -75,6 +75,8 @@
 "action.clear_needs_reply" = "取消待回复";
 "action.remove_star" = "取消星标";
 "action.star" = "加星标";
+"action.pin" = "置顶邮件";
+"action.unpin" = "取消置顶";
 "action.snooze" = "稍后提醒";
 "action.snooze_help" = "稍后提醒 (H / ⇧⌘H)";
 "action.unsnooze" = "立即唤醒";
@@ -107,6 +109,8 @@
 "toast.batch_moved_to_inbox" = "已将 %lld 封邮件移回收件箱";
 "toast.moved_to_inbox" = "已移回收件箱";
 "toast.starred" = "已加星标";
+"toast.pinned" = "已置顶邮件";
+"toast.unpinned" = "已取消置顶";
 "toast.unstarred" = "已取消星标";
 "toast.sending_subject" = "正在发送「%@」...";
 "toast.sent" = "已发送";
@@ -730,6 +734,7 @@
 "density.picker" = "列表密度";
 "density.comfortable" = "舒适";
 "density.compact" = "紧凑";
+"date_group.pinned" = "已置顶";
 "date_group.today" = "今天";
 "date_group.yesterday" = "昨天";
 "date_group.this_week" = "本周";
@@ -957,6 +962,7 @@
 "search.chip.read" = "已读";
 "search.chip.starred" = "已星标";
 "search.chip.vip" = "VIP";
+"search.chip.pinned" = "已置顶";
 "search.chip.category" = "分类: %@";
 "search.chip.after" = "%@ 起";
 "search.chip.before" = "%@ 前";
@@ -980,6 +986,7 @@
 "search.filter.quick.has_attachment" = "含附件";
 "search.filter.quick.starred" = "已星标";
 "search.filter.quick.vip" = "VIP 发件人";
+"search.filter.quick.pinned" = "已置顶";
 "search.filter.quick.last_7_days" = "近 7 天";
 "search.filter.quick.from" = "发件人…";
 "search.filter.quick.from_prompt" = "按发件人筛选";

@@ -21,6 +21,8 @@ struct SidebarSyncActivityBar: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let hasContent = store.offlineQueue.totalCount > 0 || store.syncActivity != nil
+
         VStack(spacing: PlumeMetrics.space2) {
             if store.offlineQueue.totalCount > 0 {
                 offlineQueueIndicator(for: store.offlineQueue)
@@ -56,6 +58,7 @@ struct SidebarSyncActivityBar: View {
                                         .plumeFont(PlumeTypography.timestamp)
                                         .foregroundStyle(palette.inkSecondary)
                                         .contentTransition(.numericText())
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
 
@@ -85,33 +88,60 @@ struct SidebarSyncActivityBar: View {
                             }
 
                         case .partialFailure(let newCount, let failedCount, let totalCount, let summary):
-                            HStack(spacing: 6) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(palette.accentWarning)
-                                    .frame(width: 14, height: 14)
+                            let partialText = newCount > 0
+                                ? store.lf("sync.status.partial_failed_new", Int64(newCount), Int64(failedCount))
+                                : store.lf("sync.status.partial_failed", Int64(failedCount), Int64(totalCount))
+                            let retryAction: () -> Void = {
+                                if !activity.failedAccountIds.isEmpty {
+                                    Task { await store.retryFailedAccounts(activity.failedAccountIds) }
+                                } else {
+                                    Task { await store.syncAllAccounts() }
+                                }
+                            }
 
-                                Text(
-                                    newCount > 0
-                                        ? store.lf("sync.status.partial_failed_new", Int64(newCount), Int64(failedCount))
-                                        : store.lf("sync.status.partial_failed", Int64(failedCount), Int64(totalCount))
-                                )
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(1)
-                                .help(summary)
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(palette.accentWarning)
+                                        .frame(width: 14, height: 14)
 
-                                Spacer(minLength: PlumeMetrics.space1)
+                                    Text(partialText)
+                                        .plumeFont(PlumeTypography.caption)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(palette.inkPrimary)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
 
-                                retryButton {
-                                    if !activity.failedAccountIds.isEmpty {
-                                        Task { await store.retryFailedAccounts(activity.failedAccountIds) }
-                                    } else {
-                                        Task { await store.syncAllAccounts() }
+                                    Spacer(minLength: PlumeMetrics.space1)
+
+                                    retryButton(action: retryAction)
+                                }
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(palette.accentWarning)
+                                            .frame(width: 14, height: 14)
+
+                                        Text(partialText)
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
+
+                                        Spacer(minLength: 0)
+                                    }
+
+                                    HStack {
+                                        Spacer(minLength: 0)
+                                        retryButton(action: retryAction)
                                     }
                                 }
                             }
+                            .help(summary)
 
                         case .failed(let message):
                             HStack(spacing: 6) {
@@ -143,11 +173,10 @@ struct SidebarSyncActivityBar: View {
                     }
                 }
                 .padding(.horizontal, PlumeMetrics.space2)
-                .padding(.bottom, PlumeMetrics.space2)
                 .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
         }
-        .padding(.top, (store.offlineQueue.totalCount > 0 || store.syncActivity != nil) ? PlumeMetrics.space1 + 2 : 0)
+        .padding(.top, hasContent ? PlumeMetrics.space2 : 0)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.syncActivity)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.offlineQueue.totalCount)
     }
@@ -265,7 +294,6 @@ struct SidebarSyncActivityBar: View {
             }
             .help(presentation.fullSummary)
             .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.bottom, store.syncActivity == nil ? PlumeMetrics.space2 : 0)
             .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
         }
     }
@@ -307,6 +335,7 @@ struct SidebarSyncActivityBar: View {
                 )
         }
         .buttonStyle(PlumePressButtonStyle())
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func tintColor(for phase: SyncActivityState.Phase) -> Color? {

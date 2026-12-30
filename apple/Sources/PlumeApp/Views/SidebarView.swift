@@ -114,7 +114,7 @@ struct SidebarView: View {
             // Single exact titlebar clearance (52pt toolbar + 4pt breathing room)
             // matching the middle column's search bar alignment without double inset.
             .padding(.top, 56)
-            .padding(.bottom, PlumeMetrics.space2)
+            .padding(.bottom, PlumeMetrics.space3)
         }
         .ignoresSafeArea(.container, edges: .top)
         .scrollIndicators(.automatic)
@@ -716,11 +716,11 @@ struct SidebarView: View {
 
     private var sidebarFooter: some View {
         VStack(spacing: 0) {
-            SidebarSyncActivityBar(store: store)
-
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
+
+            SidebarSyncActivityBar(store: store)
 
             HStack(spacing: PlumeMetrics.space2) {
                 Circle()
@@ -784,14 +784,15 @@ struct SidebarView: View {
             }
             .padding(.horizontal, PlumeMetrics.space3)
             .padding(.vertical, PlumeMetrics.space2)
-            .background {
-                if reduceTransparency {
-                    palette.canvasSidebar
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-                }
+        }
+        .background {
+            if reduceTransparency {
+                palette.canvasSidebar
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
             }
         }
+        .clipShape(Rectangle())
     }
 
     // MARK: - Helpers

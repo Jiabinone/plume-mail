@@ -377,7 +377,7 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
         blocked_tracker_count: 0,
         tracker_hosts: Vec::new(),
     });
-    if let Ok(Some(policy)) = resolve_domain_policy_for_sender(&tx, &input.from_addr) {
+    if let Some(policy) = resolve_domain_policy_for_sender(&tx, &input.from_addr)? {
         apply_domain_trust_policy(&mut security_report, Some(&policy));
     }
     let auth_spf_col = (parsed_auth.spf != AuthCheckStatus::None).then_some(parsed_auth.spf.as_str());
@@ -14366,5 +14366,59 @@ mod tests {
         // Delete policy
         assert!(delete_domain_policy(&mut conn, "promo.partner.com").unwrap());
         assert!(!delete_domain_policy(&mut conn, "promo.partner.com").unwrap());
+    }
+
+    #[test]
+    fn upsert_message_propagates_domain_policy_sqlite_error() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let make_input = |uid: u32, from_addr: &str| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<policy-err-{uid}@example.com>")),
+            thread_id: format!("thread-policy-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Policy test".to_owned(),
+            from_name: Some("Sender".to_owned()),
+            from_addr: from_addr.to_owned(),
+            to: vec![EmailAddress::new(None, "me@example.com")],
+            cc: vec![],
+            date_ts: 1_735_276_800,
+            snippet: "Hello".to_owned(),
+            text_body: "Hello world".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
+            raw_size: 128,
+        };
+
+        // Invalid sender domain still returns Ok(None) from resolve_domain_policy_for_sender
+        upsert_message(&mut conn, &make_input(1, "not-a-valid-domain")).unwrap();
+
+        // Simulate a SQLite error inside resolve_domain_policy_for_sender by dropping domain_policies
+        conn.execute("DROP TABLE domain_policies", []).unwrap();
+        let err = upsert_message(&mut conn, &make_input(2, "alice@partner.com")).unwrap_err();
+        assert!(
+            matches!(err, crate::StoreError::Sqlite(_)),
+            "expected SQLite error propagation, got: {err:?}"
+        );
     }
 }

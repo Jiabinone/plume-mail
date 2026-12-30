@@ -363,7 +363,7 @@ struct ComposeWindowView: View {
                 localeCode: store.effectiveLocaleCode,
                 showDemoSampleButton: store.isDemoMode,
                 onModeChanged: { newMode in
-                    if !(store.isDemoMode && ProcessInfo.processInfo.environment["PLUME_DEMO_MARKDOWN"] == "1") {
+                    if ComposeFormatPreferenceStore.shouldPersistModeChange(isDemoMode: store.isDemoMode) {
                         formatPreferenceStore.saveDefaultMode(newMode)
                     }
                     if newMode == .plain && previewLayout == .preview {

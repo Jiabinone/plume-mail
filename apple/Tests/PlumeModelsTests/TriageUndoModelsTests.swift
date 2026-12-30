@@ -344,5 +344,56 @@ private func makeIsolatedDefaults(prefix: String) -> (defaults: UserDefaults, su
     #expect(progress.revertTriaged(count: remainingRevert, on: now) == 0)
 }
 
+@Test func triageUndoNeedsReplyRestorationIntentForArchiveDeleteAndMoveSnapshots() {
+    let items = [
+        TriageUndoItemSnapshot(
+            messageId: "m-reply-1",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: true,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: "t-1",
+            wasNeedsReply: true
+        ),
+        TriageUndoItemSnapshot(
+            messageId: "m-normal",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: true,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: "t-2",
+            wasNeedsReply: false
+        ),
+        TriageUndoItemSnapshot(
+            messageId: "m-reply-2",
+            accountId: "a1",
+            previousFolder: "VIP",
+            wasRead: false,
+            wasStarred: true,
+            wasMuted: false,
+            threadId: "t-3",
+            wasNeedsReply: true
+        ),
+    ]
+
+    for kind in [TriageUndoActionKind.archive, .delete, .move(toFolder: "Projects")] {
+        let entry = TriageUndoEntry(kind: kind, items: items)
+
+        // Full move-back restore: only items with wasNeedsReply == true are restored in original order
+        let allMovedBack = Set(items.map(\.messageId))
+        #expect(entry.needsReplyRestorationIds(forRestoredMessageIds: allMovedBack) == ["m-reply-1", "m-reply-2"])
+
+        // Partial move-back restore (e.g. VIP folder failed): only successfully moved-back items get needsReply restored
+        let partialMovedBack: Set<String> = ["m-reply-1", "m-normal"]
+        #expect(entry.needsReplyRestorationIds(forRestoredMessageIds: partialMovedBack) == ["m-reply-1"])
+
+        // Zero items moved back: no needsReply flags should be restored
+        #expect(entry.needsReplyRestorationIds(forRestoredMessageIds: []).isEmpty)
+    }
+}
+
+
 
 

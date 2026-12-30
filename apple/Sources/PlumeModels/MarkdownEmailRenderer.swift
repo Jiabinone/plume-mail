@@ -37,6 +37,13 @@ public final class ComposeFormatPreferenceStore: @unchecked Sendable {
     public func saveDefaultMode(_ mode: ComposeFormatMode) {
         userDefaults.set(mode.rawValue, forKey: Self.defaultModeKey)
     }
+
+    public static func shouldPersistModeChange(
+        isDemoMode: Bool,
+        commandLineArguments: [String] = CommandLine.arguments
+    ) -> Bool {
+        !(isDemoMode || commandLineArguments.contains("--demo"))
+    }
 }
 
 // MARK: - Formatting Actions & Pure Editing Helper
@@ -89,7 +96,9 @@ public enum MarkdownFormattingHelper {
         if let selection,
            selection.location != NSNotFound,
            selection.location >= 0,
-           selection.location + selection.length <= nsText.length {
+           selection.length >= 0,
+           selection.location <= nsText.length,
+           selection.length <= nsText.length - selection.location {
             return applyWithValidSelection(action, to: text, nsText: nsText, selection: selection)
         }
         return applyAtEnd(action, to: text)

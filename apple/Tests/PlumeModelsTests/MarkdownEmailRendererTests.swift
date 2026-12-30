@@ -178,6 +178,29 @@ import Testing
     #expect(listed.text == "- Alpha\n- Beta")
 }
 
+@Test func formattingHelperSafelyHandlesNegativeLengthOutOfBoundsAndOverflowRanges() {
+    let sample = "Hello world"
+    let invalidRanges: [NSRange] = [
+        NSRange(location: 2, length: -1),
+        NSRange(location: 0, length: -5),
+        NSRange(location: -1, length: 2),
+        NSRange(location: NSNotFound, length: 0),
+        NSRange(location: 100, length: 0),
+        NSRange(location: 5, length: 50),
+        NSRange(location: Int.max, length: 1),
+        NSRange(location: 1, length: Int.max),
+        NSRange(location: Int.max, length: Int.max),
+    ]
+
+    let expectedBold = MarkdownFormattingHelper.apply(.bold, to: sample, selection: nil)
+    let expectedBullet = MarkdownFormattingHelper.apply(.bulletList, to: sample, selection: nil)
+
+    for range in invalidRanges {
+        #expect(MarkdownFormattingHelper.apply(.bold, to: sample, selection: range) == expectedBold)
+        #expect(MarkdownFormattingHelper.apply(.bulletList, to: sample, selection: range) == expectedBullet)
+    }
+}
+
 // MARK: - Preference Store Tests
 
 @Test func formatPreferenceStorePersistsModeInIsolatedUserDefaults() throws {
@@ -194,6 +217,25 @@ import Testing
 
     reloaded.saveDefaultMode(.plain)
     #expect(store.loadDefaultMode() == .plain)
+}
+
+@Test func formatPreferenceStoreSkipsPersistenceInDemoSessions() {
+    #expect(!ComposeFormatPreferenceStore.shouldPersistModeChange(
+        isDemoMode: true,
+        commandLineArguments: ["PlumeApp"]
+    ))
+    #expect(!ComposeFormatPreferenceStore.shouldPersistModeChange(
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp", "--demo"]
+    ))
+    #expect(!ComposeFormatPreferenceStore.shouldPersistModeChange(
+        isDemoMode: true,
+        commandLineArguments: ["PlumeApp", "--demo"]
+    ))
+    #expect(ComposeFormatPreferenceStore.shouldPersistModeChange(
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp", "--lang", "en"]
+    ))
 }
 
 // MARK: - Rich Send Payload Encoding Tests

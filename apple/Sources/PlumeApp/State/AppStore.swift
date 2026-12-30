@@ -2441,12 +2441,22 @@ final class AppStore {
                 }
                 byFolder[item.previousFolder, default: []].append(item.messageId)
             }
+            var movedBackIds: Set<String> = []
             for folder in folderOrder {
                 let ids = byFolder[folder] ?? []
                 guard !ids.isEmpty else { continue }
                 do {
                     _ = try await client.batchMoveMessages(messageIds: ids, toFolder: folder)
                     succeededCount += ids.count
+                    movedBackIds.formUnion(ids)
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+            let restoreNeedsReplyIds = entry.needsReplyRestorationIds(forRestoredMessageIds: movedBackIds)
+            if !restoreNeedsReplyIds.isEmpty {
+                do {
+                    _ = try await client.batchSetFlags(messageIds: restoreNeedsReplyIds, needsReply: true)
                 } catch {
                     errors.append(error.localizedDescription)
                 }

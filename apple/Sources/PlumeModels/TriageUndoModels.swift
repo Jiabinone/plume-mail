@@ -81,6 +81,14 @@ public struct TriageUndoEntry: Identifiable, Sendable, Equatable {
         }
     }
 
+    /// Returns the message IDs (preserving entry order) whose `needsReply` flag must be
+    /// restored after moving messages back to their previous folders during undo.
+    public func needsReplyRestorationIds(forRestoredMessageIds restoredIds: Set<String>) -> [String] {
+        items.compactMap { item in
+            item.wasNeedsReply && restoredIds.contains(item.messageId) ? item.messageId : nil
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         kind: TriageUndoActionKind,

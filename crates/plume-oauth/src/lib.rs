@@ -348,7 +348,9 @@ pub async fn accept_loopback_code(
             }
         }
 
-        let ok_html = err_code.is_none() && code.is_some();
+        let ok_html = err_code.is_none()
+            && code.is_some()
+            && state.as_deref() == Some(expected_state);
         let response_body = if ok_html {
             "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Plume Mail authorization complete</h2><p>You may close this tab and return to Plume Mail.</p></body></html>"
         } else {
@@ -457,6 +459,42 @@ mod tests {
 
         let code = server.await.unwrap().unwrap();
         assert_eq!(code, "auth-code-99");
+    }
+
+    #[tokio::test]
+    async fn loopback_listener_rejects_state_mismatch_with_failure_html() {
+        let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
+        let server = tokio::spawn(async move {
+            accept_loopback_code(listener, "expected-state-123", std::time::Duration::from_secs(5))
+                .await
+        });
+
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        client
+            .write_all(
+                b"GET /callback?code=auth-code-99&state=wrong-state-999 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut resp = Vec::new();
+        let _ = client.read_to_end(&mut resp).await.unwrap();
+        let resp_str = String::from_utf8_lossy(&resp);
+        assert!(
+            resp_str.contains("Authorization did not complete"),
+            "expected failure HTML on state mismatch, got: {resp_str}"
+        );
+        assert!(
+            !resp_str.contains("Plume Mail authorization complete"),
+            "must not return success HTML on state mismatch, got: {resp_str}"
+        );
+
+        let err = server.await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, CoreError::Auth(ref msg) if msg.contains("state mismatch")),
+            "expected Auth state mismatch error, got: {err:?}"
+        );
     }
 
     #[tokio::test]

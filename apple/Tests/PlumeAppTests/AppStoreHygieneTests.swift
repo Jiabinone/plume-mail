@@ -193,11 +193,10 @@ private final class ConcurrentRpcServer: @unchecked Sendable {
     let socketPath: String
     private let listenFd: Int32
     private let thread: Thread
-    private let stopLock = NSLock()
-    private var stopped = false
 
     init(
         label: String,
+        eventPayloads: [Data] = [],
         handler: @escaping @Sendable (_ method: String, _ params: [String: AnyCodableValue], _ reqId: String) -> Data
     ) throws {
         self.socketPath = makeHygieneTestSocketPath(label)
@@ -214,6 +213,18 @@ private final class ConcurrentRpcServer: @unchecked Sendable {
                     defer { Darwin.close(conn) }
                     guard let reqData = readLineHygieneBytes(fd: conn),
                           let req = try? JSONDecoder().decode(RpcRequestEnvelope.self, from: reqData) else {
+                        return
+                    }
+                    if req.method == "events.subscribe" {
+                        let ack = Data("{\"id\":\"\(req.id)\",\"result\":{\"subscribed\":true}}\n".utf8)
+                        writeAllHygieneBytes(fd: conn, data: ack)
+                        for var payload in eventPayloads {
+                            payload.append(0x0A)
+                            writeAllHygieneBytes(fd: conn, data: payload)
+                        }
+                        while !box.isStopped {
+                            Thread.sleep(forTimeInterval: 0.02)
+                        }
                         return
                     }
                     var resp = handler(req.method, req.params ?? [:], req.id)
@@ -418,6 +429,116 @@ struct AppStoreHygieneTests {
         #expect(store.hasActiveTransientTimerTasks)
         store.disconnect()
         #expect(store.isConnected == false)
+        #expect(!store.hasActiveTransientTimerTasks)
+    }
+
+    @Test @MainActor func refreshAllRestartsEventLoopAfterDisconnectAndRecovery() async throws {
+        let store = await makeTestStore(socketPath: "/tmp/plume-nonexistent-\(UUID().uuidString).sock")
+        defer { store.disconnect() }
+
+        // 1. Trigger a failed refreshAll() so disconnect() cancels eventTask and marks offline.
+        await store.refreshAll()
+        #expect(store.isConnected == false)
+        #expect(!store.hasActiveEventLoop)
+
+        // 2. Stand up a live local Unix socket server that serves refreshAll() RPCs and pushes a counts_updated event.
+        let encoder = JSONEncoder()
+        let eventJson = Data(#"{"type":"counts_updated","total_unread":42,"smart_counts":{"unified_inbox":42,"needs_reply":0,"follow_up":0,"snoozed":0,"verification_codes":0,"starred":0,"scheduled":0,"drafts":0,"temp_mail":0,"subscriptions":0,"attachments":0,"inbox_primary":42,"inbox_vip":0,"inbox_updates":0,"inbox_promotions":0}}"#.utf8)
+        let server = try ConcurrentRpcServer(label: "event-loop-recovery", eventPayloads: [eventJson]) { method, _, reqId in
+            switch method {
+            case "status":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"version\":\"0.1.0-test\",\"pid\":1,\"uptime_secs\":10,\"demo_mode\":false,\"socket_path\":null,\"http_listen\":null,\"account_count\":0,\"total_unread\":1,\"smart_counts\":{\"unified_inbox\":1,\"needs_reply\":0,\"follow_up\":0,\"snoozed\":0,\"verification_codes\":0,\"starred\":0,\"scheduled\":0,\"drafts\":0,\"temp_mail\":0,\"subscriptions\":0,\"attachments\":0,\"inbox_primary\":1,\"inbox_vip\":0,\"inbox_updates\":0,\"inbox_promotions\":0}}}".utf8)
+            case "get_settings":
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: AppSettings()))) ?? Data()
+            case "offline_queue.list":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"pending_count\":0,\"failed_count\":0,\"items\":[]}}".utf8)
+            case "accounts.list", "folders.list", "accounts.presets", "otp.list",
+                 "privacy.list_trusted", "sender_prefs.list", "rules.list",
+                 "saved_searches.list", "templates.list", "labels.list",
+                 "tempmail.list", "outbox.list", "messages.list":
+                return Data("{\"id\":\"\(reqId)\",\"result\":[]}".utf8)
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        // 3. Switch to the live socket and call refreshAll(); connection and event loop must both recover.
+        await store.client.updateConfig(.localSocket(path: server.socketPath))
+        await store.refreshAll()
+        #expect(store.isConnected == true)
+        #expect(store.hasActiveEventLoop == true)
+
+        // 4. Wait for the pushed DaemonEvent.countsUpdated(totalUnread: 42) to arrive via the restarted event loop.
+        let deadline = Date().addingTimeInterval(2.0)
+        while store.totalUnread != 42 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.totalUnread == 42)
+    }
+
+    @Test @MainActor func transientTimerHandlesClearOnCancellationAndNaturalCompletion() async throws {
+        // Part A: Cancelling syncDismissTask via handleEvent clears syncDismissTask to nil.
+        let offlineStore = await makeTestStore(socketPath: "/tmp/plume-nonexistent-\(UUID().uuidString).sock")
+        defer { offlineStore.disconnect() }
+        offlineStore.isConnected = false
+        await offlineStore.syncAllAccounts()
+        #expect(offlineStore.hasActiveTransientTimerTasks)
+
+        offlineStore.handleEvent(.accountStateChanged(accountId: "acct-1", state: .syncing, error: nil))
+        #expect(!offlineStore.hasActiveTransientTimerTasks)
+
+        // Re-arm syncDismissTask and cancel via syncProgress event for an actively syncing account.
+        offlineStore.isConnected = false
+        offlineStore.syncingAccountIds.removeAll()
+        offlineStore.syncActivity = nil
+        await offlineStore.syncAllAccounts()
+        #expect(offlineStore.hasActiveTransientTimerTasks)
+
+        offlineStore.syncingAccountIds.insert("acct-1")
+        offlineStore.handleEvent(.syncProgress(
+            accountId: "acct-1",
+            folder: "INBOX",
+            synced: 1,
+            folderDisplayName: "Inbox",
+            completedFolders: 0,
+            totalFolders: 1,
+            phase: "syncing_folder"
+        ))
+        #expect(!offlineStore.hasActiveTransientTimerTasks)
+
+        // Part B: Natural completion of autoSummarizeTask clears its handle so hasActiveTransientTimerTasks returns to false.
+        let encoder = JSONEncoder()
+        let server = try ConcurrentRpcServer(label: "auto-summarize-clear") { method, params, reqId in
+            let msgId = params["message_id"]?.stringValue ?? "msg-sum"
+            switch method {
+            case "messages.read":
+                let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "Short body for summary", remoteAllowed: false)
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
+            case "messages.thread":
+                let thread = [makeSummary(id: msgId, threadId: "t-\(msgId)", subject: "Subject \(msgId)")]
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: thread))) ?? Data()
+            case "ai.summarize":
+                let res = AiSummaryResult(tldr: "Quick summary", bulletPoints: ["Point 1"])
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: res))) ?? Data()
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        defer { store.disconnect() }
+        store.settings.ai.enabled = true
+        store.settings.ai.autoSummarize = true
+        store.selectSingleMessage("msg-sum")
+        await store.loadMessageDetail(id: "msg-sum", allowRemote: false)
+        #expect(store.hasActiveTransientTimerTasks)
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while store.hasActiveTransientTimerTasks && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         #expect(!store.hasActiveTransientTimerTasks)
     }
 

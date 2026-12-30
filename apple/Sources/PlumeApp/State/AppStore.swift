@@ -1186,6 +1186,7 @@ final class AppStore {
     func syncAccount(_ id: String) async {
         guard !isBatchSyncingAll, !syncingAccountIds.contains(id) else { return }
         syncDismissTask?.cancel()
+        syncDismissTask = nil
         let acctLabel = accounts.first(where: { $0.id == id })?.displayName
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             syncingAccountIds.insert(id)
@@ -1254,6 +1255,7 @@ final class AppStore {
     private func syncAccountsBatch(_ targetAccounts: [AccountInfo]) async {
         guard !isSyncing else { return }
         syncDismissTask?.cancel()
+        syncDismissTask = nil
 
         if targetAccounts.isEmpty || !isConnected {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
@@ -1459,6 +1461,10 @@ final class AppStore {
                 }
             }
         }
+    }
+
+    var hasActiveEventLoop: Bool {
+        eventTask != nil
     }
 
     var hasActiveTransientTimerTasks: Bool {
@@ -2022,6 +2028,9 @@ final class AppStore {
                 tempMessages = (try? await client.listTempMessages(aliasId: firstAlias.id)) ?? []
             }
             await loadMessages()
+            if isConnected, eventTask == nil {
+                startEventLoop()
+            }
         } catch {
             disconnect()
             statusError = error.localizedDescription
@@ -2320,6 +2329,11 @@ final class AppStore {
                 )
                 if resolved.shouldAutoTranslate {
                     autoTranslateTask = Task { [weak self] in
+                        defer {
+                            if let self, !Task.isCancelled, self.loadMessageDetailGeneration == generation {
+                                self.autoTranslateTask = nil
+                            }
+                        }
                         try? await Task.sleep(nanoseconds: 180_000_000)
                         guard let self,
                               !Task.isCancelled,
@@ -2346,6 +2360,11 @@ final class AppStore {
                generation == loadMessageDetailGeneration,
                selectedMessageId == id {
                 autoSummarizeTask = Task { [weak self] in
+                    defer {
+                        if let self, !Task.isCancelled, self.loadMessageDetailGeneration == generation {
+                            self.autoSummarizeTask = nil
+                        }
+                    }
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     guard let self,
                           !Task.isCancelled,
@@ -2454,6 +2473,7 @@ final class AppStore {
         triageUndoDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled, let self else { return }
+            defer { self.triageUndoDismissTask = nil }
             if self.activeTriageUndoEntry?.id == entryId {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: self.shouldReduceMotion) {
                     self.activeTriageUndoEntry = nil
@@ -5342,7 +5362,7 @@ final class AppStore {
         }
     }
 
-    private func handleEvent(_ event: DaemonEvent) {
+    func handleEvent(_ event: DaemonEvent) {
         switch event {
         case .countsUpdated(let unread, let counts):
             totalUnread = unread
@@ -5401,6 +5421,7 @@ final class AppStore {
             }
             if state == .syncing {
                 syncDismissTask?.cancel()
+                syncDismissTask = nil
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                     syncingAccountIds.insert(accountId)
                     if !isBatchSyncingAll, syncActivity == nil || syncActivity?.phase != .syncing {
@@ -5475,6 +5496,7 @@ final class AppStore {
             let sameAccount = syncActivity?.accountId == accountId && syncActivity?.phase == .syncing
             let nextFraction = sameAccount ? max(syncActivity?.progressFraction ?? 0, computedFraction) : computedFraction
             syncDismissTask?.cancel()
+            syncDismissTask = nil
             PlumeMotion.perform(Animation.easeOut(duration: 0.22), reduceMotion: shouldReduceMotion) {
                 syncingAccountIds.insert(accountId)
                 syncActivity = SyncActivityState(

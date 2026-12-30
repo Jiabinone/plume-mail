@@ -1,5 +1,41 @@
+import AppKit
 import PlumeModels
 import SwiftUI
+
+private final class WeakQuickReplyWindowBox {
+    weak var window: NSWindow?
+}
+
+private struct QuickReplyWindowObserver: NSViewRepresentable {
+    let windowBox: WeakQuickReplyWindowBox
+
+    private final class ObserverView: NSView {
+        weak var windowBox: WeakQuickReplyWindowBox?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            windowBox?.window = window
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ObserverView()
+        view.windowBox = windowBox
+        windowBox.window = view.window
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let observer = nsView as? ObserverView {
+            observer.windowBox = windowBox
+        }
+        windowBox.window = nsView.window
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        (nsView as? ObserverView)?.windowBox?.window = nil
+    }
+}
 
 struct QuickReplyBarView: View {
     @Bindable var store: AppStore
@@ -16,6 +52,9 @@ struct QuickReplyBarView: View {
     @State private var lastUsedTemplateId: String? = nil
     @State private var isCollapsedHovering: Bool = false
     @State private var launchExpandedMessageId: String? = nil
+    @State private var isViewMounted: Bool = false
+    @State private var pendingFocusWorkItem: DispatchWorkItem? = nil
+    @State private var windowBox = WeakQuickReplyWindowBox()
     @FocusState private var isEditorFocused: Bool
 
     private var messageId: String {
@@ -127,10 +166,19 @@ struct QuickReplyBarView: View {
             .padding(.vertical, 10)
         }
         .background(palette.canvasDetail)
+        .background(QuickReplyWindowObserver(windowBox: windowBox))
         .onAppear {
+            isViewMounted = true
             syncExpansionForCurrentMessage(consumeLaunchFlag: true)
         }
+        .onDisappear {
+            isViewMounted = false
+            pendingFocusWorkItem?.cancel()
+            pendingFocusWorkItem = nil
+        }
         .onChange(of: messageId) { _, _ in
+            pendingFocusWorkItem?.cancel()
+            pendingFocusWorkItem = nil
             replyAll = false
             lastUsedTemplateId = nil
             isSending = false
@@ -496,6 +544,8 @@ struct QuickReplyBarView: View {
         } else {
             isExpanded = shouldStayExpanded
             if !shouldStayExpanded {
+                pendingFocusWorkItem?.cancel()
+                pendingFocusWorkItem = nil
                 isEditorFocused = false
             }
         }
@@ -509,12 +559,12 @@ struct QuickReplyBarView: View {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             isExpanded = true
         }
-        DispatchQueue.main.async {
-            isEditorFocused = true
-        }
+        scheduleEditorFocus()
     }
 
     private func collapseEditor() {
+        pendingFocusWorkItem?.cancel()
+        pendingFocusWorkItem = nil
         launchExpandedMessageId = nil
         isEditorFocused = false
         showTemplatesPopover = false
@@ -527,8 +577,27 @@ struct QuickReplyBarView: View {
         let rendered = ReplyTemplateRenderer.render(body: template.body, context: templateContext)
         draftBinding.wrappedValue = ReplyTemplateRenderer.insertRendered(rendered, into: draftText)
         lastUsedTemplateId = template.id
-        DispatchQueue.main.async {
+        scheduleEditorFocus()
+    }
+
+    private func scheduleEditorFocus() {
+        pendingFocusWorkItem?.cancel()
+        let targetMessageId = messageId
+        var workItem: DispatchWorkItem?
+        workItem = DispatchWorkItem { [weak windowBox] in
+            guard let workItem, !workItem.isCancelled else { return }
+            guard isViewMounted,
+                  isExpanded,
+                  messageId == targetMessageId,
+                  let window = windowBox?.window,
+                  window.isVisible else {
+                return
+            }
             isEditorFocused = true
+        }
+        pendingFocusWorkItem = workItem
+        if let workItem {
+            DispatchQueue.main.async(execute: workItem)
         }
     }
 

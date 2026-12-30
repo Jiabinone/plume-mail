@@ -813,6 +813,7 @@ struct ComposeWindowView: View {
                         Text(store.l("ai.stream.drafting"))
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.accentAi)
+                            .lineLimit(1)
                         Button {
                             store.cancelActiveDraftStream()
                         } label: {
@@ -822,6 +823,7 @@ struct ComposeWindowView: View {
                                 Text(store.l("ai.stream.stop"))
                                     .plumeFont(PlumeTypography.timestamp)
                                     .fontWeight(.medium)
+                                    .lineLimit(1)
                             }
                             .foregroundStyle(palette.accentAi)
                             .padding(.horizontal, 7)
@@ -961,6 +963,7 @@ struct ComposeWindowView: View {
                 Text(store.l("compose.templates.button"))
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
+                    .lineLimit(1)
             }
             .foregroundStyle(isActive ? palette.accentPrimary : palette.inkPrimary)
             .padding(.horizontal, 8.5)
@@ -1179,6 +1182,7 @@ struct ComposeWindowView: View {
                 Text(store.l("compose.send"))
                     .plumeFont(PlumeTypography.callout)
                     .fontWeight(.semibold)
+                    .lineLimit(1)
             }
             .foregroundStyle(
                 isDisabled
@@ -1239,6 +1243,7 @@ struct ComposeWindowView: View {
                 Text(store.l("compose.schedule"))
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(isDisabled ? palette.inkSecondary : palette.inkTertiary)
@@ -1329,6 +1334,7 @@ struct ComposeWindowView: View {
                 Text(store.l("compose.polish.button"))
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(isPolishActive ? palette.accentAi.opacity(0.85) : palette.inkTertiary)
@@ -1665,6 +1671,7 @@ struct ComposeWindowView: View {
                 Text(store.l("compose.translate.button"))
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(isTranslateActive ? palette.accentPrimary.opacity(0.85) : palette.inkTertiary)
@@ -2632,12 +2639,22 @@ struct ComposeWindowView: View {
         scheduleDraftAutosave()
 
         if let textView = activeTextView, let newRange = result.selectedRange {
-            DispatchQueue.main.async {
+            let expectedWindow = textView.window
+            let selectionWorkItem = DispatchWorkItem { [weak textView, weak expectedWindow] in
+                guard let textView,
+                      textView.superview != nil,
+                      textView.isEditable,
+                      let window = textView.window,
+                      expectedWindow == nil || window === expectedWindow,
+                      window.isVisible else {
+                    return
+                }
                 let len = (textView.string as NSString).length
                 if newRange.location <= len, newRange.location + newRange.length <= len {
                     textView.setSelectedRange(newRange)
                 }
             }
+            DispatchQueue.main.async(execute: selectionWorkItem)
         }
     }
 
@@ -3227,21 +3244,63 @@ private struct PlumeRecipientFlowLayout: Layout {
 private struct ComposeWindowChromeBridge: NSViewRepresentable {
     let isDark: Bool
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            applyChrome(to: view.window)
+    final class Coordinator {
+        var pendingChromeWorkItem: DispatchWorkItem?
+    }
+
+    private final class ChromeBridgeView: NSView {
+        var isDark: Bool = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            ComposeWindowChromeBridge.applyChrome(to: window, isDark: isDark)
         }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ChromeBridgeView()
+        view.isDark = isDark
+        scheduleChromeUpdate(for: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            applyChrome(to: nsView.window)
+        if let bridgeView = nsView as? ChromeBridgeView {
+            bridgeView.isDark = isDark
+        }
+        scheduleChromeUpdate(for: nsView, coordinator: context.coordinator)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.pendingChromeWorkItem?.cancel()
+        coordinator.pendingChromeWorkItem = nil
+    }
+
+    private func scheduleChromeUpdate(for view: NSView, coordinator: Coordinator) {
+        coordinator.pendingChromeWorkItem?.cancel()
+        let currentIsDark = isDark
+        var workItem: DispatchWorkItem?
+        workItem = DispatchWorkItem { [weak view] in
+            guard let workItem, !workItem.isCancelled else { return }
+            guard let view,
+                  view.superview != nil,
+                  let window = view.window,
+                  window.isVisible else {
+                return
+            }
+            Self.applyChrome(to: window, isDark: currentIsDark)
+        }
+        coordinator.pendingChromeWorkItem = workItem
+        if let workItem {
+            DispatchQueue.main.async(execute: workItem)
         }
     }
 
-    private func applyChrome(to window: NSWindow?) {
+    private static func applyChrome(to window: NSWindow?, isDark: Bool) {
         guard let window else { return }
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden

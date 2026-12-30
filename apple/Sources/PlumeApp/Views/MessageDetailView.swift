@@ -722,11 +722,7 @@ struct MessageDetailView: View {
 
             if isTranslationExpanded {
                 inlineTranslationCapsule(detail)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing))
-                    )
+                    .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
             } else {
                 PlumeIconButton(
                     systemImage: "translate",
@@ -749,11 +745,7 @@ struct MessageDetailView: View {
 
             if isAiExpanded {
                 inlineAiCapsule(detail)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing))
-                    )
+                    .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
             } else {
                 PlumeIconButton(
                     systemImage: "sparkles",
@@ -3210,10 +3202,12 @@ struct MessageDetailView: View {
         }
         let relativeSendAt: String? = sendAtDate.flatMap { date in
             guard date.timeIntervalSinceNow > 60 else { return nil }
-            let formatter = RelativeDateTimeFormatter()
-            formatter.locale = store.effectiveLocale
-            formatter.unitsStyle = .short
-            return formatter.localizedString(for: date, relativeTo: Date())
+            return PlumeRelativeTimeFormatter.string(
+                for: date,
+                relativeTo: Date(),
+                localeCode: store.effectiveLocaleCode,
+                unitsStyle: .short
+            )
         }
         let formattedCreatedAt = Date(timeIntervalSince1970: TimeInterval(item.createdAtTs)).formatted(
             Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)

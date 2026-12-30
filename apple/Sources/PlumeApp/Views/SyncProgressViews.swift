@@ -392,17 +392,46 @@ private struct SyncProgressTrack: View {
                         .frame(width: barWidth)
                         .offset(x: pulseActive ? geo.size.width - barWidth : 0)
                         .onAppear {
-                            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
-                                pulseActive = true
-                            }
+                            startPulseIfAllowed()
                         }
                         .onDisappear {
-                            pulseActive = false
+                            stopPulseImmediately()
                         }
                 }
             }
         }
         .frame(height: height)
         .clipShape(Capsule())
+        .onChange(of: reduceMotion) { _, isReduced in
+            if isReduced {
+                stopPulseImmediately()
+            } else if fraction == nil {
+                startPulseIfAllowed()
+            }
+        }
+        .onChange(of: fraction == nil) { _, isIndeterminate in
+            if !isIndeterminate {
+                stopPulseImmediately()
+            } else if !reduceMotion {
+                startPulseIfAllowed()
+            }
+        }
+    }
+
+    private func startPulseIfAllowed() {
+        guard !reduceMotion, fraction == nil else {
+            stopPulseImmediately()
+            return
+        }
+        guard !pulseActive else { return }
+        withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+            pulseActive = true
+        }
+    }
+
+    private func stopPulseImmediately() {
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            pulseActive = false
+        }
     }
 }

@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 11,
+  "last_completed_wave": 12,
   "delivered": [
     {
       "wave": 2,
@@ -110,6 +110,27 @@
       "title": "Reader Formatter Reuse, Reduce-Motion Progress Hygiene & Cancellable Focus/Layout Polish",
       "commit_sha": "4a5e63332574e2fa872039090680fb2a5785aa4a",
       "summary": "完成 Wave 9 Ticket 03（swift-view-motion-formatter-and-dispatch-hygiene-01）：1) 在 MessageDetailView 中用 PlumeRelativeTimeFormatter.string(..., unitsStyle: .short) 替换内联 RelativeDateTimeFormatter()，并统一顶部胶囊转场为 PlumeMotion.scaleRevealTransition；2) 在 SyncProgressViews（SyncProgressTrack）中为脉冲动画补充 reduceMotion 实时响应（onChange(of: reduceMotion) / onChange(of: fraction == nil) / onAppear 守卫）与无动画事务重置；3) 在 ComposeWindowView 与 QuickReplyBarView 中将主队列选区/窗口样式/编辑器焦点派发改为弱引用与可取消 DispatchWorkItem 并校验窗口可见性与视图挂载状态，同时为写信底部工具栏按钮标签补充 lineLimit(1)；4) 按 TDD 先写失败测试 Wave9ViewHygieneTests 后实现通过，全部 Swift 单元测试、app 打包与 Zero-Hijack Peekaboo + decision-gate UI QA 均通过。"
+    },
+    {
+      "wave": 12,
+      "id": "rust-oauth-jmap-and-unsubscribe-timeout-hardening-01",
+      "title": "Rust OAuth Loopback/HTTP, JMAP Connect & RFC-8058 Unsubscribe DNS/Body Timeout Hardening",
+      "commit_sha": "7488f8e322c07b2454a9f6fc5768e03883727800",
+      "summary": "完成 Wave 12 Ticket 01（Rust OAuth Loopback/HTTP、JMAP Connect 与 RFC-8058 Unsubscribe DNS/Body 超时加固）：1) plume-oauth 的 build_http_client 新增 15s connect_timeout，accept_loopback_code 实现总截止时间控制、单连接 5s 读取上限、忽略 0 字节 EOF/重置预连接并在遇到 /favicon.ico 时返回 404 Not Found 后继续等待真实回调；2) plume-jmap 的 HTTP 客户端构建新增 15s connect_timeout（与 30s 总超时并行）及代理校验；3) plume-daemon 的 RFC-8058 一键退订将 lookup_host 包裹在 5s 超时中、设置 5s connect_timeout，并以流式分块将非 2xx 错误响应体限制在 4 KiB 内且保证 UTF-8 截断安全。已通过严格 TDD 先红后绿完成并验证全工作区测试与 clippy 零警告通过。"
+    },
+    {
+      "wave": 12,
+      "id": "appstore-detail-race-and-reduce-motion-hygiene-01",
+      "title": "AppStore Message-Detail Race Guard, Weak Timer Tasks & Complete Reduce-Motion Compliance",
+      "commit_sha": "0debee80620549d0d1f588e1137f1659674ec522",
+      "summary": "Implemented loadMessageDetailGeneration race guard (message read, thread fetch, auto-translate/summarize tasks, and catch error path), migrated all 21 raw withAnimation calls in AppStore to PlumeMotion.perform(..., reduceMotion: shouldReduceMotion), switched sync/toast/event tasks to weak capture with disconnect/reset transient timer cleanup, and added runtime + hygiene tests in AppStoreHygieneTests.swift."
+    },
+    {
+      "wave": 12,
+      "id": "sidebar-footer-backdrop-and-overlap-polish-01",
+      "title": "Sidebar Docked Footer Backdrop Fix, Scroll Clearance & Reduce-Transparency Polish",
+      "commit_sha": "b6386e9022ecbc6812a11443a7c1e4cf4c964498",
+      "summary": "按严格 TDD 流程完成 Wave 12 Ticket `sidebar-footer-backdrop-and-overlap-polish-01`：将 `SidebarView.sidebarFooter` 的 1pt 顶部分割线与统一背景（`.ultraThinMaterial`，在开启减弱透明度时回退为实色 `palette.canvasSidebar`）及 `.clipShape(Rectangle())` 外移至包裹包含 `SidebarSyncActivityBar` 在内的整个停靠页脚并消除重复分割线；将侧边栏滚动内容底部留白调整为 `PlumeMetrics.space3`；优化 `SidebarSyncActivityBar` 顶部与底部间距及窄侧边栏（212pt）下的 `partialFailure` 自适应排版与按钮防截断约束；新增 `SidebarFooterLayoutTests.swift` 并通过全量 Swift 测试、Rust 工作区编译校验及 `--demo` 模式下 Light/Dark × EN/ZH 四组 Peekaboo + `decision-gate`（`ui-qa`）视觉验收。"
     }
   ],
   "blacklist": [
@@ -286,6 +307,15 @@
       "gate": "Stage 3 timeout rolled back",
       "visual_qa": "跳过",
       "audit": "跳过"
+    },
+    {
+      "wave": 12,
+      "kind": "打磨与清零波",
+      "screen_locked": false,
+      "delivered_count": 3,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "Wave 12 R1 QA PASSED (5/5 screenshots PASS, exit_code=0, all visual_craft >= 3.2/4, zero fail/warn reasons). Scores: light_zh_inbox.png 3.42/4, dark_zh_inbox.png 3.52/4, light_en_inbox.png 3.45/4, dark_en_inbox.png 3.41/4, dark_zh_tempmail.png 3.28/4. Visually confirmed unified sidebar docked footer backdrop, crisp top hairline divider, clean scroll clipping without overlap in both light/dark and ZH/EN. Isolated PLUME_HOME and app processes cleaned up.",
+      "audit": "零遗留清零通过 (R2): 已独立完成对 8b25b5bd02f6399cb42bcfdfa25801168b92f96d..HEAD（4 个提交、9 个文件）的零遗留风险终审审计：\n1. 边界条件与并发/状态机：plume-oauth（总超时 deadline、单连接 5s 读超时、0 字节 EOF/重置忽略、/favicon.ico 404 不中断、state 不匹配返回失败页）、plume-jmap（15s connect / 30s request 超时与代理校验）、plume-daemon RFC-8058（5s DNS/connect、10s request、4096B 错误体上限与 UTF-8 多字节安全回退）、AppStore（loadMessageDetailGeneration 覆盖读正文/拉线程/自动翻译/自动摘要/catch 及 disconnect、弱引用定时任务与句柄回收、断连恢复后重启事件循环）均无竞态、泄漏或非法状态迁移。\n2. Unicode 与本地化：UTF-8 截断安全回退已覆盖多字节字符跨界场景；SidebarFooterLayoutTests 与全量本地化测试确认 EN/ZH 键完整对齐且无换行/截断回退。\n3. 安全与依赖：workspace 强制 unsafe_code = \"forbid\"，无新增非测试 .unwrap()/.expect()/panic!；apple/Package.swift 保持零第三方 Swift 依赖。\n4. 代码洁净度：diff 中无 TODO/FIXME/unimplemented!/todo!/unsafe/panic! 及半成品。\n5. 实测验证：cargo test --workspace 全部通过，cargo clippy --workspace --all-targets -- -D warnings 零告警，swift test --package-path apple 全部通过（8 XCTest + 221 Swift Testing）。未发现任何可修复残留风险。"
     }
   ]
 }
@@ -294,8 +324,8 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`11`
-- **已清零交付项数**：`15`
+- **最近完成 Wave**：`12`
+- **已清零交付项数**：`18`
 - **已剥离黑名单项数**：`12`
 - **延迟视觉验收队列数**：`0`
 
@@ -323,6 +353,9 @@ LEDGER_STATE_END -->
 全量运行 cargo test --workspace（329 个测试全部通过）及 cargo clippy --workspace --all-targets -- -D warnings（零警告通过）。已提交干净 commit (eee06b6) 并生成 8.4K git bundle。 |
 | 9 | `swift-bounded-caches-and-formatter-pooling-01` | Bounded In-Memory State Caches in AppStore & Thread-Safe DateFormatter Pooling in PlumeModels | `335f36a3` | Completed Wave 9 Ticket swift-bounded-caches-and-formatter-pooling-01 via TDD: implemented BoundedCache<Key, Value> and lock-protected PlumeDateFormatterPool, migrated AppStore's four session caches (translationCache=64, cachedAttachmentURLs=128, quickReplyDrafts=64, sentDraftCache=32), replaced per-call DateFormatter allocations in CalendarModels, MessageExportHelper, ComposeModels, and ProductivityModels, added CacheAndFormatterPoolTests, verified all Swift test suites pass, committed (1473c74), and generated verified git bundle. |
 | 9 | `swift-view-motion-formatter-and-dispatch-hygiene-01` | Reader Formatter Reuse, Reduce-Motion Progress Hygiene & Cancellable Focus/Layout Polish | `4a5e6333` | 完成 Wave 9 Ticket 03（swift-view-motion-formatter-and-dispatch-hygiene-01）：1) 在 MessageDetailView 中用 PlumeRelativeTimeFormatter.string(..., unitsStyle: .short) 替换内联 RelativeDateTimeFormatter()，并统一顶部胶囊转场为 PlumeMotion.scaleRevealTransition；2) 在 SyncProgressViews（SyncProgressTrack）中为脉冲动画补充 reduceMotion 实时响应（onChange(of: reduceMotion) / onChange(of: fraction == nil) / onAppear 守卫）与无动画事务重置；3) 在 ComposeWindowView 与 QuickReplyBarView 中将主队列选区/窗口样式/编辑器焦点派发改为弱引用与可取消 DispatchWorkItem 并校验窗口可见性与视图挂载状态，同时为写信底部工具栏按钮标签补充 lineLimit(1)；4) 按 TDD 先写失败测试 Wave9ViewHygieneTests 后实现通过，全部 Swift 单元测试、app 打包与 Zero-Hijack Peekaboo + decision-gate UI QA 均通过。 |
+| 12 | `rust-oauth-jmap-and-unsubscribe-timeout-hardening-01` | Rust OAuth Loopback/HTTP, JMAP Connect & RFC-8058 Unsubscribe DNS/Body Timeout Hardening | `7488f8e3` | 完成 Wave 12 Ticket 01（Rust OAuth Loopback/HTTP、JMAP Connect 与 RFC-8058 Unsubscribe DNS/Body 超时加固）：1) plume-oauth 的 build_http_client 新增 15s connect_timeout，accept_loopback_code 实现总截止时间控制、单连接 5s 读取上限、忽略 0 字节 EOF/重置预连接并在遇到 /favicon.ico 时返回 404 Not Found 后继续等待真实回调；2) plume-jmap 的 HTTP 客户端构建新增 15s connect_timeout（与 30s 总超时并行）及代理校验；3) plume-daemon 的 RFC-8058 一键退订将 lookup_host 包裹在 5s 超时中、设置 5s connect_timeout，并以流式分块将非 2xx 错误响应体限制在 4 KiB 内且保证 UTF-8 截断安全。已通过严格 TDD 先红后绿完成并验证全工作区测试与 clippy 零警告通过。 |
+| 12 | `appstore-detail-race-and-reduce-motion-hygiene-01` | AppStore Message-Detail Race Guard, Weak Timer Tasks & Complete Reduce-Motion Compliance | `0debee80` | Implemented loadMessageDetailGeneration race guard (message read, thread fetch, auto-translate/summarize tasks, and catch error path), migrated all 21 raw withAnimation calls in AppStore to PlumeMotion.perform(..., reduceMotion: shouldReduceMotion), switched sync/toast/event tasks to weak capture with disconnect/reset transient timer cleanup, and added runtime + hygiene tests in AppStoreHygieneTests.swift. |
+| 12 | `sidebar-footer-backdrop-and-overlap-polish-01` | Sidebar Docked Footer Backdrop Fix, Scroll Clearance & Reduce-Transparency Polish | `b6386e90` | 按严格 TDD 流程完成 Wave 12 Ticket `sidebar-footer-backdrop-and-overlap-polish-01`：将 `SidebarView.sidebarFooter` 的 1pt 顶部分割线与统一背景（`.ultraThinMaterial`，在开启减弱透明度时回退为实色 `palette.canvasSidebar`）及 `.clipShape(Rectangle())` 外移至包裹包含 `SidebarSyncActivityBar` 在内的整个停靠页脚并消除重复分割线；将侧边栏滚动内容底部留白调整为 `PlumeMetrics.space3`；优化 `SidebarSyncActivityBar` 顶部与底部间距及窄侧边栏（212pt）下的 `partialFailure` 自适应排版与按钮防截断约束；新增 `SidebarFooterLayoutTests.swift` 并通过全量 Swift 测试、Rust 工作区编译校验及 `--demo` 模式下 Light/Dark × EN/ZH 四组 Peekaboo + `decision-gate`（`ui-qa`）视觉验收。 |
 
 ## 已剥离黑名单
 | Wave | ID | 标题 | 剥离原因 |
@@ -434,3 +467,9 @@ Per-screenshot decision-gate (ui-qa, gemini-decision-2) scores:
 - 09_sidebar_folders_zh_light.png: PASS (exit=0), visual_craft=3.500/4.0, clip=0.029, contrast=0.050, jargon=0.007, media=0.008
 All isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified cleaned up. | 连续 3 轮未清零，已完整剥离 ['multi-protocol-folder-crud-and-move-picker-01', 'compose-inline-images-and-gallery-01', 'meeting-structured-extraction-and-actions-01'] 并通过全量门禁 |
 | 11 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |
+| 12 | 打磨与清零波 | False | 3 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | Wave 12 R1 QA PASSED (5/5 screenshots PASS, exit_code=0, all visual_craft >= 3.2/4, zero fail/warn reasons). Scores: light_zh_inbox.png 3.42/4, dark_zh_inbox.png 3.52/4, light_en_inbox.png 3.45/4, dark_en_inbox.png 3.41/4, dark_zh_tempmail.png 3.28/4. Visually confirmed unified sidebar docked footer backdrop, crisp top hairline divider, clean scroll clipping without overlap in both light/dark and ZH/EN. Isolated PLUME_HOME and app processes cleaned up. | 零遗留清零通过 (R2): 已独立完成对 8b25b5bd02f6399cb42bcfdfa25801168b92f96d..HEAD（4 个提交、9 个文件）的零遗留风险终审审计：
+1. 边界条件与并发/状态机：plume-oauth（总超时 deadline、单连接 5s 读超时、0 字节 EOF/重置忽略、/favicon.ico 404 不中断、state 不匹配返回失败页）、plume-jmap（15s connect / 30s request 超时与代理校验）、plume-daemon RFC-8058（5s DNS/connect、10s request、4096B 错误体上限与 UTF-8 多字节安全回退）、AppStore（loadMessageDetailGeneration 覆盖读正文/拉线程/自动翻译/自动摘要/catch 及 disconnect、弱引用定时任务与句柄回收、断连恢复后重启事件循环）均无竞态、泄漏或非法状态迁移。
+2. Unicode 与本地化：UTF-8 截断安全回退已覆盖多字节字符跨界场景；SidebarFooterLayoutTests 与全量本地化测试确认 EN/ZH 键完整对齐且无换行/截断回退。
+3. 安全与依赖：workspace 强制 unsafe_code = "forbid"，无新增非测试 .unwrap()/.expect()/panic!；apple/Package.swift 保持零第三方 Swift 依赖。
+4. 代码洁净度：diff 中无 TODO/FIXME/unimplemented!/todo!/unsafe/panic! 及半成品。
+5. 实测验证：cargo test --workspace 全部通过，cargo clippy --workspace --all-targets -- -D warnings 零告警，swift test --package-path apple 全部通过（8 XCTest + 221 Swift Testing）。未发现任何可修复残留风险。 |

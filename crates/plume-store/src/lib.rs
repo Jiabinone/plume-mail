@@ -5,10 +5,11 @@ use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
     AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
     MailCategory, MailLabel, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate,
-    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SavedSearch, SendRequest,
-    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, StorageBreakdown,
-    SubscriptionSenderSummary, TempAlias, TempMessage, VacuumResult,
+    MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationItem, OfflineMutationPayload,
+    OfflineMutationStatus, OfflineQueueSnapshot, OtpRecord, OutboxId, OutboxItem, OutboxStatus,
+    RagEmailCandidate, ReplyTemplate, RuleApplyMessageResult, RulePreviewResult, RuleRunResult,
+    SavedSearch, SendRequest, SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts,
+    StorageBreakdown, SubscriptionSenderSummary, TempAlias, TempMessage, VacuumResult,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -94,6 +95,50 @@ pub struct ListAttachmentsQuery {
     pub limit: usize,
     /// Number of indexed attachments to skip for pagination.
     pub offset: usize,
+}
+
+/// Input parameters for enqueueing or coalescing a persistent offline remote mutation.
+#[derive(Debug, Clone)]
+pub struct EnqueueOfflineMutationInput {
+    pub id: Option<String>,
+    pub account_id: AccountId,
+    pub message_id: MessageId,
+    pub folder_path: FolderPath,
+    pub uid: MessageUid,
+    pub subject: String,
+    pub payload: OfflineMutationPayload,
+    pub status: Option<OfflineMutationStatus>,
+    pub attempts: Option<u32>,
+    pub max_attempts: Option<u32>,
+    pub next_retry_ts: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+impl EnqueueOfflineMutationInput {
+    pub fn new(
+        account_id: AccountId,
+        message_id: MessageId,
+        folder_path: FolderPath,
+        uid: MessageUid,
+        subject: String,
+        payload: OfflineMutationPayload,
+        last_error: Option<String>,
+    ) -> Self {
+        Self {
+            id: None,
+            account_id,
+            message_id,
+            folder_path,
+            uid,
+            subject,
+            payload,
+            status: None,
+            attempts: None,
+            max_attempts: Some(OFFLINE_MUTATION_MAX_ATTEMPTS),
+            next_retry_ts: None,
+            last_error,
+        }
+    }
 }
 
 type BoxJob = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
@@ -875,6 +920,76 @@ impl Store {
         db_path: Option<std::path::PathBuf>,
     ) -> StoreResult<VacuumResult> {
         self.exec(move |conn| ops::vacuum_database(conn, db_path.as_deref()))
+            .await
+    }
+
+    pub async fn enqueue_offline_mutation(
+        &self,
+        input: EnqueueOfflineMutationInput,
+        now_ts: i64,
+    ) -> StoreResult<OfflineMutationItem> {
+        self.exec(move |conn| ops::enqueue_offline_mutation(conn, &input, now_ts))
+            .await
+    }
+
+    pub async fn list_offline_mutations(&self) -> StoreResult<OfflineQueueSnapshot> {
+        self.exec(ops::list_offline_mutations).await
+    }
+
+    pub async fn get_offline_mutation(
+        &self,
+        id: String,
+    ) -> StoreResult<Option<OfflineMutationItem>> {
+        self.exec(move |conn| ops::get_offline_mutation(conn, &id))
+            .await
+    }
+
+    pub async fn list_due_offline_mutations(
+        &self,
+        now_ts: i64,
+        limit: usize,
+    ) -> StoreResult<Vec<OfflineMutationItem>> {
+        self.exec(move |conn| ops::list_due_offline_mutations(conn, now_ts, limit))
+            .await
+    }
+
+    pub async fn mark_offline_mutation_retrying(
+        &self,
+        id: String,
+        now_ts: i64,
+    ) -> StoreResult<Option<OfflineMutationItem>> {
+        self.exec(move |conn| ops::mark_offline_mutation_retrying(conn, &id, now_ts))
+            .await
+    }
+
+    pub async fn complete_offline_mutation(&self, id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::complete_offline_mutation(conn, &id))
+            .await
+    }
+
+    pub async fn reschedule_offline_mutation(
+        &self,
+        id: String,
+        error: String,
+        now_ts: i64,
+    ) -> StoreResult<Option<OfflineMutationItem>> {
+        self.exec(move |conn| ops::reschedule_offline_mutation(conn, &id, &error, now_ts))
+            .await
+    }
+
+    pub async fn force_retry_offline_mutations(
+        &self,
+        mutation_id: Option<String>,
+        now_ts: i64,
+    ) -> StoreResult<Vec<OfflineMutationItem>> {
+        self.exec(move |conn| {
+            ops::force_retry_offline_mutations(conn, mutation_id.as_deref(), now_ts)
+        })
+        .await
+    }
+
+    pub async fn discard_offline_mutation(&self, id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::discard_offline_mutation(conn, &id))
             .await
     }
 }

@@ -260,6 +260,30 @@ CREATE TABLE IF NOT EXISTS muted_threads (
     thread_id TEXT PRIMARY KEY,
     muted_at_ts INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pending_mutations (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    folder_path TEXT NOT NULL,
+    uid INTEGER NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 8,
+    next_retry_ts INTEGER,
+    last_error TEXT,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_mutations_status_retry
+    ON pending_mutations(status, next_retry_ts);
+CREATE INDEX IF NOT EXISTS idx_pending_mutations_account_msg
+    ON pending_mutations(account_id, message_id);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -420,6 +444,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (8)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (9)",
         [],
     )?;
 

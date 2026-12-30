@@ -1,5 +1,8 @@
 use crate::{DaemonState, attachments, rpc};
-use plume_core::{AccountProtocol, AttachmentMeta, MailSender, OutboxStatus};
+use plume_core::{
+    AccountProtocol, AttachmentMeta, MailSender, MessageFlagsUpdate, OfflineMutationItem,
+    OfflineMutationPayload, OutboxStatus,
+};
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
 use plume_jmap::JmapBackend;
@@ -292,7 +295,122 @@ pub(crate) async fn process_maintenance_tick(state: &Arc<DaemonState>) {
         rpc::emit_counts(state).await;
     }
 
+    process_offline_queue_tick(state).await;
+
     gc_orphan_uploads(state).await;
+}
+
+pub(crate) async fn process_offline_queue_tick(state: &Arc<DaemonState>) -> usize {
+    if state.config.demo_mode {
+        return 0;
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let Ok(due) = state.store.list_due_offline_mutations(now, 20).await else {
+        return 0;
+    };
+    if due.is_empty() {
+        return 0;
+    }
+
+    let mut processed = 0usize;
+    for item in due {
+        let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let _ = state
+            .store
+            .mark_offline_mutation_retrying(item.id.clone(), step_now)
+            .await;
+        match replay_offline_mutation(state, &item).await {
+            Ok(()) => {
+                let _ = state.store.complete_offline_mutation(item.id.clone()).await;
+                tracing::info!(
+                    mutation_id = %item.id,
+                    account_id = %item.account_id,
+                    kind = %item.kind.as_str(),
+                    "replayed queued offline mutation"
+                );
+            }
+            Err(err) => {
+                let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
+                let _ = state
+                    .store
+                    .reschedule_offline_mutation(item.id.clone(), err.clone(), fail_now)
+                    .await;
+                tracing::warn!(
+                    mutation_id = %item.id,
+                    account_id = %item.account_id,
+                    kind = %item.kind.as_str(),
+                    error = %err,
+                    "offline mutation replay failed; rescheduled"
+                );
+            }
+        }
+        processed += 1;
+    }
+
+    if processed > 0 {
+        rpc::emit_offline_queue_updated(state).await;
+    }
+    processed
+}
+
+pub(crate) async fn replay_offline_mutation(
+    state: &Arc<DaemonState>,
+    item: &OfflineMutationItem,
+) -> Result<(), String> {
+    let cfg = state
+        .store
+        .get_account_config(item.account_id.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    let secret = rpc::resolve_account_secret(state, &cfg).await?;
+    let backend = rpc::build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+
+    let res = match &item.payload {
+        OfflineMutationPayload::SetFlags { read, starred } => {
+            backend
+                .set_flags(
+                    &item.folder_path,
+                    item.uid,
+                    MessageFlagsUpdate {
+                        read: *read,
+                        starred: *starred,
+                        needs_reply: None,
+                        pinned: None,
+                    },
+                )
+                .await
+        }
+        OfflineMutationPayload::MoveMessage { to_folder } => {
+            backend
+                .move_message(&item.folder_path, to_folder, item.uid)
+                .await
+        }
+        OfflineMutationPayload::DeleteMessage => {
+            backend.delete_message(&item.folder_path, item.uid).await
+        }
+        OfflineMutationPayload::SetLabels {
+            message_id_header,
+            added,
+            removed,
+        } => {
+            if added.is_empty() && removed.is_empty() {
+                Ok(())
+            } else {
+                backend
+                    .sync_message_labels(
+                        &item.folder_path,
+                        item.uid,
+                        message_id_header.as_deref(),
+                        added,
+                        removed,
+                    )
+                    .await
+            }
+        }
+    };
+
+    backend.close().await;
+    res.map_err(|e| e.to_string())
 }
 
 pub(crate) async fn gc_orphan_uploads(state: &Arc<DaemonState>) {

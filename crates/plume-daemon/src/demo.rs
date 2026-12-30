@@ -2,11 +2,12 @@ use crate::AccountSyncHealthTelemetry;
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
     AttachmentMeta, EmailAddress, FolderInfo, FolderPath, MailLabel, MailRule, MessageFlagsUpdate,
-    MessageId, MessageUid, ReplyTemplate, RuleAction, RuleActionKind, RuleCondition,
+    MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
+    OfflineMutationStatus, ReplyTemplate, RuleAction, RuleActionKind, RuleCondition,
     RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
     SyncHealthReport, SyncHealthState,
 };
-use plume_store::{Store, UpsertMessageInput};
+use plume_store::{EnqueueOfflineMutationInput, Store, UpsertMessageInput};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -268,6 +269,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_reply_templates_if_empty(store, now).await?;
         seed_demo_labels_if_empty(store, now).await?;
         seed_demo_ai_cache_if_empty(store).await?;
+        seed_demo_offline_queue_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -1289,6 +1291,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_reply_templates_if_empty(store, now).await?;
     seed_demo_labels_if_empty(store, now).await?;
     seed_demo_ai_cache_if_empty(store).await?;
+    seed_demo_offline_queue_if_empty(store, now).await?;
 
     Ok(())
 }
@@ -1647,6 +1650,65 @@ async fn seed_demo_ai_cache_if_empty(store: &Store) -> Result<(), plume_store::S
                 .await;
         }
     }
+    Ok(())
+}
+
+/// Seeds two realistic offline queue entries (1 pending archive waiting for backoff retry,
+/// 1 failed star mutation with a clear diagnostic error) so Settings → Connection and the
+/// sidebar pending-sync indicator are immediately interactive in `--demo` mode.
+async fn seed_demo_offline_queue_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if store.list_offline_mutations().await?.total_count > 0 {
+        return Ok(());
+    }
+
+    let pending_archive = EnqueueOfflineMutationInput {
+        id: Some("demo-offline-mut-1".to_owned()),
+        account_id: AccountId::new("icloud"),
+        message_id: MessageId::new("icloud:INBOX:302"),
+        folder_path: FolderPath::new("INBOX"),
+        uid: MessageUid(302),
+        subject: "Apple Studio Display 订单发货通知".to_owned(),
+        payload: OfflineMutationPayload::MoveMessage {
+            to_folder: FolderPath::new("Archive"),
+        },
+        status: Some(OfflineMutationStatus::Pending),
+        attempts: Some(2),
+        max_attempts: Some(OFFLINE_MUTATION_MAX_ATTEMPTS),
+        next_retry_ts: Some(now + 45),
+        last_error: Some(
+            "IMAP connection reset by peer (p99-imap.mail.me.com:993)".to_owned(),
+        ),
+    };
+    store
+        .enqueue_offline_mutation(pending_archive, now - 120)
+        .await?;
+
+    let failed_star = EnqueueOfflineMutationInput {
+        id: Some("demo-offline-mut-2".to_owned()),
+        account_id: AccountId::new("work"),
+        message_id: MessageId::new("work:INBOX:201"),
+        folder_path: FolderPath::new("INBOX"),
+        uid: MessageUid(201),
+        subject: "Re: Plume macOS 原生客户端视觉与交互定稿评审".to_owned(),
+        payload: OfflineMutationPayload::SetFlags {
+            read: None,
+            starred: Some(true),
+        },
+        status: Some(OfflineMutationStatus::Failed),
+        attempts: Some(OFFLINE_MUTATION_MAX_ATTEMPTS),
+        max_attempts: Some(OFFLINE_MUTATION_MAX_ATTEMPTS),
+        next_retry_ts: None,
+        last_error: Some(
+            "IMAP NO [NONEXISTENT] Message UID 201 was expunged on remote server".to_owned(),
+        ),
+    };
+    store
+        .enqueue_offline_mutation(failed_star, now - 420)
+        .await?;
+
     Ok(())
 }
 

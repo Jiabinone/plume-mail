@@ -151,6 +151,12 @@ final class AppStore {
     // MARK: - Sync Health & Local Storage Diagnostics
     var syncHealthReport: SyncHealthReport?
     var storageBreakdown: StorageBreakdown?
+    var offlineQueue: OfflineQueueSnapshot = .empty
+    var isLoadingOfflineQueue: Bool = false
+    var retryingOfflineMutationIds: Set<String> = []
+    var isRetryingAllOfflineMutations: Bool = false
+    var discardingOfflineMutationIds: Set<String> = []
+    var offlineQueueError: String? = nil
     var isLoadingDiagnostics: Bool = false
     var diagnosticsError: String? = nil
     var isPruningCache: Bool = false
@@ -1688,6 +1694,7 @@ final class AppStore {
         defer { isLoadingDiagnostics = false }
         async let healthTask = client.syncHealth()
         async let statsTask = client.storageStats()
+        async let queueTask = client.offlineQueueList()
         var errors: [String] = []
         do {
             syncHealthReport = try await healthTask
@@ -1699,7 +1706,62 @@ final class AppStore {
         } catch {
             errors.append(error.localizedDescription)
         }
+        do {
+            offlineQueue = try await queueTask
+            offlineQueueError = nil
+        } catch {
+            offlineQueueError = error.localizedDescription
+        }
         diagnosticsError = errors.isEmpty ? nil : errors.joined(separator: " · ")
+    }
+
+    // MARK: - Offline Mutation Queue Actions
+
+    func refreshOfflineQueue() async {
+        guard !isLoadingOfflineQueue else { return }
+        isLoadingOfflineQueue = true
+        offlineQueueError = nil
+        defer { isLoadingOfflineQueue = false }
+        do {
+            offlineQueue = try await client.offlineQueueList()
+        } catch {
+            offlineQueueError = error.localizedDescription
+        }
+    }
+
+    func retryOfflineMutations(id: String? = nil) async {
+        offlineQueueError = nil
+        if let id {
+            guard !retryingOfflineMutationIds.contains(id) else { return }
+            retryingOfflineMutationIds.insert(id)
+            defer { retryingOfflineMutationIds.remove(id) }
+            do {
+                offlineQueue = try await client.offlineQueueRetryNow(mutationId: id)
+            } catch {
+                offlineQueueError = error.localizedDescription
+            }
+        } else {
+            guard !isRetryingAllOfflineMutations else { return }
+            isRetryingAllOfflineMutations = true
+            defer { isRetryingAllOfflineMutations = false }
+            do {
+                offlineQueue = try await client.offlineQueueRetryNow(mutationId: nil)
+            } catch {
+                offlineQueueError = error.localizedDescription
+            }
+        }
+    }
+
+    func discardOfflineMutation(id: String) async {
+        guard !discardingOfflineMutationIds.contains(id) else { return }
+        discardingOfflineMutationIds.insert(id)
+        offlineQueueError = nil
+        defer { discardingOfflineMutationIds.remove(id) }
+        do {
+            offlineQueue = try await client.offlineQueueDiscard(mutationId: id)
+        } catch {
+            offlineQueueError = error.localizedDescription
+        }
     }
 
     func retryAccountSync(_ accountId: String) async {
@@ -1839,6 +1901,7 @@ final class AppStore {
             async let labelList = client.listLabels()
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
+            async let offlineQ = client.offlineQueueList()
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
 
             accounts = try await accts
@@ -1853,6 +1916,9 @@ final class AppStore {
             trustedSenders = try await trusted
             if let loadedSenderPrefs = try? await senderPrefs {
                 replaceSenderPreferences(loadedSenderPrefs)
+            }
+            if let loadedQueue = try? await offlineQ {
+                offlineQueue = loadedQueue
             }
             if let loadedRules = try? await rules {
                 mailRules = loadedRules
@@ -4980,6 +5046,8 @@ final class AppStore {
             } else {
                 outboxItems.insert(item, at: 0)
             }
+        case .offlineQueueUpdated(let snapshot):
+            offlineQueue = snapshot
         case .tempMailReceived(let aliasId, let msg):
             if selectedTempAliasId == aliasId {
                 tempMessages.insert(msg, at: 0)

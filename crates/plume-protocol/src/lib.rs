@@ -1,8 +1,9 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
     AppSettings, FolderPath, MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId,
-    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, ReplyTemplate, RulePreviewResult,
-    SavedSearch, SenderPreference, SmartFolder, SmartFolderCounts, TempMessage,
+    MessageSummary, MessageUid, OfflineQueueSnapshot, OtpRecord, OutboxId, OutboxItem,
+    ReplyTemplate, RulePreviewResult, SavedSearch, SenderPreference, SmartFolder,
+    SmartFolderCounts, TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -665,6 +666,17 @@ pub struct DraftSavedResult {
     pub message_id: MessageId,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfflineQueueRetryParams {
+    #[serde(default)]
+    pub mutation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfflineQueueDiscardParams {
+    pub mutation_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DaemonEvent {
@@ -698,6 +710,9 @@ pub enum DaemonEvent {
     },
     OutboxUpdated {
         item: OutboxItem,
+    },
+    OfflineQueueUpdated {
+        snapshot: OfflineQueueSnapshot,
     },
     SnoozeExpired {
         message_id: MessageId,
@@ -753,6 +768,8 @@ pub use plume_core::{
     BriefingSection, BriefingSection as ProtoBriefingSection, BriefingSectionKind,
     BriefingSectionKind as ProtoBriefingSectionKind, BriefingUrgency,
     BriefingUrgency as ProtoBriefingUrgency, DraftRequest as ProtoDraftRequest,
+    OfflineMutationItem, OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus,
+    OfflineQueueSnapshot as ProtoOfflineQueueSnapshot,
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, InboxCitation,
     InboxCitation as ProtoInboxCitation, IndexedAttachmentItem,
     IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
@@ -1454,5 +1471,36 @@ mod tests {
         }))
         .unwrap();
         assert!(!unmute.muted);
+    }
+
+    #[test]
+    fn offline_queue_rpc_params_and_event_roundtrip() {
+        let retry_all: OfflineQueueRetryParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(retry_all.mutation_id.is_none());
+
+        let retry_one: OfflineQueueRetryParams = serde_json::from_value(serde_json::json!({
+            "mutation_id": "mut-1"
+        }))
+        .unwrap();
+        assert_eq!(retry_one.mutation_id.as_deref(), Some("mut-1"));
+
+        let discard: OfflineQueueDiscardParams = serde_json::from_value(serde_json::json!({
+            "mutation_id": "mut-2"
+        }))
+        .unwrap();
+        assert_eq!(discard.mutation_id, "mut-2");
+
+        let ev = DaemonEvent::OfflineQueueUpdated {
+            snapshot: OfflineQueueSnapshot::default(),
+        };
+        let val = serde_json::to_value(&ev).unwrap();
+        assert_eq!(val["type"], "offline_queue_updated");
+        assert_eq!(val["snapshot"]["total_count"], 0);
+        let back: DaemonEvent = serde_json::from_value(val).unwrap();
+        match back {
+            DaemonEvent::OfflineQueueUpdated { snapshot } => assert_eq!(snapshot.total_count, 0),
+            other => panic!("unexpected event variant: {other:?}"),
+        }
     }
 }

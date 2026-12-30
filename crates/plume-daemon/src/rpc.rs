@@ -6,12 +6,13 @@ use plume_core::{
     AiDailyBriefingResult, AiParseSearchResult, AttachmentCategory, BriefingItem, BriefingSection,
     BriefingSectionKind, BriefingUrgency, CachePruneRequest, CachePruneResult, CalendarInvite,
     DraftRequest, FolderInfo, FolderPath, MailBackend, MailCategory, MailRule, MessageFlagsUpdate,
-    MessageId, MessageSummary, MessageUid, RagEmailCandidate, RuleAction, RuleActionKind,
-    RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
-    SecretSource, SecretValue, SendRequest, SpecialUse, StructuredSearchQuery, SyncHealthReport,
-    SyncHealthState, extract_calendar_blocks_from_text, extract_rag_keywords,
-    is_generic_rag_intent_token, parse_calendar_invites, parse_search_query, parse_utc_date,
-    provider_presets, sanitize_ask_citations, sanitize_briefing_result, validate_rule,
+    MessageId, MessageSummary, MessageUid, OfflineMutationPayload, OfflineMutationStatus,
+    RagEmailCandidate, RuleAction, RuleActionKind, RuleAffectedMessage, RuleCondition,
+    RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue, SendRequest,
+    SpecialUse, StructuredSearchQuery, SyncHealthReport, SyncHealthState,
+    extract_calendar_blocks_from_text, extract_rag_keywords, is_generic_rag_intent_token,
+    parse_calendar_invites, parse_search_query, parse_utc_date, provider_presets,
+    sanitize_ask_citations, sanitize_briefing_result, validate_rule,
 };
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
@@ -32,7 +33,8 @@ use plume_protocol::{
     LabelUpsertParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
     MessageSearchParams, MessageSetCategoryParams, MessageSetLabelsParams,
     MessagesBatchSetLabelsParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
-    OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams,
+    OAuthStartParams, OAuthStartResult, OfflineQueueDiscardParams, OfflineQueueRetryParams,
+    OutboxCancelParams, OutboxListParams,
     ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcRequest, RpcResponse,
     RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams, SavedSearchDeleteParams,
     SavedSearchUpsertParams, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
@@ -41,7 +43,10 @@ use plume_protocol::{
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, ThreadMuteParams, TrustSenderParams, UpdateSettingsParams,
 };
-use plume_store::{ListAttachmentsQuery, ListMessagesQuery, StoreError, UpsertMessageInput};
+use plume_store::{
+    EnqueueOfflineMutationInput, ListAttachmentsQuery, ListMessagesQuery, StoreError,
+    UpsertMessageInput,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -829,22 +834,48 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             if needs_remote_sync
                 && !state.config.demo_mode
                 && let Ok(current) = state.store.get_message_summary(p.message_id.clone()).await
-                && let Ok(cfg) = state
-                    .store
-                    .get_account_config(current.account_id.clone())
-                    .await
-                && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                && let Ok(backend) = build_backend(&cfg, secret)
-                && let Err(err) = backend
-                    .set_flags(&current.folder_path, current.uid, p.flags.clone())
-                    .await
             {
-                tracing::warn!(
-                    account_id = %current.account_id,
-                    folder = %current.folder_path,
-                    error = %err,
-                    "remote set_flags failed; applying local flag update"
-                );
+                let remote_res: Result<(), String> = async {
+                    let cfg = state
+                        .store
+                        .get_account_config(current.account_id.clone())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let secret = resolve_account_secret(state, &cfg).await?;
+                    let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                    let res = backend
+                        .set_flags(&current.folder_path, current.uid, p.flags.clone())
+                        .await
+                        .map_err(|e| e.to_string());
+                    backend.close().await;
+                    res
+                }
+                .await;
+
+                if let Err(err) = remote_res {
+                    tracing::warn!(
+                        account_id = %current.account_id,
+                        folder = %current.folder_path,
+                        error = %err,
+                        "remote set_flags failed; queueing offline mutation and applying local flag update"
+                    );
+                    enqueue_offline_mutation_and_notify(
+                        state,
+                        EnqueueOfflineMutationInput::new(
+                            current.account_id,
+                            current.id,
+                            current.folder_path,
+                            current.uid,
+                            current.subject,
+                            OfflineMutationPayload::SetFlags {
+                                read: p.flags.read,
+                                starred: p.flags.starred,
+                            },
+                            Some(err),
+                        ),
+                    )
+                    .await;
+                }
             }
             match state
                 .store
@@ -906,25 +937,48 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .unwrap_or_default();
             let resolved_to = resolve_move_target(&folders, &p.to_folder);
 
-            if !state.config.demo_mode
-                && current.folder_path != resolved_to
-                && let Ok(cfg) = state
-                    .store
-                    .get_account_config(current.account_id.clone())
-                    .await
-                && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                && let Ok(backend) = build_backend(&cfg, secret)
-                && let Err(err) = backend
-                    .move_message(&current.folder_path, &resolved_to, current.uid)
-                    .await
-            {
-                tracing::warn!(
-                    account_id = %current.account_id,
-                    from = %current.folder_path,
-                    to = %resolved_to,
-                    error = %err,
-                    "remote move_message failed; applying local move"
-                );
+            if !state.config.demo_mode && current.folder_path != resolved_to {
+                let remote_res: Result<(), String> = async {
+                    let cfg = state
+                        .store
+                        .get_account_config(current.account_id.clone())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let secret = resolve_account_secret(state, &cfg).await?;
+                    let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                    let res = backend
+                        .move_message(&current.folder_path, &resolved_to, current.uid)
+                        .await
+                        .map_err(|e| e.to_string());
+                    backend.close().await;
+                    res
+                }
+                .await;
+
+                if let Err(err) = remote_res {
+                    tracing::warn!(
+                        account_id = %current.account_id,
+                        from = %current.folder_path,
+                        to = %resolved_to,
+                        error = %err,
+                        "remote move_message failed; queueing offline mutation and applying local move"
+                    );
+                    enqueue_offline_mutation_and_notify(
+                        state,
+                        EnqueueOfflineMutationInput::new(
+                            current.account_id,
+                            current.id,
+                            current.folder_path,
+                            current.uid,
+                            current.subject,
+                            OfflineMutationPayload::MoveMessage {
+                                to_folder: resolved_to.clone(),
+                            },
+                            Some(err),
+                        ),
+                    )
+                    .await;
+                }
             }
 
             match state.store.move_message(p.message_id, resolved_to).await {
@@ -960,24 +1014,48 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
 
             if !is_permanent_target {
                 let trash_folder = resolve_special_folder(&folders, SpecialUse::Trash);
-                if !state.config.demo_mode
-                    && let Ok(cfg) = state
-                        .store
-                        .get_account_config(current.account_id.clone())
-                        .await
-                    && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                    && let Ok(backend) = build_backend(&cfg, secret)
-                    && let Err(err) = backend
-                        .move_message(&current.folder_path, &trash_folder, current.uid)
-                        .await
-                {
-                    tracing::warn!(
-                        account_id = %current.account_id,
-                        from = %current.folder_path,
-                        to = %trash_folder,
-                        error = %err,
-                        "remote move-to-trash failed; applying local move"
-                    );
+                if !state.config.demo_mode {
+                    let remote_res: Result<(), String> = async {
+                        let cfg = state
+                            .store
+                            .get_account_config(current.account_id.clone())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let secret = resolve_account_secret(state, &cfg).await?;
+                        let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                        let res = backend
+                            .move_message(&current.folder_path, &trash_folder, current.uid)
+                            .await
+                            .map_err(|e| e.to_string());
+                        backend.close().await;
+                        res
+                    }
+                    .await;
+
+                    if let Err(err) = remote_res {
+                        tracing::warn!(
+                            account_id = %current.account_id,
+                            from = %current.folder_path,
+                            to = %trash_folder,
+                            error = %err,
+                            "remote move-to-trash failed; queueing offline mutation and applying local move"
+                        );
+                        enqueue_offline_mutation_and_notify(
+                            state,
+                            EnqueueOfflineMutationInput::new(
+                                current.account_id,
+                                current.id,
+                                current.folder_path,
+                                current.uid,
+                                current.subject,
+                                OfflineMutationPayload::MoveMessage {
+                                    to_folder: trash_folder.clone(),
+                                },
+                                Some(err),
+                            ),
+                        )
+                        .await;
+                    }
                 }
                 match state.store.move_message(p.message_id, trash_folder).await {
                     Ok(summary) => {
@@ -991,23 +1069,45 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     Err(e) => map_store_err(&id, e),
                 }
             } else {
-                if !state.config.demo_mode
-                    && let Ok(cfg) = state
-                        .store
-                        .get_account_config(current.account_id.clone())
-                        .await
-                    && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                    && let Ok(backend) = build_backend(&cfg, secret)
-                    && let Err(err) = backend
-                        .delete_message(&current.folder_path, current.uid)
-                        .await
-                {
-                    tracing::warn!(
-                        account_id = %current.account_id,
-                        folder = %current.folder_path,
-                        error = %err,
-                        "remote permanent delete failed; deleting locally"
-                    );
+                if !state.config.demo_mode {
+                    let remote_res: Result<(), String> = async {
+                        let cfg = state
+                            .store
+                            .get_account_config(current.account_id.clone())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let secret = resolve_account_secret(state, &cfg).await?;
+                        let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                        let res = backend
+                            .delete_message(&current.folder_path, current.uid)
+                            .await
+                            .map_err(|e| e.to_string());
+                        backend.close().await;
+                        res
+                    }
+                    .await;
+
+                    if let Err(err) = remote_res {
+                        tracing::warn!(
+                            account_id = %current.account_id,
+                            folder = %current.folder_path,
+                            error = %err,
+                            "remote permanent delete failed; queueing offline mutation and deleting locally"
+                        );
+                        enqueue_offline_mutation_and_notify(
+                            state,
+                            EnqueueOfflineMutationInput::new(
+                                current.account_id,
+                                current.id,
+                                current.folder_path,
+                                current.uid,
+                                current.subject,
+                                OfflineMutationPayload::DeleteMessage,
+                                Some(err),
+                            ),
+                        )
+                        .await;
+                    }
                 }
                 match state.store.delete_message(p.message_id).await {
                     Ok(summary) => {
@@ -1053,27 +1153,62 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     .into_iter()
                     .partition(|m| folder_is_permanent || m.is_draft);
 
-                let backend_opt = if !state.config.demo_mode
-                    && let Ok(cfg) = state.store.get_account_config(acct_id.clone()).await
-                    && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                {
-                    build_backend(&cfg, secret).ok()
-                } else {
-                    None
-                };
+                let backend_res: Option<Result<Box<dyn MailBackend>, String>> =
+                    if !state.config.demo_mode {
+                        Some(
+                            async {
+                                let cfg = state
+                                    .store
+                                    .get_account_config(acct_id.clone())
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                let secret = resolve_account_secret(state, &cfg).await?;
+                                build_backend(&cfg, secret).map_err(|e| e.to_string())
+                            }
+                            .await,
+                        )
+                    } else {
+                        None
+                    };
 
                 if !perm_msgs.is_empty() {
                     let uids: Vec<plume_core::MessageUid> = perm_msgs.iter().map(|m| m.uid).collect();
-                    if let Some(ref backend) = backend_opt
-                        && let Err(err) = backend.delete_messages_batch(&folder_path, &uids).await
-                    {
+                    let remote_err = match &backend_res {
+                        Some(Ok(backend)) => backend
+                            .delete_messages_batch(&folder_path, &uids)
+                            .await
+                            .err()
+                            .map(|e| e.to_string()),
+                        Some(Err(err)) => Some(err.clone()),
+                        None => None,
+                    };
+                    if let Some(err) = remote_err {
                         tracing::warn!(
                             account_id = %acct_id,
                             folder = %folder_path,
                             count = uids.len(),
                             error = %err,
-                            "remote batch permanent delete failed; deleting locally"
+                            "remote batch permanent delete failed; queueing offline mutations and deleting locally"
                         );
+                        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                        for msg in &perm_msgs {
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput::new(
+                                        msg.account_id.clone(),
+                                        msg.id.clone(),
+                                        msg.folder_path.clone(),
+                                        msg.uid,
+                                        msg.subject.clone(),
+                                        OfflineMutationPayload::DeleteMessage,
+                                        Some(err.clone()),
+                                    ),
+                                    now,
+                                )
+                                .await;
+                        }
+                        emit_offline_queue_updated(state).await;
                     }
                     for msg in perm_msgs {
                         if state.store.delete_message(msg.id).await.is_ok() {
@@ -1086,19 +1221,45 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     let trash_folder = resolve_special_folder(&folders, SpecialUse::Trash);
                     let uids: Vec<plume_core::MessageUid> =
                         trash_msgs.iter().map(|m| m.uid).collect();
-                    if let Some(ref backend) = backend_opt
-                        && let Err(err) = backend
+                    let remote_err = match &backend_res {
+                        Some(Ok(backend)) => backend
                             .move_messages_batch(&folder_path, &trash_folder, &uids)
                             .await
-                    {
+                            .err()
+                            .map(|e| e.to_string()),
+                        Some(Err(err)) => Some(err.clone()),
+                        None => None,
+                    };
+                    if let Some(err) = remote_err {
                         tracing::warn!(
                             account_id = %acct_id,
                             from = %folder_path,
                             to = %trash_folder,
                             count = uids.len(),
                             error = %err,
-                            "remote batch move-to-trash failed; applying local move"
+                            "remote batch move-to-trash failed; queueing offline mutations and applying local move"
                         );
+                        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                        for msg in &trash_msgs {
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput::new(
+                                        msg.account_id.clone(),
+                                        msg.id.clone(),
+                                        msg.folder_path.clone(),
+                                        msg.uid,
+                                        msg.subject.clone(),
+                                        OfflineMutationPayload::MoveMessage {
+                                            to_folder: trash_folder.clone(),
+                                        },
+                                        Some(err.clone()),
+                                    ),
+                                    now,
+                                )
+                                .await;
+                        }
+                        emit_offline_queue_updated(state).await;
                     }
                     for msg in trash_msgs {
                         if state
@@ -1110,6 +1271,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                             total_count += 1;
                         }
                     }
+                }
+                if let Some(Ok(backend)) = backend_res {
+                    backend.close().await;
                 }
             }
             emit_counts(state).await;
@@ -1148,22 +1312,55 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 let target_folder = resolve_move_target(&folders, &p.to_folder);
                 let uids: Vec<plume_core::MessageUid> = msgs.iter().map(|m| m.uid).collect();
 
-                if !state.config.demo_mode
-                    && let Ok(cfg) = state.store.get_account_config(acct_id.clone()).await
-                    && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                    && let Ok(backend) = build_backend(&cfg, secret)
-                    && let Err(err) = backend
-                        .move_messages_batch(&folder_path, &target_folder, &uids)
-                        .await
-                {
-                    tracing::warn!(
-                        account_id = %acct_id,
-                        from = %folder_path,
-                        to = %target_folder,
-                        count = uids.len(),
-                        error = %err,
-                        "remote batch move failed; applying local move"
-                    );
+                if !state.config.demo_mode && folder_path != target_folder {
+                    let remote_res: Result<(), String> = async {
+                        let cfg = state
+                            .store
+                            .get_account_config(acct_id.clone())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let secret = resolve_account_secret(state, &cfg).await?;
+                        let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                        let res = backend
+                            .move_messages_batch(&folder_path, &target_folder, &uids)
+                            .await
+                            .map_err(|e| e.to_string());
+                        backend.close().await;
+                        res
+                    }
+                    .await;
+
+                    if let Err(err) = remote_res {
+                        tracing::warn!(
+                            account_id = %acct_id,
+                            from = %folder_path,
+                            to = %target_folder,
+                            count = uids.len(),
+                            error = %err,
+                            "remote batch move failed; queueing offline mutations and applying local move"
+                        );
+                        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                        for msg in &msgs {
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput::new(
+                                        msg.account_id.clone(),
+                                        msg.id.clone(),
+                                        msg.folder_path.clone(),
+                                        msg.uid,
+                                        msg.subject.clone(),
+                                        OfflineMutationPayload::MoveMessage {
+                                            to_folder: target_folder.clone(),
+                                        },
+                                        Some(err.clone()),
+                                    ),
+                                    now,
+                                )
+                                .await;
+                        }
+                        emit_offline_queue_updated(state).await;
+                    }
                 }
 
                 for msg in msgs {
@@ -1218,22 +1415,55 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             let mut total_count: usize = 0;
             for ((acct_id, folder_path), msgs) in grouped {
                 let uids: Vec<plume_core::MessageUid> = msgs.iter().map(|m| m.uid).collect();
-                if needs_remote_sync
-                    && !state.config.demo_mode
-                    && let Ok(cfg) = state.store.get_account_config(acct_id.clone()).await
-                    && let Ok(secret) = resolve_account_secret(state, &cfg).await
-                    && let Ok(backend) = build_backend(&cfg, secret)
-                    && let Err(err) = backend
-                        .set_flags_batch(&folder_path, &uids, flags.clone())
-                        .await
-                {
-                    tracing::warn!(
-                        account_id = %acct_id,
-                        folder = %folder_path,
-                        count = uids.len(),
-                        error = %err,
-                        "remote batch set_flags failed; applying locally"
-                    );
+                if needs_remote_sync && !state.config.demo_mode {
+                    let remote_res: Result<(), String> = async {
+                        let cfg = state
+                            .store
+                            .get_account_config(acct_id.clone())
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let secret = resolve_account_secret(state, &cfg).await?;
+                        let backend = build_backend(&cfg, secret).map_err(|e| e.to_string())?;
+                        let res = backend
+                            .set_flags_batch(&folder_path, &uids, flags.clone())
+                            .await
+                            .map_err(|e| e.to_string());
+                        backend.close().await;
+                        res
+                    }
+                    .await;
+
+                    if let Err(err) = remote_res {
+                        tracing::warn!(
+                            account_id = %acct_id,
+                            folder = %folder_path,
+                            count = uids.len(),
+                            error = %err,
+                            "remote batch set_flags failed; queueing offline mutations and applying locally"
+                        );
+                        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                        for msg in &msgs {
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput::new(
+                                        msg.account_id.clone(),
+                                        msg.id.clone(),
+                                        msg.folder_path.clone(),
+                                        msg.uid,
+                                        msg.subject.clone(),
+                                        OfflineMutationPayload::SetFlags {
+                                            read: flags.read,
+                                            starred: flags.starred,
+                                        },
+                                        Some(err.clone()),
+                                    ),
+                                    now,
+                                )
+                                .await;
+                        }
+                        emit_offline_queue_updated(state).await;
+                    }
                 }
                 for msg in msgs {
                     if state
@@ -2384,6 +2614,131 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 }
             };
             RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+        }
+        "offline_queue.list" => match state.store.list_offline_mutations().await {
+            Ok(snapshot) => {
+                RpcResponse::ok(id, serde_json::to_value(snapshot).unwrap_or(Value::Null))
+            }
+            Err(e) => map_store_err(&id, e),
+        },
+        "offline_queue.retry_now" => {
+            let p: OfflineQueueRetryParams = parse_params(req.params).unwrap_or_default();
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+            if state.config.demo_mode {
+                let targets: Vec<plume_core::OfflineMutationItem> = if let Some(mid) = p.mutation_id
+                {
+                    match state.store.get_offline_mutation(mid).await {
+                        Ok(Some(item)) => vec![item],
+                        Ok(None) => Vec::new(),
+                        Err(e) => return map_store_err(&id, e),
+                    }
+                } else {
+                    match state.store.list_offline_mutations().await {
+                        Ok(snap) => snap.items,
+                        Err(e) => return map_store_err(&id, e),
+                    }
+                };
+
+                for item in targets {
+                    match item.status {
+                        OfflineMutationStatus::Pending | OfflineMutationStatus::Retrying => {
+                            let _ = state.store.complete_offline_mutation(item.id).await;
+                        }
+                        OfflineMutationStatus::Failed => {
+                            // Transition failed demo item back into pending retry so users/QA
+                            // observe the recovery state transition; a subsequent retry completes it.
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput {
+                                        id: Some(item.id),
+                                        account_id: item.account_id,
+                                        message_id: item.message_id,
+                                        folder_path: item.folder_path,
+                                        uid: item.uid,
+                                        subject: item.subject,
+                                        payload: item.payload,
+                                        status: Some(OfflineMutationStatus::Pending),
+                                        attempts: Some(0),
+                                        max_attempts: Some(item.max_attempts),
+                                        next_retry_ts: Some(now + 15),
+                                        last_error: None,
+                                    },
+                                    now,
+                                )
+                                .await;
+                        }
+                    }
+                }
+
+                match state.store.list_offline_mutations().await {
+                    Ok(snapshot) => {
+                        let _ = state.events_tx.send(DaemonEvent::OfflineQueueUpdated {
+                            snapshot: snapshot.clone(),
+                        });
+                        RpcResponse::ok(id, serde_json::to_value(snapshot).unwrap_or(Value::Null))
+                    }
+                    Err(e) => map_store_err(&id, e),
+                }
+            } else {
+                let items = match state
+                    .store
+                    .force_retry_offline_mutations(p.mutation_id, now)
+                    .await
+                {
+                    Ok(list) => list,
+                    Err(e) => return map_store_err(&id, e),
+                };
+
+                for item in items {
+                    let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
+                    let _ = state
+                        .store
+                        .mark_offline_mutation_retrying(item.id.clone(), step_now)
+                        .await;
+                    match crate::scheduler::replay_offline_mutation(state, &item).await {
+                        Ok(()) => {
+                            let _ = state.store.complete_offline_mutation(item.id).await;
+                        }
+                        Err(err) => {
+                            let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
+                            let _ = state
+                                .store
+                                .reschedule_offline_mutation(item.id, err, fail_now)
+                                .await;
+                        }
+                    }
+                }
+
+                match state.store.list_offline_mutations().await {
+                    Ok(snapshot) => {
+                        let _ = state.events_tx.send(DaemonEvent::OfflineQueueUpdated {
+                            snapshot: snapshot.clone(),
+                        });
+                        RpcResponse::ok(id, serde_json::to_value(snapshot).unwrap_or(Value::Null))
+                    }
+                    Err(e) => map_store_err(&id, e),
+                }
+            }
+        }
+        "offline_queue.discard" => {
+            let p: OfflineQueueDiscardParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            if let Err(e) = state.store.discard_offline_mutation(p.mutation_id).await {
+                return map_store_err(&id, e);
+            }
+            match state.store.list_offline_mutations().await {
+                Ok(snapshot) => {
+                    let _ = state.events_tx.send(DaemonEvent::OfflineQueueUpdated {
+                        snapshot: snapshot.clone(),
+                    });
+                    RpcResponse::ok(id, serde_json::to_value(snapshot).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
         }
         "storage.stats" => {
             let db_path = state.db_path();
@@ -7543,13 +7898,16 @@ struct RemoteLabelSyncTarget {
     account_id: AccountId,
     folder_path: FolderPath,
     uid: MessageUid,
+    subject: String,
     message_id_header: Option<String>,
     previous_label_names: Vec<String>,
 }
 
 struct RemoteLabelSyncDiff {
+    message_id: MessageId,
     folder_path: FolderPath,
     uid: MessageUid,
+    subject: String,
     message_id_header: Option<String>,
     added: Vec<String>,
     removed: Vec<String>,
@@ -7571,6 +7929,7 @@ async fn capture_remote_label_sync_targets(
                 account_id: summary.account_id,
                 folder_path: summary.folder_path,
                 uid: summary.uid,
+                subject: summary.subject,
                 message_id_header: summary.message_id_header,
                 previous_label_names: summary.labels.into_iter().map(|l| l.name).collect(),
             });
@@ -7587,7 +7946,7 @@ async fn sync_labels_to_remote_best_effort(
         std::collections::HashMap::new();
 
     for target in targets {
-        let Ok(updated) = state.store.get_message_summary(target.message_id).await else {
+        let Ok(updated) = state.store.get_message_summary(target.message_id.clone()).await else {
             continue;
         };
         let current_names: Vec<String> = updated.labels.into_iter().map(|l| l.name).collect();
@@ -7619,8 +7978,10 @@ async fn sync_labels_to_remote_best_effort(
             .entry(target.account_id)
             .or_default()
             .push(RemoteLabelSyncDiff {
+                message_id: target.message_id,
                 folder_path: target.folder_path,
                 uid: target.uid,
+                subject: target.subject,
                 message_id_header: target.message_id_header,
                 added,
                 removed,
@@ -7636,38 +7997,118 @@ async fn sync_labels_to_remote_best_effort(
             let account_lock = state.account_label_sync_lock(&account_id);
             let _guard = account_lock.lock().await;
 
-            let Ok(cfg) = state.store.get_account_config(account_id.clone()).await else {
-                continue;
-            };
-            let Ok(secret) = resolve_account_secret(&state, &cfg).await else {
-                continue;
-            };
-            let Ok(backend) = build_backend(&cfg, secret) else {
-                continue;
-            };
-            for diff in diffs {
-                if let Err(err) = backend
-                    .sync_message_labels(
-                        &diff.folder_path,
-                        diff.uid,
-                        diff.message_id_header.as_deref(),
-                        &diff.added,
-                        &diff.removed,
-                    )
+            let backend_res: Result<Box<dyn MailBackend>, String> = async {
+                let cfg = state
+                    .store
+                    .get_account_config(account_id.clone())
                     .await
-                {
+                    .map_err(|e| e.to_string())?;
+                let secret = resolve_account_secret(&state, &cfg).await?;
+                build_backend(&cfg, secret).map_err(|e| e.to_string())
+            }
+            .await;
+
+            let mut queued_any = false;
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+            match backend_res {
+                Ok(backend) => {
+                    for diff in diffs {
+                        if let Err(err) = backend
+                            .sync_message_labels(
+                                &diff.folder_path,
+                                diff.uid,
+                                diff.message_id_header.as_deref(),
+                                &diff.added,
+                                &diff.removed,
+                            )
+                            .await
+                        {
+                            tracing::warn!(
+                                account_id = %account_id,
+                                folder = %diff.folder_path,
+                                uid = diff.uid.0,
+                                error = %err,
+                                "best-effort remote label sync failed; queueing offline mutation"
+                            );
+                            let _ = state
+                                .store
+                                .enqueue_offline_mutation(
+                                    EnqueueOfflineMutationInput::new(
+                                        account_id.clone(),
+                                        diff.message_id,
+                                        diff.folder_path,
+                                        diff.uid,
+                                        diff.subject,
+                                        OfflineMutationPayload::SetLabels {
+                                            message_id_header: diff.message_id_header,
+                                            added: diff.added,
+                                            removed: diff.removed,
+                                        },
+                                        Some(err.to_string()),
+                                    ),
+                                    now,
+                                )
+                                .await;
+                            queued_any = true;
+                        }
+                    }
+                    backend.close().await;
+                }
+                Err(err) => {
                     tracing::warn!(
                         account_id = %account_id,
-                        folder = %diff.folder_path,
-                        uid = diff.uid.0,
                         error = %err,
-                        "best-effort remote label sync failed; local labels remain authoritative"
+                        "remote label sync backend unavailable; queueing offline mutations"
                     );
+                    for diff in diffs {
+                        let _ = state
+                            .store
+                            .enqueue_offline_mutation(
+                                EnqueueOfflineMutationInput::new(
+                                    account_id.clone(),
+                                    diff.message_id,
+                                    diff.folder_path,
+                                    diff.uid,
+                                    diff.subject,
+                                    OfflineMutationPayload::SetLabels {
+                                        message_id_header: diff.message_id_header,
+                                        added: diff.added,
+                                        removed: diff.removed,
+                                    },
+                                    Some(err.clone()),
+                                ),
+                                now,
+                            )
+                            .await;
+                        queued_any = true;
+                    }
                 }
             }
-            backend.close().await;
+
+            if queued_any {
+                emit_offline_queue_updated(&state).await;
+            }
         }
     });
+}
+
+pub(crate) async fn emit_offline_queue_updated(state: &Arc<DaemonState>) {
+    if let Ok(snapshot) = state.store.list_offline_mutations().await {
+        let _ = state
+            .events_tx
+            .send(DaemonEvent::OfflineQueueUpdated { snapshot });
+    }
+}
+
+async fn enqueue_offline_mutation_and_notify(
+    state: &Arc<DaemonState>,
+    input: EnqueueOfflineMutationInput,
+) {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    if state.store.enqueue_offline_mutation(input, now).await.is_ok() {
+        emit_offline_queue_updated(state).await;
+    }
 }
 
 /// Validates that an identifier is a single path-safe directory segment
@@ -7686,5 +8127,171 @@ pub(crate) fn sanitize_cache_path_segment(raw: &str) -> Option<&str> {
     match (comps.next(), comps.next()) {
         (Some(std::path::Component::Normal(_)), None) => Some(raw),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod offline_queue_tests {
+    use super::*;
+    use crate::{DaemonConfig, ServeMode};
+    use plume_core::{OfflineMutationKind, OfflineQueueSnapshot, Vault};
+    use plume_store::Store;
+    use std::collections::{HashMap, HashSet};
+    use std::path::PathBuf;
+    use std::time::Instant;
+    use tokio::sync::{Mutex, broadcast, watch};
+
+    async fn build_state(demo_mode: bool) -> (Arc<DaemonState>, PathBuf) {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-oq-test-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
+        });
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn demo_offline_queue_list_retry_and_discard_work_end_to_end() {
+        let (state, dir) = build_state(true).await;
+
+        // 1. Demo mode pre-seeds 2 items (1 pending, 1 failed)
+        let list_resp = dispatch_rpc(&state, RpcRequest::new("offline_queue.list", json!({}))).await;
+        assert!(list_resp.error.is_none());
+        let snap: OfflineQueueSnapshot = serde_json::from_value(list_resp.result.unwrap()).unwrap();
+        assert_eq!(snap.total_count, 2);
+        assert_eq!(snap.pending_count, 1);
+        assert_eq!(snap.failed_count, 1);
+
+        // 2. Retry pending item completes it immediately in demo mode
+        let pending_id = snap
+            .items
+            .iter()
+            .find(|i| i.status == OfflineMutationStatus::Pending)
+            .unwrap()
+            .id
+            .clone();
+        let retry_pending = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": pending_id })),
+        )
+        .await;
+        assert!(retry_pending.error.is_none());
+        let after_pending: OfflineQueueSnapshot =
+            serde_json::from_value(retry_pending.result.unwrap()).unwrap();
+        assert_eq!(after_pending.total_count, 1);
+        assert_eq!(after_pending.failed_count, 1);
+
+        // 3. Retry failed item transitions it to pending in demo mode
+        let failed_id = after_pending.items[0].id.clone();
+        let retry_failed = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": failed_id })),
+        )
+        .await;
+        assert!(retry_failed.error.is_none());
+        let after_failed: OfflineQueueSnapshot =
+            serde_json::from_value(retry_failed.result.unwrap()).unwrap();
+        assert_eq!(after_failed.total_count, 1);
+        assert_eq!(after_failed.pending_count, 1);
+        assert_eq!(after_failed.failed_count, 0);
+
+        // 4. Discard removes remaining item cleanly
+        let discard_resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.discard", json!({ "mutation_id": failed_id })),
+        )
+        .await;
+        assert!(discard_resp.error.is_none());
+        let empty: OfflineQueueSnapshot =
+            serde_json::from_value(discard_resp.result.unwrap()).unwrap();
+        assert_eq!(empty.total_count, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn real_mode_failed_remote_flag_update_enqueues_offline_mutation() {
+        let (state, dir) = build_state(false).await;
+        // Clear seeded demo queue items so we test fresh capture
+        let existing = state.store.list_offline_mutations().await.unwrap();
+        for item in existing.items {
+            state.store.discard_offline_mutation(item.id).await.unwrap();
+        }
+
+        // Pick an existing seeded message; in real mode without vault credentials, remote sync fails
+        // and must capture a SetFlags mutation into pending_mutations while still updating locally.
+        let msgs = state
+            .store
+            .list_messages(ListMessagesQuery {
+                smart_folder: None,
+                account_id: Some(AccountId::new("gmail")),
+                folder: Some(FolderPath::new("INBOX")),
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                label_id: None,
+                limit: 1,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        let target_id = msgs[0].id.clone();
+
+        let resp = dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.set_flags",
+                json!({
+                    "message_id": target_id,
+                    "flags": { "read": true, "starred": true }
+                }),
+            ),
+        )
+        .await;
+        assert!(resp.error.is_none());
+
+        let snap = state.store.list_offline_mutations().await.unwrap();
+        assert_eq!(snap.total_count, 1);
+        assert_eq!(snap.pending_count, 1);
+        assert_eq!(snap.items[0].kind, OfflineMutationKind::SetFlags);
+        assert_eq!(
+            snap.items[0].payload,
+            OfflineMutationPayload::SetFlags {
+                read: Some(true),
+                starred: Some(true),
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

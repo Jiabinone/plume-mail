@@ -9,6 +9,7 @@ struct StorageAndSyncHealthView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
             syncHealthCard
+            OfflineQueueSectionView(store: store)
             storageCard
         }
         .task {

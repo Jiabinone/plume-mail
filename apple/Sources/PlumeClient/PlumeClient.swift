@@ -1091,6 +1091,32 @@ public actor PlumeAPIClient {
         try await callEmpty(method: "storage.vacuum")
     }
 
+    // MARK: - Offline Mutation Queue
+
+    public func offlineQueueList() async throws -> OfflineQueueSnapshot {
+        try await callEmpty(method: "offline_queue.list")
+    }
+
+    public func offlineQueueRetryNow(mutationId: String? = nil) async throws -> OfflineQueueSnapshot {
+        struct P: Encodable, Sendable {
+            let mutation_id: String?
+        }
+        return try await call(
+            method: "offline_queue.retry_now",
+            params: P(mutation_id: mutationId)
+        )
+    }
+
+    public func offlineQueueDiscard(mutationId: String) async throws -> OfflineQueueSnapshot {
+        struct P: Encodable, Sendable {
+            let mutation_id: String
+        }
+        return try await call(
+            method: "offline_queue.discard",
+            params: P(mutation_id: mutationId)
+        )
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

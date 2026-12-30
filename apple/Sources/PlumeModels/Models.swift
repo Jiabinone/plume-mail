@@ -2178,6 +2178,7 @@ public enum DaemonEvent: Sendable {
     case verificationCodeDetected(OtpRecord)
     case messageUpdated(messageId: String, accountId: String)
     case outboxUpdated(OutboxItem)
+    case offlineQueueUpdated(OfflineQueueSnapshot)
     case snoozeExpired(messageId: String, accountId: String, subject: String?)
     case followUpDue(messageId: String, accountId: String, subject: String)
     case tempMailReceived(aliasId: String, message: TempMessage)
@@ -2241,6 +2242,11 @@ public enum DaemonEvent: Sendable {
         case "outbox_updated":
             struct P: Decodable { let item: OutboxItem }
             if let p = try? decoder.decode(P.self, from: data) { return .outboxUpdated(p.item) }
+        case "offline_queue_updated":
+            struct P: Decodable { let snapshot: OfflineQueueSnapshot }
+            if let p = try? decoder.decode(P.self, from: data) {
+                return .offlineQueueUpdated(p.snapshot)
+            }
         case "snooze_expired":
             struct P: Decodable { let message_id: String; let account_id: String; let subject: String? }
             if let p = try? decoder.decode(P.self, from: data) {

@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod labels;
 pub mod needs_reply;
+pub mod offline_queue;
 pub mod otp;
 pub mod presets;
 pub mod proxy;
@@ -36,6 +37,11 @@ pub use diagnostics::{
 pub use error::{CoreError, Result};
 pub use labels::*;
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
+pub use offline_queue::{
+    OFFLINE_MUTATION_BACKOFF_SCHEDULE_SECS, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationItem,
+    OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus, OfflineQueueSnapshot,
+    coalesce_flag_values, coalesce_label_diff, next_retry_delay_secs,
+};
 pub use otp::{ExtractedOtp, extract_verification_code};
 pub use presets::{detect_preset_for_email, preset_by_id, provider_presets};
 pub use proxy::{ProxyConfig, connect_tcp};

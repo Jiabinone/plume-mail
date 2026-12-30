@@ -18,9 +18,14 @@ struct SidebarSyncActivityBar: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Group {
+        VStack(spacing: PlumeMetrics.space2) {
+            if store.offlineQueue.totalCount > 0 {
+                offlineQueueIndicator(for: store.offlineQueue)
+            }
+
             if let activity = store.syncActivity {
                 PlumeGlassCard(
                     cornerRadius: PlumeMetrics.radiusMd,
@@ -143,6 +148,67 @@ struct SidebarSyncActivityBar: View {
             }
         }
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.syncActivity)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.offlineQueue.totalCount)
+    }
+
+    private func offlineQueueIndicator(for snapshot: OfflineQueueSnapshot) -> some View {
+        let hasFailed = snapshot.failedCount > 0
+        let accent = hasFailed ? palette.accentDanger : palette.accentWarning
+        let label: String
+        if snapshot.pendingCount > 0 && snapshot.failedCount > 0 {
+            label = String(
+                format: store.l("offline_queue.sidebar.mixed"),
+                snapshot.pendingCount,
+                snapshot.failedCount
+            )
+        } else if snapshot.failedCount > 0 {
+            label = String(format: store.l("offline_queue.sidebar.failed"), snapshot.failedCount)
+        } else {
+            label = String(format: store.l("offline_queue.sidebar.pending"), snapshot.pendingCount)
+        }
+
+        return PlumeGlassCard(
+            cornerRadius: PlumeMetrics.radiusMd,
+            padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10),
+            elevation: .card,
+            tint: accent,
+            borderColor: accent.opacity(palette.isDark ? 0.42 : 0.30)
+        ) {
+            HStack(spacing: 6) {
+                Image(systemName: hasFailed ? "exclamationmark.icloud.fill" : "icloud.and.arrow.up")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 14, height: 14)
+
+                Text(label)
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                Button {
+                    store.selectedSettingsTab = .connection
+                    openSettings()
+                } label: {
+                    Text(store.l("offline_queue.sidebar.inspect"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(hasFailed ? palette.accentDangerSoft : palette.accentWarningSoft)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+            }
+        }
+        .padding(.horizontal, PlumeMetrics.space2)
+        .padding(.bottom, store.syncActivity == nil ? PlumeMetrics.space2 : 0)
+        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
     }
 
     private func retryButton(action: @escaping () -> Void) -> some View {

@@ -186,6 +186,7 @@ async fn run_account_worker(
         }
     } else if let Err(err) = rpc::sync_inbox_silent(&state, &account_id).await {
         tracing::debug!(account_id = %account_id, error = %err, "initial silent inbox sync failed");
+        state.record_sync_error(&account_id, err);
     }
 
     let mut last_secondary = Instant::now();
@@ -211,6 +212,8 @@ async fn run_account_worker(
                 Ok(s) => s,
                 Err(err) => {
                     tracing::warn!(account_id = %account_id, error = %err, "failed to resolve secret for IDLE");
+                    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                    state.record_sync_backoff(&account_id, err, backoff_secs, now);
                     if !sleep_interruptible(backoff_secs, &mut cancel_rx, &mut shutdown_rx).await {
                         break;
                     }
@@ -232,6 +235,7 @@ async fn run_account_worker(
 
             let imap = ImapBackend::new(cfg, secret);
             tracing::info!(account_id = %account_id, folder = %inbox, "entering IMAP IDLE wait");
+            state.record_sync_idle(&account_id);
             match imap
                 .idle_once_cancellable(&inbox, 240, cancel_rx.clone())
                 .await
@@ -241,12 +245,14 @@ async fn run_account_worker(
                     tracing::info!(account_id = %account_id, folder = %inbox, "IMAP IDLE push received; syncing INBOX");
                     if let Err(err) = rpc::sync_inbox_silent(&state, &account_id).await {
                         tracing::warn!(account_id = %account_id, error = %err, "silent inbox sync after IDLE push failed");
+                        state.record_sync_error(&account_id, err);
                     }
                 }
                 Ok(IdleEvent::Timeout) => {
                     backoff_secs = 2;
                     if let Err(err) = rpc::sync_inbox_silent(&state, &account_id).await {
                         tracing::debug!(account_id = %account_id, error = %err, "silent inbox sync after IDLE timeout failed");
+                        state.record_sync_error(&account_id, err);
                     }
                     if last_secondary.elapsed() >= Duration::from_secs(600) {
                         rpc::sync_secondary_folders_silent(&state, &account_id).await;
@@ -273,12 +279,16 @@ async fn run_account_worker(
                         backoff_secs,
                         "IMAP IDLE error; backing off before reconnect"
                     );
+                    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                    state.record_sync_backoff(&account_id, msg, backoff_secs, now);
                     if !sleep_interruptible(backoff_secs, &mut cancel_rx, &mut shutdown_rx).await {
                         break;
                     }
                     backoff_secs = (backoff_secs * 2).min(30);
                     // After recovering from sleep/network drop, check for missed mail right away.
-                    let _ = rpc::sync_inbox_silent(&state, &account_id).await;
+                    if let Err(sync_err) = rpc::sync_inbox_silent(&state, &account_id).await {
+                        state.record_sync_error(&account_id, sync_err);
+                    }
                 }
             }
         } else if settings.background_sync_interval_secs > 0 {
@@ -295,6 +305,7 @@ async fn run_account_worker(
             }
             if let Err(err) = rpc::sync_inbox_silent(&state, &account_id).await {
                 tracing::debug!(account_id = %account_id, error = %err, "periodic silent inbox sync failed");
+                state.record_sync_error(&account_id, err);
             }
             if last_secondary.elapsed() >= Duration::from_secs(600) {
                 rpc::sync_secondary_folders_silent(&state, &account_id).await;

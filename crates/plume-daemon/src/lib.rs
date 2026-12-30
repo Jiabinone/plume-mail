@@ -5,7 +5,7 @@ pub mod scheduler;
 pub mod server;
 pub mod sync_worker;
 
-use plume_core::{AccountId, MessageId, SecretValue, Vault};
+use plume_core::{AccountId, MessageId, SecretValue, SyncHealthState, Vault};
 use plume_protocol::{DaemonEvent, OAuthSessionStatus};
 use plume_store::Store;
 use std::collections::{HashMap, HashSet};
@@ -52,6 +52,31 @@ pub struct DaemonConfig {
     pub demo_mode: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct AccountSyncHealthTelemetry {
+    pub state: SyncHealthState,
+    pub idle_active: bool,
+    pub last_sync_ts: Option<i64>,
+    pub consecutive_errors: u32,
+    pub backoff_secs: Option<u64>,
+    pub next_retry_ts: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+impl Default for AccountSyncHealthTelemetry {
+    fn default() -> Self {
+        Self {
+            state: SyncHealthState::Healthy,
+            idle_active: false,
+            last_sync_ts: None,
+            consecutive_errors: 0,
+            backoff_secs: None,
+            next_retry_ts: None,
+            last_error: None,
+        }
+    }
+}
+
 pub struct DaemonState {
     pub config: DaemonConfig,
     pub store: Store,
@@ -67,9 +92,89 @@ pub struct DaemonState {
     pub oauth_sessions: Mutex<HashMap<String, OAuthSessionEntry>>,
     pub active_ai_streams: Mutex<HashMap<String, ActiveAiStream>>,
     pub label_sync_locks: std::sync::Mutex<HashMap<AccountId, Arc<Mutex<()>>>>,
+    pub sync_health: std::sync::Mutex<HashMap<AccountId, AccountSyncHealthTelemetry>>,
 }
 
 impl DaemonState {
+    pub fn db_path(&self) -> PathBuf {
+        if self.config.demo_mode {
+            self.config.home_dir.join("plume-demo.db")
+        } else {
+            self.config.home_dir.join("plume.db")
+        }
+    }
+
+    pub fn attachment_cache_dir(&self) -> PathBuf {
+        self.config.home_dir.join("attachment-cache")
+    }
+
+    pub fn record_sync_started(&self, account_id: &AccountId) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(account_id.clone()).or_default();
+        entry.state = SyncHealthState::Syncing;
+        entry.idle_active = false;
+        entry.backoff_secs = None;
+        entry.next_retry_ts = None;
+    }
+
+    pub fn record_sync_idle(&self, account_id: &AccountId) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(account_id.clone()).or_default();
+        entry.state = SyncHealthState::Idle;
+        entry.idle_active = true;
+        entry.consecutive_errors = 0;
+        entry.backoff_secs = None;
+        entry.next_retry_ts = None;
+        entry.last_error = None;
+    }
+
+    pub fn record_sync_success(&self, account_id: &AccountId, now_ts: i64) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(account_id.clone()).or_default();
+        entry.state = SyncHealthState::Healthy;
+        entry.idle_active = false;
+        entry.last_sync_ts = Some(now_ts);
+        entry.consecutive_errors = 0;
+        entry.backoff_secs = None;
+        entry.next_retry_ts = None;
+        entry.last_error = None;
+    }
+
+    pub fn record_sync_backoff(
+        &self,
+        account_id: &AccountId,
+        error: String,
+        backoff_secs: u64,
+        now_ts: i64,
+    ) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(account_id.clone()).or_default();
+        entry.state = SyncHealthState::Backoff;
+        entry.idle_active = false;
+        entry.consecutive_errors = entry.consecutive_errors.saturating_add(1);
+        entry.backoff_secs = Some(backoff_secs);
+        entry.next_retry_ts = Some(now_ts.saturating_add(backoff_secs as i64));
+        entry.last_error = Some(error);
+    }
+
+    pub fn record_sync_error(&self, account_id: &AccountId, error: String) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(account_id.clone()).or_default();
+        entry.state = SyncHealthState::Error;
+        entry.idle_active = false;
+        entry.consecutive_errors = entry.consecutive_errors.saturating_add(1);
+        entry.backoff_secs = None;
+        entry.next_retry_ts = None;
+        entry.last_error = Some(error);
+    }
+
+    pub fn sync_health_snapshot(&self) -> HashMap<AccountId, AccountSyncHealthTelemetry> {
+        self.sync_health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     pub fn account_label_sync_lock(&self, account_id: &AccountId) -> Arc<Mutex<()>> {
         let mut map = self
             .label_sync_locks
@@ -100,6 +205,8 @@ pub async fn run_daemon(
     std::fs::create_dir_all(&config.home_dir)?;
     let uploads_dir = config.home_dir.join("uploads");
     std::fs::create_dir_all(&uploads_dir)?;
+    let attachment_cache_dir = config.home_dir.join("attachment-cache");
+    std::fs::create_dir_all(&attachment_cache_dir)?;
 
     let db_path = if config.demo_mode {
         config.home_dir.join("plume-demo.db")
@@ -111,6 +218,7 @@ pub async fn run_daemon(
 
     if config.demo_mode {
         demo::seed_demo_data(&store).await?;
+        demo::seed_demo_attachment_cache(&attachment_cache_dir);
     }
 
     let (events_tx, _) = broadcast::channel(512);
@@ -132,6 +240,7 @@ pub async fn run_daemon(
         oauth_sessions: Mutex::new(HashMap::new()),
         active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
     });
 
     scheduler::spawn_scheduler(Arc::clone(&state));
@@ -326,6 +435,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_cfg = serde_json::json!({
@@ -427,6 +537,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let start_resp = rpc::dispatch_rpc(
@@ -508,6 +619,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("gmail-test");
@@ -692,6 +804,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let key = "acc1:INBOX:42|ai|zh-Hans";
@@ -789,6 +902,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // Configure AI settings pointing at mock server
@@ -931,6 +1045,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Missing sender returns { preference: null }
@@ -1172,6 +1287,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let mut settings = state.store.get_settings().await.unwrap();
@@ -1400,6 +1516,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let mut settings = state.store.get_settings().await.unwrap();
@@ -1588,6 +1705,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let msgs = state
@@ -1686,6 +1804,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Seed translation fields
@@ -1806,6 +1925,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let msgs = state
@@ -1911,6 +2031,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("work");
@@ -2082,6 +2203,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("qq-test");
@@ -2315,6 +2437,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Empty body + include_subject=false -> ERR_INVALID_PARAMS
@@ -2497,6 +2620,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         let mut demo_rx = demo_state.events_tx.subscribe();
         let demo_start = rpc::dispatch_rpc(
@@ -2571,6 +2695,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("rem-evt");
@@ -2711,6 +2836,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         demo::seed_demo_data(&state.store).await.unwrap();
         let mut settings = state.store.get_settings().await.unwrap();
@@ -2805,6 +2931,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         demo::seed_demo_data(&state.store).await.unwrap();
@@ -2904,6 +3031,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("triage-acct");
@@ -3107,6 +3235,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Set default_category + auto_translate
@@ -3242,6 +3371,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("ai-cls");
@@ -3391,6 +3521,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let promo_msgs = demo_state
@@ -3511,6 +3642,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("html-only");
@@ -3648,6 +3780,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Mark sender unsubscribed
@@ -3821,6 +3954,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("ssrf-acct");
@@ -3949,6 +4083,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("sub-acct");
@@ -4245,6 +4380,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Empty store returns clean empty digest
@@ -4422,6 +4558,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let demo_zh = rpc::dispatch_rpc(
@@ -4500,6 +4637,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("sub-acct");
@@ -4888,6 +5026,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // Demo seed sets a realistic signature on at least one account
@@ -4980,6 +5119,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Valid upload with traversal/control chars in filename gets sanitized
@@ -5119,6 +5259,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let outside_secret = dir.join("secret.txt");
@@ -5392,6 +5533,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5472,6 +5614,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5545,6 +5688,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let up_sched = rpc::dispatch_rpc(
@@ -5671,6 +5815,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. rules.list exposes the 2 seeded demo rules
@@ -5884,6 +6029,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 0. Empty prompt rejected
@@ -6073,6 +6219,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Real mode without AI enabled returns ERR_INVALID_PARAMS
@@ -6179,6 +6326,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         while events_rx.try_recv().is_ok() {}
@@ -6590,6 +6738,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let make_msg = |uid: u32, subject: &str| plume_core::FetchedMessage {
@@ -6773,6 +6922,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Prompt containing "thread" and "already" must NOT falsely trigger MarkRead
@@ -6971,6 +7121,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Blank query returns ERR_INVALID_PARAMS
@@ -7128,6 +7279,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in non-demo mode returns clear ERR_INVALID_PARAMS
@@ -7347,6 +7499,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let run = |query: &str, locale: &str| {
@@ -7451,6 +7604,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Safe authenticated demo email (gmail:INBOX:101)
@@ -7566,6 +7720,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. status reports smart_counts.attachments == 7 (includes demo invite.ics)
@@ -7767,6 +7922,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. ZH demo briefing (default window_hours = 48)
@@ -7886,6 +8042,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in real mode -> ERR_INVALID_PARAMS with AI_NOT_CONFIGURED prefix
@@ -8012,6 +8169,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Blank question returns ERR_INVALID_PARAMS
@@ -8181,6 +8339,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in real mode -> AI_NOT_CONFIGURED
@@ -8283,6 +8442,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let call_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -8413,6 +8573,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Saved searches: seeded 2 demo views, upsert new, delete
@@ -8615,6 +8776,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. labels.list returns 4 seeded demo labels
@@ -8835,6 +8997,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let target_msg = state
@@ -9203,6 +9366,7 @@ mod tests {
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
         label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+        sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let backend = StubSyncBackend {
@@ -9323,6 +9487,135 @@ mod tests {
             !notified_ids.iter().any(|id| id == "work:INBOX:21"),
             "muted thread must not emit DaemonEvent::NewMessage: {notified_ids:?}"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_health_and_storage_rpcs_work_end_to_end_in_demo_and_real_modes() {
+        // 1. Demo mode RPC roundtrip
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-diag-demo-{short}"));
+        let uploads_dir = dir.join("uploads");
+        let cache_dir = dir.join("attachment-cache");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let db_path = dir.join("plume-demo.db");
+        let store = Store::open(&db_path).unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+        demo::seed_demo_attachment_cache(&cache_dir);
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+
+        let demo_state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
+        });
+
+        // sync.health returns demo accounts including IDLE and Backoff
+        let health_resp = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new("sync.health", serde_json::json!({})),
+        )
+        .await;
+        assert!(health_resp.error.is_none());
+        let report: plume_core::SyncHealthReport =
+            serde_json::from_value(health_resp.result.unwrap()).unwrap();
+        assert_eq!(report.accounts.len(), 3);
+        assert!(report.accounts.iter().any(|a| a.state == SyncHealthState::Idle && a.idle_active));
+        assert!(report.accounts.iter().any(|a| a.state == SyncHealthState::Backoff && a.last_error.is_some()));
+
+        // Retrying the backing-off demo account recovers it to Healthy
+        let retry_resp = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new("accounts.sync_now", serde_json::json!({ "account_id": "icloud" })),
+        )
+        .await;
+        assert!(retry_resp.error.is_none());
+        let health_after_retry: plume_core::SyncHealthReport = serde_json::from_value(
+            rpc::dispatch_rpc(&demo_state, RpcRequest::new("sync.health", serde_json::json!({})))
+                .await
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        let icloud = health_after_retry
+            .accounts
+            .iter()
+            .find(|a| a.account_id.as_str() == "icloud")
+            .unwrap();
+        assert_eq!(icloud.state, SyncHealthState::Healthy);
+        assert_eq!(icloud.consecutive_errors, 0);
+
+        // storage.stats reports DB, bodies, attachments, and AI cache
+        let stats_resp = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new("storage.stats", serde_json::json!({})),
+        )
+        .await;
+        assert!(stats_resp.error.is_none());
+        let stats: plume_core::StorageBreakdown =
+            serde_json::from_value(stats_resp.result.unwrap()).unwrap();
+        assert!(stats.db_bytes > 0);
+        assert!(stats.cached_attachment_count >= 2);
+        assert!(stats.cached_attachment_bytes > 0);
+        assert!(stats.ai_cache_count >= 1);
+
+        // storage.prune_cache prunes >30d attachments and preserves attachment metadata
+        let prune_resp = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new(
+                "storage.prune_cache",
+                serde_json::json!({ "older_than_days": 30, "include_ai_cache": true }),
+            ),
+        )
+        .await;
+        assert!(prune_resp.error.is_none());
+        let prune: plume_core::CachePruneResult =
+            serde_json::from_value(prune_resp.result.unwrap()).unwrap();
+        assert!(prune.pruned_attachments >= 1);
+        assert!(prune.reclaimed_attachment_bytes > 0);
+        assert!(prune.cleared_ai_entries >= 1);
+        assert_eq!(
+            prune.total_reclaimed_bytes,
+            prune.reclaimed_attachment_bytes + prune.reclaimed_ai_bytes
+        );
+
+        // storage.vacuum compacts cleanly
+        let vac_resp = rpc::dispatch_rpc(
+            &demo_state,
+            RpcRequest::new("storage.vacuum", serde_json::json!({})),
+        )
+        .await;
+        assert!(vac_resp.error.is_none());
+        let vac: plume_core::VacuumResult =
+            serde_json::from_value(vac_resp.result.unwrap()).unwrap();
+        assert!(vac.before_bytes > 0);
+        assert!(vac.after_bytes > 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

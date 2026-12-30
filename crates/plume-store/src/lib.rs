@@ -7,8 +7,8 @@ use plume_core::{
     MailCategory, MailLabel, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
     MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate,
     RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SavedSearch, SendRequest,
-    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SubscriptionSenderSummary,
-    TempAlias, TempMessage,
+    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, StorageBreakdown,
+    SubscriptionSenderSummary, TempAlias, TempMessage, VacuumResult,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -849,5 +849,32 @@ impl Store {
 
     pub async fn list_muted_threads(&self) -> StoreResult<Vec<String>> {
         self.exec(ops::list_muted_threads).await
+    }
+
+    pub async fn compute_storage_breakdown(
+        &self,
+        db_path: Option<std::path::PathBuf>,
+        attachment_cache_dir: Option<std::path::PathBuf>,
+    ) -> StoreResult<StorageBreakdown> {
+        self.exec(move |conn| {
+            ops::compute_storage_breakdown(
+                conn,
+                db_path.as_deref(),
+                attachment_cache_dir.as_deref(),
+            )
+        })
+        .await
+    }
+
+    pub async fn clear_ai_cache(&self) -> StoreResult<(u64, u64)> {
+        self.exec(ops::clear_ai_cache).await
+    }
+
+    pub async fn vacuum_database(
+        &self,
+        db_path: Option<std::path::PathBuf>,
+    ) -> StoreResult<VacuumResult> {
+        self.exec(move |conn| ops::vacuum_database(conn, db_path.as_deref()))
+            .await
     }
 }

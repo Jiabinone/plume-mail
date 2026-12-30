@@ -1,0 +1,167 @@
+import Foundation
+import Testing
+import PlumeModels
+
+@Test func syncHealthReportDecodesAllStates() throws {
+    let json = """
+    {
+      "generated_at_ts": 1767000000,
+      "accounts": [
+        {
+          "account_id": "gmail",
+          "display_name": "Personal Gmail",
+          "email": "jiabin@gmail.com",
+          "protocol": "imap_smtp",
+          "state": "idle",
+          "idle_active": true,
+          "last_sync_ts": 1766999900,
+          "consecutive_errors": 0,
+          "backoff_secs": null,
+          "next_retry_ts": null,
+          "last_error": null
+        },
+        {
+          "account_id": "icloud",
+          "display_name": "iCloud",
+          "email": "jiabin@icloud.com",
+          "protocol": "imap_smtp",
+          "state": "backoff",
+          "idle_active": false,
+          "last_sync_ts": 1766998000,
+          "consecutive_errors": 2,
+          "backoff_secs": 30,
+          "next_retry_ts": 1767000030,
+          "last_error": "IMAP connection reset by peer"
+        }
+      ]
+    }
+    """.data(using: .utf8)!
+
+    let report = try JSONDecoder().decode(SyncHealthReport.self, from: json)
+    #expect(report.generatedAtTs == 1_767_000_000)
+    #expect(report.accounts.count == 2)
+    #expect(report.accounts[0].state == .idle)
+    #expect(report.accounts[0].idleActive == true)
+    #expect(report.accounts[1].state == .backoff)
+    #expect(report.accounts[1].consecutiveErrors == 2)
+    #expect(report.accounts[1].backoffSecs == 30)
+    #expect(report.accounts[1].lastError == "IMAP connection reset by peer")
+}
+
+@Test func storageBreakdownDecodesAndComputesNormalizedSegments() throws {
+    let json = """
+    {
+      "db_bytes": 1000000,
+      "wal_bytes": 50000,
+      "total_disk_bytes": 3050000,
+      "message_count": 120,
+      "cached_body_count": 120,
+      "cached_body_bytes": 600000,
+      "cached_attachment_count": 4,
+      "cached_attachment_bytes": 2000000,
+      "ai_cache_count": 8,
+      "ai_cache_bytes": 100000,
+      "metadata_and_index_bytes": 350000,
+      "accounts": [
+        {
+          "account_id": "work",
+          "display_name": "Work AliMail",
+          "email": "jiabin@studio.example.com",
+          "message_count": 80,
+          "body_bytes": 400000,
+          "attachment_count": 3,
+          "attachment_bytes": 1500000
+        }
+      ]
+    }
+    """.data(using: .utf8)!
+
+    let breakdown = try JSONDecoder().decode(StorageBreakdown.self, from: json)
+    #expect(breakdown.totalDiskBytes == 3_050_000)
+    #expect(breakdown.accounts.count == 1)
+    #expect(breakdown.accounts[0].totalBytes == 1_900_000)
+
+    let segments = breakdown.segments
+    #expect(segments.count == 4)
+    let fractionSum = segments.reduce(0.0) { $0 + $1.fraction }
+    #expect(abs(fractionSum - 1.0) < 0.0001)
+    #expect(segments.first(where: { $0.kind == .attachments })?.bytes == 2_000_000)
+    #expect(!PlumeByteFormatter.format(breakdown.totalDiskBytes).isEmpty)
+}
+
+@Test func cachePruneAndVacuumResultsDecodeCleanly() throws {
+    let pruneJson = """
+    {
+      "pruned_attachments": 3,
+      "reclaimed_attachment_bytes": 860160,
+      "cleared_ai_entries": 4,
+      "reclaimed_ai_bytes": 16384,
+      "total_reclaimed_bytes": 876544
+    }
+    """.data(using: .utf8)!
+
+    let prune = try JSONDecoder().decode(CachePruneResult.self, from: pruneJson)
+    #expect(prune.prunedAttachments == 3)
+    #expect(prune.clearedAiEntries == 4)
+    #expect(prune.totalReclaimedBytes == 876_544)
+
+    let vacuumJson = """
+    {
+      "before_bytes": 2097152,
+      "after_bytes": 1572864,
+      "reclaimed_bytes": 524288
+    }
+    """.data(using: .utf8)!
+
+    let vacuum = try JSONDecoder().decode(VacuumResult.self, from: vacuumJson)
+    #expect(vacuum.beforeBytes == 2_097_152)
+    #expect(vacuum.afterBytes == 1_572_864)
+    #expect(vacuum.reclaimedBytes == 524_288)
+}
+
+@Test func diagnosticsLocalizationKeysHaveCompleteEnAndZhParity() {
+    let requiredKeys = [
+        "diagnostics.sync_health.title",
+        "diagnostics.sync_health.refresh",
+        "diagnostics.sync_health.empty",
+        "diagnostics.sync_health.state.healthy",
+        "diagnostics.sync_health.state.idle",
+        "diagnostics.sync_health.state.syncing",
+        "diagnostics.sync_health.state.backoff",
+        "diagnostics.sync_health.state.error",
+        "diagnostics.sync_health.state.disabled",
+        "diagnostics.sync_health.retry",
+        "diagnostics.sync_health.sync_now",
+        "diagnostics.sync_health.last_sync",
+        "diagnostics.sync_health.never_synced",
+        "diagnostics.sync_health.error_meta",
+        "diagnostics.sync_health.error_count",
+        "diagnostics.storage.title",
+        "diagnostics.storage.total_on_disk",
+        "diagnostics.storage.segment.bodies",
+        "diagnostics.storage.segment.attachments",
+        "diagnostics.storage.segment.ai_cache",
+        "diagnostics.storage.segment.metadata",
+        "diagnostics.storage.per_account",
+        "diagnostics.storage.account_meta",
+        "diagnostics.storage.action.prune_30d",
+        "diagnostics.storage.action.clear_ai",
+        "diagnostics.storage.action.vacuum",
+        "diagnostics.storage.feedback.pruned",
+        "diagnostics.storage.feedback.nothing_to_prune",
+        "diagnostics.storage.feedback.ai_cleared",
+        "diagnostics.storage.feedback.ai_empty",
+        "diagnostics.storage.feedback.vacuumed",
+        "diagnostics.storage.feedback.vacuum_compact",
+        "diagnostics.storage.note",
+    ]
+
+    for key in requiredKeys {
+        let en = L10n.string(key, localeCode: "en")
+        let zh = L10n.string(key, localeCode: "zh-Hans")
+        #expect(en != key, "Missing English localization for \(key)")
+        #expect(zh != key, "Missing Simplified Chinese localization for \(key)")
+        #expect(!en.isEmpty)
+        #expect(!zh.isEmpty)
+    }
+}

@@ -1057,6 +1057,40 @@ public actor PlumeAPIClient {
         try await callEmpty(method: "threads.list_muted")
     }
 
+    // MARK: - Sync Health & Local Storage Diagnostics
+
+    public func syncHealth() async throws -> SyncHealthReport {
+        try await callEmpty(method: "sync.health")
+    }
+
+    public func storageStats() async throws -> StorageBreakdown {
+        try await callEmpty(method: "storage.stats")
+    }
+
+    public func pruneStorageCache(
+        olderThanDays: UInt32? = nil,
+        includeAiCache: Bool? = nil,
+        aiCacheOnly: Bool? = nil
+    ) async throws -> CachePruneResult {
+        struct P: Encodable, Sendable {
+            let older_than_days: UInt32?
+            let include_ai_cache: Bool?
+            let ai_cache_only: Bool?
+        }
+        return try await call(
+            method: "storage.prune_cache",
+            params: P(
+                older_than_days: olderThanDays,
+                include_ai_cache: includeAiCache,
+                ai_cache_only: aiCacheOnly
+            )
+        )
+    }
+
+    public func vacuumStorage() async throws -> VacuumResult {
+        try await callEmpty(method: "storage.vacuum")
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

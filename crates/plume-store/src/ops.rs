@@ -1,17 +1,17 @@
 use crate::{ListAttachmentsQuery, ListMessagesQuery, StoreError, StoreResult, UpsertMessageInput};
 use plume_core::{
-    AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
-    AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress, EmailAuthResults,
-    FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailLabel, MailRule,
-    MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId,
-    OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction, RuleActionKind,
-    RuleAffectedMessage, RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode,
-    RulePreviewResult, RuleRunResult, SavedSearch, SecurityAnalysisInput, SendRequest,
-    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SpecialUse,
-    SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, analyze_message_security,
-    classify_attachment, classify_message, evaluate_rule, extract_rag_keywords, normalize_label,
-    normalize_template_shortcut, parse_authentication_results, parse_search_query,
-    sanitize_email_html, validate_rule,
+    AccountConfig, AccountId, AccountInfo, AccountStorageSummary, AccountSyncState, AliasId,
+    AppSettings, AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress,
+    EmailAuthResults, FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailLabel,
+    MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord,
+    OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction,
+    RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult, RuleCondition, RuleEvalInput,
+    RuleMatchMode, RulePreviewResult, RuleRunResult, SavedSearch, SecurityAnalysisInput,
+    SendRequest, SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SpecialUse,
+    StorageBreakdown, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, VacuumResult,
+    analyze_message_security, classify_attachment, classify_message, evaluate_rule,
+    extract_rag_keywords, normalize_label, normalize_template_shortcut,
+    parse_authentication_results, parse_search_query, sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -5913,6 +5913,308 @@ pub fn get_sender_profile(
         is_trusted_remote,
         preference,
         recent_messages,
+    })
+}
+
+fn sqlite_file_and_wal_bytes(conn: &Connection, db_path: Option<&std::path::Path>) -> (u64, u64) {
+    if let Some(path) = db_path {
+        let db_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let mut wal_os = path.as_os_str().to_os_string();
+        wal_os.push("-wal");
+        let wal_bytes = std::fs::metadata(std::path::PathBuf::from(wal_os))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        return (db_bytes, wal_bytes);
+    }
+    let page_count: u64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        .max(0) as u64;
+    let page_size: u64 = conn
+        .query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0))
+        .unwrap_or(4096)
+        .max(0) as u64;
+    (page_count.saturating_mul(page_size), 0)
+}
+
+fn scan_regular_files_recursive(dir: &std::path::Path) -> (u64, u64) {
+    let mut count = 0u64;
+    let mut bytes = 0u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            count = count.saturating_add(1);
+            bytes = bytes.saturating_add(meta.len());
+        } else if meta.file_type().is_dir() {
+            let (c, b) = scan_regular_files_recursive(&path);
+            count = count.saturating_add(c);
+            bytes = bytes.saturating_add(b);
+        }
+    }
+    (count, bytes)
+}
+
+/// Computes local SQLite, WAL, cached body, cached attachment, AI cache, and per-account
+/// storage metrics without modifying any database rows or files.
+pub fn compute_storage_breakdown(
+    conn: &mut Connection,
+    db_path: Option<&std::path::Path>,
+    attachment_cache_dir: Option<&std::path::Path>,
+) -> StoreResult<StorageBreakdown> {
+    let (db_bytes, wal_bytes) = sqlite_file_and_wal_bytes(conn, db_path);
+
+    let message_count: u64 = conn
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?
+        .max(0) as u64;
+
+    let (cached_body_count, cached_body_bytes): (u64, u64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(text_body AS BLOB)) + COALESCE(LENGTH(CAST(html_body AS BLOB)), 0)), 0)
+         FROM message_bodies",
+        [],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?.max(0) as u64,
+                r.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )?;
+
+    let (ai_cache_count, ai_cache_bytes): (u64, u64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(content_json AS BLOB)) + LENGTH(CAST(cache_key AS BLOB))), 0)
+         FROM ai_cache",
+        [],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?.max(0) as u64,
+                r.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )?;
+
+    let mut per_account_cache: std::collections::HashMap<String, (u64, u64)> =
+        std::collections::HashMap::new();
+    let mut cached_attachment_count = 0u64;
+    let mut cached_attachment_bytes = 0u64;
+
+    if let Some(cache_root) = attachment_cache_dir
+        && cache_root.exists()
+        && let Ok(entries) = std::fs::read_dir(cache_root)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.file_type().is_file() {
+                cached_attachment_count = cached_attachment_count.saturating_add(1);
+                cached_attachment_bytes = cached_attachment_bytes.saturating_add(meta.len());
+            } else if meta.file_type().is_dir() {
+                let (c, b) = scan_regular_files_recursive(&path);
+                cached_attachment_count = cached_attachment_count.saturating_add(c);
+                cached_attachment_bytes = cached_attachment_bytes.saturating_add(b);
+                if let Some(acct_key) = entry.file_name().to_str() {
+                    let slot = per_account_cache
+                        .entry(acct_key.to_owned())
+                        .or_insert((0, 0));
+                    slot.0 = slot.0.saturating_add(c);
+                    slot.1 = slot.1.saturating_add(b);
+                }
+            }
+        }
+    }
+
+    let mut msg_counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT account_id, COUNT(*) FROM messages GROUP BY account_id")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+        })?;
+        for row in rows {
+            let (aid, cnt) = row?;
+            msg_counts.insert(aid, cnt);
+        }
+    }
+
+    let mut body_sizes: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT account_id, COALESCE(SUM(LENGTH(CAST(text_body AS BLOB)) + COALESCE(LENGTH(CAST(html_body AS BLOB)), 0)), 0)
+             FROM message_bodies
+             GROUP BY account_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+        })?;
+        for row in rows {
+            let (aid, sz) = row?;
+            body_sizes.insert(aid, sz);
+        }
+    }
+
+    let configs = list_account_configs(conn)?;
+    let mut accounts: Vec<AccountStorageSummary> = configs
+        .into_iter()
+        .map(|cfg| {
+            let aid = cfg.id.as_str().to_owned();
+            let (att_cnt, att_bytes) = per_account_cache.get(&aid).copied().unwrap_or((0, 0));
+            AccountStorageSummary {
+                account_id: cfg.id,
+                display_name: cfg.display_name,
+                email: cfg.email.address,
+                message_count: msg_counts.get(&aid).copied().unwrap_or(0),
+                body_bytes: body_sizes.get(&aid).copied().unwrap_or(0),
+                attachment_count: att_cnt,
+                attachment_bytes: att_bytes,
+            }
+        })
+        .collect();
+    accounts.sort_by(|a, b| {
+        let total_a = a.body_bytes.saturating_add(a.attachment_bytes);
+        let total_b = b.body_bytes.saturating_add(b.attachment_bytes);
+        total_b
+            .cmp(&total_a)
+            .then_with(|| a.display_name.cmp(&b.display_name))
+    });
+
+    let sqlite_total = db_bytes.saturating_add(wal_bytes);
+    let metadata_and_index_bytes =
+        sqlite_total.saturating_sub(cached_body_bytes.saturating_add(ai_cache_bytes));
+    let total_disk_bytes = sqlite_total.saturating_add(cached_attachment_bytes);
+
+    Ok(StorageBreakdown {
+        db_bytes,
+        wal_bytes,
+        total_disk_bytes,
+        message_count,
+        cached_body_count,
+        cached_body_bytes,
+        cached_attachment_count,
+        cached_attachment_bytes,
+        ai_cache_count,
+        ai_cache_bytes,
+        metadata_and_index_bytes,
+        accounts,
+    })
+}
+
+fn prune_attachment_cache_recursive(
+    dir: &std::path::Path,
+    older_than_days: u32,
+    cutoff_ts: i64,
+    is_root: bool,
+) -> (u64, u64) {
+    let mut pruned = 0u64;
+    let mut reclaimed = 0u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            let len = meta.len();
+            let should_delete = if older_than_days == 0 {
+                true
+            } else {
+                let mtime_ts = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                mtime_ts <= cutoff_ts
+            };
+            if should_delete && std::fs::remove_file(&path).is_ok() {
+                pruned = pruned.saturating_add(1);
+                reclaimed = reclaimed.saturating_add(len);
+            }
+        } else if meta.file_type().is_dir() {
+            let (p, r) = prune_attachment_cache_recursive(&path, older_than_days, cutoff_ts, false);
+            pruned = pruned.saturating_add(p);
+            reclaimed = reclaimed.saturating_add(r);
+        }
+    }
+    if !is_root {
+        let _ = std::fs::remove_dir(dir);
+    }
+    (pruned, reclaimed)
+}
+
+/// Prunes locally cached attachment files older than `older_than_days` (or all cached files
+/// when `older_than_days == 0`). Never touches SQLite `message_attachments` metadata rows.
+pub fn prune_attachment_cache(
+    attachment_cache_dir: &std::path::Path,
+    older_than_days: u32,
+    now_ts: i64,
+) -> StoreResult<(u64, u64)> {
+    if !attachment_cache_dir.exists() {
+        return Ok((0, 0));
+    }
+    let cutoff_ts = now_ts.saturating_sub(i64::from(older_than_days).saturating_mul(86_400));
+    Ok(prune_attachment_cache_recursive(
+        attachment_cache_dir,
+        older_than_days,
+        cutoff_ts,
+        true,
+    ))
+}
+
+/// Removes all rows from `ai_cache` and returns `(cleared_entries, estimated_reclaimed_bytes)`.
+pub fn clear_ai_cache(conn: &mut Connection) -> StoreResult<(u64, u64)> {
+    let (count, bytes): (u64, u64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(content_json AS BLOB)) + LENGTH(CAST(cache_key AS BLOB))), 0)
+         FROM ai_cache",
+        [],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?.max(0) as u64,
+                r.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )?;
+    conn.execute("DELETE FROM ai_cache", [])?;
+    Ok((count, bytes))
+}
+
+/// Checkpoints the WAL and runs SQLite `VACUUM` to reclaim fragmented database pages.
+pub fn vacuum_database(
+    conn: &mut Connection,
+    db_path: Option<&std::path::Path>,
+) -> StoreResult<VacuumResult> {
+    let (before_db, before_wal) = sqlite_file_and_wal_bytes(conn, db_path);
+    let before_bytes = before_db.saturating_add(before_wal);
+
+    conn.execute_batch(
+        "PRAGMA wal_checkpoint(TRUNCATE);
+         VACUUM;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )?;
+
+    let (after_db, after_wal) = sqlite_file_and_wal_bytes(conn, db_path);
+    let after_bytes = after_db.saturating_add(after_wal);
+    let reclaimed_bytes = before_bytes.saturating_sub(after_bytes);
+
+    Ok(VacuumResult {
+        before_bytes,
+        after_bytes,
+        reclaimed_bytes,
     })
 }
 
@@ -12286,5 +12588,148 @@ mod tests {
         assert_eq!(remaining, 0);
         let summary = get_message_summary(&mut conn, &msg_id).unwrap();
         assert!(!summary.has_attachments);
+    }
+
+    #[test]
+    fn storage_breakdown_prune_ai_cache_and_vacuum_preserve_attachment_metadata() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = std::path::PathBuf::from(format!("/tmp/plume-storage-test-{short}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.db");
+        let cache_dir = dir.join("attachment-cache");
+        std::fs::create_dir_all(cache_dir.join("work")).unwrap();
+
+        let mut conn = Connection::open(&db_path).unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+
+        let acct = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(Some("Alex".to_owned()), "alex@example.com"),
+            color: plume_core::AccountColor::Indigo,
+            protocol: plume_core::AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        upsert_account(&mut conn, &acct).unwrap();
+
+        let msg_id = MessageId::new("work:INBOX:10");
+        upsert_message(
+            &mut conn,
+            &UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(10),
+                message_id_header: Some("<msg10@example.com>".to_owned()),
+                thread_id: "t10".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Quarterly Report".to_owned(),
+                from_name: Some("Finance".to_owned()),
+                from_addr: "finance@example.com".to_owned(),
+                to: vec![EmailAddress::new(None, "alex@example.com")],
+                cc: vec![],
+                date_ts: 1_767_000_000,
+                snippet: "Attached Q4 PDF".to_owned(),
+                text_body: "A".repeat(4096),
+                html_body: Some("<p>Report</p>".to_owned()),
+                attachments: vec![AttachmentMeta {
+                    part_id: "2".to_owned(),
+                    filename: "Q4-Report.pdf".to_owned(),
+                    content_type: "application/pdf".to_owned(),
+                    size_bytes: 12_000,
+                    is_inline: false,
+                    content_id: None,
+                }],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 20_000,
+            },
+        )
+        .unwrap();
+
+        // Populate AI cache with substantial payload so VACUUM reclaims pages after clear
+        let big_ai_payload = "x".repeat(64 * 1024);
+        for i in 0..4 {
+            set_ai_cache(&mut conn, &format!("summary:{i}"), "ai.summarize", &big_ai_payload).unwrap();
+        }
+
+        // Create two cached attachment files: one 45 days old, one recent
+        let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+        let old_file = cache_dir.join("work").join("old-report.bin");
+        let fresh_file = cache_dir.join("work").join("fresh-report.bin");
+        std::fs::write(&old_file, vec![1u8; 8192]).unwrap();
+        std::fs::write(&fresh_file, vec![2u8; 4096]).unwrap();
+        let old_mtime = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs((now_ts - 45 * 86_400).max(0) as u64);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old_file)
+            .unwrap()
+            .set_modified(old_mtime)
+            .unwrap();
+
+        // 1. Storage breakdown reflects DB, bodies, attachments, AI cache, and per-account stats
+        let stats = compute_storage_breakdown(&mut conn, Some(&db_path), Some(&cache_dir)).unwrap();
+        assert!(stats.db_bytes > 0);
+        assert_eq!(stats.message_count, 1);
+        assert_eq!(stats.cached_body_count, 1);
+        assert!(stats.cached_body_bytes >= 4096);
+        assert_eq!(stats.cached_attachment_count, 2);
+        assert_eq!(stats.cached_attachment_bytes, 8192 + 4096);
+        assert_eq!(stats.ai_cache_count, 4);
+        assert!(stats.ai_cache_bytes >= 4 * 64 * 1024);
+        assert_eq!(stats.accounts.len(), 1);
+        assert_eq!(stats.accounts[0].attachment_count, 2);
+        assert_eq!(stats.accounts[0].attachment_bytes, 8192 + 4096);
+
+        // 2. Prune older than 30 days removes only the 45-day-old file and keeps message_attachments metadata
+        let (pruned, reclaimed_att) = prune_attachment_cache(&cache_dir, 30, now_ts).unwrap();
+        assert_eq!(pruned, 1);
+        assert_eq!(reclaimed_att, 8192);
+        assert!(!old_file.exists());
+        assert!(fresh_file.exists());
+        let listed_attachments = list_attachments(&mut conn, &ListAttachmentsQuery::default()).unwrap();
+        assert_eq!(listed_attachments.len(), 1);
+        assert_eq!(listed_attachments[0].filename, "Q4-Report.pdf");
+
+        // 3. Prune with older_than_days = 0 clears remaining cached attachment files
+        let (pruned_all, reclaimed_all) = prune_attachment_cache(&cache_dir, 0, now_ts).unwrap();
+        assert_eq!(pruned_all, 1);
+        assert_eq!(reclaimed_all, 4096);
+        assert!(!fresh_file.exists());
+
+        // 4. Clear AI cache removes rows and reports reclaimed bytes
+        let (cleared_ai, reclaimed_ai) = clear_ai_cache(&mut conn).unwrap();
+        assert_eq!(cleared_ai, 4);
+        assert!(reclaimed_ai >= 4 * 64 * 1024);
+
+        // 5. VACUUM reclaims fragmented SQLite pages
+        let vac = vacuum_database(&mut conn, Some(&db_path)).unwrap();
+        assert!(vac.before_bytes > vac.after_bytes);
+        assert_eq!(vac.reclaimed_bytes, vac.before_bytes - vac.after_bytes);
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

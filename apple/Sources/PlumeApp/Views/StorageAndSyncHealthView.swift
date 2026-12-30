@@ -1,0 +1,435 @@
+import PlumeModels
+import SwiftUI
+
+struct StorageAndSyncHealthView: View {
+    @Bindable var store: AppStore
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+            syncHealthCard
+            storageCard
+        }
+        .task {
+            await store.refreshDiagnostics()
+        }
+    }
+
+    // MARK: - Sync Health Diagnostics Card
+
+    private var syncHealthCard: some View {
+        SettingsSectionCard(
+            title: store.l("diagnostics.sync_health.title"),
+            headerAccessory: {
+                Button {
+                    Task { await store.refreshDiagnostics() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if store.isLoadingDiagnostics {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        Text(store.l("diagnostics.sync_health.refresh"))
+                            .plumeFont(PlumeTypography.caption)
+                    }
+                    .foregroundStyle(palette.inkSecondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isLoadingDiagnostics)
+            }
+        ) {
+            let entries = store.syncHealthReport?.accounts ?? []
+            if entries.isEmpty {
+                HStack(spacing: 8) {
+                    if store.isLoadingDiagnostics {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(store.l("diagnostics.sync_health.empty"))
+                        .plumeFont(PlumeTypography.callout)
+                        .foregroundStyle(palette.inkTertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            SettingsRowDivider()
+                        }
+                        syncHealthRow(for: item)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func syncHealthRow(for item: AccountSyncHealth) -> some View {
+        let isRetrying = store.retryingAccountIds.contains(item.accountId)
+            || store.syncingAccountIds.contains(item.accountId)
+        let showRetryUrgent = item.state == .backoff || item.state == .error
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                Circle()
+                    .fill(statusColor(for: item.state))
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.displayName)
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+
+                        statusPill(for: item.state)
+                    }
+
+                    Text("\(item.email) · \(lastSyncDescription(for: item))")
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: PlumeMetrics.space2)
+
+                Button {
+                    Task { await store.retryAccountSync(item.accountId) }
+                } label: {
+                    if isRetrying {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text(store.l("diagnostics.sync_health.state.syncing"))
+                        }
+                    } else {
+                        Text(store.l(showRetryUrgent ? "diagnostics.sync_health.retry" : "diagnostics.sync_health.sync_now"))
+                    }
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: showRetryUrgent ? .primary : .secondary))
+                .disabled(isRetrying || item.state == .disabled)
+            }
+
+            if let errorMessage = item.lastError, !errorMessage.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(errorMessage)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(item.state == .error ? palette.accentDanger : palette.accentWarning)
+                        .lineLimit(2)
+
+                    if item.consecutiveErrors > 0 {
+                        Text(errorMetaDescription(for: item))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkTertiary)
+                    }
+                }
+                .padding(.leading, 16)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func statusPill(for state: SyncHealthState) -> some View {
+        Text(statusLabel(for: state))
+            .plumeFont(PlumeTypography.badgeCount)
+            .foregroundStyle(statusColor(for: state))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(statusSoftBackground(for: state))
+            )
+    }
+
+    private func statusColor(for state: SyncHealthState) -> Color {
+        switch state {
+        case .healthy, .idle:
+            return palette.accentSuccess
+        case .syncing:
+            return palette.accentPrimary
+        case .backoff:
+            return palette.accentWarning
+        case .error:
+            return palette.accentDanger
+        case .disabled:
+            return palette.inkTertiary
+        }
+    }
+
+    private func statusSoftBackground(for state: SyncHealthState) -> Color {
+        switch state {
+        case .healthy, .idle:
+            return palette.accentSuccessSoft
+        case .syncing:
+            return palette.accentPrimarySoft
+        case .backoff:
+            return palette.accentWarningSoft
+        case .error:
+            return palette.accentDangerSoft
+        case .disabled:
+            return palette.surfaceSubtle
+        }
+    }
+
+    private func statusLabel(for state: SyncHealthState) -> String {
+        switch state {
+        case .healthy: return store.l("diagnostics.sync_health.state.healthy")
+        case .idle: return store.l("diagnostics.sync_health.state.idle")
+        case .syncing: return store.l("diagnostics.sync_health.state.syncing")
+        case .backoff: return store.l("diagnostics.sync_health.state.backoff")
+        case .error: return store.l("diagnostics.sync_health.state.error")
+        case .disabled: return store.l("diagnostics.sync_health.state.disabled")
+        }
+    }
+
+    private func lastSyncDescription(for item: AccountSyncHealth) -> String {
+        guard let ts = item.lastSyncTs else {
+            return store.l("diagnostics.sync_health.never_synced")
+        }
+        let date = Date(timeIntervalSince1970: TimeInterval(ts))
+        let formatted = relativeTimeString(for: date)
+        return String(format: store.l("diagnostics.sync_health.last_sync"), formatted)
+    }
+
+    private func errorMetaDescription(for item: AccountSyncHealth) -> String {
+        if let retryTs = item.nextRetryTs {
+            let date = Date(timeIntervalSince1970: TimeInterval(retryTs))
+            let formatted = relativeTimeString(for: date)
+            return String(
+                format: store.l("diagnostics.sync_health.error_meta"),
+                Int(item.consecutiveErrors),
+                formatted
+            )
+        }
+        return String(format: store.l("diagnostics.sync_health.error_count"), Int(item.consecutiveErrors))
+    }
+
+    private func relativeTimeString(for date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: store.effectiveLocaleCode)
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    // MARK: - Local Storage & Cache Card
+
+    private var storageCard: some View {
+        let breakdown = store.storageBreakdown
+        let totalText = breakdown.map { PlumeByteFormatter.format($0.totalDiskBytes) } ?? "—"
+
+        return SettingsSectionCard(
+            title: store.l("diagnostics.storage.title"),
+            headerAccessory: {
+                Text(String(format: store.l("diagnostics.storage.total_on_disk"), totalText))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkSecondary)
+                    .monospacedDigit()
+            }
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                if let breakdown {
+                    segmentedBar(for: breakdown)
+                    segmentLegend(for: breakdown)
+
+                    if !breakdown.accounts.isEmpty {
+                        SettingsRowDivider()
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(store.l("diagnostics.storage.per_account"))
+                                .plumeFont(PlumeTypography.sectionHeader)
+                                .foregroundStyle(palette.inkTertiary)
+
+                            ForEach(breakdown.accounts) { acct in
+                                HStack(spacing: PlumeMetrics.space2) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(acct.displayName)
+                                            .plumeFont(PlumeTypography.callout)
+                                            .foregroundStyle(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Text(
+                                            String(
+                                                format: store.l("diagnostics.storage.account_meta"),
+                                                Int(acct.messageCount),
+                                                Int(acct.attachmentCount)
+                                            )
+                                        )
+                                        .plumeFont(PlumeTypography.caption)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    }
+
+                                    Spacer(minLength: 8)
+
+                                    Text(PlumeByteFormatter.format(acct.totalBytes))
+                                        .plumeFont(PlumeTypography.caption)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .monospacedDigit()
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(store.l("diagnostics.storage.title"))
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkTertiary)
+                    }
+                }
+
+                SettingsRowDivider()
+
+                // Maintenance actions
+                HStack(spacing: PlumeMetrics.space2) {
+                    Button {
+                        Task { await store.pruneAttachmentCache(olderThanDays: 30) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if store.isPruningCache {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Text(store.l("diagnostics.storage.action.prune_30d"))
+                        }
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+                    .disabled(store.isPruningCache || store.isVacuumingStorage)
+
+                    Button {
+                        Task { await store.clearAiCache() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if store.isClearingAiCache {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Text(store.l("diagnostics.storage.action.clear_ai"))
+                        }
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+                    .disabled(store.isClearingAiCache || store.isVacuumingStorage)
+
+                    Button {
+                        Task { await store.vacuumDatabase() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if store.isVacuumingStorage {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Text(store.l("diagnostics.storage.action.vacuum"))
+                        }
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+                    .disabled(store.isVacuumingStorage || store.isPruningCache || store.isClearingAiCache)
+
+                    Spacer(minLength: 0)
+                }
+
+                if let feedback = store.storageActionFeedback {
+                    HStack(spacing: 6) {
+                        Image(systemName: store.storageActionIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(store.storageActionIsError ? palette.accentDanger : palette.accentSuccess)
+                        Text(feedback)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(store.storageActionIsError ? palette.accentDanger : palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: PlumeMetrics.radiusSm, style: .continuous)
+                            .fill(store.storageActionIsError ? palette.accentDangerSoft : palette.accentSuccessSoft)
+                    )
+                    .transition(.opacity)
+                }
+
+                Text(store.l("diagnostics.storage.note"))
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkTertiary)
+            }
+            .animation(reduceMotion ? nil : PlumeMotion.snappy, value: store.storageActionFeedback)
+        }
+    }
+
+    private func segmentedBar(for breakdown: StorageBreakdown) -> some View {
+        let activeSegments = breakdown.segments.filter { $0.bytes > 0 }
+
+        return GeometryReader { geo in
+            let totalWidth = max(geo.size.width, 1)
+            HStack(spacing: 2) {
+                if activeSegments.isEmpty {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(palette.surfaceSubtle)
+                        .frame(width: totalWidth)
+                } else {
+                    let gapWidth = CGFloat(max(activeSegments.count - 1, 0)) * 2
+                    let usableWidth = max(totalWidth - gapWidth, 1)
+                    ForEach(activeSegments) { seg in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(segmentColor(for: seg.kind))
+                            .frame(width: max(4, usableWidth * seg.fraction))
+                    }
+                }
+            }
+        }
+        .frame(height: 10)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(palette.surfaceSubtle)
+        )
+    }
+
+    private func segmentLegend(for breakdown: StorageBreakdown) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+            spacing: 6
+        ) {
+            ForEach(breakdown.segments) { seg in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(segmentColor(for: seg.kind))
+                        .frame(width: 7, height: 7)
+                    Text(segmentLabel(for: seg.kind))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer(minLength: 4)
+                    Text(PlumeByteFormatter.format(seg.bytes))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private func segmentColor(for kind: StorageSegmentKind) -> Color {
+        switch kind {
+        case .bodies: return palette.accentPrimary
+        case .attachments: return palette.accentOtp
+        case .aiCache: return palette.accentAi
+        case .metadata: return palette.accentStar
+        }
+    }
+
+    private func segmentLabel(for kind: StorageSegmentKind) -> String {
+        switch kind {
+        case .bodies: return store.l("diagnostics.storage.segment.bodies")
+        case .attachments: return store.l("diagnostics.storage.segment.attachments")
+        case .aiCache: return store.l("diagnostics.storage.segment.ai_cache")
+        case .metadata: return store.l("diagnostics.storage.segment.metadata")
+        }
+    }
+}

@@ -2,13 +2,14 @@ use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
 use plume_core::{
-    AccountConfig, AccountId, AccountProtocol, AiAskInboxResult, AiBackend, AiDailyBriefingResult,
-    AiParseSearchResult, AttachmentCategory, BriefingItem, BriefingSection, BriefingSectionKind,
-    BriefingUrgency, CalendarInvite, DraftRequest, FolderInfo, FolderPath, MailBackend,
-    MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid,
-    RagEmailCandidate, RuleAction, RuleActionKind, RuleAffectedMessage, RuleCondition,
-    RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue, SendRequest,
-    SpecialUse, StructuredSearchQuery, extract_calendar_blocks_from_text, extract_rag_keywords,
+    AccountConfig, AccountId, AccountProtocol, AccountSyncHealth, AiAskInboxResult, AiBackend,
+    AiDailyBriefingResult, AiParseSearchResult, AttachmentCategory, BriefingItem, BriefingSection,
+    BriefingSectionKind, BriefingUrgency, CachePruneRequest, CachePruneResult, CalendarInvite,
+    DraftRequest, FolderInfo, FolderPath, MailBackend, MailCategory, MailRule, MessageFlagsUpdate,
+    MessageId, MessageSummary, MessageUid, RagEmailCandidate, RuleAction, RuleActionKind,
+    RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
+    SecretSource, SecretValue, SendRequest, SpecialUse, StructuredSearchQuery, SyncHealthReport,
+    SyncHealthState, extract_calendar_blocks_from_text, extract_rag_keywords,
     is_generic_rag_intent_token, parse_calendar_invites, parse_search_query, parse_utc_date,
     provider_presets, sanitize_ask_citations, sanitize_briefing_result, validate_rule,
 };
@@ -547,6 +548,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            state.record_sync_started(&p.account_id);
             if state.config.demo_mode {
                 let _ = state.events_tx.send(DaemonEvent::AccountStateChanged {
                     account_id: p.account_id.clone(),
@@ -599,6 +601,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     total_folders: Some(total),
                     phase: Some("finished".into()),
                 });
+                let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                state.record_sync_success(&p.account_id, now);
                 let _ = state.events_tx.send(DaemonEvent::AccountStateChanged {
                     account_id: p.account_id,
                     state: plume_core::AccountSyncState::Connected,
@@ -607,8 +611,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 return RpcResponse::ok(id, json!({ "synced": 0, "demo": true }));
             }
             match sync_account_once(state, &p.account_id).await {
-                Ok(n) => RpcResponse::ok(id, json!({ "synced": n })),
-                Err(e) => RpcResponse::err(id, ERR_INTERNAL, e),
+                Ok(n) => {
+                    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                    state.record_sync_success(&p.account_id, now);
+                    RpcResponse::ok(id, json!({ "synced": n }))
+                }
+                Err(e) => {
+                    state.record_sync_error(&p.account_id, e.clone());
+                    RpcResponse::err(id, ERR_INTERNAL, e)
+                }
             }
         }
         "folders.list" => {
@@ -1488,16 +1499,37 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     };
                     backend.close().await;
                     match final_res {
-                        Ok((meta, bytes)) => RpcResponse::ok(
-                            id,
-                            serde_json::to_value(AttachmentDownloadResult {
-                                filename: meta.filename,
-                                content_type: meta.content_type,
-                                size_bytes: bytes.len() as u64,
-                                data_base64: B64.encode(&bytes),
-                            })
-                            .unwrap_or(Value::Null),
-                        ),
+                        Ok((meta, bytes)) => {
+                            // Best-effort local attachment cache write (never affects metadata)
+                            let cache_account_dir = state
+                                .attachment_cache_dir()
+                                .join(detail.summary.account_id.as_str());
+                            if std::fs::create_dir_all(&cache_account_dir).is_ok() {
+                                let mut h: u64 = 0xcbf29ce484222325;
+                                for &b in detail.summary.id.as_str().as_bytes() {
+                                    h ^= u64::from(b);
+                                    h = h.wrapping_mul(0x100000001b3);
+                                }
+                                h ^= u64::from(b':');
+                                h = h.wrapping_mul(0x100000001b3);
+                                for &b in p.part_id.as_bytes() {
+                                    h ^= u64::from(b);
+                                    h = h.wrapping_mul(0x100000001b3);
+                                }
+                                let key = format!("{h:016x}.bin");
+                                let _ = std::fs::write(cache_account_dir.join(key), &bytes);
+                            }
+                            RpcResponse::ok(
+                                id,
+                                serde_json::to_value(AttachmentDownloadResult {
+                                    filename: meta.filename,
+                                    content_type: meta.content_type,
+                                    size_bytes: bytes.len() as u64,
+                                    data_base64: B64.encode(&bytes),
+                                })
+                                .unwrap_or(Value::Null),
+                            )
+                        }
                         Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
                     }
                 }
@@ -2250,6 +2282,134 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             };
             match state.store.list_temp_messages(p.alias_id).await {
                 Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "sync.health" => {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            let accounts = match state.store.list_account_infos().await {
+                Ok(list) => list,
+                Err(e) => return map_store_err(&id, e),
+            };
+            let telemetry = state.sync_health_snapshot();
+            let report = if state.config.demo_mode {
+                demo::build_demo_sync_health(&accounts, &telemetry, now)
+            } else {
+                let items = accounts
+                    .into_iter()
+                    .map(|acct| {
+                        if !acct.enabled {
+                            return AccountSyncHealth {
+                                account_id: acct.id,
+                                display_name: acct.display_name,
+                                email: acct.email.address,
+                                protocol: acct.protocol,
+                                state: SyncHealthState::Disabled,
+                                idle_active: false,
+                                last_sync_ts: acct.last_sync_ts,
+                                consecutive_errors: 0,
+                                backoff_secs: None,
+                                next_retry_ts: None,
+                                last_error: acct.last_error,
+                            };
+                        }
+                        if let Some(live) = telemetry.get(&acct.id) {
+                            AccountSyncHealth {
+                                account_id: acct.id,
+                                display_name: acct.display_name,
+                                email: acct.email.address,
+                                protocol: acct.protocol,
+                                state: live.state,
+                                idle_active: live.idle_active,
+                                last_sync_ts: live.last_sync_ts.or(acct.last_sync_ts),
+                                consecutive_errors: live.consecutive_errors,
+                                backoff_secs: live.backoff_secs,
+                                next_retry_ts: live.next_retry_ts,
+                                last_error: live.last_error.clone().or(acct.last_error),
+                            }
+                        } else {
+                            let derived_state = match acct.state {
+                                plume_core::AccountSyncState::Syncing => SyncHealthState::Syncing,
+                                plume_core::AccountSyncState::Reconnecting => SyncHealthState::Backoff,
+                                plume_core::AccountSyncState::Error => SyncHealthState::Error,
+                                plume_core::AccountSyncState::Disabled => SyncHealthState::Disabled,
+                                plume_core::AccountSyncState::Connected
+                                | plume_core::AccountSyncState::Idle => SyncHealthState::Healthy,
+                            };
+                            AccountSyncHealth {
+                                account_id: acct.id,
+                                display_name: acct.display_name,
+                                email: acct.email.address,
+                                protocol: acct.protocol,
+                                state: derived_state,
+                                idle_active: false,
+                                last_sync_ts: acct.last_sync_ts,
+                                consecutive_errors: u32::from(acct.last_error.is_some()),
+                                backoff_secs: None,
+                                next_retry_ts: None,
+                                last_error: acct.last_error,
+                            }
+                        }
+                    })
+                    .collect();
+                SyncHealthReport {
+                    generated_at_ts: now,
+                    accounts: items,
+                }
+            };
+            RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+        }
+        "storage.stats" => {
+            let db_path = state.db_path();
+            let cache_dir = state.attachment_cache_dir();
+            match state
+                .store
+                .compute_storage_breakdown(Some(db_path), Some(cache_dir))
+                .await
+            {
+                Ok(stats) => RpcResponse::ok(id, serde_json::to_value(stats).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "storage.prune_cache" => {
+            let p: CachePruneRequest = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            let (pruned_attachments, reclaimed_attachment_bytes) = if p.should_prune_attachments() {
+                let cache_dir = state.attachment_cache_dir();
+                let older_than_days = p.effective_older_than_days();
+                match plume_store::ops::prune_attachment_cache(&cache_dir, older_than_days, now) {
+                    Ok(res) => res,
+                    Err(e) => return map_store_err(&id, e),
+                }
+            } else {
+                (0, 0)
+            };
+
+            let (cleared_ai_entries, reclaimed_ai_bytes) = if p.should_clear_ai_cache() {
+                match state.store.clear_ai_cache().await {
+                    Ok(res) => res,
+                    Err(e) => return map_store_err(&id, e),
+                }
+            } else {
+                (0, 0)
+            };
+
+            let result = CachePruneResult {
+                pruned_attachments,
+                reclaimed_attachment_bytes,
+                cleared_ai_entries,
+                reclaimed_ai_bytes,
+                total_reclaimed_bytes: reclaimed_attachment_bytes.saturating_add(reclaimed_ai_bytes),
+            };
+            RpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
+        }
+        "storage.vacuum" => {
+            let db_path = state.db_path();
+            match state.store.vacuum_database(Some(db_path)).await {
+                Ok(res) => RpcResponse::ok(id, serde_json::to_value(res).unwrap_or(Value::Null)),
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -4361,11 +4521,13 @@ pub async fn sync_inbox_silent(
         resolve_special_folder(&folders, SpecialUse::Inbox)
     };
 
+    state.record_sync_started(account_id);
     let count_res =
         sync_folder_with_backend(state, &*backend, account_id, &inbox, SpecialUse::Inbox, 30).await;
     backend.close().await;
     let count = count_res?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    state.record_sync_success(account_id, now);
     let _ = state
         .store
         .set_account_state(

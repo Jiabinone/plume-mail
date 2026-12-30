@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod briefing;
 pub mod calendar;
+pub mod diagnostics;
 pub mod error;
 pub mod labels;
 pub mod needs_reply;
@@ -28,6 +29,10 @@ pub use briefing::{
     is_generic_rag_intent_token, sanitize_ask_citations, sanitize_briefing_result,
 };
 pub use calendar::*;
+pub use diagnostics::{
+    AccountStorageSummary, AccountSyncHealth, CachePruneRequest, CachePruneResult,
+    StorageBreakdown, SyncHealthReport, SyncHealthState, VacuumResult,
+};
 pub use error::{CoreError, Result};
 pub use labels::*;
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};

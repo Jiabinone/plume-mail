@@ -147,6 +147,17 @@ final class AppStore {
     var appliedLocalSocketPath: String = ""
     var appliedRemoteBaseURL: String = "http://127.0.0.1:7878"
     var appliedRemoteToken: String = ""
+
+    // MARK: - Sync Health & Local Storage Diagnostics
+    var syncHealthReport: SyncHealthReport?
+    var storageBreakdown: StorageBreakdown?
+    var isLoadingDiagnostics: Bool = false
+    var isPruningCache: Bool = false
+    var isClearingAiCache: Bool = false
+    var isVacuumingStorage: Bool = false
+    var retryingAccountIds: Set<String> = []
+    var storageActionFeedback: String?
+    var storageActionIsError: Bool = false
     var isConnected: Bool = false
     var isDemoMode: Bool = false
     var statusError: String? = nil
@@ -1665,6 +1676,126 @@ final class AppStore {
             )
         }
         startEventLoop()
+    }
+
+    // MARK: - Sync Health & Local Storage Diagnostics Actions
+
+    func refreshDiagnostics() async {
+        guard !isLoadingDiagnostics else { return }
+        isLoadingDiagnostics = true
+        defer { isLoadingDiagnostics = false }
+        async let healthTask = client.syncHealth()
+        async let statsTask = client.storageStats()
+        if let health = try? await healthTask {
+            syncHealthReport = health
+        }
+        if let stats = try? await statsTask {
+            storageBreakdown = stats
+        }
+    }
+
+    func retryAccountSync(_ accountId: String) async {
+        guard !retryingAccountIds.contains(accountId) else { return }
+        retryingAccountIds.insert(accountId)
+        defer { retryingAccountIds.remove(accountId) }
+        do {
+            _ = try await client.syncAccount(id: accountId)
+            await refreshDiagnostics()
+            await refreshAll()
+        } catch {
+            storageActionIsError = true
+            storageActionFeedback = error.localizedDescription
+            await refreshDiagnostics()
+        }
+    }
+
+    func pruneAttachmentCache(olderThanDays: UInt32 = 30) async {
+        guard !isPruningCache else { return }
+        isPruningCache = true
+        storageActionIsError = false
+        defer { isPruningCache = false }
+        do {
+            let res = try await client.pruneStorageCache(
+                olderThanDays: olderThanDays,
+                includeAiCache: false,
+                aiCacheOnly: false
+            )
+            if res.prunedAttachments > 0 {
+                let bytesText = PlumeByteFormatter.format(res.reclaimedAttachmentBytes)
+                storageActionFeedback = String(
+                    format: l("diagnostics.storage.feedback.pruned"),
+                    Int(res.prunedAttachments),
+                    bytesText
+                )
+            } else {
+                storageActionFeedback = l("diagnostics.storage.feedback.nothing_to_prune")
+            }
+            if let stats = try? await client.storageStats() {
+                storageBreakdown = stats
+            }
+        } catch {
+            storageActionIsError = true
+            storageActionFeedback = error.localizedDescription
+        }
+    }
+
+    func clearAiCache() async {
+        guard !isClearingAiCache else { return }
+        isClearingAiCache = true
+        storageActionIsError = false
+        defer { isClearingAiCache = false }
+        do {
+            let res = try await client.pruneStorageCache(
+                olderThanDays: nil,
+                includeAiCache: true,
+                aiCacheOnly: true
+            )
+            if res.clearedAiEntries > 0 {
+                let bytesText = PlumeByteFormatter.format(res.reclaimedAiBytes)
+                storageActionFeedback = String(
+                    format: l("diagnostics.storage.feedback.ai_cleared"),
+                    Int(res.clearedAiEntries),
+                    bytesText
+                )
+            } else {
+                storageActionFeedback = l("diagnostics.storage.feedback.ai_empty")
+            }
+            if let stats = try? await client.storageStats() {
+                storageBreakdown = stats
+            }
+        } catch {
+            storageActionIsError = true
+            storageActionFeedback = error.localizedDescription
+        }
+    }
+
+    func vacuumDatabase() async {
+        guard !isVacuumingStorage else { return }
+        isVacuumingStorage = true
+        storageActionIsError = false
+        defer { isVacuumingStorage = false }
+        do {
+            let res = try await client.vacuumStorage()
+            if res.reclaimedBytes > 0 {
+                let reclaimedText = PlumeByteFormatter.format(res.reclaimedBytes)
+                storageActionFeedback = String(
+                    format: l("diagnostics.storage.feedback.vacuumed"),
+                    reclaimedText
+                )
+            } else {
+                let afterText = PlumeByteFormatter.format(res.afterBytes)
+                storageActionFeedback = String(
+                    format: l("diagnostics.storage.feedback.vacuum_compact"),
+                    afterText
+                )
+            }
+            if let stats = try? await client.storageStats() {
+                storageBreakdown = stats
+            }
+        } catch {
+            storageActionIsError = true
+            storageActionFeedback = error.localizedDescription
+        }
     }
 
     func reconnect() async {

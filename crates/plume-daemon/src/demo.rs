@@ -1,10 +1,14 @@
+use crate::AccountSyncHealthTelemetry;
 use plume_core::{
-    AccountColor, AccountConfig, AccountId, AccountProtocol, AttachmentMeta, EmailAddress,
-    FolderInfo, FolderPath, MailLabel, MailRule, MessageFlagsUpdate, MessageId, MessageUid,
-    ReplyTemplate, RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp,
-    RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
+    AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
+    AttachmentMeta, EmailAddress, FolderInfo, FolderPath, MailLabel, MailRule, MessageFlagsUpdate,
+    MessageId, MessageUid, ReplyTemplate, RuleAction, RuleActionKind, RuleCondition,
+    RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
+    SyncHealthReport, SyncHealthState,
 };
 use plume_store::{Store, UpsertMessageInput};
+use std::collections::HashMap;
+use std::path::Path;
 
 async fn seed_demo_rules_if_empty(store: &Store, now: i64) -> Result<(), plume_store::StoreError> {
     if !store.list_mail_rules().await?.is_empty() {
@@ -263,6 +267,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_saved_searches_if_empty(store, now).await?;
         seed_demo_reply_templates_if_empty(store, now).await?;
         seed_demo_labels_if_empty(store, now).await?;
+        seed_demo_ai_cache_if_empty(store).await?;
         return Ok(());
     }
 
@@ -1281,6 +1286,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_saved_searches_if_empty(store, now).await?;
     seed_demo_reply_templates_if_empty(store, now).await?;
     seed_demo_labels_if_empty(store, now).await?;
+    seed_demo_ai_cache_if_empty(store).await?;
 
     Ok(())
 }
@@ -1612,4 +1618,147 @@ fn build_demo_invite_ics() -> Vec<u8> {
         + "\r\n";
 
     ics.into_bytes()
+}
+
+async fn seed_demo_ai_cache_if_empty(store: &Store) -> Result<(), plume_store::StoreError> {
+    let entries = [
+        (
+            "demo:summary:work:q4-roadmap",
+            "ai.summarize",
+            r#"{"summary":"Q4 Architecture Review confirmed Rust async core, local SQLite WAL, and macOS Atelier polish milestones.","action_items":["Confirm release checklist by Friday","Review attachment cache pruning metrics"]}"#,
+        ),
+        (
+            "demo:translate:gmail:welcome",
+            "email_translation",
+            r#"{"target_lang":"zh-Hans","translated_text":"欢迎使用 Plume Mail —— 轻量级原生多协议邮件客户端。"}"#,
+        ),
+        (
+            "demo:briefing:daily",
+            "ai.daily_briefing",
+            r#"{"headline":"3 high-priority threads need your reply today, plus 2 calendar updates.","sections":[{"kind":"needs_reply","items":["Q1 Architecture Review","Design Sign-off"]}]}"#,
+        ),
+    ];
+    for (key, kind, content) in entries {
+        if store.get_ai_cache(key.to_owned()).await?.is_none() {
+            let _ = store
+                .set_ai_cache(key.to_owned(), kind.to_owned(), content.to_owned())
+                .await;
+        }
+    }
+    Ok(())
+}
+
+/// Seeds realistic demo cached attachment files (two older than 30 days, two recent)
+/// so Storage & Cache diagnostics and Prune Cache work interactively in `--demo` mode.
+pub fn seed_demo_attachment_cache(attachment_cache_dir: &Path) {
+    let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+    let samples: [(&str, &str, usize, i64); 4] = [
+        ("work", "q4-architecture-deck.pdf.cache", 520 * 1024, 48),
+        ("work", "sprint-metrics-export.xlsx.cache", 280 * 1024, 3),
+        ("gmail", "tokyo-itinerary-receipt.pdf.cache", 340 * 1024, 62),
+        ("icloud", "studio-brand-assets.zip.cache", 190 * 1024, 5),
+    ];
+
+    for (acct, name, size, age_days) in samples {
+        let dir = attachment_cache_dir.join(acct);
+        if std::fs::create_dir_all(&dir).is_err() {
+            continue;
+        }
+        let path = dir.join(name);
+        if path.exists() {
+            continue;
+        }
+        let payload = vec![0x50u8; size];
+        if std::fs::write(&path, payload).is_ok() {
+            let mtime = std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(
+                    now_ts.saturating_sub(age_days * 86_400).max(0) as u64,
+                );
+            if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                let _ = file.set_modified(mtime);
+            }
+        }
+    }
+}
+
+/// Synthesizes realistic multi-account sync health entries for `--demo` mode,
+/// honoring any live telemetry overrides (e.g. after the user clicks Retry).
+pub fn build_demo_sync_health(
+    accounts: &[AccountInfo],
+    telemetry: &HashMap<AccountId, AccountSyncHealthTelemetry>,
+    now_ts: i64,
+) -> SyncHealthReport {
+    let items = accounts
+        .iter()
+        .map(|acct| {
+            if let Some(live) = telemetry.get(&acct.id) {
+                return AccountSyncHealth {
+                    account_id: acct.id.clone(),
+                    display_name: acct.display_name.clone(),
+                    email: acct.email.address.clone(),
+                    protocol: acct.protocol,
+                    state: live.state,
+                    idle_active: live.idle_active,
+                    last_sync_ts: live.last_sync_ts.or(acct.last_sync_ts),
+                    consecutive_errors: live.consecutive_errors,
+                    backoff_secs: live.backoff_secs,
+                    next_retry_ts: live.next_retry_ts,
+                    last_error: live.last_error.clone(),
+                };
+            }
+
+            match acct.id.as_str() {
+                "gmail" => AccountSyncHealth {
+                    account_id: acct.id.clone(),
+                    display_name: acct.display_name.clone(),
+                    email: acct.email.address.clone(),
+                    protocol: acct.protocol,
+                    state: SyncHealthState::Idle,
+                    idle_active: true,
+                    last_sync_ts: Some(now_ts - 95),
+                    consecutive_errors: 0,
+                    backoff_secs: None,
+                    next_retry_ts: None,
+                    last_error: None,
+                },
+                "icloud" => AccountSyncHealth {
+                    account_id: acct.id.clone(),
+                    display_name: acct.display_name.clone(),
+                    email: acct.email.address.clone(),
+                    protocol: acct.protocol,
+                    state: SyncHealthState::Backoff,
+                    idle_active: false,
+                    last_sync_ts: Some(now_ts - 1140),
+                    consecutive_errors: 2,
+                    backoff_secs: Some(30),
+                    next_retry_ts: Some(now_ts + 24),
+                    last_error: Some(
+                        "IMAP connection reset by peer (p99-imap.mail.me.com:993)".to_owned(),
+                    ),
+                },
+                _ => AccountSyncHealth {
+                    account_id: acct.id.clone(),
+                    display_name: acct.display_name.clone(),
+                    email: acct.email.address.clone(),
+                    protocol: acct.protocol,
+                    state: if acct.enabled {
+                        SyncHealthState::Healthy
+                    } else {
+                        SyncHealthState::Disabled
+                    },
+                    idle_active: false,
+                    last_sync_ts: Some(now_ts - 260),
+                    consecutive_errors: 0,
+                    backoff_secs: None,
+                    next_retry_ts: None,
+                    last_error: None,
+                },
+            }
+        })
+        .collect();
+
+    SyncHealthReport {
+        generated_at_ts: now_ts,
+        accounts: items,
+    }
 }

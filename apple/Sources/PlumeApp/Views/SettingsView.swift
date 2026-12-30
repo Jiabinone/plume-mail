@@ -191,7 +191,7 @@ private struct SettingsScrollContainer<Content: View>: View {
     }
 }
 
-private struct SettingsSectionCard<HeaderAccessory: View, Content: View>: View {
+struct SettingsSectionCard<HeaderAccessory: View, Content: View>: View {
     let title: String
     var footer: String? = nil
     @ViewBuilder var headerAccessory: () -> HeaderAccessory
@@ -249,7 +249,7 @@ private struct SettingsSectionCard<HeaderAccessory: View, Content: View>: View {
     }
 }
 
-private struct SettingsRowDivider: View {
+struct SettingsRowDivider: View {
     @Environment(\.plumePalette) private var palette
 
     var body: some View {
@@ -259,7 +259,7 @@ private struct SettingsRowDivider: View {
     }
 }
 
-private struct SettingsControlRow<Control: View>: View {
+struct SettingsControlRow<Control: View>: View {
     let label: String
     @ViewBuilder var control: () -> Control
 
@@ -317,7 +317,7 @@ private struct SettingsFooterBar<Content: View>: View {
     }
 }
 
-private struct SettingsActionButtonStyle: ButtonStyle {
+struct SettingsActionButtonStyle: ButtonStyle {
     enum Variant {
         case primary
         case secondary
@@ -1792,6 +1792,8 @@ private struct ConnectionSettingsTab: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
+                StorageAndSyncHealthView(store: store)
+
                 SettingsSectionCard(title: store.l("settings.connection.mode")) {
                     HStack(alignment: .top, spacing: PlumeMetrics.space3) {
                         SettingsSelectableCard(

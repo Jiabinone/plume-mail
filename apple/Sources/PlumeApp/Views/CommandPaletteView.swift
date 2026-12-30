@@ -285,6 +285,18 @@ struct CommandPaletteView: View {
         target.action()
     }
 
+    private func runExport(_ operation: @escaping @MainActor () async throws -> URL?) {
+        Task {
+            do {
+                if let url = try await operation() {
+                    store.showActionToast(store.lf("export.toast.saved", url.lastPathComponent))
+                }
+            } catch {
+                store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+            }
+        }
+    }
+
     private func shortcutForSmartFolder(_ sf: SmartFolder) -> String? {
         switch sf {
         case .unifiedInbox: "⌘1"
@@ -406,9 +418,133 @@ struct CommandPaletteView: View {
             ) {
                 store.toggleDarkMode(currentColorScheme: colorScheme)
             },
+            PaletteItem(
+                id: "toggle-reader-width",
+                group: .action,
+                title: store.l("palette.action.toggle_width"),
+                subtitle: store.readerWidthMode.localizedTitle(localeCode: store.effectiveLocaleCode),
+                searchKeywords: "reader width standard wide layout 阅读 宽度 标准 宽屏",
+                icon: "arrow.left.and.right.square",
+                shortcut: nil
+            ) {
+                store.toggleReaderWidthMode()
+            },
+            PaletteItem(
+                id: "manage-labels",
+                group: .action,
+                title: store.l("palette.action.manage_labels"),
+                subtitle: store.l("labels.manage"),
+                searchKeywords: "labels tags manage organize 标签 管理 分类",
+                icon: "tag",
+                shortcut: nil
+            ) {
+                if let firstLabel = store.labels.first {
+                    store.selectSidebar(.label(firstLabel.id))
+                } else {
+                    store.labelPopoverTriggerNonce &+= 1
+                }
+            },
         ]
         if let detail = store.selectedDetail {
             let isVip = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
+            let labelNames = detail.summary.labels.map(\.name)
+            let localeCode = store.effectiveLocaleCode
+            all.insert(
+                PaletteItem(
+                    id: "export-eml",
+                    group: .action,
+                    title: store.l("palette.action.export_eml"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "export eml raw rfc5322 save 导出 原始 邮件",
+                    icon: "envelope.open",
+                    shortcut: nil
+                ) {
+                    runExport {
+                        try await MessageExportService.exportEML(detail: detail)
+                    }
+                },
+                at: 1
+            )
+            all.insert(
+                PaletteItem(
+                    id: "export-md",
+                    group: .action,
+                    title: store.l("palette.action.export_md"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "export markdown md save 导出 文档",
+                    icon: "doc.text",
+                    shortcut: nil
+                ) {
+                    runExport {
+                        try await MessageExportService.exportMarkdown(
+                            detail: detail,
+                            labels: labelNames,
+                            includeThread: false
+                        )
+                    }
+                },
+                at: 1
+            )
+            all.insert(
+                PaletteItem(
+                    id: "export-pdf",
+                    group: .action,
+                    title: store.l("palette.action.export_pdf"),
+                    subtitle: detail.summary.subject,
+                    searchKeywords: "export pdf save document 导出 文档",
+                    icon: "doc.richtext",
+                    shortcut: nil
+                ) {
+                    runExport {
+                        try await MessageExportService.exportPDF(
+                            detail: detail,
+                            labels: labelNames,
+                            localeCode: localeCode
+                        )
+                    }
+                },
+                at: 1
+            )
+            all.insert(
+                PaletteItem(
+                    id: "print-message",
+                    group: .action,
+                    title: store.l("palette.action.print"),
+                    subtitle: store.l("export.print_help"),
+                    searchKeywords: "print message paper pdf 打印 邮件",
+                    icon: "printer",
+                    shortcut: "⌘P"
+                ) {
+                    Task {
+                        do {
+                            try await MessageExportService.printMessage(
+                                detail: detail,
+                                labels: labelNames,
+                                localeCode: localeCode
+                            )
+                        } catch {
+                            store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+                        }
+                    }
+                },
+                at: 1
+            )
+            if !detail.summary.isDraft {
+                all.insert(
+                    PaletteItem(
+                        id: "focus-quick-reply",
+                        group: .action,
+                        title: store.l("palette.action.quick_reply"),
+                        subtitle: detail.summary.subject,
+                        searchKeywords: "quick reply respond answer 快速 回复",
+                        icon: "arrowshape.turn.up.left",
+                        shortcut: nil
+                    ) {
+                        store.quickReplyFocusNonce &+= 1
+                    },
+                    at: 1
+                )
+            }
             all.insert(
                 PaletteItem(
                     id: "toggle-message-pin",

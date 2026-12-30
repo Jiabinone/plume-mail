@@ -1,8 +1,8 @@
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountProtocol, AttachmentMeta, EmailAddress,
-    FolderInfo, FolderPath, MailRule, MessageFlagsUpdate, MessageId, MessageUid, ReplyTemplate,
-    RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
-    SavedSearch, SendRequest, SpecialUse,
+    FolderInfo, FolderPath, MailLabel, MailRule, MessageFlagsUpdate, MessageId, MessageUid,
+    ReplyTemplate, RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp,
+    RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
 };
 use plume_store::{Store, UpsertMessageInput};
 
@@ -181,6 +181,79 @@ async fn seed_demo_reply_templates_if_empty(
     Ok(())
 }
 
+async fn seed_demo_labels_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_labels().await?.is_empty() {
+        return Ok(());
+    }
+    let labels = vec![
+        MailLabel {
+            id: "demo-label-project".to_owned(),
+            name: "重要项目".to_owned(),
+            color: "indigo".to_owned(),
+            position: 0,
+            message_count: 0,
+            created_at_ts: now - 3600,
+            updated_at_ts: now - 3600,
+        },
+        MailLabel {
+            id: "demo-label-followup".to_owned(),
+            name: "待办跟进".to_owned(),
+            color: "amber".to_owned(),
+            position: 1,
+            message_count: 0,
+            created_at_ts: now - 3000,
+            updated_at_ts: now - 3000,
+        },
+        MailLabel {
+            id: "demo-label-finance".to_owned(),
+            name: "财务报销".to_owned(),
+            color: "teal".to_owned(),
+            position: 2,
+            message_count: 0,
+            created_at_ts: now - 2400,
+            updated_at_ts: now - 2400,
+        },
+        MailLabel {
+            id: "demo-label-client".to_owned(),
+            name: "客户沟通".to_owned(),
+            color: "green".to_owned(),
+            position: 3,
+            message_count: 0,
+            created_at_ts: now - 1800,
+            updated_at_ts: now - 1800,
+        },
+    ];
+    for label in labels {
+        store.upsert_label(label, now).await?;
+    }
+
+    let assignments: &[(&str, &[&str])] = &[
+        (
+            "work:INBOX:207",
+            &["demo-label-project", "demo-label-followup"],
+        ),
+        (
+            "work:INBOX:201",
+            &["demo-label-project", "demo-label-followup"],
+        ),
+        ("work:INBOX:203", &["demo-label-finance"]),
+        ("gmail:INBOX:110", &["demo-label-finance"]),
+        ("work:Sent:204", &["demo-label-client"]),
+        ("gmail:INBOX:103", &["demo-label-client"]),
+    ];
+    for (msg_id, label_ids) in assignments {
+        let ids: Vec<String> = label_ids.iter().map(|s| (*s).to_owned()).collect();
+        let _ = store
+            .set_message_labels(MessageId::new(*msg_id), ids, now)
+            .await;
+    }
+
+    Ok(())
+}
+
 pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
@@ -189,6 +262,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_vip_senders_if_empty(store, now).await?;
         seed_demo_saved_searches_if_empty(store, now).await?;
         seed_demo_reply_templates_if_empty(store, now).await?;
+        seed_demo_labels_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -302,6 +376,71 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     }
 
     let demo_messages = vec![
+        UpsertMessageInput {
+            id: MessageId::new("work:INBOX:207"),
+            account_id: AccountId::new("work"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(207),
+            message_id_header: Some("<invite-207@calendar.example.com>".to_owned()),
+            thread_id: "thread-q1-arch-review-207".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "邀请：Q1 产品架构评审会 / Q1 Architecture Review".to_owned(),
+            from_name: Some("Lin Zhiyao (Calendar)".to_owned()),
+            from_addr: "calendar@calendar.example.com".to_owned(),
+            to: vec![EmailAddress::new(
+                Some("Jiabin Feng".to_owned()),
+                "jiabin@studio.example.com",
+            )],
+            cc: vec![
+                EmailAddress::new(Some("Alex Chen".to_owned()), "alex.chen@gmail.com"),
+                EmailAddress::new(Some("David Wu".to_owned()), "david@partner.dev"),
+            ],
+            date_ts: now - 60,
+            snippet: "邀请您参加「Q1 产品架构评审会 / Q1 Architecture Review」· 明天 14:00–15:00 (Asia/Shanghai) · 上海研发中心 5F 望江厅 / Zoom".to_owned(),
+            text_body: "Hi Jiabin,\n\n邀请你参加每周四的 Q1 产品架构评审会 / Q1 Architecture Review。\n\n时间：明天 14:00–15:00 (Asia/Shanghai，每周四重复)\n地点：上海研发中心 5F 望江厅 / Zoom\n会议链接：https://zoom.us/j/98765432100\n\n本次议程 / Agenda:\n1. Rust 异步同步引擎与 SQLite WAL 性能基准回顾\n2. 自定义彩色标签与 RFC 5545 日历邀请卡片体验评审\n3. macOS 原生客户端下阶段发版节奏\n\n请确认是否参加，附件包含标准日历邀请 invite.ics。\n\nBest,\nLin Zhiyao".to_owned(),
+            html_body: Some(r#"<div style="font-family:-apple-system,'PingFang SC',sans-serif;max-width:600px;line-height:1.7">
+                <p>Hi Jiabin,</p>
+                <p>邀请你参加 <strong>Q1 产品架构评审会 / Q1 Architecture Review</strong>。</p>
+                <ul>
+                  <li><strong>时间</strong>：明天 14:00–15:00 (Asia/Shanghai · 每周四重复)</li>
+                  <li><strong>地点</strong>：上海研发中心 5F 望江厅 / Zoom</li>
+                  <li><strong>会议链接</strong>：<a href="https://zoom.us/j/98765432100">https://zoom.us/j/98765432100</a></li>
+                </ul>
+                <p><strong>议程 / Agenda</strong>：</p>
+                <ol>
+                  <li>Rust 异步同步引擎与 SQLite WAL 性能基准回顾</li>
+                  <li>自定义彩色标签与 RFC 5545 日历邀请卡片体验评审</li>
+                  <li>macOS 原生客户端下阶段发版节奏</li>
+                </ol>
+                <p style="opacity:0.75">请通过日历邀请卡片回复 RSVP 状态。<br/>Best,<br/>Lin Zhiyao</p>
+            </div>"#.to_owned()),
+            attachments: vec![AttachmentMeta {
+                part_id: "invite-ics".to_owned(),
+                filename: "invite.ics".to_owned(),
+                content_type: "text/calendar; method=REQUEST; charset=UTF-8".to_owned(),
+                size_bytes: demo_attachment_bytes("invite-ics").2.len() as u64,
+                content_id: None,
+                is_inline: false,
+            }],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.google.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
+            raw_size: 3200,
+        },
         UpsertMessageInput {
             id: MessageId::new("gmail:INBOX:101"),
             account_id: AccountId::new("gmail"),
@@ -1141,6 +1280,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_vip_senders_if_empty(store, now).await?;
     seed_demo_saved_searches_if_empty(store, now).await?;
     seed_demo_reply_templates_if_empty(store, now).await?;
+    seed_demo_labels_if_empty(store, now).await?;
 
     Ok(())
 }
@@ -1193,6 +1333,11 @@ pub fn demo_attachment_bytes(part_id: &str) -> (String, String, Vec<u8>) {
                 "README.txt",
                 b"Plume Mail Q4 Release Assets\n\nIncludes signed macOS build metadata, HIG icon exports, and changelog notes.\n",
             ),
+        ),
+        "invite-ics" => (
+            "invite.ics".to_owned(),
+            "text/calendar; method=REQUEST; charset=UTF-8".to_owned(),
+            build_demo_invite_ics(),
         ),
         _ => (
             "Shortcuts-Reference.md".to_owned(),
@@ -1414,4 +1559,57 @@ fn build_minimal_zip(filename: &str, content: &[u8]) -> Vec<u8> {
     zip.extend_from_slice(&0u16.to_le_bytes()); // comment len
 
     zip
+}
+
+fn build_demo_invite_ics() -> Vec<u8> {
+    let now_utc = time::OffsetDateTime::now_utc();
+    let shanghai_offset =
+        time::UtcOffset::from_hms(8, 0, 0).unwrap_or(time::UtcOffset::UTC);
+    let tomorrow = (now_utc.to_offset(shanghai_offset) + time::Duration::days(1)).date();
+    let y = tomorrow.year();
+    let m = u8::from(tomorrow.month());
+    let d = tomorrow.day();
+    let dtstart = format!("{y:04}{m:02}{d:02}T140000");
+    let dtend = format!("{y:04}{m:02}{d:02}T150000");
+
+    let stamp_date = now_utc.date();
+    let dtstamp = format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        stamp_date.year(),
+        u8::from(stamp_date.month()),
+        stamp_date.day(),
+        now_utc.hour(),
+        now_utc.minute(),
+        now_utc.second()
+    );
+
+    let ics = [
+        "BEGIN:VCALENDAR".to_owned(),
+        "VERSION:2.0".to_owned(),
+        "PRODID:-//Plume Studio//Calendar//EN".to_owned(),
+        "METHOD:REQUEST".to_owned(),
+        "X-WR-TIMEZONE:Asia/Shanghai".to_owned(),
+        "BEGIN:VEVENT".to_owned(),
+        "UID:demo-q1-arch-review-2026@studio.example.com".to_owned(),
+        format!("DTSTAMP:{dtstamp}"),
+        format!("DTSTART;TZID=Asia/Shanghai:{dtstart}"),
+        format!("DTEND;TZID=Asia/Shanghai:{dtend}"),
+        "SUMMARY:Q1 产品架构评审会 / Q1 Architecture Review".to_owned(),
+        "DESCRIPTION:议程：\\n1. Rust 异步同步内核与本地 SQLite WAL 架构回顾\\n2. 自定义彩色标签与日历邀请解析方案确认\\n3. macOS 原生界面性能与发版节奏\\n\\nZoom: https://zoom.us/j/98765432100".to_owned(),
+        "LOCATION:上海研发中心 5F 望江厅 / Zoom".to_owned(),
+        "URL:https://zoom.us/j/98765432100".to_owned(),
+        "ORGANIZER;CN=Lin Zhiyao:mailto:zhiyao.lin@studio.example.com".to_owned(),
+        "ATTENDEE;CN=\"Jiabin Feng\";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:jiabin@studio.example.com".to_owned(),
+        "ATTENDEE;CN=\"Alex Chen\";ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:alex.chen@gmail.com".to_owned(),
+        "ATTENDEE;CN=\"David Wu\";ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE:mailto:david@partner.dev".to_owned(),
+        "RRULE:FREQ=WEEKLY;BYDAY=TH".to_owned(),
+        "STATUS:CONFIRMED".to_owned(),
+        "SEQUENCE:1".to_owned(),
+        "END:VEVENT".to_owned(),
+        "END:VCALENDAR".to_owned(),
+    ]
+    .join("\r\n")
+        + "\r\n";
+
+    ics.into_bytes()
 }

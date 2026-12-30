@@ -235,6 +235,7 @@ public actor PlumeAPIClient {
         folder: String? = nil,
         unreadOnly: Bool = false,
         categoryFilter: String? = nil,
+        labelId: String? = nil,
         limit: Int = 50
     ) async throws -> [MessageSummary] {
         struct P: Encodable, Sendable {
@@ -243,8 +244,11 @@ public actor PlumeAPIClient {
             let folder: String?
             let unread_only: Bool
             let category_filter: String?
+            let label_id: String?
             let limit: Int
         }
+        let trimmedLabelId = labelId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLabelId = (trimmedLabelId?.isEmpty == false) ? trimmedLabelId : nil
         return try await call(
             method: "messages.list",
             params: P(
@@ -253,6 +257,7 @@ public actor PlumeAPIClient {
                 folder: folder,
                 unread_only: unreadOnly,
                 category_filter: categoryFilter,
+                label_id: effectiveLabelId,
                 limit: limit
             )
         )
@@ -430,6 +435,7 @@ public actor PlumeAPIClient {
         subject: String,
         textBody: String,
         inReplyTo: String? = nil,
+        references: [String] = [],
         attachments: [OutboxAttachmentRef] = [],
         undoWindowSecs: UInt64? = nil,
         sendAtTs: Int64? = nil,
@@ -444,6 +450,7 @@ public actor PlumeAPIClient {
             let subject: String
             let text_body: String
             let in_reply_to: String?
+            let references: [String]
             let attachments: [OutboxAttachmentRef]
             let undo_window_secs: UInt64?
             let send_at_ts: Int64?
@@ -460,6 +467,7 @@ public actor PlumeAPIClient {
                 subject: subject,
                 text_body: textBody,
                 in_reply_to: inReplyTo,
+                references: references,
                 attachments: attachments,
                 undo_window_secs: undoWindowSecs,
                 send_at_ts: sendAtTs,
@@ -976,6 +984,56 @@ public actor PlumeAPIClient {
             method: "senders.profile",
             params: P(sender_addr: senderAddr, recent_limit: recentLimit)
         )
+    }
+
+    // MARK: - Custom Color Labels
+
+    public func listLabels() async throws -> [MailLabel] {
+        try await callEmpty(method: "labels.list")
+    }
+
+    public func upsertLabel(_ label: MailLabel) async throws -> MailLabel {
+        struct P: Encodable, Sendable { let label: MailLabel }
+        return try await call(method: "labels.upsert", params: P(label: label))
+    }
+
+    public func deleteLabel(id: String) async throws {
+        struct P: Encodable, Sendable { let id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let _: Res = try await call(method: "labels.delete", params: P(id: id))
+    }
+
+    public func setMessageLabels(messageId: String, labelIds: [String]) async throws -> [MailLabel] {
+        struct P: Encodable, Sendable {
+            let message_id: String
+            let label_ids: [String]
+        }
+        return try await call(
+            method: "messages.set_labels",
+            params: P(message_id: messageId, label_ids: labelIds)
+        )
+    }
+
+    public func batchSetMessageLabels(
+        messageIds: [String],
+        addLabelIds: [String] = [],
+        removeLabelIds: [String] = []
+    ) async throws -> Int {
+        struct P: Encodable, Sendable {
+            let message_ids: [String]
+            let add_label_ids: [String]
+            let remove_label_ids: [String]
+        }
+        struct Res: Decodable, Sendable { let updated: Int }
+        let res: Res = try await call(
+            method: "messages.batch_set_labels",
+            params: P(
+                message_ids: messageIds,
+                add_label_ids: addLabelIds,
+                remove_label_ids: removeLabelIds
+            )
+        )
+        return res.updated
     }
 
     // MARK: - Transports

@@ -1135,3 +1135,96 @@
 "briefing.ai_setup.title" = "Configure AI to Unlock Briefing & Q&A";
 "briefing.ai_setup.subtitle" = "Connect your preferred AI provider in Settings -> AI. Retrieval stays 100% local in SQLite and only relevant excerpts are analyzed.";
 "briefing.ai_setup.action" = "Open AI Settings";
+
+/* Calendar Invites */
+"calendar.badge.invite" = "Invite";
+"calendar.badge.cancelled" = "Cancelled";
+"calendar.badge.tentative" = "Tentative";
+"calendar.badge.confirmed" = "Confirmed";
+"calendar.all_day" = "All day";
+"calendar.organizer" = "Organizer: %@";
+"calendar.attendees_count" = "%lld attendees";
+"calendar.join_meeting" = "Join Meeting";
+"calendar.add_to_calendar" = "Add to Calendar";
+"calendar.export_ics" = "Export .ics";
+"calendar.rsvp.accept" = "Accept";
+"calendar.rsvp.tentative" = "Maybe";
+"calendar.rsvp.decline" = "Decline";
+"calendar.toast.exported" = "Exported \"%@\"";
+"calendar.toast.opened" = "Opened in Calendar";
+"calendar.toast.export_failed" = "Failed to export invite";
+"calendar.recurrence.daily" = "Repeats daily";
+"calendar.recurrence.weekly" = "Repeats weekly";
+"calendar.recurrence.monthly" = "Repeats monthly";
+"calendar.recurrence.yearly" = "Repeats yearly";
+
+/* Inline Quick Reply */
+"quick_reply.prompt" = "Quick reply...";
+"quick_reply.placeholder" = "Write a reply (type / for templates, ⌘↩ to send)...";
+"quick_reply.mode.reply" = "Reply";
+"quick_reply.mode.reply_all" = "Reply All";
+"quick_reply.templates" = "Templates";
+"quick_reply.expand" = "Expand to Compose";
+"quick_reply.send" = "Send";
+"quick_reply.send_help" = "Send quick reply (⌘↩)";
+"quick_reply.collapse" = "Collapse";
+"quick_reply.to_prefix" = "To";
+"quick_reply.cc_prefix" = "Cc";
+
+/* Custom Color Labels */
+"sidebar.section.labels" = "Labels";
+"labels.manage" = "Manage Labels";
+"labels.picker.title" = "Labels";
+"labels.picker.search" = "Filter or create label...";
+"labels.picker.new" = "New Label";
+"labels.picker.name_placeholder" = "Label name";
+"labels.picker.save" = "Save";
+"labels.picker.empty" = "No labels yet";
+"labels.picker.bulk_title" = "Labels (%lld selected)";
+"labels.picker.add" = "Add";
+"labels.picker.remove" = "Remove";
+"labels.toast.created" = "Created label \"%@\"";
+"labels.toast.updated" = "Updated label \"%@\"";
+"labels.toast.deleted" = "Label deleted";
+"labels.toast.bulk_applied" = "Updated labels on %lld messages";
+"labels.toast.failed" = "Failed to update labels";
+"labels.filter_chip" = "Label: %@";
+"labels.overflow_count" = "+%lld";
+"labels.context_menu" = "Labels";
+
+/* Print & Export */
+"export.menu" = "Print & Export";
+"export.print" = "Print...";
+"export.print_help" = "Print message (⌘P)";
+"export.pdf" = "Export as PDF...";
+"export.markdown" = "Export as Markdown...";
+"export.markdown_thread" = "Export Thread as Markdown...";
+"export.eml" = "Export as .eml...";
+"export.toast.saved" = "Saved \"%@\"";
+"export.toast.failed" = "Export failed: %@";
+
+/* Reader Preferences */
+"reader.section" = "Reading";
+"reader.zoom.label" = "Reading Zoom";
+"reader.zoom.reset" = "Reset Zoom";
+"reader.zoom.in" = "Zoom In";
+"reader.zoom.out" = "Zoom Out";
+"reader.zoom.footer" = "Scales message text and HTML layout from 85% to 140% (⌘+, ⌘-, ⌘0).";
+"reader.width.label" = "Reading Width";
+"reader.width.standard" = "Standard";
+"reader.width.wide" = "Wide";
+"reader.mark_read.label" = "Mark as Read";
+"reader.mark_read.immediate" = "Immediately";
+"reader.mark_read.short" = "After 1.5s";
+"reader.mark_read.medium" = "After 3s";
+"reader.mark_read.manual" = "Manually";
+"reader.mark_read.footer" = "Controls how long an unread message stays open before it is automatically marked as read.";
+
+/* Command Palette Actions */
+"palette.action.print" = "Print Message";
+"palette.action.export_pdf" = "Export Message as PDF";
+"palette.action.export_md" = "Export Message as Markdown";
+"palette.action.export_eml" = "Export Message as .eml";
+"palette.action.quick_reply" = "Focus Quick Reply";
+"palette.action.manage_labels" = "Manage Labels";
+"palette.action.toggle_width" = "Toggle Reading Width";

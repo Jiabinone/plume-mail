@@ -42,6 +42,27 @@ struct PlumeMailApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
 
+            CommandGroup(replacing: .printItem) {
+                Button(store.l("export.print")) {
+                    guard let detail = store.selectedDetail else { return }
+                    let labelNames = detail.summary.labels.map(\.name)
+                    let localeCode = store.effectiveLocaleCode
+                    Task {
+                        do {
+                            try await MessageExportService.printMessage(
+                                detail: detail,
+                                labels: labelNames,
+                                localeCode: localeCode
+                            )
+                        } catch {
+                            store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+                        }
+                    }
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(store.selectedDetail == nil)
+            }
+
             CommandMenu(store.l("menu.mail")) {
                 Button(store.l("menu.reply")) {
                     guard !isEditingTextInput else { return }
@@ -162,6 +183,26 @@ struct PlumeMailApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(store.selectedDetail == nil || (store.aiLoading && !store.isStreamingSummary))
+
+                Divider()
+
+                Button(store.l("reader.zoom.in")) {
+                    store.zoomInReader()
+                }
+                .keyboardShortcut("=", modifiers: .command)
+                .disabled(!ReaderZoom.canStepUp(store.readerZoom))
+
+                Button(store.l("reader.zoom.out")) {
+                    store.zoomOutReader()
+                }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(!ReaderZoom.canStepDown(store.readerZoom))
+
+                Button(store.l("reader.zoom.reset")) {
+                    store.resetReaderZoom()
+                }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(abs(store.readerZoom - ReaderZoom.defaultValue) <= 0.001)
 
                 Divider()
 

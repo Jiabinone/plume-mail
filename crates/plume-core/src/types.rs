@@ -344,6 +344,8 @@ pub struct MessageSummary {
     pub is_vip: bool,
     #[serde(default)]
     pub is_pinned: bool,
+    #[serde(default)]
+    pub labels: Vec<crate::labels::MailLabel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,6 +363,8 @@ pub struct MessageDetail {
     pub attachments: Vec<AttachmentMeta>,
     #[serde(default)]
     pub security: crate::security::MessageSecurityReport,
+    #[serde(default)]
+    pub calendar_invites: Vec<crate::calendar::CalendarInvite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

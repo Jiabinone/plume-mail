@@ -1,8 +1,8 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
-    AppSettings, FolderPath, MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, ReplyTemplate, RulePreviewResult, SavedSearch,
-    SenderPreference, SmartFolder, SmartFolderCounts, TempMessage,
+    AppSettings, FolderPath, MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId,
+    MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem, ReplyTemplate, RulePreviewResult,
+    SavedSearch, SenderPreference, SmartFolder, SmartFolderCounts, TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -170,6 +170,8 @@ pub struct MessagesListParams {
     pub sender: Option<String>,
     #[serde(default)]
     pub category_filter: Option<String>,
+    #[serde(default)]
+    pub label_id: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: usize,
     #[serde(default)]
@@ -356,6 +358,31 @@ pub struct ReplyTemplateUpsertParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplyTemplateDeleteParams {
     pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelUpsertParams {
+    pub label: MailLabel,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelDeleteParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageSetLabelsParams {
+    pub message_id: MessageId,
+    pub label_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessagesBatchSetLabelsParams {
+    pub message_ids: Vec<MessageId>,
+    #[serde(default)]
+    pub add_label_ids: Vec<String>,
+    #[serde(default)]
+    pub remove_label_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -723,7 +750,7 @@ pub use plume_core::{
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, InboxCitation,
     InboxCitation as ProtoInboxCitation, IndexedAttachmentItem,
     IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
-    MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
+    MailLabel as ProtoMailLabel, MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
     ProviderPreset as ProtoProviderPreset, RagEmailCandidate,
     RagEmailCandidate as ProtoRagEmailCandidate, ReplyTemplate as ProtoReplyTemplate,
     RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
@@ -974,6 +1001,7 @@ mod tests {
             unsubscribe_one_click: false,
             is_vip: false,
             is_pinned: false,
+            labels: Vec::new(),
         };
         let res = AiClassifyMessageResult {
             message: summary,
@@ -1341,5 +1369,63 @@ mod tests {
         assert_eq!(ask_val["retrieved_count"], 1);
         let ask_back: AiAskInboxResult = serde_json::from_value(ask_val).unwrap();
         assert_eq!(ask_back, ask_res);
+    }
+
+    #[test]
+    fn custom_labels_rpc_params_roundtrip() {
+        let label = MailLabel {
+            id: "lbl-finance".to_owned(),
+            name: "Finance".to_owned(),
+            color: "teal".to_owned(),
+            position: 1,
+            message_count: 4,
+            created_at_ts: 1_767_000_000,
+            updated_at_ts: 1_767_000_100,
+        };
+        let upsert = LabelUpsertParams {
+            label: label.clone(),
+        };
+        let upsert_back: LabelUpsertParams =
+            serde_json::from_value(serde_json::to_value(&upsert).unwrap()).unwrap();
+        assert_eq!(upsert_back.label, label);
+
+        let del: LabelDeleteParams =
+            serde_json::from_value(serde_json::json!({ "id": "lbl-finance" })).unwrap();
+        assert_eq!(del.id, "lbl-finance");
+
+        let set_p: MessageSetLabelsParams = serde_json::from_value(serde_json::json!({
+            "message_id": "acc:INBOX:1",
+            "label_ids": ["lbl-finance", "lbl-q4"]
+        }))
+        .unwrap();
+        assert_eq!(set_p.message_id.0, "acc:INBOX:1");
+        assert_eq!(set_p.label_ids, vec!["lbl-finance", "lbl-q4"]);
+
+        let batch_min: MessagesBatchSetLabelsParams = serde_json::from_value(serde_json::json!({
+            "message_ids": ["acc:INBOX:1", "acc:INBOX:2"]
+        }))
+        .unwrap();
+        assert_eq!(batch_min.message_ids.len(), 2);
+        assert!(batch_min.add_label_ids.is_empty());
+        assert!(batch_min.remove_label_ids.is_empty());
+
+        let batch_full: MessagesBatchSetLabelsParams = serde_json::from_value(serde_json::json!({
+            "message_ids": ["acc:INBOX:1"],
+            "add_label_ids": ["lbl-finance"],
+            "remove_label_ids": ["lbl-old"]
+        }))
+        .unwrap();
+        assert_eq!(batch_full.add_label_ids, vec!["lbl-finance"]);
+        assert_eq!(batch_full.remove_label_ids, vec!["lbl-old"]);
+
+        let list_min: MessagesListParams =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(list_min.label_id.is_none());
+
+        let list_lbl: MessagesListParams = serde_json::from_value(serde_json::json!({
+            "label_id": "lbl-finance"
+        }))
+        .unwrap();
+        assert_eq!(list_lbl.label_id.as_deref(), Some("lbl-finance"));
     }
 }

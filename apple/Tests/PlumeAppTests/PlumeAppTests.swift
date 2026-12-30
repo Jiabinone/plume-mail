@@ -828,6 +828,9 @@ import PlumeClient
         "security.signal.",
         "attachments.category.",
         "briefing.tab.",
+        "reader.width.",
+        "reader.mark_read.",
+        "calendar.recurrence.",
     ]
 
     let orphaned = en.keys.sorted().filter { key in
@@ -1075,7 +1078,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<3 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -1287,7 +1290,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<5 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -1647,7 +1650,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<4 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -1829,7 +1832,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<2 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -1969,7 +1972,7 @@ import PlumeClient
     }
     let box = RequestBox()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         defer { Darwin.close(listenFd) }
         let conn = Darwin.accept(listenFd, nil, nil)
         guard conn >= 0 else { return }
@@ -2265,7 +2268,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<3 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -2729,7 +2732,7 @@ import PlumeClient
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<4 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -2984,10 +2987,43 @@ private func bindUnixSocketForTest(at sockPath: String) throws -> Int32 {
     return fd
 }
 
+private struct DedicatedThreadHandle: Sendable {
+    private let stream: AsyncStream<Void>
+    init(stream: AsyncStream<Void>) {
+        self.stream = stream
+    }
+    var value: Void {
+        get async {
+            for await _ in stream {}
+        }
+    }
+}
+
+private func startDedicatedThread(_ work: @escaping @Sendable () -> Void) -> DedicatedThreadHandle {
+    let (stream, cont) = AsyncStream<Void>.makeStream()
+    Thread.detachNewThread {
+        defer { cont.finish() }
+        work()
+    }
+    return DedicatedThreadHandle(stream: stream)
+}
+
 private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
+    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
     var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
-    let pollRes = Darwin.poll(&pfd, 1, timeoutMs)
-    guard pollRes > 0 else { return }
+    while true {
+        let remainingMs = Int32(max(1, Int((deadline.timeIntervalSinceNow * 1000.0).rounded(.up))))
+        let pollRes = Darwin.poll(&pfd, 1, remainingMs)
+        if pollRes < 0 {
+            if errno == EINTR {
+                if deadline.timeIntervalSinceNow <= 0 { return }
+                continue
+            }
+            return
+        }
+        if pollRes == 0 { return }
+        break
+    }
     let conn = Darwin.accept(listenFd, nil, nil)
     guard conn >= 0 else { return }
     defer { Darwin.close(conn) }
@@ -3060,13 +3096,8 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     defer { Darwin.close(listenFd) }
     #expect(Darwin.listen(listenFd, 4) == 0)
 
-    let serverTask = Task {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { cont.resume() }
-                serveSingleStatusRpc(listenFd: listenFd)
-            }
-        }
+    let serverTask = startDedicatedThread {
+        serveSingleStatusRpc(listenFd: listenFd)
     }
 
     let alreadyRunning = await LocalDaemonSocketHelper.prepareSocketForLaunch(socketPath: sockPath)
@@ -3086,17 +3117,12 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     #expect(FileManager.default.fileExists(atPath: sockPath))
 
     let startedAt = Date()
-    let serverTask = Task {
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { cont.resume() }
-                guard let listenFd = try? bindUnixSocketForTest(at: sockPath) else { return }
-                defer { Darwin.close(listenFd) }
-                guard Darwin.listen(listenFd, 4) == 0 else { return }
-                serveSingleStatusRpc(listenFd: listenFd, timeoutMs: 15_000)
-            }
-        }
+    let serverTask = startDedicatedThread {
+        Thread.sleep(forTimeInterval: 0.25)
+        guard let listenFd = try? bindUnixSocketForTest(at: sockPath) else { return }
+        defer { Darwin.close(listenFd) }
+        guard Darwin.listen(listenFd, 4) == 0 else { return }
+        serveSingleStatusRpc(listenFd: listenFd, timeoutMs: 15_000)
     }
 
     let ready = await LocalDaemonSocketHelper.waitUntilDaemonReady(
@@ -3395,7 +3421,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     }
     let box = Box()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         for _ in 0..<4 {
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
@@ -3608,7 +3634,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     }
     let capture = HttpCapture()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         let conn = Darwin.accept(listenFd, nil, nil)
         guard conn >= 0 else { return }
         defer { Darwin.close(conn) }
@@ -3846,7 +3872,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     }
     let capture = HttpCapture()
 
-    let serverTask = Task.detached {
+    let serverTask = startDedicatedThread {
         let conn = Darwin.accept(listenFd, nil, nil)
         guard conn >= 0 else { return }
         defer { Darwin.close(conn) }

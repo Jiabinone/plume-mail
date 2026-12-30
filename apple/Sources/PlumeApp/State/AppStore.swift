@@ -20,6 +20,7 @@ public struct AttachmentQuickLookSession: Identifiable, Sendable, Equatable {
 public enum SidebarSelection: Hashable, Sendable {
     case smart(SmartFolder)
     case folder(accountId: String, path: String, displayName: String)
+    case label(String)
 }
 
 public enum SettingsTab: String, Hashable, Sendable {
@@ -40,6 +41,7 @@ public struct ComposeDraftState: Sendable {
     public var subject: String = ""
     public var body: String = ""
     public var inReplyTo: String? = nil
+    public var references: [String] = []
     public var draftUid: UInt32? = nil
     public var attachments: [ComposeAttachment] = []
     public var suggestedTranslateLanguage: TranslationTargetLanguage? = nil
@@ -213,15 +215,22 @@ final class AppStore {
 
     var isMultiAccountUnifiedView: Bool {
         guard accounts.count >= 2 else { return false }
-        if case .smart = selection {
+        switch selection {
+        case .smart, .label:
             return true
+        case .folder:
+            return false
         }
-        return false
     }
 
     private var suppressNextMultiSelectLoadForId: String? = nil
 
     func selectSingleMessage(_ id: String?) {
+        if id != selectedMessageId {
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
+        }
         selectedMessageId = id
         selectedMessageIds = id.map { [$0] } ?? []
     }
@@ -244,11 +253,17 @@ final class AppStore {
                threadMessages.contains(where: { $0.id == currentId }) {
                 return
             }
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
             selectedMessageId = nil
             selectedDetail = nil
             threadMessages = []
         } else {
             // Multiple messages selected: clear single-message detail so shortcuts never target a stale hidden email.
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
             selectedMessageId = nil
             selectedDetail = nil
             threadMessages = []
@@ -296,8 +311,22 @@ final class AppStore {
     var savedSearches: [SavedSearch] = []
     var activeSavedSearchId: String? = nil
     var replyTemplates: [ReplyTemplate] = []
+    var labels: [MailLabel] = []
+    var labelPopoverTriggerNonce: Int = 0
     var launchExpandThread: Bool = false
     var launchOpenDossier: Bool = false
+
+    // Inline Quick Reply
+    var quickReplyDrafts: [String: String] = [:]
+    var launchOpenQuickReply: Bool = false
+    var quickReplyFocusNonce: Int = 0
+
+    // Reader Preferences
+    var readerZoom: Double = ReaderZoom.defaultValue
+    var readerWidthMode: ReaderWidthMode = .standard
+    var markAsReadDelay: MarkAsReadDelay = .immediate
+    private var pendingMarkReadTask: Task<Void, Never>? = nil
+    private var pendingMarkReadMessageId: String? = nil
 
     var searchText: String = ""
     var remoteSearch: Bool = false
@@ -433,12 +462,16 @@ final class AppStore {
     private var launchLanguageOverride: AppLanguage?
     private var launchAppearanceOverride: AppAppearance?
     private var launchDensityOverride: ListDensity?
+    private let launchReaderZoomOverride: Double?
+    private let launchReaderWidthOverride: ReaderWidthMode?
+    private let launchMarkReadDelayOverride: MarkAsReadDelay?
     private let launchDemoMode: Bool
     private let launchDemoSyncing: Bool
     private let launchOpenPalette: Bool
     private let launchOpenTranslation: Bool
     private let launchOpenAi: Bool
     private let launchSelectMessageId: String?
+    private let launchSelectSubjectContains: String?
 
     var effectiveAppearance: AppAppearance {
         launchAppearanceOverride ?? selectedAppearance
@@ -518,6 +551,7 @@ final class AppStore {
         self.launchOpenTranslation = launchOptions.openTranslation
         self.launchOpenAi = launchOptions.openAi
         self.launchSelectMessageId = launchOptions.selectMessageId
+        self.launchSelectSubjectContains = launchOptions.selectSubjectContains
         if let sf = launchOptions.smartFolder {
             self.selection = .smart(sf)
         }
@@ -545,6 +579,17 @@ final class AppStore {
         self.launchSnapshotOutPath = launchOptions.snapshotOutPath
         self.launchExpandThread = launchOptions.expandThread
         self.launchOpenDossier = launchOptions.openDossier
+        self.launchOpenQuickReply = launchOptions.openQuickReply
+
+        let savedZoom = defaults.object(forKey: ReaderZoom.userDefaultsKey) as? Double ?? ReaderZoom.defaultValue
+        self.launchReaderZoomOverride = launchOptions.readerZoom
+        self.readerZoom = launchOptions.readerZoom ?? ReaderZoom.clamp(savedZoom)
+        let savedWidth = ReaderWidthMode.resolve(code: defaults.string(forKey: ReaderWidthMode.userDefaultsKey))
+        self.launchReaderWidthOverride = launchOptions.readerWidth
+        self.readerWidthMode = launchOptions.readerWidth ?? savedWidth
+        let savedMarkReadDelay = MarkAsReadDelay.resolve(code: defaults.string(forKey: MarkAsReadDelay.userDefaultsKey))
+        self.launchMarkReadDelayOverride = launchOptions.markReadDelay
+        self.markAsReadDelay = launchOptions.markReadDelay ?? savedMarkReadDelay
 
         let initialConfig: ConnectionConfig
         if mode == "remote", let url = URL(string: baseURL) {
@@ -673,6 +718,8 @@ final class AppStore {
                 || lower.contains("deleted")
                 || lower.contains("bin")
                 || lower.contains("archive")
+        case .label:
+            return false
         }
     }
 
@@ -688,6 +735,11 @@ final class AppStore {
             unreadOnly = false
         }
         let changedSelection = selection != newSelection
+        if changedSelection {
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
+        }
         selection = newSelection
         if !changedSelection && (hadSearch || previousUnreadOnly != unreadOnly) {
             Task { await loadMessages() }
@@ -1354,6 +1406,51 @@ final class AppStore {
         UserDefaults.standard.set(density.rawValue, forKey: "plume.listDensity")
     }
 
+    // MARK: - Reader Preferences
+
+    func setReaderZoom(_ value: Double) {
+        let clamped = ReaderZoom.clamp(value)
+        readerZoom = clamped
+        if !isDemoMode && !launchDemoMode && launchReaderZoomOverride == nil {
+            UserDefaults.standard.set(clamped, forKey: ReaderZoom.userDefaultsKey)
+        }
+    }
+
+    func zoomInReader() {
+        setReaderZoom(ReaderZoom.stepUp(readerZoom))
+    }
+
+    func zoomOutReader() {
+        setReaderZoom(ReaderZoom.stepDown(readerZoom))
+    }
+
+    func resetReaderZoom() {
+        setReaderZoom(ReaderZoom.defaultValue)
+    }
+
+    func setReaderWidthMode(_ mode: ReaderWidthMode) {
+        readerWidthMode = mode
+        if !isDemoMode && !launchDemoMode && launchReaderWidthOverride == nil {
+            UserDefaults.standard.set(mode.rawValue, forKey: ReaderWidthMode.userDefaultsKey)
+        }
+    }
+
+    func toggleReaderWidthMode() {
+        setReaderWidthMode(readerWidthMode == .standard ? .wide : .standard)
+    }
+
+    func setMarkAsReadDelay(_ delay: MarkAsReadDelay) {
+        markAsReadDelay = delay
+        if !isDemoMode && !launchDemoMode && launchMarkReadDelayOverride == nil {
+            UserDefaults.standard.set(delay.rawValue, forKey: MarkAsReadDelay.userDefaultsKey)
+        }
+        if delay == .manual {
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
+        }
+    }
+
     func toggleDarkMode(currentColorScheme: ColorScheme) {
         setAppearance(currentColorScheme == .dark ? .light : .dark)
     }
@@ -1376,6 +1473,18 @@ final class AppStore {
                 }
             } else {
                 await openMessageById(targetId)
+            }
+        } else if (isDemoMode || launchDemoMode),
+                  let subjectNeedle = launchSelectSubjectContains?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !subjectNeedle.isEmpty,
+                  let matched = messages.first(where: { $0.subject.localizedCaseInsensitiveContains(subjectNeedle) }) {
+            selectSingleMessage(matched.id)
+            if selectedDetail?.summary.id != matched.id {
+                await loadMessageDetail(id: matched.id, allowRemote: false)
+            }
+            if launchOpenQuickReply {
+                try? await Task.sleep(for: .milliseconds(120))
+                quickReplyFocusNonce &+= 1
             }
         }
         if launchDemoSyncing {
@@ -1573,6 +1682,7 @@ final class AppStore {
             async let rules = client.listMailRules()
             async let savedViews = client.listSavedSearches()
             async let templates = client.listReplyTemplates()
+            async let labelList = client.listLabels()
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
@@ -1598,6 +1708,9 @@ final class AppStore {
             }
             if let loadedTemplates = try? await templates {
                 replyTemplates = loadedTemplates
+            }
+            if let loadedLabels = try? await labelList {
+                labels = loadedLabels
             }
             tempAliases = try await aliases
             outboxItems = try await outbox
@@ -1689,6 +1802,8 @@ final class AppStore {
                     }
                 case .folder(let accountId, let path, _):
                     fetchedMessages = try await client.listMessages(accountId: accountId, folder: path, unreadOnly: targetUnreadOnly, limit: 80)
+                case .label(let labelId):
+                    fetchedMessages = try await client.listMessages(unreadOnly: targetUnreadOnly, labelId: labelId, limit: 80)
                 }
             }
 
@@ -1791,8 +1906,54 @@ final class AppStore {
         }
     }
 
+    private func scheduleAutoMarkReadIfNeeded(for unreadSummary: MessageSummary) {
+        guard !unreadSummary.isRead else { return }
+        switch markAsReadDelay {
+        case .manual:
+            return
+        case .immediate:
+            applyOptimisticRead(for: unreadSummary)
+            sendReadFlagInBackground(for: unreadSummary)
+        case .short, .medium:
+            guard let delayNanos = markAsReadDelay.nanoseconds, delayNanos > 0 else {
+                applyOptimisticRead(for: unreadSummary)
+                sendReadFlagInBackground(for: unreadSummary)
+                return
+            }
+            let messageId = unreadSummary.id
+            if pendingMarkReadMessageId == messageId, pendingMarkReadTask != nil {
+                return
+            }
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadMessageId = messageId
+            pendingMarkReadTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: delayNanos)
+                guard let self, !Task.isCancelled else { return }
+                defer {
+                    if self.pendingMarkReadMessageId == messageId {
+                        self.pendingMarkReadTask = nil
+                        self.pendingMarkReadMessageId = nil
+                    }
+                }
+                let isStillSelected = (self.selectedMessageIds == [messageId])
+                    || (self.selectedDetail?.summary.id == messageId && self.selectedMessageId == messageId)
+                guard isStillSelected else { return }
+                let latestSummary = self.messages.first(where: { $0.id == messageId })
+                    ?? (self.selectedDetail?.summary.id == messageId ? self.selectedDetail?.summary : nil)
+                guard let current = latestSummary, !current.isRead else { return }
+                self.applyOptimisticRead(for: current)
+                self.sendReadFlagInBackground(for: current)
+            }
+        }
+    }
+
     func loadMessageDetail(id: String, allowRemote: Bool) async {
         let switchedMessage = selectedDetail?.summary.id != id
+        if pendingMarkReadMessageId != id {
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
+        }
         autoSummarizeTask?.cancel()
         autoSummarizeTask = nil
         autoTranslateTask?.cancel()
@@ -1817,20 +1978,23 @@ final class AppStore {
 
         let cachedUnread = messages.first(where: { $0.id == id && !$0.isRead })
         if let unreadSummary = cachedUnread {
-            applyOptimisticRead(for: unreadSummary)
-            sendReadFlagInBackground(for: unreadSummary)
+            scheduleAutoMarkReadIfNeeded(for: unreadSummary)
         }
 
         do {
             var detail = try await client.readMessage(id: id, allowRemote: allowRemote)
             guard selectedMessageId == id else { return }
-            if cachedUnread != nil {
-                detail.summary.isRead = true
+            if markAsReadDelay == .immediate {
+                if cachedUnread != nil {
+                    detail.summary.isRead = true
+                } else if !detail.summary.isRead {
+                    let unreadSummary = detail.summary
+                    detail.summary.isRead = true
+                    applyOptimisticRead(for: unreadSummary)
+                    sendReadFlagInBackground(for: unreadSummary)
+                }
             } else if !detail.summary.isRead {
-                let unreadSummary = detail.summary
-                detail.summary.isRead = true
-                applyOptimisticRead(for: unreadSummary)
-                sendReadFlagInBackground(for: unreadSummary)
+                scheduleAutoMarkReadIfNeeded(for: detail.summary)
             }
             selectedDetail = detail
             if !threadMessages.contains(where: { $0.threadId == detail.summary.threadId }) {
@@ -2074,6 +2238,11 @@ final class AppStore {
         guard !targets.isEmpty else { return }
         let snapshots = targets
         let targetIds = Set(targets.map(\.id))
+        if let pendingId = pendingMarkReadMessageId, targetIds.contains(pendingId) {
+            pendingMarkReadTask?.cancel()
+            pendingMarkReadTask = nil
+            pendingMarkReadMessageId = nil
+        }
         for target in targets {
             var updated = target
             updated.isRead = isRead
@@ -2665,6 +2834,137 @@ final class AppStore {
             try await client.untrustSender(sender)
             trustedSenders = (try? await client.listTrustedSenders()) ?? trustedSenders
         } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Custom Color Labels
+
+    func loadLabels() async {
+        do {
+            labels = try await client.listLabels()
+        } catch {
+            if isConnected {
+                showError(error.localizedDescription)
+            }
+        }
+    }
+
+    @discardableResult
+    func upsertLabel(_ label: MailLabel) async -> MailLabel? {
+        let existing = labels.first(where: { !$0.id.isEmpty && $0.id == label.id })
+        do {
+            let saved = try await client.upsertLabel(label)
+            if let idx = labels.firstIndex(where: { $0.id == saved.id }) {
+                labels[idx] = saved
+            } else {
+                labels.append(saved)
+            }
+            for i in messages.indices {
+                if let lIdx = messages[i].labels.firstIndex(where: { $0.id == saved.id }) {
+                    messages[i].labels[lIdx] = saved
+                }
+            }
+            for i in threadMessages.indices {
+                if let lIdx = threadMessages[i].labels.firstIndex(where: { $0.id == saved.id }) {
+                    threadMessages[i].labels[lIdx] = saved
+                }
+            }
+            if let lIdx = selectedDetail?.summary.labels.firstIndex(where: { $0.id == saved.id }) {
+                selectedDetail?.summary.labels[lIdx] = saved
+            }
+            showActionToast(
+                existing != nil
+                    ? lf("labels.toast.updated", saved.name)
+                    : lf("labels.toast.created", saved.name)
+            )
+            if selection == .label(saved.id) || (existing != nil && existing?.name != saved.name) {
+                await loadMessages(preservingMessageId: selectedMessageId)
+            }
+            return saved
+        } catch {
+            showActionToast(l("labels.toast.failed"))
+            showError(error.localizedDescription)
+            return nil
+        }
+    }
+
+    @discardableResult
+    func deleteLabel(id: String) async -> Bool {
+        do {
+            try await client.deleteLabel(id: id)
+            labels.removeAll { $0.id == id }
+            for i in messages.indices {
+                messages[i].labels.removeAll { $0.id == id }
+            }
+            for i in threadMessages.indices {
+                threadMessages[i].labels.removeAll { $0.id == id }
+            }
+            selectedDetail?.summary.labels.removeAll { $0.id == id }
+            if selection == .label(id) {
+                selection = .smart(.unifiedInbox)
+                await loadMessages()
+            }
+            showActionToast(l("labels.toast.deleted"))
+            return true
+        } catch {
+            showActionToast(l("labels.toast.failed"))
+            showError(error.localizedDescription)
+            return false
+        }
+    }
+
+    func toggleMessageLabel(messageId: String, labelId: String) async {
+        let currentLabels = messages.first(where: { $0.id == messageId })?.labels
+            ?? (selectedDetail?.summary.id == messageId ? selectedDetail?.summary.labels : nil)
+            ?? []
+        var nextIds = currentLabels.map(\.id)
+        let removing: Bool
+        if let idx = nextIds.firstIndex(of: labelId) {
+            nextIds.remove(at: idx)
+            removing = true
+        } else {
+            nextIds.append(labelId)
+            removing = false
+        }
+        do {
+            let updatedLabels = try await client.setMessageLabels(messageId: messageId, labelIds: nextIds)
+            if let idx = messages.firstIndex(where: { $0.id == messageId }) {
+                messages[idx].labels = updatedLabels
+            }
+            if let tIdx = threadMessages.firstIndex(where: { $0.id == messageId }) {
+                threadMessages[tIdx].labels = updatedLabels
+            }
+            if selectedDetail?.summary.id == messageId {
+                selectedDetail?.summary.labels = updatedLabels
+            }
+            await loadLabels()
+            if removing && selection == .label(labelId) {
+                await loadMessages()
+            }
+        } catch {
+            showActionToast(l("labels.toast.failed"))
+            showError(error.localizedDescription)
+        }
+    }
+
+    func batchSetMessageLabels(
+        messageIds: [String],
+        addLabelIds: [String],
+        removeLabelIds: [String]
+    ) async {
+        guard !messageIds.isEmpty, (!addLabelIds.isEmpty || !removeLabelIds.isEmpty) else { return }
+        do {
+            let updated = try await client.batchSetMessageLabels(
+                messageIds: messageIds,
+                addLabelIds: addLabelIds,
+                removeLabelIds: removeLabelIds
+            )
+            showActionToast(lf("labels.toast.bulk_applied", Int64(updated)))
+            await loadLabels()
+            await loadMessages(preservingMessageId: selectedMessageId)
+        } catch {
+            showActionToast(l("labels.toast.failed"))
             showError(error.localizedDescription)
         }
     }
@@ -3268,54 +3568,13 @@ final class AppStore {
                 subject: composeState.subject,
                 textBody: composeState.body,
                 inReplyTo: composeState.inReplyTo,
+                references: composeState.references,
                 attachments: attachmentRefs,
                 undoWindowSecs: sendAtTs == nil ? settings.defaultUndoWindowSecs : nil,
                 sendAtTs: sendAtTs,
                 followUpAfterSecs: followUpSecs
             )
-            sentDraftCache[item.id] = draftSnapshot
-            let toastId = item.id
-            let toastSubject = item.subject
-            switch item.status {
-            case .undoWindow:
-                let until = item.undoUntilTs
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
-                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: until, phase: .undoWindow)
-                }
-                let waitSecs = max(1, (until ?? Int64(Date().timeIntervalSince1970)) - Int64(Date().timeIntervalSince1970) + 1)
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(waitSecs) * 1_000_000_000)
-                    await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
-                }
-            case .scheduled:
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
-                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .scheduled)
-                }
-                scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 2.0)
-            case .sent, .archivedInSent:
-                sentDraftCache.removeValue(forKey: toastId)
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
-                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sent)
-                }
-                scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 1.8)
-            case .failed:
-                let err = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines)
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
-                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .failed(err ?? ""))
-                }
-            case .queued, .sending:
-                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
-                    activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sending)
-                }
-                Task { [weak self] in
-                    await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
-                }
-            case .canceled:
-                break
-            }
-            if case .smart(.scheduled) = selection, isPendingOutboxStatus(item.status) {
-                outboxItems = (try? await client.listOutbox(pendingOnly: true)) ?? outboxItems
-            }
+            handleEnqueuedOutboxItem(item, draftSnapshot: draftSnapshot)
             composeState = ComposeDraftState(accountId: acctId)
             await refreshCounts()
             return true
@@ -3324,6 +3583,212 @@ final class AppStore {
             showError(error.localizedDescription)
             return false
         }
+    }
+
+    private func handleEnqueuedOutboxItem(_ item: OutboxItem, draftSnapshot: ComposeDraftState) {
+        sentDraftCache[item.id] = draftSnapshot
+        let toastId = item.id
+        let toastSubject = item.subject
+        switch item.status {
+        case .undoWindow:
+            let until = item.undoUntilTs
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: until, phase: .undoWindow)
+            }
+            let waitSecs = max(1, (until ?? Int64(Date().timeIntervalSince1970)) - Int64(Date().timeIntervalSince1970) + 1)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(waitSecs) * 1_000_000_000)
+                await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
+            }
+        case .scheduled:
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .scheduled)
+            }
+            scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 2.0)
+        case .sent, .archivedInSent:
+            sentDraftCache.removeValue(forKey: toastId)
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sent)
+            }
+            scheduleUndoToastAutoDismiss(outboxId: toastId, delaySeconds: 1.8)
+        case .failed:
+            let err = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines)
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .failed(err ?? ""))
+            }
+        case .queued, .sending:
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
+                activeUndoToast = UndoToast(id: toastId, subject: toastSubject, undoUntilTs: nil, phase: .sending)
+            }
+            Task { [weak self] in
+                await self?.trackOutboxDeliveryAfterUndo(outboxId: toastId)
+            }
+        case .canceled:
+            break
+        }
+        if case .smart(.scheduled) = selection, isPendingOutboxStatus(item.status) {
+            Task { [weak self] in
+                guard let self else { return }
+                self.outboxItems = (try? await self.client.listOutbox(pendingOnly: true)) ?? self.outboxItems
+            }
+        }
+    }
+
+    // MARK: - Inline Quick Reply & Calendar RSVP
+
+    @discardableResult
+    func sendQuickReply(
+        detail: MessageDetail,
+        replyAll: Bool,
+        body: String,
+        templateIdToRecord: String? = nil
+    ) async -> Bool {
+        let acctId = detail.summary.accountId.isEmpty ? preferredAccountId : detail.summary.accountId
+        let selfEmail = accounts.first(where: { $0.id == acctId })?.email.address
+        let plan = QuickReplyHelper.buildPlan(
+            detail: detail,
+            selfEmail: selfEmail,
+            replyAll: replyAll,
+            body: body
+        )
+        guard QuickReplyHelper.canSend(body: plan.body, to: plan.to) else {
+            showError(l("compose.error.invalid_recipient"))
+            return false
+        }
+
+        let draftSnapshot = ComposeDraftState(
+            accountId: acctId,
+            to: plan.to.map(\.address).joined(separator: ", "),
+            cc: plan.cc.map(\.address).joined(separator: ", "),
+            bcc: "",
+            subject: plan.subject,
+            body: plan.body,
+            inReplyTo: plan.inReplyTo,
+            references: plan.references
+        )
+
+        do {
+            let item = try await client.enqueueSend(
+                accountId: acctId,
+                to: plan.to,
+                cc: plan.cc,
+                bcc: [],
+                subject: plan.subject,
+                textBody: plan.body,
+                inReplyTo: plan.inReplyTo,
+                references: plan.references,
+                attachments: [],
+                undoWindowSecs: settings.defaultUndoWindowSecs,
+                sendAtTs: nil,
+                followUpAfterSecs: nil
+            )
+            handleEnqueuedOutboxItem(item, draftSnapshot: draftSnapshot)
+            if let templateId = templateIdToRecord, !templateId.isEmpty {
+                recordReplyTemplateUsageInBackground(templateId)
+            }
+            quickReplyDrafts.removeValue(forKey: detail.summary.id)
+            await refreshCounts()
+            return true
+        } catch {
+            showError(error.localizedDescription)
+            return false
+        }
+    }
+
+    func expandQuickReplyToCompose(detail: MessageDetail, replyAll: Bool, body: String) {
+        cancelActiveDraftStream()
+        draftStreamError = nil
+        lastDraftStreamRequest = nil
+        let acctId = detail.summary.accountId.isEmpty ? preferredAccountId : detail.summary.accountId
+        let selfEmail = accounts.first(where: { $0.id == acctId })?.email.address
+        let plan = QuickReplyHelper.buildPlan(
+            detail: detail,
+            selfEmail: selfEmail,
+            replyAll: replyAll,
+            body: body
+        )
+        let formattedDate = detail.summary.date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: effectiveLocale)
+        )
+        let quoteHeader = lf("compose.reply_quote_header", formattedDate, detail.summary.from.displayLabel)
+        let detectedLanguage = detectComposeTargetLanguage(
+            from: detail.summary.subject + "\n" + detail.textBody
+        )
+        let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
+            body: "\n\n\(quoteHeader)\n\(detail.textBody)",
+            signature: signatureForAccount(id: acctId)
+        )
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalBody = trimmed.isEmpty ? bodyWithSignature : (body + bodyWithSignature)
+        composeState = ComposeDraftState(
+            accountId: acctId,
+            to: plan.to.map(\.address).joined(separator: ", "),
+            cc: plan.cc.map(\.address).joined(separator: ", "),
+            bcc: "",
+            subject: plan.subject,
+            body: finalBody,
+            inReplyTo: plan.inReplyTo,
+            references: plan.references,
+            attachments: [],
+            suggestedTranslateLanguage: detectedLanguage
+        )
+        lastComposeError = nil
+        quickReplyDrafts.removeValue(forKey: detail.summary.id)
+        onRestoreComposeWindow?()
+    }
+
+    func prepareCalendarRsvpReply(
+        detail: MessageDetail,
+        invite: CalendarInvite,
+        status: CalendarRsvpStatus
+    ) {
+        prepareReply(detail: detail, replyAll: false)
+        if let safeOrganizer = CalendarInviteHelper.singleSafeEmail(invite.organizerEmail) {
+            composeState.to = safeOrganizer
+        } else {
+            composeState.to = detail.summary.from.address
+        }
+        composeState.subject = CalendarInviteHelper.rsvpReplySubject(
+            for: invite,
+            status: status,
+            localeCode: effectiveLocaleCode
+        )
+        let acctId = detail.summary.accountId.isEmpty ? preferredAccountId : detail.summary.accountId
+        let account = accounts.first(where: { $0.id == acctId })
+        let senderName = account?.email.name ?? account?.displayName
+        let attendeeEmail = account?.email.address ?? ""
+        let rsvpBody = CalendarInviteHelper.rsvpReplyBody(
+            for: invite,
+            status: status,
+            senderName: senderName,
+            localeCode: effectiveLocaleCode
+        )
+        composeState.body = rsvpBody + composeState.body
+
+        let icsPayload = CalendarInviteHelper.buildClientRsvpICS(
+            invite: invite,
+            attendeeEmail: attendeeEmail,
+            attendeeName: senderName,
+            status: status
+        )
+        if let icsData = icsPayload.data(using: .utf8), !icsData.isEmpty {
+            let targetSessionId = composeState.sessionId
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("plume-rsvp-\(targetSessionId.uuidString)", isDirectory: true)
+            let icsURL = tempDir.appendingPathComponent("reply.ics")
+            try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            try? icsData.write(to: icsURL, options: .atomic)
+            Task { [weak self] in
+                guard let self, self.composeState.sessionId == targetSessionId else { return }
+                await self.addComposeAttachmentData(
+                    filename: "reply.ics",
+                    contentType: "text/calendar",
+                    data: icsData,
+                    preserveExistingError: false
+                )
+            }
+        }
+        onRestoreComposeWindow?()
     }
 
     private func isPendingOutboxStatus(_ status: OutboxStatus) -> Bool {
@@ -4199,6 +4664,7 @@ final class AppStore {
         async let statusTask = client.status()
         async let accountsTask = client.listAccounts()
         async let foldersTask = client.listFolders()
+        async let labelsTask = client.listLabels()
         async let recentUnreadTask = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
 
         if let st = try? await statusTask {
@@ -4211,6 +4677,9 @@ final class AppStore {
         }
         if let updatedFolders = try? await foldersTask {
             folders = updatedFolders
+        }
+        if let updatedLabels = try? await labelsTask {
+            labels = updatedLabels
         }
         if let updatedRecent = try? await recentUnreadTask {
             recentUnreadMessages = updatedRecent

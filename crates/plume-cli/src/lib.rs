@@ -351,6 +351,7 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 unread_only: *unread,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: *limit,
                 offset: 0,
             };

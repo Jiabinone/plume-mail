@@ -234,6 +234,27 @@ CREATE TABLE IF NOT EXISTS reply_templates (
 
 CREATE INDEX IF NOT EXISTS idx_reply_templates_usage
     ON reply_templates(usage_count DESC, updated_at_ts DESC);
+
+CREATE TABLE IF NOT EXISTS labels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL DEFAULT 'indigo',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS message_labels (
+    message_id TEXT NOT NULL,
+    label_id TEXT NOT NULL,
+    created_at_ts INTEGER NOT NULL,
+    PRIMARY KEY (message_id, label_id),
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (label_id) REFERENCES labels(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_labels_label_msg
+    ON message_labels(label_id, message_id);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -363,6 +384,10 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (6)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (7)",
         [],
     )?;
     Ok(())

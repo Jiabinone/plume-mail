@@ -42,6 +42,11 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var inboxTab: InboxTriageFilter?
     public var expandThread: Bool
     public var openDossier: Bool
+    public var readerZoom: Double?
+    public var readerWidth: ReaderWidthMode?
+    public var markReadDelay: MarkAsReadDelay?
+    public var openQuickReply: Bool
+    public var selectSubjectContains: String?
 
     public init(
         language: AppLanguage? = nil,
@@ -64,7 +69,12 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         demoAskQuestion: String? = nil,
         inboxTab: InboxTriageFilter? = nil,
         expandThread: Bool = false,
-        openDossier: Bool = false
+        openDossier: Bool = false,
+        readerZoom: Double? = nil,
+        readerWidth: ReaderWidthMode? = nil,
+        markReadDelay: MarkAsReadDelay? = nil,
+        openQuickReply: Bool = false,
+        selectSubjectContains: String? = nil
     ) {
         self.language = language
         self.appearance = appearance
@@ -87,6 +97,11 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.inboxTab = inboxTab
         self.expandThread = expandThread
         self.openDossier = openDossier
+        self.readerZoom = readerZoom
+        self.readerWidth = readerWidth
+        self.markReadDelay = markReadDelay
+        self.openQuickReply = openQuickReply
+        self.selectSubjectContains = selectSubjectContains
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -152,6 +167,11 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let inboxTab = value(flag: "--inbox-tab", envKey: "PLUME_INBOX_TAB").flatMap { InboxTriageFilter.from(raw: $0) }
         let expandThread = boolFlag("--expand-thread", envKey: "PLUME_EXPAND_THREAD")
         let openDossier = boolFlag("--open-dossier", envKey: "PLUME_OPEN_DOSSIER")
+        let readerZoom = value(flag: "--reader-zoom", envKey: "PLUME_READER_ZOOM").flatMap { ReaderZoom.parseStrict(code: $0) }
+        let readerWidth = value(flag: "--reader-width", envKey: "PLUME_READER_WIDTH").flatMap { ReaderWidthMode.parseStrict(code: $0) }
+        let markReadDelay = value(flag: "--mark-read-delay", envKey: "PLUME_MARK_READ_DELAY").flatMap { MarkAsReadDelay.parseStrict(code: $0) }
+        let openQuickReply = boolFlag("--open-quick-reply", envKey: "PLUME_OPEN_QUICK_REPLY")
+        let selectSubjectContains = value(flag: "--select-subject-contains", envKey: "PLUME_SELECT_SUBJECT_CONTAINS")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -174,7 +194,12 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             demoAskQuestion: demoAskQuestion,
             inboxTab: inboxTab,
             expandThread: expandThread,
-            openDossier: openDossier
+            openDossier: openDossier,
+            readerZoom: readerZoom,
+            readerWidth: readerWidth,
+            markReadDelay: markReadDelay,
+            openQuickReply: openQuickReply,
+            selectSubjectContains: selectSubjectContains
         )
     }
 }
@@ -708,13 +733,14 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var unsubscribeOneClick: Bool
     public var isVip: Bool
     public var isPinned: Bool
+    public var labels: [MailLabel]
 
     public var hasUnsubscribeAction: Bool {
         unsubscribeUrl != nil || unsubscribeMailto != nil
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, uid, subject, from, to, snippet, category
+        case id, uid, subject, from, to, snippet, category, labels
         case accountId = "account_id"
         case folderPath = "folder_path"
         case messageIdHeader = "message_id_header"
@@ -764,7 +790,8 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         unsubscribeMailto: String? = nil,
         unsubscribeOneClick: Bool = false,
         isVip: Bool = false,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        labels: [MailLabel] = []
     ) {
         self.id = id
         self.accountId = accountId
@@ -793,6 +820,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeOneClick = unsubscribeOneClick
         self.isVip = isVip
         self.isPinned = isPinned
+        self.labels = labels
     }
 
     public init(from decoder: Decoder) throws {
@@ -824,6 +852,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
         self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip) ?? false
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.labels = try c.decodeIfPresent([MailLabel].self, forKey: .labels) ?? []
     }
 
     public var date: Date {
@@ -845,6 +874,7 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
     public var senderTrusted: Bool
     public var attachments: [AttachmentMeta]
     public var security: MessageSecurityReport
+    public var calendarInvites: [CalendarInvite]
 
     enum CodingKeys: String, CodingKey {
         case summary, cc, references, attachments, security
@@ -855,6 +885,7 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
         case blockedRemoteCount = "blocked_remote_count"
         case remoteAllowed = "remote_allowed"
         case senderTrusted = "sender_trusted"
+        case calendarInvites = "calendar_invites"
     }
 
     public init(
@@ -869,7 +900,8 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
         remoteAllowed: Bool = false,
         senderTrusted: Bool = false,
         attachments: [AttachmentMeta] = [],
-        security: MessageSecurityReport = .empty
+        security: MessageSecurityReport = .empty,
+        calendarInvites: [CalendarInvite] = []
     ) {
         self.summary = summary
         self.cc = cc
@@ -883,6 +915,7 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
         self.senderTrusted = senderTrusted
         self.attachments = attachments
         self.security = security
+        self.calendarInvites = calendarInvites
     }
 
     public init(from decoder: Decoder) throws {
@@ -899,6 +932,7 @@ public struct MessageDetail: Codable, Sendable, Identifiable {
         self.senderTrusted = try c.decode(Bool.self, forKey: .senderTrusted)
         self.attachments = try c.decode([AttachmentMeta].self, forKey: .attachments)
         self.security = try c.decodeIfPresent(MessageSecurityReport.self, forKey: .security) ?? .empty
+        self.calendarInvites = try c.decodeIfPresent([CalendarInvite].self, forKey: .calendarInvites) ?? []
     }
 }
 

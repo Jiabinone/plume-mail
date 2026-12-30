@@ -34,6 +34,7 @@ struct MessageDetailView: View {
     @State private var showSecurityDetails: Bool = false
     @State private var pendingSuspiciousLink: SuspiciousLinkWarning? = nil
     @State private var showSenderDossier: Bool = false
+    @State private var showLabelPicker: Bool = false
     @State private var isAvatarHovered: Bool = false
     @State private var isSenderNameHovered: Bool = false
 
@@ -76,6 +77,7 @@ struct MessageDetailView: View {
             showSecurityDetails = false
             pendingSuspiciousLink = nil
             showSenderDossier = false
+            showLabelPicker = false
             consumeLaunchOpenDossierIfNeeded()
         }
         .onAppear {
@@ -283,6 +285,7 @@ struct MessageDetailView: View {
                 || showTriageBanner
                 || detail.summary.snoozeUntilTs != nil
                 || detail.summary.followUpAtTs != nil
+                || !detail.calendarInvites.isEmpty
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                 || (store.showTranslationBar && store.translationError != nil)
                 || showAiCard
@@ -315,6 +318,21 @@ struct MessageDetailView: View {
                     if let followUpTs = detail.summary.followUpAtTs {
                         followUpStatusBanner(detail, remindAtTs: followUpTs)
                             .padding(.horizontal, PlumeMetrics.space6)
+                    }
+
+                    if !detail.calendarInvites.isEmpty {
+                        ForEach(detail.calendarInvites) { invite in
+                            CalendarInviteCardView(
+                                store: store,
+                                detail: detail,
+                                invite: invite,
+                                onRsvpReply: { status in
+                                    store.prepareCalendarRsvpReply(detail: detail, invite: invite, status: status)
+                                    openWindow(id: "compose")
+                                }
+                            )
+                            .padding(.horizontal, PlumeMetrics.space6)
+                        }
                     }
 
                     if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
@@ -371,6 +389,8 @@ struct MessageDetailView: View {
                     html: renderedHtml,
                     allowRemote: detail.remoteAllowed,
                     forceLightPaper: effectiveForceLightPaper,
+                    zoomLevel: store.readerZoom,
+                    maxContentWidth: store.readerWidthMode.maxContentWidth,
                     mismatchedLinks: detail.security.mismatchedLinks,
                     onInterceptSuspiciousLink: { warning in
                         pendingSuspiciousLink = warning
@@ -391,6 +411,8 @@ struct MessageDetailView: View {
                     html: html,
                     allowRemote: detail.remoteAllowed,
                     forceLightPaper: effectiveForceLightPaper,
+                    zoomLevel: store.readerZoom,
+                    maxContentWidth: store.readerWidthMode.maxContentWidth,
                     mismatchedLinks: detail.security.mismatchedLinks,
                     onInterceptSuspiciousLink: { warning in
                         pendingSuspiciousLink = warning
@@ -400,15 +422,27 @@ struct MessageDetailView: View {
             } else {
                 ScrollView {
                     Text(detail.textBody)
-                        .plumeFont(PlumeTypography.body)
+                        .font(.system(size: round(14 * store.readerZoom)))
                         .foregroundStyle(palette.inkPrimary)
                         .lineSpacing(5)
                         .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: store.readerWidthMode.maxContentWidth ?? .infinity, alignment: .leading)
                         .padding(.horizontal, PlumeMetrics.space6)
                         .padding(.vertical, PlumeMetrics.space5)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            }
+
+            if !isDraftDetail(detail) {
+                QuickReplyBarView(
+                    store: store,
+                    detail: detail,
+                    onExpandToCompose: { replyAll, body in
+                        store.expandQuickReplyToCompose(detail: detail, replyAll: replyAll, body: body)
+                        openWindow(id: "compose")
+                    }
+                )
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
@@ -575,6 +609,26 @@ struct MessageDetailView: View {
                 )
             }
 
+            PlumeIconButton(
+                systemImage: detail.summary.labels.isEmpty ? "tag" : "tag.fill",
+                isActive: !detail.summary.labels.isEmpty,
+                activeTint: palette.accentPrimary,
+                helpText: store.l("labels.manage")
+            ) {
+                showSnoozePopover = false
+                showFollowUpPopover = false
+                showLabelPicker.toggle()
+            }
+            .popover(isPresented: $showLabelPicker, arrowEdge: .bottom) {
+                LabelPickerPopover(
+                    store: store,
+                    messageIds: [detail.summary.id],
+                    currentLabelIds: Set(detail.summary.labels.map(\.id)),
+                    isBulkMode: false,
+                    onDismiss: { showLabelPicker = false }
+                )
+            }
+
             if store.isMessageInTrash(detail.summary) || store.isMessageInArchive(detail.summary) {
                 PlumeIconButton(
                     systemImage: "tray.and.arrow.down",
@@ -674,6 +728,70 @@ struct MessageDetailView: View {
                     }
                 }
             }
+
+            ExportToolbarMenuButton(
+                helpText: store.l("export.menu"),
+                printTitle: store.l("export.print"),
+                printHelpText: store.l("export.print_help"),
+                pdfTitle: store.l("export.pdf"),
+                markdownTitle: store.l("export.markdown"),
+                markdownThreadTitle: store.l("export.markdown_thread"),
+                emlTitle: store.l("export.eml"),
+                showThreadOption: store.threadMessages.count > 1,
+                onPrint: {
+                    let labelNames = detail.summary.labels.map(\.name)
+                    let localeCode = store.effectiveLocaleCode
+                    Task {
+                        do {
+                            try await MessageExportService.printMessage(
+                                detail: detail,
+                                labels: labelNames,
+                                localeCode: localeCode
+                            )
+                        } catch {
+                            store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+                        }
+                    }
+                },
+                onExportPDF: {
+                    let labelNames = detail.summary.labels.map(\.name)
+                    let localeCode = store.effectiveLocaleCode
+                    runExport {
+                        try await MessageExportService.exportPDF(
+                            detail: detail,
+                            labels: labelNames,
+                            localeCode: localeCode
+                        )
+                    }
+                },
+                onExportMarkdown: {
+                    let labelNames = detail.summary.labels.map(\.name)
+                    runExport {
+                        try await MessageExportService.exportMarkdown(
+                            detail: detail,
+                            labels: labelNames,
+                            includeThread: false
+                        )
+                    }
+                },
+                onExportMarkdownThread: {
+                    let labelNames = detail.summary.labels.map(\.name)
+                    let threadMessages = store.threadMessages
+                    runExport {
+                        try await MessageExportService.exportMarkdown(
+                            detail: detail,
+                            labels: labelNames,
+                            threadMessages: threadMessages,
+                            includeThread: true
+                        )
+                    }
+                },
+                onExportEML: {
+                    runExport {
+                        try await MessageExportService.exportEML(detail: detail)
+                    }
+                }
+            )
         }
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showTranslationBar)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: expandedTopCapsule)
@@ -904,10 +1022,32 @@ struct MessageDetailView: View {
                 .foregroundStyle(palette.inkTertiary)
                 .fixedSize()
             }
+
+            if !detail.summary.labels.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(detail.summary.labels) { label in
+                            MailLabelPillView(label: label, compact: false)
+                        }
+                    }
+                }
+            }
         }
         .padding(.horizontal, PlumeMetrics.space6)
         .padding(.top, PlumeMetrics.space5)
         .padding(.bottom, PlumeMetrics.space4)
+    }
+
+    private func runExport(_ operation: @escaping @MainActor () async throws -> URL?) {
+        Task {
+            do {
+                if let url = try await operation() {
+                    store.showActionToast(store.lf("export.toast.saved", url.lastPathComponent))
+                }
+            } catch {
+                store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+            }
+        }
     }
 
     @ViewBuilder
@@ -2236,14 +2376,14 @@ struct MessageDetailView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         if !paragraph.original.isEmpty {
                             Text(paragraph.original)
-                                .plumeFont(PlumeTypography.callout)
+                                .font(.system(size: round(13 * store.readerZoom)))
                                 .foregroundStyle(palette.inkSecondary)
                                 .lineSpacing(4)
                                 .textSelection(.enabled)
                         }
                         if !paragraph.translated.isEmpty {
                             Text(paragraph.translated)
-                                .plumeFont(PlumeTypography.body)
+                                .font(.system(size: round(14 * store.readerZoom)))
                                 .foregroundStyle(palette.inkPrimary)
                                 .lineSpacing(5)
                                 .textSelection(.enabled)
@@ -2259,8 +2399,10 @@ struct MessageDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .frame(maxWidth: store.readerWidthMode.maxContentWidth ?? .infinity, alignment: .leading)
             .padding(.horizontal, PlumeMetrics.space6)
             .padding(.vertical, PlumeMetrics.space5)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
@@ -2270,7 +2412,7 @@ struct MessageDetailView: View {
                 ForEach(translation.paragraphs) { paragraph in
                     if !paragraph.translated.isEmpty {
                         Text(paragraph.translated)
-                            .plumeFont(PlumeTypography.body)
+                            .font(.system(size: round(14 * store.readerZoom)))
                             .foregroundStyle(palette.inkPrimary)
                             .lineSpacing(6)
                             .textSelection(.enabled)
@@ -2278,8 +2420,10 @@ struct MessageDetailView: View {
                     }
                 }
             }
+            .frame(maxWidth: store.readerWidthMode.maxContentWidth ?? .infinity, alignment: .leading)
             .padding(.horizontal, PlumeMetrics.space6)
             .padding(.vertical, PlumeMetrics.space5)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
@@ -2995,6 +3139,72 @@ private struct TriageToolbarMenuButton: View {
             .background(shape.fill(backgroundFill))
             .contentShape(shape)
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .focusEffectDisabled()
+        .fixedSize()
+        .onHover { isHovering = $0 }
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+}
+
+private struct ExportToolbarMenuButton: View {
+    let helpText: String
+    let printTitle: String
+    let printHelpText: String
+    let pdfTitle: String
+    let markdownTitle: String
+    let markdownThreadTitle: String
+    let emlTitle: String
+    let showThreadOption: Bool
+    let onPrint: () -> Void
+    let onExportPDF: () -> Void
+    let onExportMarkdown: () -> Void
+    let onExportMarkdownThread: () -> Void
+    let onExportEML: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering: Bool = false
+
+    var body: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+        Menu {
+            Button(action: onPrint) {
+                Label("\(printTitle)  ⌘P", systemImage: "printer")
+            }
+            .help(printHelpText)
+
+            Divider()
+
+            Button(action: onExportPDF) {
+                Label(pdfTitle, systemImage: "doc.richtext")
+            }
+
+            Button(action: onExportMarkdown) {
+                Label(markdownTitle, systemImage: "doc.text")
+            }
+
+            if showThreadOption {
+                Button(action: onExportMarkdownThread) {
+                    Label(markdownThreadTitle, systemImage: "text.document")
+                }
+            }
+
+            Button(action: onExportEML) {
+                Label(emlTitle, systemImage: "envelope.open")
+            }
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isHovering ? palette.inkPrimary : palette.inkSecondary)
+                .frame(width: PlumeMetrics.iconButtonSize, height: PlumeMetrics.iconButtonSize)
+                .background(shape.fill(isHovering ? palette.surfaceHover : .clear))
+                .contentShape(shape)
+                .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

@@ -36,6 +36,9 @@ pub struct StructuredSearchQuery {
     /// Triage category filter (`category:primary|promotions|newsletters|updates`).
     #[serde(default)]
     pub category: Option<MailCategory>,
+    /// Custom label filters (`label:<name|id>`).
+    #[serde(default)]
+    pub labels: Vec<String>,
     /// Inclusive lower date bound in canonical `YYYY-MM-DD` UTC format (`after:`).
     #[serde(default)]
     pub after_date: Option<String>,
@@ -83,6 +86,7 @@ impl StructuredSearchQuery {
             || self.is_vip.is_some()
             || self.is_pinned.is_some()
             || self.category.is_some()
+            || !self.labels.is_empty()
             || self.after_date.is_some()
             || self.after_ts.is_some()
             || self.before_date.is_some()
@@ -102,6 +106,12 @@ impl StructuredSearchQuery {
             .collect();
         self.to = self
             .to
+            .iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.labels = self
+            .labels
             .iter()
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
@@ -175,6 +185,12 @@ impl StructuredSearchQuery {
         if let Some(category) = self.category {
             parts.push(format!("category:{}", category.as_str()));
         }
+        for label in &self.labels {
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                parts.push(format_operator("label", trimmed));
+            }
+        }
         if let Some(after) = &self.after_date {
             let trimmed = after.trim();
             if !trimmed.is_empty() {
@@ -217,7 +233,7 @@ fn looks_like_operator_token(term: &str) -> bool {
     }
     matches!(
         key.to_ascii_lowercase().as_str(),
-        "from" | "to" | "has" | "is" | "category" | "after" | "before" | "account"
+        "from" | "to" | "has" | "is" | "category" | "label" | "after" | "before" | "account"
     )
 }
 
@@ -503,6 +519,7 @@ pub fn parse_search_query(raw: &str) -> StructuredSearchQuery {
                             out.text_terms.push(raw_tok);
                         }
                     }
+                    "label" => out.labels.push(val_trimmed.to_owned()),
                     "after" => {
                         if let Some((canonical, start_ts, _)) = parse_utc_date(val_trimmed) {
                             out.after_date = Some(canonical);
@@ -776,5 +793,41 @@ mod tests {
         let reparsed = parse_search_query(&serialized);
         assert_eq!(reparsed, q);
         assert_eq!(reparsed.to_query_string(), serialized);
+    }
+
+    #[test]
+    fn parses_serializes_and_normalizes_label_operators() {
+        let q = parse_search_query(r#"LABEL:finance label:"Q4 Launch" is:unread invoice"#);
+        assert_eq!(q.labels, vec!["finance", "Q4 Launch"]);
+        assert_eq!(q.is_read, Some(false));
+        assert_eq!(q.text_terms, vec!["invoice"]);
+        assert!(q.has_structured_filters());
+
+        let serialized = q.to_query_string();
+        assert_eq!(serialized, r#"is:unread label:finance label:"Q4 Launch" invoice"#);
+        let reparsed = parse_search_query(&serialized);
+        assert_eq!(reparsed, q);
+
+        // Bare `label:` without value stays in text_terms.
+        let bare = parse_search_query("label:");
+        assert!(bare.labels.is_empty());
+        assert_eq!(bare.text_terms, vec!["label:"]);
+
+        // Operator-like text term `label:finance` is quoted on serialization for idempotence.
+        let literal_text = StructuredSearchQuery {
+            text_terms: vec!["label:finance".to_owned()],
+            ..Default::default()
+        };
+        let literal_ser = literal_text.to_query_string();
+        assert_eq!(literal_ser, r#""label:finance""#);
+        assert_eq!(parse_search_query(&literal_ser), literal_text);
+
+        // Normalization trims and drops blank label entries.
+        let mut dirty = StructuredSearchQuery {
+            labels: vec!["  VIP  ".to_owned(), "   ".to_owned(), "重要客户".to_owned()],
+            ..Default::default()
+        };
+        dirty.normalize();
+        assert_eq!(dirty.labels, vec!["VIP", "重要客户"]);
     }
 }

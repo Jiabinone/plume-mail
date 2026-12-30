@@ -1,6 +1,8 @@
 pub mod attachments;
 pub mod briefing;
+pub mod calendar;
 pub mod error;
+pub mod labels;
 pub mod needs_reply;
 pub mod otp;
 pub mod presets;
@@ -22,7 +24,9 @@ pub use briefing::{
     BriefingUrgency, InboxCitation, RagEmailCandidate, extract_rag_keywords,
     is_generic_rag_intent_token, sanitize_ask_citations, sanitize_briefing_result,
 };
+pub use calendar::*;
 pub use error::{CoreError, Result};
+pub use labels::*;
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
 pub use otp::{ExtractedOtp, extract_verification_code};
 pub use presets::{detect_preset_for_email, preset_by_id, provider_presets};

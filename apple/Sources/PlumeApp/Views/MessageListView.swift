@@ -17,6 +17,7 @@ struct MessageListView: View {
     @State private var saveViewIconDraft: String = "bookmark.fill"
     @State private var saveViewColorDraft: String = "indigo"
     @State private var isSavingView: Bool = false
+    @State private var showBulkLabelPopover: Bool = false
 
     private var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -1090,6 +1091,14 @@ struct MessageListView: View {
                     Task { await store.setInboxTriageFilter(.all) }
                 }
             )
+        case .label:
+            return PlumeListEmptyState(
+                systemImage: "tag",
+                title: store.l("list.empty.title"),
+                subtitle: store.l("list.empty.description"),
+                actionTitle: nil,
+                action: nil
+            )
         default:
             return PlumeListEmptyState(
                 systemImage: "tray",
@@ -1277,6 +1286,26 @@ struct MessageListView: View {
                                     systemImage: isVip ? "crown.fill" : "crown"
                                 )
                             }
+                            if !store.labels.isEmpty {
+                                Menu {
+                                    ForEach(store.labels) { label in
+                                        let hasLabel = msg.labels.contains(where: { $0.id == label.id })
+                                        Button {
+                                            Task {
+                                                await store.toggleMessageLabel(messageId: msg.id, labelId: label.id)
+                                            }
+                                        } label: {
+                                            if hasLabel {
+                                                Label(label.name, systemImage: "checkmark")
+                                            } else {
+                                                Text(label.name)
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Label(store.l("labels.context_menu"), systemImage: "tag")
+                                }
+                            }
                             if !msg.isDraft {
                                 Menu {
                                     ForEach(MailCategory.allCases) { category in
@@ -1426,6 +1455,26 @@ struct MessageListView: View {
                     helpText: store.l(allStarred ? "action.remove_star" : "action.star")
                 ) {
                     Task { await store.toggleStar(targets) }
+                }
+
+                PlumeIconButton(
+                    systemImage: "tag",
+                    isActive: showBulkLabelPopover,
+                    activeTint: palette.accentPrimary,
+                    size: 26,
+                    iconSize: 12.5,
+                    helpText: store.lf("labels.picker.bulk_title", Int64(store.selectedMessageIds.count))
+                ) {
+                    showBulkLabelPopover.toggle()
+                }
+                .popover(isPresented: $showBulkLabelPopover, arrowEdge: .top) {
+                    LabelPickerPopover(
+                        store: store,
+                        messageIds: Array(store.selectedMessageIds),
+                        currentLabelIds: [],
+                        isBulkMode: true,
+                        onDismiss: { showBulkLabelPopover = false }
+                    )
                 }
 
                 PlumeIconButton(
@@ -1590,6 +1639,8 @@ struct MessageListView: View {
                 return localized
             }
             return name
+        case .label(let labelId):
+            return store.labels.first(where: { $0.id == labelId })?.name ?? store.l("labels.manage")
         }
     }
 
@@ -1814,6 +1865,33 @@ private struct MessageRowView: View {
                         }
                     }
                     .padding(.top, density == .compact ? 1 : 2.5)
+                }
+
+                if !message.labels.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(Array(message.labels.prefix(2))) { label in
+                            MailLabelPillView(label: label, compact: true)
+                        }
+                        if message.labels.count > 2 {
+                            Text(
+                                L10n.format(
+                                    "labels.overflow_count",
+                                    localeCode: localeCode,
+                                    Int64(message.labels.count - 2)
+                                )
+                            )
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(palette.surfaceSubtle))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, density == .compact ? 1 : 2)
                 }
             }
         }
@@ -2133,6 +2211,17 @@ private struct SearchFilterChipView: View {
         return chip.localizedLabel(localeCode: store.effectiveLocaleCode, accountDisplayName: accountName)
     }
 
+    private var chipAccentColor: Color {
+        if chip.kind == .label,
+           let matched = store.labels.first(where: {
+               $0.name.caseInsensitiveCompare(chip.value) == .orderedSame
+                   || $0.id.caseInsensitiveCompare(chip.value) == .orderedSame
+           }) {
+            return plumeLabelColor(matched.color, palette: palette)
+        }
+        return palette.accentPrimary
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Button {
@@ -2143,7 +2232,7 @@ private struct SearchFilterChipView: View {
                 HStack(spacing: 4.5) {
                     Image(systemName: chip.systemImage)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimary)
+                        .foregroundStyle(chipAccentColor)
                     Text(chipLabel)
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
@@ -2177,11 +2266,15 @@ private struct SearchFilterChipView: View {
             .padding(.trailing, 3)
         }
         .background(
-            Capsule().fill(palette.accentPrimarySoft)
+            Capsule().fill(
+                chip.kind == .label
+                    ? chipAccentColor.opacity(palette.isDark ? 0.18 : 0.115)
+                    : palette.accentPrimarySoft
+            )
         )
         .overlay(
             Capsule().strokeBorder(
-                palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.25),
+                chipAccentColor.opacity(palette.isDark ? 0.36 : 0.25),
                 lineWidth: 1
             )
         )
@@ -2244,6 +2337,53 @@ private struct SearchFilterChipView: View {
                         .buttonStyle(PlumePressButtonStyle())
                         .focusEffectDisabled()
                     }
+                }
+
+            case .label:
+                VStack(alignment: .leading, spacing: 6) {
+                    if !store.labels.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(store.labels) { label in
+                                let isSelected = chip.value.caseInsensitiveCompare(label.name) == .orderedSame
+                                    || chip.value.caseInsensitiveCompare(label.id) == .orderedSame
+                                let tint = plumeLabelColor(label.color, palette: palette)
+                                Button {
+                                    store.updateSearchChip(chip, newValue: label.name)
+                                    showEditPopover = false
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(tint)
+                                            .frame(width: 7, height: 7)
+                                        Text(label.name)
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(isSelected ? .semibold : .medium)
+                                            .foregroundStyle(isSelected ? tint : palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(tint)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .fill(
+                                                isSelected
+                                                    ? tint.opacity(palette.isDark ? 0.20 : 0.12)
+                                                    : palette.surfaceSubtle
+                                            )
+                                    )
+                                }
+                                .buttonStyle(PlumePressButtonStyle())
+                                .focusEffectDisabled()
+                            }
+                        }
+                    }
+                    textEditorRow(placeholder: store.l("labels.picker.name_placeholder"))
                 }
 
             case .after, .before:

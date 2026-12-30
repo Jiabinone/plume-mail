@@ -4,12 +4,13 @@ use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subje
 use plume_core::{
     AccountConfig, AccountId, AccountProtocol, AiAskInboxResult, AiBackend, AiDailyBriefingResult,
     AiParseSearchResult, AttachmentCategory, BriefingItem, BriefingSection, BriefingSectionKind,
-    BriefingUrgency, DraftRequest, FolderInfo, FolderPath, MailBackend, MailCategory, MailRule,
-    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, RagEmailCandidate, RuleAction,
-    RuleActionKind, RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp,
-    RuleMatchMode, SecretSource, SecretValue, SendRequest, SpecialUse, StructuredSearchQuery,
-    parse_search_query, parse_utc_date, provider_presets, extract_rag_keywords,
-    is_generic_rag_intent_token, sanitize_ask_citations, sanitize_briefing_result, validate_rule,
+    BriefingUrgency, CalendarInvite, DraftRequest, FolderInfo, FolderPath, MailBackend,
+    MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid,
+    RagEmailCandidate, RuleAction, RuleActionKind, RuleAffectedMessage, RuleCondition,
+    RuleConditionField, RuleConditionOp, RuleMatchMode, SecretSource, SecretValue, SendRequest,
+    SpecialUse, StructuredSearchQuery, extract_calendar_blocks_from_text, extract_rag_keywords,
+    is_generic_rag_intent_token, parse_calendar_invites, parse_search_query, parse_utc_date,
+    provider_presets, sanitize_ask_citations, sanitize_briefing_result, validate_rule,
 };
 use plume_gmail::GmailBackend;
 use plume_graph::GraphBackend;
@@ -26,9 +27,10 @@ use plume_protocol::{
     AttachmentDeleteParams, AttachmentDeleteResult, AttachmentDownloadParams,
     AttachmentDownloadResult, AttachmentUploadParams, AttachmentsListParams, DaemonEvent,
     DaemonStatus, DraftSavedResult, ERR_INTERNAL, ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND,
-    ERR_NOT_FOUND, FolderSyncParams, FoldersListParams, FollowUpSetParams, MessageFlagsParams,
-    MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams,
-    MessageSetCategoryParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
+    ERR_NOT_FOUND, FolderSyncParams, FoldersListParams, FollowUpSetParams, LabelDeleteParams,
+    LabelUpsertParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
+    MessageSearchParams, MessageSetCategoryParams, MessageSetLabelsParams,
+    MessagesBatchSetLabelsParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
     OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams,
     ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcRequest, RpcResponse,
     RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams, SavedSearchDeleteParams,
@@ -689,6 +691,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 unread_only: p.unread_only,
                 sender: p.sender,
                 category_filter: p.category_filter,
+                label_id: p.label_id,
                 limit: p.limit,
                 offset: p.offset,
             };
@@ -708,7 +711,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .get_message_detail(p.message_id, p.allow_remote, settings.block_remote_images)
                 .await
             {
-                Ok(detail) => {
+                Ok(mut detail) => {
+                    populate_calendar_invites(state, &mut detail).await;
                     RpcResponse::ok(id, serde_json::to_value(detail).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
@@ -1278,6 +1282,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         unread_only: false,
                         sender: None,
                         category_filter: None,
+                        label_id: None,
                         limit: 1000,
                         offset: 0,
                     };
@@ -1896,6 +1901,70 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(template) => {
                     RpcResponse::ok(id, serde_json::to_value(template).unwrap_or(Value::Null))
                 }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "labels.list" => match state.store.list_labels().await {
+            Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+            Err(e) => map_store_err(&id, e),
+        },
+        "labels.upsert" => {
+            let p: LabelUpsertParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.upsert_label(p.label, now).await {
+                Ok(label) => {
+                    RpcResponse::ok(id, serde_json::to_value(label).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "labels.delete" => {
+            let p: LabelDeleteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.delete_label(p.id).await {
+                Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "messages.set_labels" => {
+            let p: MessageSetLabelsParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .set_message_labels(p.message_id, p.label_ids, now)
+                .await
+            {
+                Ok(labels) => {
+                    RpcResponse::ok(id, serde_json::to_value(labels).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "messages.batch_set_labels" => {
+            let p: MessagesBatchSetLabelsParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .batch_set_message_labels(
+                    p.message_ids,
+                    p.add_label_ids,
+                    p.remove_label_ids,
+                    now,
+                )
+                .await
+            {
+                Ok(count) => RpcResponse::ok(id, json!({ "updated": count })),
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -3389,6 +3458,7 @@ async fn handle_ai_digest_subscriptions(
             unread_only: true,
             sender: None,
             category_filter: Some("newsletters".to_owned()),
+            label_id: None,
             limit: 8,
             offset: 0,
         })
@@ -3408,6 +3478,7 @@ async fn handle_ai_digest_subscriptions(
                 unread_only: true,
                 sender: None,
                 category_filter: Some("promotions".to_owned()),
+                label_id: None,
                 limit: remaining,
                 offset: 0,
             })
@@ -3865,6 +3936,7 @@ pub(crate) async fn sync_folder_with_backend(
                 unsubscribe_one_click: unsub_info.one_click,
                 is_vip: false,
                 is_pinned: false,
+                labels: Vec::new(),
             })
         } else {
             None
@@ -5345,6 +5417,16 @@ pub(crate) fn summary_matches_structured_query(
         return false;
     }
 
+    for req_label in &query.labels {
+        let needle = req_label.to_lowercase();
+        let matched = summary.labels.iter().any(|lbl| {
+            lbl.name.to_lowercase() == needle || lbl.id.to_lowercase() == needle
+        });
+        if !matched {
+            return false;
+        }
+    }
+
     if let Some(after_ts) = query.after_ts
         && summary.date_ts < after_ts
     {
@@ -6773,6 +6855,7 @@ async fn handle_demo_simulate_incoming(
         unsubscribe_one_click: false,
         is_vip: false,
         is_pinned: false,
+        labels: Vec::new(),
     };
 
     let input = UpsertMessageInput {
@@ -6876,4 +6959,189 @@ async fn handle_demo_simulate_incoming(
             "otp_code": otp_code,
         }),
     )
+}
+
+fn is_calendar_attachment(att: &plume_core::AttachmentMeta) -> bool {
+    att.content_type.to_ascii_lowercase().contains("calendar")
+        || att.filename.to_ascii_lowercase().ends_with(".ics")
+}
+
+fn push_unique_invites(
+    invites: &mut Vec<CalendarInvite>,
+    seen: &mut std::collections::HashSet<(String, String)>,
+    parsed: Vec<CalendarInvite>,
+) {
+    for inv in parsed {
+        let key = (inv.uid.clone(), inv.start_raw.clone());
+        if seen.insert(key) {
+            invites.push(inv);
+        }
+    }
+}
+
+const MAX_CALENDAR_ATTACHMENT_BYTES: u64 = 256 * 1024;
+const CALENDAR_INVITE_CACHE_CAPACITY: usize = 128;
+
+struct CalendarInviteCache {
+    entries: std::collections::HashMap<String, Vec<CalendarInvite>>,
+    order: std::collections::VecDeque<String>,
+}
+
+impl CalendarInviteCache {
+    fn new() -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<Vec<CalendarInvite>> {
+        self.entries.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: String, value: Vec<CalendarInvite>) {
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = value;
+            return;
+        }
+        while self.entries.len() >= CALENDAR_INVITE_CACHE_CAPACITY {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+}
+
+fn calendar_invite_cache() -> &'static std::sync::Mutex<CalendarInviteCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<CalendarInviteCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(CalendarInviteCache::new()))
+}
+
+async fn populate_calendar_invites(
+    state: &Arc<DaemonState>,
+    detail: &mut plume_core::MessageDetail,
+) {
+    let mut invites: Vec<CalendarInvite> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+
+    // 1. Parse calendar blocks embedded in plain text body first (zero I/O).
+    for block in extract_calendar_blocks_from_text(&detail.text_body) {
+        push_unique_invites(&mut invites, &mut seen, parse_calendar_invites(&block));
+    }
+
+    // 2. Parse `.ics` / `text/calendar` attachments.
+    let cal_attachments: Vec<plume_core::AttachmentMeta> = detail
+        .attachments
+        .iter()
+        .filter(|att| is_calendar_attachment(att))
+        .cloned()
+        .collect();
+
+    if !cal_attachments.is_empty() {
+        if state.config.demo_mode {
+            for att in &cal_attachments {
+                let (_, _, bytes) = demo::demo_attachment_bytes(&att.part_id);
+                let text = String::from_utf8_lossy(&bytes);
+                push_unique_invites(&mut invites, &mut seen, parse_calendar_invites(&text));
+            }
+        } else if invites.is_empty() {
+            let mut to_fetch = Vec::new();
+            for att in cal_attachments.iter().take(2) {
+                if att.size_bytes > MAX_CALENDAR_ATTACHMENT_BYTES {
+                    tracing::debug!(
+                        message_id = %detail.summary.id,
+                        part_id = %att.part_id,
+                        size_bytes = att.size_bytes,
+                        "skipping oversized calendar attachment fetch"
+                    );
+                    continue;
+                }
+                let cache_key = format!(
+                    "{}|{}|{}|{}|{}",
+                    detail.summary.account_id,
+                    detail.summary.id,
+                    att.part_id,
+                    detail.summary.date_ts,
+                    att.size_bytes
+                );
+                let cached = calendar_invite_cache()
+                    .lock()
+                    .ok()
+                    .and_then(|c| c.get(&cache_key));
+                if let Some(cached_invites) = cached {
+                    push_unique_invites(&mut invites, &mut seen, cached_invites);
+                } else {
+                    to_fetch.push((att, cache_key));
+                }
+            }
+
+            if !to_fetch.is_empty()
+                && let Ok(cfg) = state
+                    .store
+                    .get_account_config(detail.summary.account_id.clone())
+                    .await
+            {
+                let secret = resolve_account_secret(state, &cfg)
+                    .await
+                    .unwrap_or_else(|_| SecretValue::new(""));
+                if let Ok(backend) = build_backend(&cfg, secret) {
+                    for (att, cache_key) in to_fetch {
+                        let fetch_fut = backend.fetch_attachment(
+                            &detail.summary.folder_path,
+                            detail.summary.uid,
+                            &att.part_id,
+                        );
+                        match tokio::time::timeout(std::time::Duration::from_secs(4), fetch_fut)
+                            .await
+                        {
+                            Ok(Ok((_, bytes))) => {
+                                let parsed = if bytes.len() as u64 <= MAX_CALENDAR_ATTACHMENT_BYTES
+                                {
+                                    let text = String::from_utf8_lossy(&bytes);
+                                    parse_calendar_invites(&text)
+                                } else {
+                                    Vec::new()
+                                };
+                                if let Ok(mut cache) = calendar_invite_cache().lock() {
+                                    cache.insert(cache_key, parsed.clone());
+                                }
+                                push_unique_invites(&mut invites, &mut seen, parsed);
+                            }
+                            Ok(Err(err)) => {
+                                tracing::debug!(
+                                    message_id = %detail.summary.id,
+                                    part_id = %att.part_id,
+                                    error = %err,
+                                    "best-effort calendar attachment fetch failed"
+                                );
+                            }
+                            Err(_) => {
+                                tracing::debug!(
+                                    message_id = %detail.summary.id,
+                                    part_id = %att.part_id,
+                                    "best-effort calendar attachment fetch timed out"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback: scan HTML body if still empty.
+    if invites.is_empty()
+        && let Some(ref html) = detail.html_body
+    {
+        for block in extract_calendar_blocks_from_text(html) {
+            push_unique_invites(&mut invites, &mut seen, parse_calendar_invites(&block));
+        }
+    }
+
+    detail.calendar_invites = invites;
 }

@@ -8,6 +8,8 @@ struct EmailWebView: NSViewRepresentable {
     let html: String
     let allowRemote: Bool
     var forceLightPaper: Bool = false
+    var zoomLevel: Double = 1.0
+    var maxContentWidth: CGFloat? = nil
     var mismatchedLinks: [MismatchedLink] = []
     var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
 
@@ -39,9 +41,11 @@ struct EmailWebView: NSViewRepresentable {
         context.coordinator.lastAllowRemote = allowRemote
         context.coordinator.lastForceLightPaper = forceLightPaper
         context.coordinator.lastIsDark = isDark
+        context.coordinator.lastMaxContentWidth = maxContentWidth
         context.coordinator.mismatchedLinks = mismatchedLinks
         context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
         webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
+        webView.pageZoom = zoomLevel
         loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
         return webView
     }
@@ -49,11 +53,15 @@ struct EmailWebView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.mismatchedLinks = mismatchedLinks
         context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
+        if abs(webView.pageZoom - zoomLevel) > 0.001 {
+            webView.pageZoom = zoomLevel
+        }
         let isDark = context.environment.colorScheme == .dark
         let contentChanged = context.coordinator.lastHTML != html
             || context.coordinator.lastAllowRemote != allowRemote
         let appearanceChanged = context.coordinator.lastForceLightPaper != forceLightPaper
             || context.coordinator.lastIsDark != isDark
+            || context.coordinator.lastMaxContentWidth != maxContentWidth
 
         if contentChanged || appearanceChanged {
             let allowRemoteChanged = context.coordinator.lastAllowRemote != allowRemote
@@ -61,6 +69,7 @@ struct EmailWebView: NSViewRepresentable {
             context.coordinator.lastAllowRemote = allowRemote
             context.coordinator.lastForceLightPaper = forceLightPaper
             context.coordinator.lastIsDark = isDark
+            context.coordinator.lastMaxContentWidth = maxContentWidth
             webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
             if allowRemoteChanged || (!allowRemote && Self.cachedBlockRemoteRuleList == nil) {
                 loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
@@ -143,9 +152,22 @@ struct EmailWebView: NSViewRepresentable {
 
         let outerBodyPadding = useLightPaperFrame ? "16px 24px 28px 24px" : "18px 26px 34px 26px"
         let effectiveHTML = renderDark ? EmailDarkModeAdapter.adaptHTMLForDarkMode(html) : html
-        let bodyContent = useLightPaperFrame
+        let innerContent = useLightPaperFrame
             ? "<div class=\"plume-paper-frame\">\(effectiveHTML)</div>"
             : effectiveHTML
+        let bodyContent = maxContentWidth != nil
+            ? "<div class=\"plume-width-frame\">\(innerContent)</div>"
+            : innerContent
+
+        let widthFrameCSS = maxContentWidth.map { w in
+            """
+              .plume-width-frame {
+                max-width: \(Int(w))px;
+                margin-left: auto;
+                margin-right: auto;
+              }
+            """
+        } ?? ""
 
         let paperFrameCSS = useLightPaperFrame ? """
           .plume-paper-frame {
@@ -181,6 +203,7 @@ struct EmailWebView: NSViewRepresentable {
             overflow-wrap: break-word;
             -webkit-font-smoothing: antialiased;
           }
+          \(widthFrameCSS)
           \(paperFrameCSS)
           a {
             color: \(linkColor);
@@ -283,6 +306,7 @@ struct EmailWebView: NSViewRepresentable {
         var lastAllowRemote: Bool = false
         var lastForceLightPaper: Bool = false
         var lastIsDark: Bool = false
+        var lastMaxContentWidth: CGFloat? = nil
         var loadGeneration: Int = 0
         var mismatchedLinks: [MismatchedLink] = []
         var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil

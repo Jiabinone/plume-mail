@@ -13,13 +13,16 @@ struct SidebarView: View {
     @State private var expandedAccountIds: Set<String> = []
     @State private var focusExpanded: Bool = true
     @State private var savedViewsExpanded: Bool = true
+    @State private var labelsExpanded: Bool = true
     @State private var toolsExpanded: Bool = true
     @State private var mailboxesExpanded: Bool = true
     @State private var accountsExpanded: Bool = true
     @State private var hoveredSectionKey: String? = nil
     @State private var hoveredSelection: SidebarSelection? = nil
     @State private var hoveredSavedViewId: String? = nil
+    @State private var hoveredLabelId: String? = nil
     @State private var hoveredAccountId: String? = nil
+    @State private var showLabelPopover: Bool = false
     @State private var hoveringSyncAll: Bool = false
     @State private var pendingDeleteAccount: AccountInfo? = nil
     @State private var isDeletingAccount: Bool = false
@@ -63,6 +66,14 @@ struct SidebarView: View {
                         ForEach(store.savedSearches) { saved in
                             savedViewRow(saved)
                         }
+                    }
+                }
+
+                // Section 1.75: Custom Color Labels
+                labelsSectionHeader
+                if labelsExpanded {
+                    ForEach(store.labels) { label in
+                        labelRow(label)
                     }
                 }
 
@@ -124,6 +135,10 @@ struct SidebarView: View {
             }
             store.clearSearch(reload: false)
             Task { await store.loadMessages() }
+        }
+        .onChange(of: store.labelPopoverTriggerNonce) { _, _ in
+            labelsExpanded = true
+            showLabelPopover = true
         }
         .alert(
             store.l("settings.accounts.delete_confirm.title"),
@@ -189,6 +204,39 @@ struct SidebarView: View {
         .padding(.top, topPadding)
         .padding(.bottom, 2)
         .accessibilityLabel(title)
+    }
+
+    private var labelsSectionHeader: some View {
+        HStack(spacing: 2) {
+            collapsibleSectionHeader(
+                key: "labels",
+                title: store.l("sidebar.section.labels"),
+                isExpanded: $labelsExpanded,
+                topPadding: 0
+            )
+
+            PlumeIconButton(
+                systemImage: "plus",
+                size: 22,
+                iconSize: 11,
+                helpText: store.l("labels.picker.new"),
+                accessibilityLabelText: store.l("labels.picker.new")
+            ) {
+                showLabelPopover.toggle()
+            }
+            .padding(.trailing, 2)
+            .popover(isPresented: $showLabelPopover, arrowEdge: .trailing) {
+                LabelPickerPopover(
+                    store: store,
+                    messageIds: [],
+                    currentLabelIds: [],
+                    isBulkMode: false,
+                    onDismiss: { showLabelPopover = false }
+                )
+            }
+        }
+        .padding(.top, PlumeMetrics.space3)
+        .padding(.bottom, 2)
     }
 
     private var accountsSectionHeader: some View {
@@ -333,6 +381,68 @@ struct SidebarView: View {
         case "green": palette.accentSuccess
         default: palette.accentPrimary
         }
+    }
+
+    @ViewBuilder
+    private func labelRow(_ label: MailLabel) -> some View {
+        let selection = SidebarSelection.label(label.id)
+        let isSelected = store.selection == selection && !hasActiveSavedView
+        let isHovered = hoveredLabelId == label.id
+        let tint = plumeLabelColor(label.color, palette: palette)
+
+        Button {
+            let wasSavedView = store.activeSavedSearchId != nil
+            store.activeSavedSearchId = nil
+            if wasSavedView && store.selection == selection {
+                store.clearSearch(reload: true)
+            } else {
+                store.selectSidebar(selection)
+            }
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 8.5, height: 8.5)
+                    .frame(width: 20)
+
+                Text(label.name)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                if label.messageCount > 0 {
+                    SidebarBadge(
+                        count: label.messageCount,
+                        style: .plain,
+                        isSelected: isSelected
+                    )
+                }
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .onHover { hovering in
+            hoveredLabelId = hovering ? label.id : (hoveredLabelId == label.id ? nil : hoveredLabelId)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                Task { await store.deleteLabel(id: label.id) }
+            } label: {
+                Label(store.l("action.delete"), systemImage: "trash")
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder

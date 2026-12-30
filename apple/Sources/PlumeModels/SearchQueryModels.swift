@@ -12,6 +12,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
     public var isVip: Bool?
     public var isPinned: Bool?
     public var category: MailCategory?
+    public var labels: [String]
     public var afterDate: String?
     public var afterTs: Int64?
     public var beforeDate: String?
@@ -28,6 +29,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         case isVip = "is_vip"
         case isPinned = "is_pinned"
         case category
+        case labels
         case afterDate = "after_date"
         case afterTs = "after_ts"
         case beforeDate = "before_date"
@@ -45,6 +47,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         isVip: Bool? = nil,
         isPinned: Bool? = nil,
         category: MailCategory? = nil,
+        labels: [String] = [],
         afterDate: String? = nil,
         afterTs: Int64? = nil,
         beforeDate: String? = nil,
@@ -60,6 +63,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         self.isVip = isVip
         self.isPinned = isPinned
         self.category = category
+        self.labels = labels
         self.afterDate = afterDate
         self.afterTs = afterTs
         self.beforeDate = beforeDate
@@ -78,6 +82,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip)
         self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned)
         self.category = try c.decodeIfPresent(MailCategory.self, forKey: .category)
+        self.labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
         self.afterDate = try c.decodeIfPresent(String.self, forKey: .afterDate)
         self.afterTs = try c.decodeIfPresent(Int64.self, forKey: .afterTs)
         self.beforeDate = try c.decodeIfPresent(String.self, forKey: .beforeDate)
@@ -99,6 +104,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
             || isVip != nil
             || isPinned != nil
             || category != nil
+            || !labels.isEmpty
             || afterDate != nil
             || afterTs != nil
             || beforeDate != nil
@@ -109,6 +115,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
     public mutating func normalize() {
         from = from.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         to = to.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        labels = labels.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         textTerms = textTerms.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if let rawAccount = account?.trimmingCharacters(in: .whitespacesAndNewlines), !rawAccount.isEmpty {
             account = rawAccount
@@ -168,6 +175,12 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         if let category {
             parts.append("category:\(category.rawValue)")
         }
+        for label in labels {
+            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                parts.append(Self.formatOperator("label", value: trimmed))
+            }
+        }
         if let after = afterDate?.trimmingCharacters(in: .whitespacesAndNewlines), !after.isEmpty {
             parts.append("after:\(after)")
         }
@@ -197,7 +210,7 @@ public struct StructuredSearchQuery: Codable, Sendable, Equatable {
         let val = term[term.index(after: colonIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !val.isEmpty else { return false }
         switch key {
-        case "from", "to", "has", "is", "category", "after", "before", "account":
+        case "from", "to", "has", "is", "category", "label", "after", "before", "account":
             return true
         default:
             return false
@@ -254,6 +267,7 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         case vip
         case pinned
         case category
+        case label
         case after
         case before
         case account
@@ -269,7 +283,7 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         self.value = value
         self.occurrenceIndex = occurrenceIndex
         switch kind {
-        case .from, .to:
+        case .from, .to, .label:
             self.id = "\(kind.rawValue):\(occurrenceIndex):\(value)"
         default:
             self.id = kind.rawValue
@@ -286,6 +300,7 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         case .vip: "crown.fill"
         case .pinned: "pin.fill"
         case .category: "tag"
+        case .label: "tag.fill"
         case .after: "calendar"
         case .before: "calendar.badge.clock"
         case .account: "at"
@@ -311,6 +326,8 @@ public struct SearchFilterChip: Identifiable, Sendable, Equatable, Hashable {
         case .category:
             let catTitle = MailCategory(rawValue: value)?.localizedTitle(localeCode: localeCode) ?? value
             return L10n.format("search.chip.category", localeCode: localeCode, catTitle)
+        case .label:
+            return L10n.format("labels.filter_chip", localeCode: localeCode, value)
         case .after:
             return L10n.format("search.chip.after", localeCode: localeCode, value)
         case .before:
@@ -384,6 +401,8 @@ public enum SearchQueryParser {
                     } else {
                         out.textTerms.append(rawTok)
                     }
+                case "label":
+                    out.labels.append(valTrimmed)
                 case "after":
                     if let parsed = parseUTCDate(valTrimmed) {
                         out.afterDate = parsed.canonical
@@ -496,6 +515,9 @@ public enum SearchQueryParser {
         if let category = query.category {
             chips.append(SearchFilterChip(kind: .category, value: category.rawValue))
         }
+        for (idx, label) in query.labels.enumerated() {
+            chips.append(SearchFilterChip(kind: .label, value: label, occurrenceIndex: idx))
+        }
         if let after = query.afterDate {
             chips.append(SearchFilterChip(kind: .after, value: after))
         }
@@ -538,6 +560,10 @@ public enum SearchQueryParser {
         case .category:
             if let cat = parseCategoryAlias(trimmed) {
                 q.category = cat
+            }
+        case .label:
+            if !trimmed.isEmpty, !q.labels.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                q.labels.append(trimmed)
             }
         case .after:
             if let parsed = parseUTCDate(trimmed) {
@@ -599,6 +625,14 @@ public enum SearchQueryParser {
             if let cat = parseCategoryAlias(trimmed) {
                 q.category = cat
             }
+        case .label:
+            if q.labels.indices.contains(oldChip.occurrenceIndex) {
+                q.labels[oldChip.occurrenceIndex] = trimmed
+            } else if let idx = q.labels.firstIndex(of: oldChip.value) {
+                q.labels[idx] = trimmed
+            } else {
+                q.labels.append(trimmed)
+            }
         case .after:
             if let parsed = parseUTCDate(trimmed) {
                 q.afterDate = parsed.canonical
@@ -643,6 +677,12 @@ public enum SearchQueryParser {
             q.isPinned = nil
         case .category:
             q.category = nil
+        case .label:
+            if q.labels.indices.contains(chip.occurrenceIndex) && q.labels[chip.occurrenceIndex] == chip.value {
+                q.labels.remove(at: chip.occurrenceIndex)
+            } else if let idx = q.labels.firstIndex(of: chip.value) {
+                q.labels.remove(at: idx)
+            }
         case .after:
             q.afterDate = nil
             q.afterTs = nil

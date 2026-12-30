@@ -1575,6 +1575,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 1,
                 offset: 0,
             })
@@ -1790,6 +1791,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 1,
                 offset: 0,
             })
@@ -3363,6 +3365,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: Some("promotions".to_owned()),
+                label_id: None,
                 limit: 5,
                 offset: 0,
             })
@@ -7185,6 +7188,7 @@ mod tests {
             unsubscribe_one_click: false,
             is_vip: false,
             is_pinned: false,
+            labels: Vec::new(),
         };
 
         let q_match = plume_core::parse_search_query(
@@ -7495,14 +7499,14 @@ mod tests {
             active_ai_streams: Mutex::new(HashMap::new()),
         });
 
-        // 1. status reports smart_counts.attachments == 6
+        // 1. status reports smart_counts.attachments == 7 (includes demo invite.ics)
         let status_resp =
             rpc::dispatch_rpc(&state, RpcRequest::new("status", serde_json::json!({}))).await;
         assert!(status_resp.error.is_none());
         let status_val = status_resp.result.unwrap();
-        assert_eq!(status_val["smart_counts"]["attachments"], 6);
+        assert_eq!(status_val["smart_counts"]["attachments"], 7);
 
-        // 2. attachments.list returns all 6 demo attachments across gmail & work
+        // 2. attachments.list returns all 7 demo attachments across gmail & work
         let all_resp = rpc::dispatch_rpc(
             &state,
             RpcRequest::new("attachments.list", serde_json::json!({})),
@@ -7511,16 +7515,16 @@ mod tests {
         assert!(all_resp.error.is_none(), "error: {:?}", all_resp.error);
         let all_items: Vec<plume_protocol::IndexedAttachmentItem> =
             serde_json::from_value(all_resp.result.unwrap()).unwrap();
-        assert_eq!(all_items.len(), 6);
+        assert_eq!(all_items.len(), 7);
         assert!(all_items.iter().any(|i| i.account_id.as_str() == "gmail"));
         assert!(all_items.iter().any(|i| i.account_id.as_str() == "work"));
 
         // 3. Category filters: all, pdf_invoice, images, documents, archives
         for (cat, expected_len) in [
-            ("all", 6usize),
+            ("all", 7usize),
             ("pdf_invoice", 2),
             ("images", 1),
-            ("documents", 2),
+            ("documents", 3),
             ("archives", 1),
         ] {
             let resp = rpc::dispatch_rpc(
@@ -8494,6 +8498,227 @@ mod tests {
         )
         .unwrap();
         assert!(prof_trusted.is_trusted_remote);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn demo_mode_rpc_labels_and_calendar_invites() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-labels-cal-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+        // Idempotent re-seed must not duplicate labels
+        demo::seed_demo_data(&store).await.unwrap();
+
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. labels.list returns 4 seeded demo labels
+        let list_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("labels.list", serde_json::json!({})),
+        )
+        .await;
+        assert!(list_resp.error.is_none());
+        let labels: Vec<plume_core::MailLabel> =
+            serde_json::from_value(list_resp.result.unwrap()).unwrap();
+        assert_eq!(labels.len(), 4);
+        assert!(labels.iter().any(|l| l.id == "demo-label-project" && l.name == "重要项目"));
+        assert!(labels.iter().any(|l| l.id == "demo-label-followup" && l.name == "待办跟进"));
+        assert!(labels.iter().any(|l| l.id == "demo-label-finance" && l.name == "财务报销"));
+        assert!(labels.iter().any(|l| l.id == "demo-label-client" && l.name == "客户沟通"));
+
+        // 2. labels.upsert creates a new label, then updates it
+        let upsert_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "labels.upsert",
+                serde_json::json!({
+                    "label": {
+                        "id": "custom-release",
+                        "name": "发布清单",
+                        "color": "purple",
+                        "position": 4
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_resp.error.is_none(), "upsert err: {:?}", upsert_resp.error);
+        let created_lbl: plume_core::MailLabel =
+            serde_json::from_value(upsert_resp.result.unwrap()).unwrap();
+        assert_eq!(created_lbl.id, "custom-release");
+        assert_eq!(created_lbl.name, "发布清单");
+        assert_eq!(created_lbl.color, "purple");
+
+        // 3. messages.set_labels attaches custom-release to gmail:INBOX:101
+        let set_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.set_labels",
+                serde_json::json!({
+                    "message_id": "gmail:INBOX:101",
+                    "label_ids": ["custom-release", "demo-label-project"]
+                }),
+            ),
+        )
+        .await;
+        assert!(set_resp.error.is_none(), "set_labels err: {:?}", set_resp.error);
+        let attached: Vec<plume_core::MailLabel> =
+            serde_json::from_value(set_resp.result.unwrap()).unwrap();
+        assert_eq!(attached.len(), 2);
+
+        // 4. messages.batch_set_labels adds custom-release to work:INBOX:206 and removes demo-label-project from gmail:INBOX:101
+        let batch_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.batch_set_labels",
+                serde_json::json!({
+                    "message_ids": ["gmail:INBOX:101", "work:INBOX:206"],
+                    "add_label_ids": ["custom-release"],
+                    "remove_label_ids": ["demo-label-project"]
+                }),
+            ),
+        )
+        .await;
+        assert!(batch_resp.error.is_none(), "batch err: {:?}", batch_resp.error);
+        assert_eq!(batch_resp.result.unwrap()["updated"], 2);
+
+        // 5. messages.list with label_id filters to exact messages
+        let list_by_lbl = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({
+                    "label_id": "custom-release",
+                    "limit": 20
+                }),
+            ),
+        )
+        .await;
+        assert!(list_by_lbl.error.is_none());
+        let lbl_msgs: Vec<plume_core::MessageSummary> =
+            serde_json::from_value(list_by_lbl.result.unwrap()).unwrap();
+        let lbl_msg_ids: HashSet<&str> = lbl_msgs.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(lbl_msg_ids.len(), 2);
+        assert!(lbl_msg_ids.contains("gmail:INBOX:101"));
+        assert!(lbl_msg_ids.contains("work:INBOX:206"));
+
+        // 6. messages.search with label: operator works by name and by id
+        let search_by_name = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.search",
+                serde_json::json!({
+                    "query": "label:发布清单",
+                    "limit": 20
+                }),
+            ),
+        )
+        .await;
+        assert!(search_by_name.error.is_none());
+        let search_msgs: Vec<plume_core::MessageSummary> =
+            serde_json::from_value(search_by_name.result.unwrap()).unwrap();
+        assert_eq!(search_msgs.len(), 2);
+
+        // Also verify summary_matches_structured_query enforces label: filter
+        let q_lbl_match = plume_core::parse_search_query("label:发布清单");
+        assert!(rpc::summary_matches_structured_query(
+            &search_msgs[0],
+            &q_lbl_match,
+            None
+        ));
+        let q_lbl_miss = plume_core::parse_search_query("label:财务报销");
+        assert!(!rpc::summary_matches_structured_query(
+            &search_msgs[0],
+            &q_lbl_miss,
+            None
+        ));
+
+        // 7. labels.delete removes custom-release
+        let del_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "labels.delete",
+                serde_json::json!({ "id": "custom-release" }),
+            ),
+        )
+        .await;
+        assert!(del_resp.error.is_none());
+        assert_eq!(del_resp.result.unwrap()["deleted"], true);
+
+        // 8. messages.read on seeded demo calendar invite (work:INBOX:207) populates calendar_invites
+        let cal_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.read",
+                serde_json::json!({ "message_id": "work:INBOX:207" }),
+            ),
+        )
+        .await;
+        assert!(cal_resp.error.is_none(), "cal read err: {:?}", cal_resp.error);
+        let cal_detail: plume_core::MessageDetail =
+            serde_json::from_value(cal_resp.result.unwrap()).unwrap();
+        assert_eq!(cal_detail.calendar_invites.len(), 1);
+        let inv = &cal_detail.calendar_invites[0];
+        assert_eq!(inv.uid, "demo-q1-arch-review-2026@studio.example.com");
+        assert_eq!(inv.summary, "Q1 产品架构评审会 / Q1 Architecture Review");
+        assert_eq!(
+            inv.conference_url.as_deref(),
+            Some("https://zoom.us/j/98765432100")
+        );
+        assert_eq!(inv.organizer_name.as_deref(), Some("Lin Zhiyao"));
+        assert_eq!(
+            inv.organizer_email.as_deref(),
+            Some("zhiyao.lin@studio.example.com")
+        );
+        assert_eq!(inv.attendees.len(), 3);
+        assert_eq!(inv.rrule.as_deref(), Some("FREQ=WEEKLY;BYDAY=TH"));
+        assert!(inv.start_ts.is_some());
+        assert!(inv.end_ts.is_some());
+        assert_eq!(cal_detail.summary.labels.len(), 2);
+
+        // 9. messages.read on a normal non-calendar email returns empty calendar_invites
+        let normal_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "messages.read",
+                serde_json::json!({ "message_id": "gmail:INBOX:101" }),
+            ),
+        )
+        .await;
+        assert!(normal_resp.error.is_none());
+        let normal_detail: plume_core::MessageDetail =
+            serde_json::from_value(normal_resp.result.unwrap()).unwrap();
+        assert!(normal_detail.calendar_invites.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

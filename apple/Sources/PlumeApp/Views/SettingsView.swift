@@ -587,6 +587,20 @@ private struct GeneralSettingsTab: View {
         )
     }
 
+    private var readerWidthBinding: Binding<ReaderWidthMode> {
+        Binding(
+            get: { store.readerWidthMode },
+            set: { store.setReaderWidthMode($0) }
+        )
+    }
+
+    private var markAsReadDelayBinding: Binding<MarkAsReadDelay> {
+        Binding(
+            get: { store.markAsReadDelay },
+            set: { store.setMarkAsReadDelay($0) }
+        )
+    }
+
     private var notificationsBinding: Binding<Bool> {
         Binding(
             get: { store.settings.notificationsEnabled },
@@ -695,6 +709,83 @@ private struct GeneralSettingsTab: View {
                             ForEach(AppLanguage.allCases) { lang in
                                 Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
                                     .tag(lang)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 240, alignment: .trailing)
+                    }
+                }
+
+                // Reading Preferences
+                SettingsSectionCard(
+                    title: store.l("reader.section"),
+                    footer: store.l("reader.mark_read.footer")
+                ) {
+                    VStack(alignment: .leading, spacing: PlumeMetrics.space1 + 2) {
+                        SettingsControlRow(label: store.l("reader.zoom.label")) {
+                            HStack(spacing: PlumeMetrics.space2) {
+                                PlumeIconButton(
+                                    systemImage: "minus",
+                                    size: 24,
+                                    iconSize: 11,
+                                    helpText: store.l("reader.zoom.out")
+                                ) {
+                                    store.zoomOutReader()
+                                }
+                                .disabled(!ReaderZoom.canStepDown(store.readerZoom))
+
+                                Text(ReaderZoom.percentageLabel(store.readerZoom))
+                                    .plumeFont(PlumeTypography.callout)
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .frame(minWidth: 44, alignment: .center)
+
+                                PlumeIconButton(
+                                    systemImage: "plus",
+                                    size: 24,
+                                    iconSize: 11,
+                                    helpText: store.l("reader.zoom.in")
+                                ) {
+                                    store.zoomInReader()
+                                }
+                                .disabled(!ReaderZoom.canStepUp(store.readerZoom))
+
+                                if abs(store.readerZoom - ReaderZoom.defaultValue) > 0.001 {
+                                    Button(store.l("reader.zoom.reset")) {
+                                        store.resetReaderZoom()
+                                    }
+                                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                                }
+                            }
+                        }
+
+                        Text(store.l("reader.zoom.footer"))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsControlRow(label: store.l("reader.width.label")) {
+                        Picker("", selection: readerWidthBinding) {
+                            ForEach(ReaderWidthMode.allCases) { mode in
+                                Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                    .tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(width: 240)
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsControlRow(label: store.l("reader.mark_read.label")) {
+                        Picker("", selection: markAsReadDelayBinding) {
+                            ForEach(MarkAsReadDelay.allCases) { delay in
+                                Text(delay.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                    .tag(delay)
                             }
                         }
                         .labelsHidden()

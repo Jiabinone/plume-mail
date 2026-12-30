@@ -4,7 +4,7 @@ pub mod schema;
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
     AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
-    MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
+    MailCategory, MailLabel, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
     MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate,
     RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SavedSearch, SendRequest,
     SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SubscriptionSenderSummary,
@@ -76,6 +76,7 @@ pub struct ListMessagesQuery {
     pub unread_only: bool,
     pub sender: Option<String>,
     pub category_filter: Option<String>,
+    pub label_id: Option<String>,
     pub limit: usize,
     pub offset: usize,
 }
@@ -782,5 +783,47 @@ impl Store {
     ) -> StoreResult<SenderProfile> {
         self.exec(move |conn| ops::get_sender_profile(conn, &sender_addr, recent_limit))
             .await
+    }
+
+    pub async fn list_labels(&self) -> StoreResult<Vec<MailLabel>> {
+        self.exec(ops::list_labels).await
+    }
+
+    pub async fn upsert_label(&self, label: MailLabel, now_ts: i64) -> StoreResult<MailLabel> {
+        self.exec(move |conn| ops::upsert_label(conn, &label, now_ts))
+            .await
+    }
+
+    pub async fn delete_label(&self, id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_label(conn, &id)).await
+    }
+
+    pub async fn set_message_labels(
+        &self,
+        message_id: MessageId,
+        label_ids: Vec<String>,
+        now_ts: i64,
+    ) -> StoreResult<Vec<MailLabel>> {
+        self.exec(move |conn| ops::set_message_labels(conn, &message_id, &label_ids, now_ts))
+            .await
+    }
+
+    pub async fn batch_set_message_labels(
+        &self,
+        message_ids: Vec<MessageId>,
+        add_label_ids: Vec<String>,
+        remove_label_ids: Vec<String>,
+        now_ts: i64,
+    ) -> StoreResult<usize> {
+        self.exec(move |conn| {
+            ops::batch_set_message_labels(
+                conn,
+                &message_ids,
+                &add_label_ids,
+                &remove_label_ids,
+                now_ts,
+            )
+        })
+        .await
     }
 }

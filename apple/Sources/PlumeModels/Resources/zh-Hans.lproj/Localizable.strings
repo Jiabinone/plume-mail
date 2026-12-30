@@ -1135,3 +1135,96 @@
 "briefing.ai_setup.title" = "配置 AI 以启用每日简报与收件箱问答";
 "briefing.ai_setup.subtitle" = "前往「设置 → AI」配置模型即可使用。邮件检索 100% 在本地 SQLite 完成，仅发送相关片段进行分析。";
 "briefing.ai_setup.action" = "前往 AI 设置";
+
+/* Calendar Invites */
+"calendar.badge.invite" = "日程邀请";
+"calendar.badge.cancelled" = "已取消";
+"calendar.badge.tentative" = "暂定";
+"calendar.badge.confirmed" = "已确认";
+"calendar.all_day" = "全天";
+"calendar.organizer" = "组织者：%@";
+"calendar.attendees_count" = "%lld 位参与者";
+"calendar.join_meeting" = "加入会议";
+"calendar.add_to_calendar" = "添加到日历";
+"calendar.export_ics" = "导出 .ics";
+"calendar.rsvp.accept" = "接受";
+"calendar.rsvp.tentative" = "暂定";
+"calendar.rsvp.decline" = "谢绝";
+"calendar.toast.exported" = "已导出「%@」";
+"calendar.toast.opened" = "已在日历中打开";
+"calendar.toast.export_failed" = "导出日程失败";
+"calendar.recurrence.daily" = "每天重复";
+"calendar.recurrence.weekly" = "每周重复";
+"calendar.recurrence.monthly" = "每月重复";
+"calendar.recurrence.yearly" = "每年重复";
+
+/* Inline Quick Reply */
+"quick_reply.prompt" = "快速回复...";
+"quick_reply.placeholder" = "输入回复内容（输入 / 插入模板，⌘↩ 发送）...";
+"quick_reply.mode.reply" = "回复";
+"quick_reply.mode.reply_all" = "回复全部";
+"quick_reply.templates" = "模板";
+"quick_reply.expand" = "展开到写信窗口";
+"quick_reply.send" = "发送";
+"quick_reply.send_help" = "发送快速回复 (⌘↩)";
+"quick_reply.collapse" = "收起";
+"quick_reply.to_prefix" = "收件人";
+"quick_reply.cc_prefix" = "抄送";
+
+/* Custom Color Labels */
+"sidebar.section.labels" = "标签";
+"labels.manage" = "管理标签";
+"labels.picker.title" = "标签";
+"labels.picker.search" = "筛选或新建标签...";
+"labels.picker.new" = "新建标签";
+"labels.picker.name_placeholder" = "标签名称";
+"labels.picker.save" = "保存";
+"labels.picker.empty" = "暂无标签";
+"labels.picker.bulk_title" = "标签（已选 %lld 封）";
+"labels.picker.add" = "添加";
+"labels.picker.remove" = "移除";
+"labels.toast.created" = "已创建标签「%@」";
+"labels.toast.updated" = "已更新标签「%@」";
+"labels.toast.deleted" = "已删除标签";
+"labels.toast.bulk_applied" = "已更新 %lld 封邮件的标签";
+"labels.toast.failed" = "更新标签失败";
+"labels.filter_chip" = "标签: %@";
+"labels.overflow_count" = "+%lld";
+"labels.context_menu" = "标签";
+
+/* Print & Export */
+"export.menu" = "打印与导出";
+"export.print" = "打印...";
+"export.print_help" = "打印当前邮件 (⌘P)";
+"export.pdf" = "导出为 PDF...";
+"export.markdown" = "导出为 Markdown...";
+"export.markdown_thread" = "导出整段会话为 Markdown...";
+"export.eml" = "导出为 .eml...";
+"export.toast.saved" = "已保存「%@」";
+"export.toast.failed" = "导出失败：%@";
+
+/* Reader Preferences */
+"reader.section" = "阅读体验";
+"reader.zoom.label" = "阅读缩放";
+"reader.zoom.reset" = "重置缩放";
+"reader.zoom.in" = "放大";
+"reader.zoom.out" = "缩小";
+"reader.zoom.footer" = "在 85% 至 140% 之间缩放邮件正文与 HTML 排版（⌘+、⌘-、⌘0）。";
+"reader.width.label" = "阅读宽度";
+"reader.width.standard" = "标准";
+"reader.width.wide" = "宽屏";
+"reader.mark_read.label" = "自动标记已读";
+"reader.mark_read.immediate" = "立即";
+"reader.mark_read.short" = "1.5 秒后";
+"reader.mark_read.medium" = "3 秒后";
+"reader.mark_read.manual" = "仅手动";
+"reader.mark_read.footer" = "设置打开未读邮件后等待多久自动标记为已读。";
+
+/* Command Palette Actions */
+"palette.action.print" = "打印邮件";
+"palette.action.export_pdf" = "导出邮件为 PDF";
+"palette.action.export_md" = "导出邮件为 Markdown";
+"palette.action.export_eml" = "导出邮件为 .eml";
+"palette.action.quick_reply" = "聚焦快速回复";
+"palette.action.manage_labels" = "管理标签";
+"palette.action.toggle_width" = "切换阅读宽度";

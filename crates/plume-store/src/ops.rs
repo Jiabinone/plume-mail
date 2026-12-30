@@ -2,14 +2,14 @@ use crate::{ListAttachmentsQuery, ListMessagesQuery, StoreError, StoreResult, Up
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
     AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress, EmailAuthResults,
-    FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailRule, MessageDetail,
-    MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
-    OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction, RuleActionKind,
+    FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailLabel, MailRule,
+    MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId,
+    OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction, RuleActionKind,
     RuleAffectedMessage, RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode,
     RulePreviewResult, RuleRunResult, SavedSearch, SecurityAnalysisInput, SendRequest,
     SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SpecialUse,
     SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, analyze_message_security,
-    classify_attachment, classify_message, evaluate_rule, extract_rag_keywords,
+    classify_attachment, classify_message, evaluate_rule, extract_rag_keywords, normalize_label,
     normalize_template_shortcut, parse_authentication_results, parse_search_query,
     sanitize_email_html, validate_rule,
 };
@@ -707,6 +707,29 @@ pub fn list_messages(
             }
         }
     }
+    if let Some(label_id) = query
+        .label_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        bind_vals.push(rusqlite::types::Value::Text(label_id.to_owned()));
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM message_labels ml WHERE ml.message_id = messages.id AND ml.label_id = ?{})",
+            bind_vals.len()
+        ));
+        if query.folder.is_none() && query.smart_folder.is_none() {
+            clauses.push(
+                "lower(folder_path) NOT LIKE '%trash%' \
+                 AND lower(folder_path) NOT LIKE '%deleted%' \
+                 AND lower(folder_path) NOT LIKE '%bin%' \
+                 AND folder_path NOT LIKE '%已删除%' \
+                 AND folder_path NOT LIKE '%废纸篓%' \
+                 AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')"
+                    .to_owned(),
+            );
+        }
+    }
 
     let dedup_starred = is_flagged_folder || matches!(query.smart_folder, Some(SmartFolder::Starred));
 
@@ -763,6 +786,8 @@ pub fn list_messages(
     for r in rows {
         out.push(r?);
     }
+    drop(stmt);
+    hydrate_message_labels(conn, &mut out)?;
     Ok(out)
 }
 
@@ -807,8 +832,17 @@ pub fn get_message_detail(
         )
         .optional()?;
 
-    let (summary, cc_json, in_reply_to, refs_json, auth_spf, auth_dkim, auth_dmarc, reply_to_addr) =
-        row.ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
+    let (
+        mut summary,
+        cc_json,
+        in_reply_to,
+        refs_json,
+        auth_spf,
+        auth_dkim,
+        auth_dmarc,
+        reply_to_addr,
+    ) = row.ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
+    hydrate_message_labels(conn, std::slice::from_mut(&mut summary))?;
 
     let cc: Vec<EmailAddress> = serde_json::from_str(&cc_json).unwrap_or_default();
     let references: Vec<String> = serde_json::from_str(&refs_json).unwrap_or_default();
@@ -894,6 +928,7 @@ pub fn get_message_detail(
         sender_trusted,
         attachments,
         security,
+        calendar_invites: Vec::new(),
     })
 }
 
@@ -924,6 +959,8 @@ pub fn get_thread(
     for r in rows {
         out.push(r?);
     }
+    drop(stmt);
+    hydrate_message_labels(conn, &mut out)?;
     Ok(out)
 }
 
@@ -1054,6 +1091,16 @@ pub fn search_messages(
         bind_vals.push(rusqlite::types::Value::Text(category.as_str().to_owned()));
         clauses.push(format!("m.mail_category = ?{}", bind_vals.len()));
     }
+    for label_filter in &parsed.labels {
+        let trimmed = label_filter.trim();
+        if !trimmed.is_empty() {
+            bind_vals.push(rusqlite::types::Value::Text(trimmed.to_owned()));
+            let idx = bind_vals.len();
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id WHERE ml.message_id = m.id AND (LOWER(l.name) = LOWER(?{idx}) OR LOWER(l.id) = LOWER(?{idx})))"
+            ));
+        }
+    }
     if let Some(after_ts) = parsed.after_ts {
         bind_vals.push(rusqlite::types::Value::Integer(after_ts));
         clauses.push(format!("m.date_ts >= ?{}", bind_vals.len()));
@@ -1124,6 +1171,8 @@ pub fn search_messages(
     for r in rows {
         out.push(r?);
     }
+    drop(stmt);
+    hydrate_message_labels(conn, &mut out)?;
     Ok(out)
 }
 
@@ -4710,19 +4759,22 @@ pub fn get_message_summary(
     conn: &mut Connection,
     message_id: &MessageId,
 ) -> StoreResult<MessageSummary> {
-    conn.query_row(
-        "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
-                from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
-                has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
-                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
-                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
-                is_pinned
-         FROM messages WHERE id = ?1",
-        params![message_id.as_str()],
-        map_message_summary,
-    )
-    .optional()?
-    .ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))
+    let mut summary = conn
+        .query_row(
+            "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
+                    from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
+                    has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
+                    is_pinned
+             FROM messages WHERE id = ?1",
+            params![message_id.as_str()],
+            map_message_summary,
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("message '{message_id}'")))?;
+    hydrate_message_labels(conn, std::slice::from_mut(&mut summary))?;
+    Ok(summary)
 }
 
 fn get_outbox_by_id(conn: &mut Connection, id: &OutboxId) -> StoreResult<OutboxItem> {
@@ -4796,6 +4848,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         unsubscribe_one_click,
         is_vip,
         is_pinned,
+        labels: Vec::new(),
     })
 }
 
@@ -4999,6 +5052,372 @@ pub fn delete_saved_search(conn: &mut Connection, id: &str) -> StoreResult<bool>
     }
     let affected = conn.execute("DELETE FROM saved_searches WHERE id = ?1", params![trimmed])?;
     Ok(affected > 0)
+}
+
+pub fn hydrate_message_labels(
+    conn: &Connection,
+    summaries: &mut [MessageSummary],
+) -> StoreResult<()> {
+    if summaries.is_empty() {
+        return Ok(());
+    }
+
+    let mut unique_ids: Vec<String> = Vec::with_capacity(summaries.len());
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for s in summaries.iter() {
+        if seen.insert(s.id.as_str()) {
+            unique_ids.push(s.id.0.clone());
+        }
+    }
+
+    let mut by_message: std::collections::HashMap<String, Vec<MailLabel>> =
+        std::collections::HashMap::new();
+
+    for chunk in unique_ids.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT ml.message_id, l.id, l.name, l.color, l.position, l.created_at_ts, l.updated_at_ts
+             FROM message_labels ml
+             JOIN labels l ON l.id = ml.label_id
+             WHERE ml.message_id IN ({placeholders})
+             ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
+            let msg_id: String = r.get(0)?;
+            let label = MailLabel {
+                id: r.get(1)?,
+                name: r.get(2)?,
+                color: r.get(3)?,
+                position: r.get(4)?,
+                message_count: 0,
+                created_at_ts: r.get(5)?,
+                updated_at_ts: r.get(6)?,
+            };
+            Ok((msg_id, label))
+        })?;
+        for row in rows {
+            let (msg_id, label) = row?;
+            by_message.entry(msg_id).or_default().push(label);
+        }
+    }
+
+    for s in summaries.iter_mut() {
+        if let Some(labels) = by_message.get(s.id.as_str()) {
+            s.labels = labels.clone();
+        } else {
+            s.labels.clear();
+        }
+    }
+    Ok(())
+}
+
+pub fn list_labels(conn: &mut Connection) -> StoreResult<Vec<MailLabel>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.id, l.name, l.color, l.position,
+                COUNT(m.id) AS message_count,
+                l.created_at_ts, l.updated_at_ts
+         FROM labels l
+         LEFT JOIN message_labels ml ON ml.label_id = l.id
+         LEFT JOIN messages m
+           ON m.id = ml.message_id
+          AND lower(m.folder_path) NOT LIKE '%trash%'
+          AND lower(m.folder_path) NOT LIKE '%deleted%'
+          AND lower(m.folder_path) NOT LIKE '%bin%'
+          AND m.folder_path NOT LIKE '%已删除%'
+          AND m.folder_path NOT LIKE '%废纸篓%'
+          AND NOT EXISTS (
+              SELECT 1 FROM folders f
+              WHERE f.account_id = m.account_id
+                AND f.path = m.folder_path
+                AND f.special_use = 'trash'
+          )
+         GROUP BY l.id
+         ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(MailLabel {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            color: r.get(2)?,
+            position: r.get(3)?,
+            message_count: r.get::<_, i64>(4)?.max(0) as u64,
+            created_at_ts: r.get(5)?,
+            updated_at_ts: r.get(6)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn upsert_label(
+    conn: &mut Connection,
+    label: &MailLabel,
+    now_ts: i64,
+) -> StoreResult<MailLabel> {
+    let mut normalized = normalize_label(label.clone()).map_err(StoreError::InvalidState)?;
+    if normalized.id.is_empty() {
+        normalized.id = uuid::Uuid::new_v4().to_string();
+    }
+
+    let normalized_name_lower = normalized.name.to_lowercase();
+    let has_duplicate = {
+        let mut dup_stmt = conn.prepare("SELECT name FROM labels WHERE id != ?1")?;
+        let mut rows = dup_stmt.query(params![&normalized.id])?;
+        let mut found = false;
+        while let Some(row) = rows.next()? {
+            let existing_name: String = row.get(0)?;
+            if existing_name.to_lowercase() == normalized_name_lower {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if has_duplicate {
+        return Err(StoreError::InvalidState(format!(
+            "label '{}' already exists",
+            normalized.name
+        )));
+    }
+
+    let existing_created: Option<i64> = conn
+        .query_row(
+            "SELECT created_at_ts FROM labels WHERE id = ?1",
+            params![&normalized.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    let created_at_ts = existing_created.unwrap_or(if normalized.created_at_ts > 0 {
+        normalized.created_at_ts
+    } else {
+        now_ts
+    });
+
+    conn.execute(
+        "INSERT INTO labels (
+            id, name, color, position, created_at_ts, updated_at_ts
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            color = excluded.color,
+            position = excluded.position,
+            updated_at_ts = excluded.updated_at_ts",
+        params![
+            &normalized.id,
+            &normalized.name,
+            &normalized.color,
+            normalized.position,
+            created_at_ts,
+            now_ts,
+        ],
+    )?;
+
+    let message_count: i64 = conn.query_row(
+        "SELECT COUNT(*)
+         FROM message_labels ml
+         INNER JOIN messages m ON m.id = ml.message_id
+         WHERE ml.label_id = ?1
+           AND lower(m.folder_path) NOT LIKE '%trash%'
+           AND lower(m.folder_path) NOT LIKE '%deleted%'
+           AND lower(m.folder_path) NOT LIKE '%bin%'
+           AND m.folder_path NOT LIKE '%已删除%'
+           AND m.folder_path NOT LIKE '%废纸篓%'
+           AND NOT EXISTS (
+               SELECT 1 FROM folders f
+               WHERE f.account_id = m.account_id
+                 AND f.path = m.folder_path
+                 AND f.special_use = 'trash'
+           )",
+        params![&normalized.id],
+        |r| r.get(0),
+    )?;
+
+    Ok(MailLabel {
+        id: normalized.id,
+        name: normalized.name,
+        color: normalized.color,
+        position: normalized.position,
+        message_count: message_count.max(0) as u64,
+        created_at_ts,
+        updated_at_ts: now_ts,
+    })
+}
+
+pub fn delete_label(conn: &mut Connection, id: &str) -> StoreResult<bool> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let affected = conn.execute("DELETE FROM labels WHERE id = ?1", params![trimmed])?;
+    Ok(affected > 0)
+}
+
+pub fn set_message_labels(
+    conn: &mut Connection,
+    message_id: &MessageId,
+    label_ids: &[String],
+    now_ts: i64,
+) -> StoreResult<Vec<MailLabel>> {
+    let exists: Option<i32> = conn
+        .query_row(
+            "SELECT 1 FROM messages WHERE id = ?1",
+            params![message_id.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(StoreError::NotFound(format!("message '{message_id}'")));
+    }
+
+    let tx = conn.transaction()?;
+    let mut valid_label_ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for raw in label_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed.to_owned()) {
+            continue;
+        }
+        let label_exists: Option<i32> = tx
+            .query_row(
+                "SELECT 1 FROM labels WHERE id = ?1",
+                params![trimmed],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if label_exists.is_some() {
+            valid_label_ids.push(trimmed.to_owned());
+        }
+    }
+
+    tx.execute(
+        "DELETE FROM message_labels WHERE message_id = ?1",
+        params![message_id.as_str()],
+    )?;
+    for label_id in &valid_label_ids {
+        tx.execute(
+            "INSERT OR IGNORE INTO message_labels (message_id, label_id, created_at_ts)
+             VALUES (?1, ?2, ?3)",
+            params![message_id.as_str(), label_id, now_ts],
+        )?;
+    }
+    tx.commit()?;
+
+    let mut stmt = conn.prepare(
+        "SELECT l.id, l.name, l.color, l.position, l.created_at_ts, l.updated_at_ts
+         FROM message_labels ml
+         JOIN labels l ON l.id = ml.label_id
+         WHERE ml.message_id = ?1
+         ORDER BY l.position ASC, l.name COLLATE NOCASE ASC, l.id ASC",
+    )?;
+    let rows = stmt.query_map(params![message_id.as_str()], |r| {
+        Ok(MailLabel {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            color: r.get(2)?,
+            position: r.get(3)?,
+            message_count: 0,
+            created_at_ts: r.get(4)?,
+            updated_at_ts: r.get(5)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn batch_set_message_labels(
+    conn: &mut Connection,
+    message_ids: &[MessageId],
+    add_label_ids: &[String],
+    remove_label_ids: &[String],
+    now_ts: i64,
+) -> StoreResult<usize> {
+    if message_ids.is_empty() || (add_label_ids.is_empty() && remove_label_ids.is_empty()) {
+        return Ok(0);
+    }
+
+    let tx = conn.transaction()?;
+
+    let mut valid_msg_ids = Vec::new();
+    let mut seen_msgs = std::collections::HashSet::new();
+    for mid in message_ids {
+        let trimmed = mid.as_str().trim();
+        if trimmed.is_empty() || !seen_msgs.insert(trimmed.to_owned()) {
+            continue;
+        }
+        let exists: Option<i32> = tx
+            .query_row(
+                "SELECT 1 FROM messages WHERE id = ?1",
+                params![trimmed],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            valid_msg_ids.push(trimmed.to_owned());
+        }
+    }
+
+    let mut valid_add_ids = Vec::new();
+    let mut seen_adds = std::collections::HashSet::new();
+    for raw in add_label_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !seen_adds.insert(trimmed.to_owned()) {
+            continue;
+        }
+        let exists: Option<i32> = tx
+            .query_row("SELECT 1 FROM labels WHERE id = ?1", params![trimmed], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_some() {
+            valid_add_ids.push(trimmed.to_owned());
+        }
+    }
+
+    let mut clean_remove_ids = Vec::new();
+    let mut seen_removes = std::collections::HashSet::new();
+    for raw in remove_label_ids {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && seen_removes.insert(trimmed.to_owned()) {
+            clean_remove_ids.push(trimmed.to_owned());
+        }
+    }
+
+    let mut affected_messages = std::collections::HashSet::new();
+    for msg_id in &valid_msg_ids {
+        for lid in &clean_remove_ids {
+            let changed = tx.execute(
+                "DELETE FROM message_labels WHERE message_id = ?1 AND label_id = ?2",
+                params![msg_id, lid],
+            )?;
+            if changed > 0 {
+                affected_messages.insert(msg_id.clone());
+            }
+        }
+        for lid in &valid_add_ids {
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO message_labels (message_id, label_id, created_at_ts)
+                 VALUES (?1, ?2, ?3)",
+                params![msg_id, lid, now_ts],
+            )?;
+            if changed > 0 {
+                affected_messages.insert(msg_id.clone());
+            }
+        }
+    }
+
+    tx.commit()?;
+    Ok(affected_messages.len())
 }
 
 fn map_reply_template(r: &Row<'_>) -> rusqlite::Result<ReplyTemplate> {
@@ -5298,6 +5717,8 @@ pub fn get_sender_profile(
     for r in rows {
         recent_messages.push(r?);
     }
+    drop(stmt);
+    hydrate_message_labels(conn, &mut recent_messages)?;
 
     Ok(SenderProfile {
         sender_addr: normalized,
@@ -5677,6 +6098,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -5692,6 +6114,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -5720,6 +6143,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -6223,6 +6647,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: Some("focused".to_owned()),
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -6239,6 +6664,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: Some("noise".to_owned()),
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -6258,6 +6684,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: Some("newsletters".to_owned()),
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -6688,6 +7115,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 50,
                 offset: 0,
             })
@@ -10491,6 +10919,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: None,
+                label_id: None,
                 limit: 20,
                 offset: 0,
             })
@@ -10510,6 +10939,7 @@ mod tests {
                 unread_only: false,
                 sender: None,
                 category_filter: Some("vip".to_owned()),
+                label_id: None,
                 limit: 20,
                 offset: 0,
             })
@@ -10951,5 +11381,314 @@ mod tests {
             .unwrap();
         assert_eq!(limited.recent_messages.len(), 1);
         assert_eq!(limited.recent_messages[0].id.as_str(), "work:INBOX:2");
+    }
+
+    #[tokio::test]
+    async fn custom_labels_schema_v7_crud_hydration_search_and_cascade() {
+        // 1. Schema v7 idempotency on raw connection
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        let max_version: i64 = conn
+            .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(max_version, 7);
+
+        let acct = AccountId::new("work");
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let mk_msg = |uid: u32, thread_id: &str, subject: &str, is_read: bool| UpsertMessageInput {
+            id: MessageId::new(format!("work:INBOX:{uid}")),
+            account_id: acct.clone(),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(uid),
+            message_id_header: Some(format!("<lbl-{uid}@example.com>")),
+            thread_id: thread_id.to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: subject.to_owned(),
+            from_name: Some("Alice".to_owned()),
+            from_addr: "alice@example.com".to_owned(),
+            to: vec![EmailAddress::new(None, "me@example.com")],
+            cc: vec![],
+            date_ts: 1_767_000_000 + (uid as i64) * 60,
+            snippet: format!("Snippet for {subject}"),
+            text_body: format!("Body text for {subject}"),
+            html_body: None,
+            attachments: vec![],
+            is_read,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
+            raw_size: 256,
+        };
+
+        let m1 = MessageId::new("work:INBOX:1");
+        let m2 = MessageId::new("work:INBOX:2");
+        let m3 = MessageId::new("work:INBOX:3");
+        upsert_message(&mut conn, &mk_msg(1, "thread-a", "Q4 Launch Plan", false)).unwrap();
+        upsert_message(&mut conn, &mk_msg(2, "thread-a", "Re: Q4 Launch Plan", true)).unwrap();
+        upsert_message(&mut conn, &mk_msg(3, "thread-b", "Quarterly Invoice", false)).unwrap();
+
+        // 2. CRUD: create with auto-UUID, ordering, update preserving created_at_ts
+        let l_launch = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: String::new(),
+                name: "  Q4 Launch  ".to_owned(),
+                color: "TEAL".to_owned(),
+                position: 2,
+                message_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_767_001_000,
+        )
+        .unwrap();
+        assert!(!l_launch.id.is_empty());
+        assert_eq!(l_launch.name, "Q4 Launch");
+        assert_eq!(l_launch.color, "teal");
+        assert_eq!(l_launch.created_at_ts, 1_767_001_000);
+
+        let l_finance = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: "lbl-finance".to_owned(),
+                name: "Finance".to_owned(),
+                color: "invalid-color".to_owned(),
+                position: 1,
+                message_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_767_001_100,
+        )
+        .unwrap();
+        assert_eq!(l_finance.id, "lbl-finance");
+        assert_eq!(l_finance.color, "indigo");
+
+        // Duplicate name (case-insensitive) owned by another label fails
+        let dup_err = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: String::new(),
+                name: "finance".to_owned(),
+                color: "amber".to_owned(),
+                position: 3,
+                message_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_767_001_200,
+        );
+        assert!(matches!(dup_err, Err(StoreError::InvalidState(_))));
+
+        // Updating existing label preserves created_at_ts and allows re-casing its own name
+        let l_finance_updated = upsert_label(
+            &mut conn,
+            &MailLabel {
+                id: "lbl-finance".to_owned(),
+                name: "FINANCE".to_owned(),
+                color: "amber".to_owned(),
+                position: 1,
+                message_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_767_002_000,
+        )
+        .unwrap();
+        assert_eq!(l_finance_updated.created_at_ts, 1_767_001_100);
+        assert_eq!(l_finance_updated.updated_at_ts, 1_767_002_000);
+        assert_eq!(l_finance_updated.color, "amber");
+
+        // Ordering: position ASC (Finance pos 1 before Q4 Launch pos 2)
+        let listed = list_labels(&mut conn).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "lbl-finance");
+        assert_eq!(listed[1].id, l_launch.id);
+
+        // 3. set_message_labels: atomic replace, ignores nonexistent label ID, errors on unknown msg
+        let missing_msg = set_message_labels(
+            &mut conn,
+            &MessageId::new("work:INBOX:999"),
+            std::slice::from_ref(&l_launch.id),
+            1_767_003_000,
+        );
+        assert!(matches!(missing_msg, Err(StoreError::NotFound(_))));
+
+        let m1_labels = set_message_labels(
+            &mut conn,
+            &m1,
+            &[
+                l_launch.id.clone(),
+                "lbl-finance".to_owned(),
+                "nonexistent-label".to_owned(),
+            ],
+            1_767_003_000,
+        )
+        .unwrap();
+        assert_eq!(m1_labels.len(), 2);
+        assert_eq!(m1_labels[0].id, "lbl-finance");
+        assert_eq!(m1_labels[1].id, l_launch.id);
+
+        // 4. batch_set_message_labels: add and remove
+        let added_count = batch_set_message_labels(
+            &mut conn,
+            &[m2.clone(), m3.clone()],
+            std::slice::from_ref(&l_launch.id),
+            &[],
+            1_767_003_100,
+        )
+        .unwrap();
+        assert_eq!(added_count, 2);
+
+        // Re-adding same label is idempotent -> 0 affected
+        let readd_count = batch_set_message_labels(
+            &mut conn,
+            std::slice::from_ref(&m2),
+            std::slice::from_ref(&l_launch.id),
+            &[],
+            1_767_003_200,
+        )
+        .unwrap();
+        assert_eq!(readd_count, 0);
+
+        // Swap on m3: remove Q4 Launch, add Finance
+        let swapped = batch_set_message_labels(
+            &mut conn,
+            std::slice::from_ref(&m3),
+            &["lbl-finance".to_owned()],
+            std::slice::from_ref(&l_launch.id),
+            1_767_003_300,
+        )
+        .unwrap();
+        assert_eq!(swapped, 1);
+
+        // Verify counts in list_labels (Finance: m1, m3 -> 2; Q4 Launch: m1, m2 -> 2)
+        let listed_counts = list_labels(&mut conn).unwrap();
+        assert_eq!(listed_counts[0].message_count, 2);
+        assert_eq!(listed_counts[1].message_count, 2);
+
+        // 5. Hydration on list_messages, get_message_summary, get_message_detail, get_thread, search_messages
+        let by_label = list_messages(
+            &mut conn,
+            &ListMessagesQuery {
+                smart_folder: None,
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                label_id: Some("lbl-finance".to_owned()),
+                limit: 20,
+                offset: 0,
+            },
+        )
+        .unwrap();
+        let by_label_ids: Vec<&str> = by_label.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(by_label_ids, vec!["work:INBOX:3", "work:INBOX:1"]);
+        assert_eq!(by_label[1].labels.len(), 2);
+
+        let sum_m1 = get_message_summary(&mut conn, &m1).unwrap();
+        assert_eq!(sum_m1.labels.len(), 2);
+
+        let det_m1 = get_message_detail(&mut conn, &m1, false, true).unwrap();
+        assert_eq!(det_m1.summary.labels.len(), 2);
+
+        let thread_a = get_thread(&mut conn, &m1).unwrap();
+        assert_eq!(thread_a.len(), 2);
+        assert_eq!(thread_a[0].labels.len(), 2);
+        assert_eq!(thread_a[1].labels.len(), 1);
+        assert_eq!(thread_a[1].labels[0].id, l_launch.id);
+
+        // 6. search_messages with `label:` (multi-word, combined with `is:unread`, and by label ID)
+        let search_multi = search_messages(
+            &mut conn,
+            r#"label:"q4 launch" is:unread"#,
+            None,
+            20,
+        )
+        .unwrap();
+        assert_eq!(search_multi.len(), 1);
+        assert_eq!(search_multi[0].id, m1);
+        assert_eq!(search_multi[0].labels.len(), 2);
+
+        let search_by_id = search_messages(&mut conn, "label:lbl-finance", None, 20).unwrap();
+        assert_eq!(search_by_id.len(), 2);
+
+        let search_both = search_messages(
+            &mut conn,
+            r#"label:finance label:"Q4 Launch""#,
+            None,
+            20,
+        )
+        .unwrap();
+        assert_eq!(search_both.len(), 1);
+        assert_eq!(search_both[0].id, m1);
+
+        // 6b. Moving a labeled message to Trash excludes it from list_labels count & list_messages(label_id)
+        conn.execute(
+            "UPDATE messages SET folder_path = 'Trash' WHERE id = ?1",
+            params![m3.as_str()],
+        )
+        .unwrap();
+        let counts_after_trash = list_labels(&mut conn).unwrap();
+        assert_eq!(counts_after_trash[0].message_count, 1); // Finance: m1 only (m3 is in Trash)
+        let by_label_after_trash = list_messages(
+            &mut conn,
+            &ListMessagesQuery {
+                smart_folder: None,
+                account_id: None,
+                folder: None,
+                unread_only: false,
+                sender: None,
+                category_filter: None,
+                label_id: Some("lbl-finance".to_owned()),
+                limit: 20,
+                offset: 0,
+            },
+        )
+        .unwrap();
+        let by_label_after_trash_ids: Vec<&str> =
+            by_label_after_trash.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(by_label_after_trash_ids, vec!["work:INBOX:1"]);
+
+        // 7. ON DELETE CASCADE on delete_message and delete_label
+        delete_message(&mut conn, &m3).unwrap();
+        let orphan_after_msg: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_labels WHERE message_id = ?1",
+                params![m3.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphan_after_msg, 0);
+        let counts_after_msg = list_labels(&mut conn).unwrap();
+        assert_eq!(counts_after_msg[0].message_count, 1); // Finance now only on m1
+
+        assert!(delete_label(&mut conn, &l_launch.id).unwrap());
+        assert!(!delete_label(&mut conn, &l_launch.id).unwrap());
+        let orphan_after_lbl: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM message_labels WHERE label_id = ?1",
+                params![&l_launch.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphan_after_lbl, 0);
+        let m1_after_del = get_message_summary(&mut conn, &m1).unwrap();
+        assert_eq!(m1_after_del.labels.len(), 1);
+        assert_eq!(m1_after_del.labels[0].id, "lbl-finance");
     }
 }

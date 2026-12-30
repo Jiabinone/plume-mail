@@ -1291,7 +1291,6 @@
 "diagnostics.storage.segment.ai_cache" = "AI 缓存";
 "diagnostics.storage.segment.metadata" = "数据库与索引";
 "diagnostics.storage.per_account" = "按账户统计";
-"diagnostics.storage.account_meta" = "%d 封邮件 · %d 个缓存附件";
 "diagnostics.storage.message_count.one" = "%d 封邮件";
 "diagnostics.storage.message_count.other" = "%d 封邮件";
 "diagnostics.storage.attachment_count.one" = "%d 个缓存附件";

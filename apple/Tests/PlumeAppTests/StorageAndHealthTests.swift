@@ -143,7 +143,6 @@ import PlumeModels
         "diagnostics.storage.segment.ai_cache",
         "diagnostics.storage.segment.metadata",
         "diagnostics.storage.per_account",
-        "diagnostics.storage.account_meta",
         "diagnostics.storage.message_count.one",
         "diagnostics.storage.message_count.other",
         "diagnostics.storage.attachment_count.one",

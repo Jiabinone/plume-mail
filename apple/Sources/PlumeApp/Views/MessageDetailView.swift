@@ -37,6 +37,8 @@ struct MessageDetailView: View {
     @State private var showLabelPicker: Bool = false
     @State private var isAvatarHovered: Bool = false
     @State private var isSenderNameHovered: Bool = false
+    @State private var structuredCardsEnabled: Bool = StructuredEntityPreferences.isEnabled()
+    @State private var structuredCardsCollapsed: Bool = StructuredEntityPreferences.isCollapsed()
 
     private var isSenderHeaderHovered: Bool {
         isAvatarHovered || isSenderNameHovered
@@ -81,6 +83,8 @@ struct MessageDetailView: View {
             consumeLaunchOpenDossierIfNeeded()
         }
         .onAppear {
+            structuredCardsEnabled = StructuredEntityPreferences.isEnabled()
+            structuredCardsCollapsed = StructuredEntityPreferences.isCollapsed()
             consumeLaunchOpenDossierIfNeeded()
         }
         .onChange(of: store.launchOpenDossier) { _, _ in
@@ -263,19 +267,23 @@ struct MessageDetailView: View {
             return autoRecommendedLightPaper
         }()
 
+        let extractedEntities = isDraftDetail(detail) ? [] : StructuredEntityExtractor.extract(from: detail)
+        let showStructuredCards = structuredCardsEnabled && !extractedEntities.isEmpty
+
         return VStack(spacing: 0) {
             // 1. Decoupled Translucent Borderless Action Bar
             detailActionBar(
                 detail,
                 showingHtmlBody: showingHtmlBody,
                 effectiveForceLightPaper: effectiveForceLightPaper,
-                autoRecommendedLightPaper: autoRecommendedLightPaper
+                autoRecommendedLightPaper: autoRecommendedLightPaper,
+                hasHiddenStructuredCards: !extractedEntities.isEmpty && !structuredCardsEnabled
             )
 
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
 
-            // 3. Cohesive Atelier Cards Stack (Security, OTP, Triage, Snooze, Follow-up, Privacy, Translation, AI, Attachments)
+            // 3. Cohesive Atelier Cards Stack (Security, OTP, Triage, Snooze, Follow-up, Calendar, Smart Entities, Privacy, Translation, AI, Attachments)
             let showSecurityBanner = detail.security.riskLevel != .none
             let showTriageBanner = !isDraftDetail(detail)
                 && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
@@ -286,6 +294,7 @@ struct MessageDetailView: View {
                 || detail.summary.snoozeUntilTs != nil
                 || detail.summary.followUpAtTs != nil
                 || !detail.calendarInvites.isEmpty
+                || showStructuredCards
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                 || (store.showTranslationBar && store.translationError != nil)
                 || showAiCard
@@ -335,6 +344,22 @@ struct MessageDetailView: View {
                         }
                     }
 
+                    if showStructuredCards {
+                        StructuredEntityCardView(
+                            store: store,
+                            entities: extractedEntities,
+                            isCollapsed: $structuredCardsCollapsed,
+                            onHideCards: {
+                                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                    structuredCardsEnabled = false
+                                }
+                                StructuredEntityPreferences.setEnabled(false)
+                            }
+                        )
+                        .padding(.horizontal, PlumeMetrics.space6)
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
                     if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
                         privacyBanner(detail)
                             .padding(.horizontal, PlumeMetrics.space6)
@@ -361,6 +386,7 @@ struct MessageDetailView: View {
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
             }
 
             // Hairline separator between editorial header/cards and body canvas
@@ -455,7 +481,8 @@ struct MessageDetailView: View {
         _ detail: MessageDetail,
         showingHtmlBody: Bool,
         effectiveForceLightPaper: Bool,
-        autoRecommendedLightPaper: Bool
+        autoRecommendedLightPaper: Bool,
+        hasHiddenStructuredCards: Bool
     ) -> some View {
         HStack(spacing: PlumeMetrics.space1) {
             // Cluster 1: Reply / Draft
@@ -714,6 +741,19 @@ struct MessageDetailView: View {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                         expandedTopCapsule = .ai
                     }
+                }
+            }
+
+            if hasHiddenStructuredCards {
+                PlumeIconButton(
+                    systemImage: "rectangle.text.magnifyingglass",
+                    helpText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode),
+                    accessibilityLabelText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode)
+                ) {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        structuredCardsEnabled = true
+                    }
+                    StructuredEntityPreferences.setEnabled(true)
                 }
             }
 

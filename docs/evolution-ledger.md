@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 8,
+  "last_completed_wave": 9,
   "delivered": [
     {
       "wave": 2,
@@ -89,6 +89,27 @@
       "title": "Sidebar Offline Queue Pill Layout Fix, Cancellable Focus Tasks & Subview Motion/Formatter Polish",
       "commit_sha": "4cb8a2f40b85d7096352085e846104adabca4a12",
       "summary": "完成 Wave 6 Ticket sidebar-pill-layout-and-view-polish-01：重构侧栏离线队列胶囊布局以消除默认宽度下的中英文截断、引入按 locale 缓存的 PlumeRelativeTimeFormatter、统一 4 个子视图的 Reduce Motion 动效合规、将 InboxBriefingSheet 与 CommandPaletteView 的延时聚焦改为可取消的 SwiftUI .task、补齐 ViewPolishRegressionTests 单元测试并通过 Zero-Hijack Peekaboo + decision-gate ui-qa 全维度视觉验收。"
+    },
+    {
+      "wave": 9,
+      "id": "rust-transport-scheduler-and-cli-timeout-hardening-01",
+      "title": "Rust Transport/IMAP/SMTP Timeout Hardening, Sleep-Safe Scheduler Ticks & Bounded CLI RPC",
+      "commit_sha": "d7fd16a7e81be27119bf82bf74ae9b77a2e69381",
+      "summary": "已完成 Wave 9 Ticket rust-transport-scheduler-and-cli-timeout-hardening-01（严格 TDD 流程，严守 owned_paths 与 #![forbid(unsafe_code)]）：\n1. plume-core/src/proxy.rs：新增 DEFAULT_TCP_CONNECT_TIMEOUT (15s) 与 connect_tcp_with_timeout，包裹直连 TCP、代理连接及 HTTP CONNECT / SOCKS5 握手，超期返回描述性 CoreError::Network / CoreError::Proxy，新增本地阻塞监听单测。\n2. plume-imap/src/lib.rs：为 TLS 握手（15s）、网易 RFC 2971 ID 命令（10s）及全部 11 处 session.logout() 调用点统一引入 logout_with_timeout（3s）等超时保护，新增本地模拟会话及阻塞 TLS 监听单测。\n3. plume-smtp/src/lib.rs：配置 SMTP_SEND_TIMEOUT (30s) 至 AsyncSmtpTransportBuilder::timeout，并新增 send_message_with_timeout 在 tokio::time::timeout 内包裹异步 send() 以覆盖连接后 SMTP 响应卡死，保留 TLS/STARTTLS/XOAUTH2 行为并补充单测。\n4. plume-daemon/src/scheduler.rs：通过 create_scheduler_intervals 为 fast_tick (1s) 与 slow_tick (15s) 均设置 MissedTickBehavior::Skip，防止休眠唤醒 tick 风暴，并补充单测验证。\n5. plume-cli/src/lib.rs：为 HTTP reqwest::Client 配置 10s connect_timeout 与 60s timeout；为 Unix socket RPC 引入 60s 超时与 16 MiB 最大响应帧限制（read_bounded_line + send_unix_rpc_with_limits，并同步加固 run_watch 行上限），新增本地模拟 Unix socket 超时与超帧拒绝单测。\n全量运行 cargo test --workspace（329 个测试全部通过）及 cargo clippy --workspace --all-targets -- -D warnings（零警告通过）。已提交干净 commit (eee06b6) 并生成 8.4K git bundle。"
+    },
+    {
+      "wave": 9,
+      "id": "swift-bounded-caches-and-formatter-pooling-01",
+      "title": "Bounded In-Memory State Caches in AppStore & Thread-Safe DateFormatter Pooling in PlumeModels",
+      "commit_sha": "335f36a343cc1135fc3eeddcdc14c6e759613231",
+      "summary": "Completed Wave 9 Ticket swift-bounded-caches-and-formatter-pooling-01 via TDD: implemented BoundedCache<Key, Value> and lock-protected PlumeDateFormatterPool, migrated AppStore's four session caches (translationCache=64, cachedAttachmentURLs=128, quickReplyDrafts=64, sentDraftCache=32), replaced per-call DateFormatter allocations in CalendarModels, MessageExportHelper, ComposeModels, and ProductivityModels, added CacheAndFormatterPoolTests, verified all Swift test suites pass, committed (1473c74), and generated verified git bundle."
+    },
+    {
+      "wave": 9,
+      "id": "swift-view-motion-formatter-and-dispatch-hygiene-01",
+      "title": "Reader Formatter Reuse, Reduce-Motion Progress Hygiene & Cancellable Focus/Layout Polish",
+      "commit_sha": "4a5e63332574e2fa872039090680fb2a5785aa4a",
+      "summary": "完成 Wave 9 Ticket 03（swift-view-motion-formatter-and-dispatch-hygiene-01）：1) 在 MessageDetailView 中用 PlumeRelativeTimeFormatter.string(..., unitsStyle: .short) 替换内联 RelativeDateTimeFormatter()，并统一顶部胶囊转场为 PlumeMotion.scaleRevealTransition；2) 在 SyncProgressViews（SyncProgressTrack）中为脉冲动画补充 reduceMotion 实时响应（onChange(of: reduceMotion) / onChange(of: fraction == nil) / onAppear 守卫）与无动画事务重置；3) 在 ComposeWindowView 与 QuickReplyBarView 中将主队列选区/窗口样式/编辑器焦点派发改为弱引用与可取消 DispatchWorkItem 并校验窗口可见性与视图挂载状态，同时为写信底部工具栏按钮标签补充 lineLimit(1)；4) 按 TDD 先写失败测试 Wave9ViewHygieneTests 后实现通过，全部 Swift 单元测试、app 打包与 Zero-Hijack Peekaboo + decision-gate UI QA 均通过。"
     }
   ],
   "blacklist": [
@@ -220,6 +241,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "Wave 8 Round 1 Visual & Interaction QA PASSED (12/12 screenshots PASS, rc=0, 0 fails, 0 warns; visual_craft min=3.268/4, max=3.547/4, mean=3.388/4, all >= 3.2/4).\nTickets verified across zh-Hans/light & en/dark using Zero-Hijack background capture:\n- compose-preflight-guard-01:\n  * compose_zh_light.png: PASS (rc=0, visual_craft=3.311/4, overlap=0.029, contrast=0.032, jargon=0.005, media=0.008)\n  * compose_en_dark.png: PASS (rc=0, visual_craft=3.400/4, overlap=0.019, contrast=0.079, jargon=0.007, media=0.006)\n  * compose_preflight_popover_zh_light.png: PASS (rc=0, visual_craft=3.331/4, overlap=0.011, contrast=0.026, jargon=0.006, media=0.008)\n  * compose_preflight_popover_en_dark.png: PASS (rc=0, visual_craft=3.282/4, overlap=0.027, contrast=0.186, jargon=0.007, media=0.007)\n  * compose_preflight_sheet_zh_light.png: PASS (rc=0, visual_craft=3.460/4, overlap=0.011, contrast=0.032, jargon=0.004, media=0.007)\n  * compose_preflight_sheet_en_dark.png: PASS (rc=0, visual_craft=3.433/4, overlap=0.009, contrast=0.097, jargon=0.007, media=0.006)\n- raw-source-inspector-01:\n  * source_inspector_zh_light.png: PASS (rc=0, visual_craft=3.482/4, overlap=0.017, contrast=0.040, jargon=0.011, media=0.006)\n  * source_inspector_en_dark.png: PASS (rc=0, visual_craft=3.547/4, overlap=0.012, contrast=0.048, jargon=0.014, media=0.006)\n  * source_inspector_mime_zh_light.png: PASS (rc=0, visual_craft=3.308/4, overlap=0.017, contrast=0.034, jargon=0.006, media=0.006)\n  * source_inspector_mime_en_dark.png: PASS (rc=0, visual_craft=3.425/4, overlap=0.010, contrast=0.056, jargon=0.006, media=0.007)\n- Main UI regression check:\n  * main_zh_light.png: PASS (rc=0, visual_craft=3.412/4, overlap=0.196, contrast=0.063, jargon=0.006, media=0.009)\n  * main_en_dark.png: PASS (rc=0, visual_craft=3.268/4, overlap=0.242, contrast=0.101, jargon=0.012, media=0.008)\nScreenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave8_r1. Isolated processes and temporary PLUME_HOME directories verified cleaned.",
       "audit": "连续 3 轮未清零，已完整剥离 ['compose-preflight-guard-01', 'raw-source-inspector-01', 'cli-json-parity-01'] 并通过全量门禁"
+    },
+    {
+      "wave": 9,
+      "kind": "打磨与清零波",
+      "screen_locked": false,
+      "delivered_count": 3,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "6/6 screenshots PASS (exit_code=0, all visual_craft >= 3.2/4, mean=3.372/4, no fail/warn reasons): main_light_zh.png=3.329/4 (overlap=0.109, contrast=0.057, media=0.009, jargon=0.006); main_dark_zh.png=3.353/4 (overlap=0.082, contrast=0.176, media=0.008, jargon=0.007); main_light_en.png=3.310/4 (overlap=0.146, contrast=0.038, media=0.007, jargon=0.009); main_dark_en.png=3.437/4 (overlap=0.093, contrast=0.089, media=0.009, jargon=0.010); needs_reply_dark_zh.png=3.471/4 (overlap=0.065, contrast=0.086, media=0.009, jargon=0.005); settings_light_en.png=3.332/4 (overlap=0.048, contrast=0.082, media=0.008, jargon=0.005). All temp processes and /tmp/plume-qa-wave9-r1-* directories cleaned up.",
+      "audit": "零遗留清零通过 (R2): 独立终审（wave9 第 2/3 轮）已全面审查 8778c9c84314d581c987395d226c7710d0c73b32..HEAD 的全部 18 个改动文件（4 个提交，+2115/-225 行），并执行完整静态扫描与自动化验证：\n\n1. **边界条件与并发/超时加固**：\n   - Rust 传输与 CLI 层：`plume-core/proxy.rs`（直连与 HTTP CONNECT/SOCKS5 代理 15s 超时）、`plume-smtp`（30s 双层发送超时）、`plume-imap`（TLS 握手 15s、NetEase ID 10s 且传输/超时错误上抛不复用失步会话、IDLE DONE 10s/取消 3s、所有 LOGOUT 3s 超时）、`plume-daemon/scheduler.rs`（`MissedTickBehavior::Skip` 防止休眠唤醒风暴）、`plume-cli`（HTTP RPC 10s/60s 超时、Unix RPC 60s 超时与 16 MiB 有界帧读取 `read_bounded_line`，完整覆盖 EOF / TooLong / InvalidUtf8 / `\\r\\n`）。\n   - Apple/Swift 层：`BoundedCache`（O(1) 索引双向链表 LRU，覆盖 capacity ≤ 0 / 1、异常安全 `removeAll(where:)`、非变更 `subscript` 读以兼容 `@Observable`、`Sendable`）与 `PlumeDateFormatterPool`（`NSLock` 保护的 128 条有界池，键涵盖 locale、timezone ID+GMT 偏移、calendar 特性与格式类型）；`ComposeWindowView`、`QuickReplyBarView`、`SyncProgressViews`、`MessageDetailView` 的 `DispatchWorkItem` 均采用代际校验 + weak 引用 + 窗口可见性守卫（无自捕获循环引用），`SyncProgressTrack` 完整处理 `reduceMotion` 动态切换。\n2. **Unicode / 本地化与零依赖合规**：\n   - 未引入新本地化键，EN/ZH 键对齐与孤键测试全部通过；`read_bounded_line` 严格校验 UTF-8；`ComposeWindowView` 选区按 UTF-16 `NSString.length` 边界校验。\n   - Workspace 强制 `unsafe_code = \"forbid\"`，`apple/Package.swift` 保持零第三方 Swift 依赖；全量 diff 无 `TODO`/`FIXME`/`unimplemented!`/`todo!`/`fatalError`/`try!` 残留。\n3. **验证结果**：\n   - `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过（0 警告，0 失败）。\n   - `swift test --package-path apple` 全部通过（8 XCTest + 207 Swift Testing，含 `CacheAndFormatterPoolTests` 与 `Wave9ViewHygieneTests`）。\n\n结论：未发现任何可修复残留风险，审计通过。"
     }
   ]
 }
@@ -228,8 +258,8 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`8`
-- **已清零交付项数**：`12`
+- **最近完成 Wave**：`9`
+- **已清零交付项数**：`15`
 - **已剥离黑名单项数**：`9`
 - **延迟视觉验收队列数**：`0`
 
@@ -248,6 +278,15 @@ LEDGER_STATE_END -->
 | 6 | `rust-daemon-cli-panic-free-and-socket-hardening-01` | Panic-Free Rust RPC/CLI/MIME Hardening, Bounded Unix Socket & Sync Worker Config Parity | `57203d4f` | Completed Wave 6 Ticket 01 (rust-daemon-cli-panic-free-and-socket-hardening-01) via strict TDD: removed all non-test .unwrap() calls across plume-daemon RPC dispatch, plume-cli, plume-gmail, and plume-smtp MIME fallbacks; implemented a 16 MiB bounded Unix socket line reader with ERR_INVALID_REQUEST rejection and MissedTickBehavior::Skip event heartbeats; and expanded WorkerSignature to track IMAP TLS/STARTTLS/XOAUTH2, JMAP URL, OAuth config, and account email. All workspace Rust tests and clippy -D warnings passed, and changes were committed and bundled cleanly. |
 | 6 | `swift-unix-socket-resilience-and-daemon-lifecycle-01` | Crash-Safe Unix Socket Transport (SO_NOSIGPIPE, Timeouts, EINTR, Cancellation) & Daemon Log FD Hygiene | `e8e3a272` | 已完成 Wave 6 Ticket swift-unix-socket-resilience-and-daemon-lifecycle-01：在 UnixSocketRunners.swift 与 PlumeClient.swift 中为所有本地 AF_UNIX 套接字启用 SO_NOSIGPIPE、read/write EINTR 重试、60s SO_RCVTIMEO/SO_SNDTIMEO（可配置用于测试）、16 MiB 帧上限及基于 NSLock + shutdown(SHUT_RDWR) + withTaskCancellationHandler 的确定性事件流取消；在 DaemonLauncher.swift 中于 Process.run() 成功或失败后立即关闭父进程持有的 daemon.log FileHandle；按严格 TDD 新增 UnixSocketResilienceTests.swift 覆盖全部验收场景，并通过 swift build 与全部 Swift 单元测试，已生成提交 8dfd13d 与验证 bundle。 |
 | 6 | `sidebar-pill-layout-and-view-polish-01` | Sidebar Offline Queue Pill Layout Fix, Cancellable Focus Tasks & Subview Motion/Formatter Polish | `4cb8a2f4` | 完成 Wave 6 Ticket sidebar-pill-layout-and-view-polish-01：重构侧栏离线队列胶囊布局以消除默认宽度下的中英文截断、引入按 locale 缓存的 PlumeRelativeTimeFormatter、统一 4 个子视图的 Reduce Motion 动效合规、将 InboxBriefingSheet 与 CommandPaletteView 的延时聚焦改为可取消的 SwiftUI .task、补齐 ViewPolishRegressionTests 单元测试并通过 Zero-Hijack Peekaboo + decision-gate ui-qa 全维度视觉验收。 |
+| 9 | `rust-transport-scheduler-and-cli-timeout-hardening-01` | Rust Transport/IMAP/SMTP Timeout Hardening, Sleep-Safe Scheduler Ticks & Bounded CLI RPC | `d7fd16a7` | 已完成 Wave 9 Ticket rust-transport-scheduler-and-cli-timeout-hardening-01（严格 TDD 流程，严守 owned_paths 与 #![forbid(unsafe_code)]）：
+1. plume-core/src/proxy.rs：新增 DEFAULT_TCP_CONNECT_TIMEOUT (15s) 与 connect_tcp_with_timeout，包裹直连 TCP、代理连接及 HTTP CONNECT / SOCKS5 握手，超期返回描述性 CoreError::Network / CoreError::Proxy，新增本地阻塞监听单测。
+2. plume-imap/src/lib.rs：为 TLS 握手（15s）、网易 RFC 2971 ID 命令（10s）及全部 11 处 session.logout() 调用点统一引入 logout_with_timeout（3s）等超时保护，新增本地模拟会话及阻塞 TLS 监听单测。
+3. plume-smtp/src/lib.rs：配置 SMTP_SEND_TIMEOUT (30s) 至 AsyncSmtpTransportBuilder::timeout，并新增 send_message_with_timeout 在 tokio::time::timeout 内包裹异步 send() 以覆盖连接后 SMTP 响应卡死，保留 TLS/STARTTLS/XOAUTH2 行为并补充单测。
+4. plume-daemon/src/scheduler.rs：通过 create_scheduler_intervals 为 fast_tick (1s) 与 slow_tick (15s) 均设置 MissedTickBehavior::Skip，防止休眠唤醒 tick 风暴，并补充单测验证。
+5. plume-cli/src/lib.rs：为 HTTP reqwest::Client 配置 10s connect_timeout 与 60s timeout；为 Unix socket RPC 引入 60s 超时与 16 MiB 最大响应帧限制（read_bounded_line + send_unix_rpc_with_limits，并同步加固 run_watch 行上限），新增本地模拟 Unix socket 超时与超帧拒绝单测。
+全量运行 cargo test --workspace（329 个测试全部通过）及 cargo clippy --workspace --all-targets -- -D warnings（零警告通过）。已提交干净 commit (eee06b6) 并生成 8.4K git bundle。 |
+| 9 | `swift-bounded-caches-and-formatter-pooling-01` | Bounded In-Memory State Caches in AppStore & Thread-Safe DateFormatter Pooling in PlumeModels | `335f36a3` | Completed Wave 9 Ticket swift-bounded-caches-and-formatter-pooling-01 via TDD: implemented BoundedCache<Key, Value> and lock-protected PlumeDateFormatterPool, migrated AppStore's four session caches (translationCache=64, cachedAttachmentURLs=128, quickReplyDrafts=64, sentDraftCache=32), replaced per-call DateFormatter allocations in CalendarModels, MessageExportHelper, ComposeModels, and ProductivityModels, added CacheAndFormatterPoolTests, verified all Swift test suites pass, committed (1473c74), and generated verified git bundle. |
+| 9 | `swift-view-motion-formatter-and-dispatch-hygiene-01` | Reader Formatter Reuse, Reduce-Motion Progress Hygiene & Cancellable Focus/Layout Polish | `4a5e6333` | 完成 Wave 9 Ticket 03（swift-view-motion-formatter-and-dispatch-hygiene-01）：1) 在 MessageDetailView 中用 PlumeRelativeTimeFormatter.string(..., unitsStyle: .short) 替换内联 RelativeDateTimeFormatter()，并统一顶部胶囊转场为 PlumeMotion.scaleRevealTransition；2) 在 SyncProgressViews（SyncProgressTrack）中为脉冲动画补充 reduceMotion 实时响应（onChange(of: reduceMotion) / onChange(of: fraction == nil) / onAppear 守卫）与无动画事务重置；3) 在 ComposeWindowView 与 QuickReplyBarView 中将主队列选区/窗口样式/编辑器焦点派发改为弱引用与可取消 DispatchWorkItem 并校验窗口可见性与视图挂载状态，同时为写信底部工具栏按钮标签补充 lineLimit(1)；4) 按 TDD 先写失败测试 Wave9ViewHygieneTests 后实现通过，全部 Swift 单元测试、app 打包与 Zero-Hijack Peekaboo + decision-gate UI QA 均通过。 |
 
 ## 已剥离黑名单
 | Wave | ID | 标题 | 剥离原因 |
@@ -330,3 +369,16 @@ Tickets verified across zh-Hans/light & en/dark using Zero-Hijack background cap
   * main_zh_light.png: PASS (rc=0, visual_craft=3.412/4, overlap=0.196, contrast=0.063, jargon=0.006, media=0.009)
   * main_en_dark.png: PASS (rc=0, visual_craft=3.268/4, overlap=0.242, contrast=0.101, jargon=0.012, media=0.008)
 Screenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave8_r1. Isolated processes and temporary PLUME_HOME directories verified cleaned. | 连续 3 轮未清零，已完整剥离 ['compose-preflight-guard-01', 'raw-source-inspector-01', 'cli-json-parity-01'] 并通过全量门禁 |
+| 9 | 打磨与清零波 | False | 3 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | 6/6 screenshots PASS (exit_code=0, all visual_craft >= 3.2/4, mean=3.372/4, no fail/warn reasons): main_light_zh.png=3.329/4 (overlap=0.109, contrast=0.057, media=0.009, jargon=0.006); main_dark_zh.png=3.353/4 (overlap=0.082, contrast=0.176, media=0.008, jargon=0.007); main_light_en.png=3.310/4 (overlap=0.146, contrast=0.038, media=0.007, jargon=0.009); main_dark_en.png=3.437/4 (overlap=0.093, contrast=0.089, media=0.009, jargon=0.010); needs_reply_dark_zh.png=3.471/4 (overlap=0.065, contrast=0.086, media=0.009, jargon=0.005); settings_light_en.png=3.332/4 (overlap=0.048, contrast=0.082, media=0.008, jargon=0.005). All temp processes and /tmp/plume-qa-wave9-r1-* directories cleaned up. | 零遗留清零通过 (R2): 独立终审（wave9 第 2/3 轮）已全面审查 8778c9c84314d581c987395d226c7710d0c73b32..HEAD 的全部 18 个改动文件（4 个提交，+2115/-225 行），并执行完整静态扫描与自动化验证：
+
+1. **边界条件与并发/超时加固**：
+   - Rust 传输与 CLI 层：`plume-core/proxy.rs`（直连与 HTTP CONNECT/SOCKS5 代理 15s 超时）、`plume-smtp`（30s 双层发送超时）、`plume-imap`（TLS 握手 15s、NetEase ID 10s 且传输/超时错误上抛不复用失步会话、IDLE DONE 10s/取消 3s、所有 LOGOUT 3s 超时）、`plume-daemon/scheduler.rs`（`MissedTickBehavior::Skip` 防止休眠唤醒风暴）、`plume-cli`（HTTP RPC 10s/60s 超时、Unix RPC 60s 超时与 16 MiB 有界帧读取 `read_bounded_line`，完整覆盖 EOF / TooLong / InvalidUtf8 / `\r\n`）。
+   - Apple/Swift 层：`BoundedCache`（O(1) 索引双向链表 LRU，覆盖 capacity ≤ 0 / 1、异常安全 `removeAll(where:)`、非变更 `subscript` 读以兼容 `@Observable`、`Sendable`）与 `PlumeDateFormatterPool`（`NSLock` 保护的 128 条有界池，键涵盖 locale、timezone ID+GMT 偏移、calendar 特性与格式类型）；`ComposeWindowView`、`QuickReplyBarView`、`SyncProgressViews`、`MessageDetailView` 的 `DispatchWorkItem` 均采用代际校验 + weak 引用 + 窗口可见性守卫（无自捕获循环引用），`SyncProgressTrack` 完整处理 `reduceMotion` 动态切换。
+2. **Unicode / 本地化与零依赖合规**：
+   - 未引入新本地化键，EN/ZH 键对齐与孤键测试全部通过；`read_bounded_line` 严格校验 UTF-8；`ComposeWindowView` 选区按 UTF-16 `NSString.length` 边界校验。
+   - Workspace 强制 `unsafe_code = "forbid"`，`apple/Package.swift` 保持零第三方 Swift 依赖；全量 diff 无 `TODO`/`FIXME`/`unimplemented!`/`todo!`/`fatalError`/`try!` 残留。
+3. **验证结果**：
+   - `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过（0 警告，0 失败）。
+   - `swift test --package-path apple` 全部通过（8 XCTest + 207 Swift Testing，含 `CacheAndFormatterPoolTests` 与 `Wave9ViewHygieneTests`）。
+
+结论：未发现任何可修复残留风险，审计通过。 |

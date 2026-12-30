@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 3,
+  "last_completed_wave": 4,
   "delivered": [
     {
       "wave": 2,
@@ -26,6 +26,27 @@
       "title": "EML/MBOX Batch Export, Archive Inspector & Vault-Safe Backup/Restore CLI",
       "commit_sha": "1a7b61ff07be04a8f322522be3c862b1e13815ca",
       "summary": "已完成 Ticket mbox-eml-archive-and-backup-01（严格 TDD 闭环、#! [forbid(unsafe_code)]、零 TODO/FIXME），实现 plume export（RFC 4155 MBOX 与带 manifest.json 的批量 RFC 5322 EML 导出，含防路径穿越与 CRLF 注入处理）、离线 plume archive inspect（.mbox/.eml 文件与目录校验及摘要统计）、以及零凭据暴露的 plume backup / plume restore [--dry-run]（SHA-256 完整性校验与幂等 JSON-RPC 恢复），同步更新 skills/plume/SKILL.md 并通过 clippy、Rust 集成测试及 Swift 测试套件验证。"
+    },
+    {
+      "wave": 4,
+      "id": "offline-mutation-queue-01",
+      "title": "Offline Mutation Queue, Exponential-Backoff Auto-Replay & Pending Sync UI",
+      "commit_sha": "42f9ad61dc88146895d46daca764cac693a5380a",
+      "summary": "Completed Wave 4 ticket offline-mutation-queue-01 end-to-end: added pure #![forbid(unsafe_code)] offline mutation domain types & capped exponential backoff in plume-core, SQLite pending_mutations schema v9 + coalescing CRUD/reschedule/force-retry/discard ops in plume-store, RPC params & DaemonEvent::OfflineQueueUpdated in plume-protocol, remote mutation failure capture across set_flags/move/delete/batch/set_labels + 15s scheduler auto-replay + offline_queue.{list,retry_now,discard} RPCs + interactive --demo seeding in plume-daemon, and native macOS SwiftUI models, client, AppStore live sync, Settings -> Connection OfflineQueueSectionView, sidebar pending-sync indicator in SyncProgressViews, and 100% EN/ZH Localizable.strings parity."
+    },
+    {
+      "wave": 4,
+      "id": "compose-contacts-and-draft-recovery-01",
+      "title": "Frequent Contact Autocomplete & Crash-Safe Offline Draft Recovery in Compose",
+      "commit_sha": "b5fee03061e2c1577feb75b07fc58a774e71de8a",
+      "summary": "按 TDD 流程完成了 Wave 4 Ticket compose-contacts-and-draft-recovery-01：实现 PLUME_HOME 隔离的常用联系人索引与排序引擎（ContactAutocompleteStore）、防崩溃本地草稿快照与远端冲突检测（LocalDraftRecoveryStore）、EN/ZH 100% 对等本地化（ComposeProductivityL10n），以及 ComposeWindowView 键盘优先自动补全浮窗（ContactAutocompletePopoverView）、恢复横幅（DraftRecoveryBannerView）与 660px 底部单行工具栏适配。全部 161 项 Swift 单元测试、Rust 工作区测试与 Clippy、以及 Zero-Hijack Peekaboo + decision-gate 视觉验收均已通过，已提交并生成非空 git bundle。"
+    },
+    {
+      "wave": 4,
+      "id": "menubar-triage-and-interactive-notifications-01",
+      "title": "Menu Bar Quick Triage Actions & Interactive macOS Notification Center Actions",
+      "commit_sha": "ae59bf15390186e5547f5315d91cbe682fdb063f",
+      "summary": "严格遵循 TDD 完成 Wave 4 Ticket menubar-triage-and-interactive-notifications-01：新增 MenuBarTriageModels 与 MenuBarNotificationL10n（Unread/VIP/Needs Reply 持久化分栏、确定性过滤、通知路由与 100% 中英双语对齐），升级 MenuBarView 支持分段筛选、行内悬停快捷操作（已读/归档/星标）、全部已读、空状态与反馈提示，并在 NotificationService 与 MainSplitView 注册及分发 PLUME_MAIL / PLUME_REMINDER 交互式通知动作（后台分拣不抢占前台焦点）。已完成 Swift 全量单测（165/165 通过）、macOS App 构建、Rust workspace 编译与单测，以及 Zero-Hijack ui-qa 视觉验收，并已提交干净 commit 与 git bundle。"
     }
   ],
   "blacklist": [
@@ -76,6 +97,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "Wave 3 Round 1 Zero-Hijack UI QA passed (5/5 screenshots PASS, all visual_craft >= 3.2/4, avg 3.44/4).\n- 01_main_light_en.png (Unified Inbox, Light, EN): PASS (exit 0) | visual_craft=3.5571, overlap=0.0183, contrast=0.0323, jargon=0.0055, broken_media=0.0060\n- 02_main_dark_zh.png (Unified Inbox, Dark, ZH-Hans): PASS (exit 0) | visual_craft=3.5342, overlap=0.0257, contrast=0.0717, jargon=0.0054, broken_media=0.0077\n- 03_needs_reply_light_zh.png (Needs Reply, Light, ZH-Hans): PASS (exit 0) | visual_craft=3.5611, overlap=0.0147, contrast=0.0249, jargon=0.0045, broken_media=0.0067\n- 04_settings_connection_dark_en.png (Settings Connection, Dark, EN): PASS (exit 0) | visual_craft=3.2972, overlap=0.0297, contrast=0.0711, jargon=0.0473, broken_media=0.0065\n- 05_settings_connection_light_zh.png (Settings Connection, Light, ZH-Hans): PASS (exit 0) | visual_craft=3.2418, overlap=0.0346, contrast=0.0464, jargon=0.2418, broken_media=0.0071\nScreenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave3_r1. Isolated TMP_HOME and processes verified fully cleaned up. Note (non-blocking, out-of-scope pre-existing observation): an unrelated pre-warmed Compose (\"New Message\") window observed during window listing wraps its bottom-left \"Follow-up\" checkbox label vertically at 660x520 width.",
       "audit": "连续 3 轮未清零，已完整剥离 ['sqlite-10k-query-and-index-perf-01', 'swift-10k-list-pagination-and-cache-01', 'motion-accessibility-and-l10n-polish-01'] 并通过全量门禁"
+    },
+    {
+      "wave": 4,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 3,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "6/6 screenshots PASS (exit_code=0, 0 fail_reasons, 0 warn_reasons, all visual_craft >= 3.2/4; min 3.343, mean 3.422, max 3.550):\n- main_light_zh.png: PASS (exit=0) | visual_craft=3.550/4, overlap=0.021, contrast=0.039, jargon=0.006, media=0.008\n- main_dark_en.png: PASS (exit=0) | visual_craft=3.488/4, overlap=0.029, contrast=0.083, jargon=0.007, media=0.008\n- settings_connection_light_zh.png: PASS (exit=0) | visual_craft=3.351/4, overlap=0.018, contrast=0.061, jargon=0.074, media=0.008\n- settings_connection_dark_en.png: PASS (exit=0) | visual_craft=3.378/4, overlap=0.024, contrast=0.082, jargon=0.033, media=0.007\n- compose_light_zh.png: PASS (exit=0) | visual_craft=3.343/4, overlap=0.016, contrast=0.139, jargon=0.004, media=0.009\n- compose_dark_en.png: PASS (exit=0) | visual_craft=3.421/4, overlap=0.011, contrast=0.154, jargon=0.006, media=0.008\nNon-blocking polish note: Sidebar offline queue pill truncates slightly at default sidebar width (\"1 项待同步 · 1 项...\" / \"1 pending · 1...\"). Temp PLUME_HOME and isolated processes fully cleaned up.",
+      "audit": "零遗留清零通过 (R3): 已完成 `542cdb8a6b9ef3c239d07247315c1562deb13348..HEAD`（wave4 全部 5 次提交、34 个变更文件）的独立终审审计：\n1. 边界条件与并发/状态机：离线变更队列的原子认领、租约超时回收、队列锁与 `expected_updated_at_ts` 乐观并发、重试态合并保留重放、删除覆盖前序移动并继承原始远端目录、RFC 5322 引号/转义收件人解析与提交判断、签名草稿误恢复过滤、菜单栏零未读快照刷新触发等均已闭环无缺陷。\n2. Unicode 与本地化：`ContactAutocompleteStore` 具备大小写与变音符号折叠并支持 CJK；`en.lproj` / `zh-Hans.lproj` 与 `ComposeProductivityL10n` / `MenuBarNotificationL10n` 键值及格式占位符 100% 对齐。\n3. 安全与依赖：Rust 工作区强制 `unsafe_code = \"forbid\"`，无吞错或生产代码 panic，`apple/Package.swift` 零第三方 Swift 依赖，异步 Task 在视图切换/销毁时均正确取消。\n4. 完整性：新增代码无 `TODO`/`FIXME`/`unimplemented!`/`todo!` 或假按钮，`--demo` 已预置离线队列演示数据并支持交互重试。\n5. 验证结果：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `swift test --package-path apple`（182 项测试）全部通过，零可修复遗留风险。"
     }
   ]
 }
@@ -84,8 +114,8 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`3`
-- **已清零交付项数**：`3`
+- **最近完成 Wave**：`4`
+- **已清零交付项数**：`6`
 - **已剥离黑名单项数**：`3`
 - **延迟视觉验收队列数**：`0`
 
@@ -95,6 +125,9 @@ LEDGER_STATE_END -->
 | 2 | `smart-storage-and-sync-health-01` | Local Storage, Attachment Cache Manager & Sync Health Diagnostics | `d7177489` | Implemented end-to-end Local Storage, Attachment Cache Manager & Sync Health Diagnostics across plume-core (#![forbid(unsafe_code)]), plume-store (storage breakdown, safe metadata-preserving attachment cache pruning, AI cache clearing, WAL checkpoint + SQLite VACUUM), plume-daemon (live per-account sync health telemetry, sync.health / storage.stats / storage.prune_cache / storage.vacuum RPCs, and interactive --demo data), and macOS SwiftUI Settings → Connection UI (StorageAndSyncHealthView) with full EN/ZH localization parity and unit tests. |
 | 2 | `structured-entity-cards-01` | Local Structured Entity Extraction Cards (Bills, Parcels & Travel) | `e6f1fbff` | 已完成 Wave 2 Ticket structured-entity-cards-01（严格按 TDD 红-绿节奏与 owned_paths 边界实现）：新增纯 Swift 本地零 Token 确定性结构化实体提取器（账单/发票、快递物流、航班与高铁行程，支持 HTML 回退与防误报门控）、UserDefaults 持久化偏好、中英双语自包含本地化（100% 键与占位符对齐）、Plume Atelier 风格结构化摘要卡片（含一键复制与即时反馈、折叠/隐藏控制）及 MessageDetailView 集成；Swift 142 项单测、Rust workspace 编译检查及 --demo 模式深浅色/中英文 Zero-Hijack 视觉 UI-QA（decision-gate PASS）全部通过，并已提交干净 commit 与生成 git bundle。 |
 | 2 | `mbox-eml-archive-and-backup-01` | EML/MBOX Batch Export, Archive Inspector & Vault-Safe Backup/Restore CLI | `1a7b61ff` | 已完成 Ticket mbox-eml-archive-and-backup-01（严格 TDD 闭环、#! [forbid(unsafe_code)]、零 TODO/FIXME），实现 plume export（RFC 4155 MBOX 与带 manifest.json 的批量 RFC 5322 EML 导出，含防路径穿越与 CRLF 注入处理）、离线 plume archive inspect（.mbox/.eml 文件与目录校验及摘要统计）、以及零凭据暴露的 plume backup / plume restore [--dry-run]（SHA-256 完整性校验与幂等 JSON-RPC 恢复），同步更新 skills/plume/SKILL.md 并通过 clippy、Rust 集成测试及 Swift 测试套件验证。 |
+| 4 | `offline-mutation-queue-01` | Offline Mutation Queue, Exponential-Backoff Auto-Replay & Pending Sync UI | `42f9ad61` | Completed Wave 4 ticket offline-mutation-queue-01 end-to-end: added pure #![forbid(unsafe_code)] offline mutation domain types & capped exponential backoff in plume-core, SQLite pending_mutations schema v9 + coalescing CRUD/reschedule/force-retry/discard ops in plume-store, RPC params & DaemonEvent::OfflineQueueUpdated in plume-protocol, remote mutation failure capture across set_flags/move/delete/batch/set_labels + 15s scheduler auto-replay + offline_queue.{list,retry_now,discard} RPCs + interactive --demo seeding in plume-daemon, and native macOS SwiftUI models, client, AppStore live sync, Settings -> Connection OfflineQueueSectionView, sidebar pending-sync indicator in SyncProgressViews, and 100% EN/ZH Localizable.strings parity. |
+| 4 | `compose-contacts-and-draft-recovery-01` | Frequent Contact Autocomplete & Crash-Safe Offline Draft Recovery in Compose | `b5fee030` | 按 TDD 流程完成了 Wave 4 Ticket compose-contacts-and-draft-recovery-01：实现 PLUME_HOME 隔离的常用联系人索引与排序引擎（ContactAutocompleteStore）、防崩溃本地草稿快照与远端冲突检测（LocalDraftRecoveryStore）、EN/ZH 100% 对等本地化（ComposeProductivityL10n），以及 ComposeWindowView 键盘优先自动补全浮窗（ContactAutocompletePopoverView）、恢复横幅（DraftRecoveryBannerView）与 660px 底部单行工具栏适配。全部 161 项 Swift 单元测试、Rust 工作区测试与 Clippy、以及 Zero-Hijack Peekaboo + decision-gate 视觉验收均已通过，已提交并生成非空 git bundle。 |
+| 4 | `menubar-triage-and-interactive-notifications-01` | Menu Bar Quick Triage Actions & Interactive macOS Notification Center Actions | `ae59bf15` | 严格遵循 TDD 完成 Wave 4 Ticket menubar-triage-and-interactive-notifications-01：新增 MenuBarTriageModels 与 MenuBarNotificationL10n（Unread/VIP/Needs Reply 持久化分栏、确定性过滤、通知路由与 100% 中英双语对齐），升级 MenuBarView 支持分段筛选、行内悬停快捷操作（已读/归档/星标）、全部已读、空状态与反馈提示，并在 NotificationService 与 MainSplitView 注册及分发 PLUME_MAIL / PLUME_REMINDER 交互式通知动作（后台分拣不抢占前台焦点）。已完成 Swift 全量单测（165/165 通过）、macOS App 构建、Rust workspace 编译与单测，以及 Zero-Hijack ui-qa 视觉验收，并已提交干净 commit 与 git bundle。 |
 
 ## 已剥离黑名单
 | Wave | ID | 标题 | 剥离原因 |
@@ -118,3 +151,16 @@ LEDGER_STATE_END -->
 - 04_settings_connection_dark_en.png (Settings Connection, Dark, EN): PASS (exit 0) / visual_craft=3.2972, overlap=0.0297, contrast=0.0711, jargon=0.0473, broken_media=0.0065
 - 05_settings_connection_light_zh.png (Settings Connection, Light, ZH-Hans): PASS (exit 0) / visual_craft=3.2418, overlap=0.0346, contrast=0.0464, jargon=0.2418, broken_media=0.0071
 Screenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave3_r1. Isolated TMP_HOME and processes verified fully cleaned up. Note (non-blocking, out-of-scope pre-existing observation): an unrelated pre-warmed Compose ("New Message") window observed during window listing wraps its bottom-left "Follow-up" checkbox label vertically at 660x520 width. | 连续 3 轮未清零，已完整剥离 ['sqlite-10k-query-and-index-perf-01', 'swift-10k-list-pagination-and-cache-01', 'motion-accessibility-and-l10n-polish-01'] 并通过全量门禁 |
+| 4 | 功能进化波 | False | 3 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | 6/6 screenshots PASS (exit_code=0, 0 fail_reasons, 0 warn_reasons, all visual_craft >= 3.2/4; min 3.343, mean 3.422, max 3.550):
+- main_light_zh.png: PASS (exit=0) / visual_craft=3.550/4, overlap=0.021, contrast=0.039, jargon=0.006, media=0.008
+- main_dark_en.png: PASS (exit=0) / visual_craft=3.488/4, overlap=0.029, contrast=0.083, jargon=0.007, media=0.008
+- settings_connection_light_zh.png: PASS (exit=0) / visual_craft=3.351/4, overlap=0.018, contrast=0.061, jargon=0.074, media=0.008
+- settings_connection_dark_en.png: PASS (exit=0) / visual_craft=3.378/4, overlap=0.024, contrast=0.082, jargon=0.033, media=0.007
+- compose_light_zh.png: PASS (exit=0) / visual_craft=3.343/4, overlap=0.016, contrast=0.139, jargon=0.004, media=0.009
+- compose_dark_en.png: PASS (exit=0) / visual_craft=3.421/4, overlap=0.011, contrast=0.154, jargon=0.006, media=0.008
+Non-blocking polish note: Sidebar offline queue pill truncates slightly at default sidebar width ("1 项待同步 · 1 项..." / "1 pending · 1..."). Temp PLUME_HOME and isolated processes fully cleaned up. | 零遗留清零通过 (R3): 已完成 `542cdb8a6b9ef3c239d07247315c1562deb13348..HEAD`（wave4 全部 5 次提交、34 个变更文件）的独立终审审计：
+1. 边界条件与并发/状态机：离线变更队列的原子认领、租约超时回收、队列锁与 `expected_updated_at_ts` 乐观并发、重试态合并保留重放、删除覆盖前序移动并继承原始远端目录、RFC 5322 引号/转义收件人解析与提交判断、签名草稿误恢复过滤、菜单栏零未读快照刷新触发等均已闭环无缺陷。
+2. Unicode 与本地化：`ContactAutocompleteStore` 具备大小写与变音符号折叠并支持 CJK；`en.lproj` / `zh-Hans.lproj` 与 `ComposeProductivityL10n` / `MenuBarNotificationL10n` 键值及格式占位符 100% 对齐。
+3. 安全与依赖：Rust 工作区强制 `unsafe_code = "forbid"`，无吞错或生产代码 panic，`apple/Package.swift` 零第三方 Swift 依赖，异步 Task 在视图切换/销毁时均正确取消。
+4. 完整性：新增代码无 `TODO`/`FIXME`/`unimplemented!`/`todo!` 或假按钮，`--demo` 已预置离线队列演示数据并支持交互重试。
+5. 验证结果：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `swift test --package-path apple`（182 项测试）全部通过，零可修复遗留风险。 |

@@ -1172,9 +1172,162 @@ async fn run_restore(args: &CliArgs, input: &PathBuf, dry_run: bool) -> i32 {
     emit_cli_output(args.json, &report, backup::print_restore_human)
 }
 
+const HTTP_RPC_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const HTTP_RPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(unix)]
+const UNIX_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(unix)]
+const MAX_UNIX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+fn build_http_rpc_client() -> Result<reqwest::Client, (i32, String)> {
+    reqwest::Client::builder()
+        .connect_timeout(HTTP_RPC_CONNECT_TIMEOUT)
+        .timeout(HTTP_RPC_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| {
+            (
+                ExitCode::DaemonUnreachable as i32,
+                format!("build http client: {e}"),
+            )
+        })
+}
+
+#[cfg(unix)]
+enum BoundedLine {
+    Line(String),
+    TooLong,
+    InvalidUtf8,
+    Eof,
+}
+
+#[cfg(unix)]
+async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            return Ok(match String::from_utf8(buf) {
+                Ok(s) => BoundedLine::Line(s),
+                Err(_) => BoundedLine::InvalidUtf8,
+            });
+        }
+
+        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
+            if buf.len() + newline_pos > max_bytes {
+                reader.consume(newline_pos + 1);
+                return Ok(BoundedLine::TooLong);
+            }
+            buf.extend_from_slice(&available[..newline_pos]);
+            reader.consume(newline_pos + 1);
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            return Ok(match String::from_utf8(buf) {
+                Ok(s) => BoundedLine::Line(s),
+                Err(_) => BoundedLine::InvalidUtf8,
+            });
+        }
+
+        let len = available.len();
+        if buf.len() + len > max_bytes {
+            reader.consume(len);
+            return Ok(BoundedLine::TooLong);
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+}
+
+#[cfg(unix)]
+async fn send_unix_rpc_with_limits(
+    sock_path: &std::path::Path,
+    req: &RpcRequest,
+    timeout: std::time::Duration,
+    max_response_bytes: usize,
+) -> Result<RpcResponse, (i32, String)> {
+    let mut line = serde_json::to_string(req)
+        .map_err(|e| (ExitCode::Usage as i32, format!("serialize rpc request: {e}")))?;
+    line.push('\n');
+
+    let rpc_fut = async {
+        let stream = tokio::net::UnixStream::connect(sock_path)
+            .await
+            .map_err(|e| {
+                (
+                    ExitCode::DaemonUnreachable as i32,
+                    format!(
+                        "cannot connect to daemon socket {}: {e}",
+                        sock_path.display()
+                    ),
+                )
+            })?;
+        let (r, mut w) = stream.into_split();
+        w.write_all(line.as_bytes())
+            .await
+            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?;
+        w.flush()
+            .await
+            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?;
+
+        let mut reader = BufReader::new(r);
+        let resp_line = match read_bounded_line(&mut reader, max_response_bytes)
+            .await
+            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?
+        {
+            BoundedLine::Line(l) => l,
+            BoundedLine::TooLong => {
+                return Err((
+                    ExitCode::RemoteError as i32,
+                    format!(
+                        "daemon rpc response exceeds maximum size of {max_response_bytes} bytes"
+                    ),
+                ));
+            }
+            BoundedLine::InvalidUtf8 => {
+                return Err((
+                    ExitCode::RemoteError as i32,
+                    "invalid utf-8 in daemon rpc response".to_owned(),
+                ));
+            }
+            BoundedLine::Eof => {
+                return Err((
+                    ExitCode::RemoteError as i32,
+                    "daemon closed unix socket before sending response".to_owned(),
+                ));
+            }
+        };
+
+        serde_json::from_str(&resp_line).map_err(|e| {
+            (
+                ExitCode::RemoteError as i32,
+                format!("invalid daemon json: {e}"),
+            )
+        })
+    };
+
+    tokio::time::timeout(timeout, rpc_fut).await.map_err(|_| {
+        (
+            ExitCode::DaemonUnreachable as i32,
+            format!(
+                "daemon unix rpc timed out after {}s",
+                timeout.as_secs_f64()
+            ),
+        )
+    })?
+}
+
 async fn send_rpc(args: &CliArgs, req: &RpcRequest) -> Result<RpcResponse, (i32, String)> {
     if let Some(base_url) = &args.url {
-        let client = reqwest::Client::new();
+        let client = build_http_rpc_client()?;
         let mut http_req = client
             .post(format!("{}/rpc", base_url.trim_end_matches('/')))
             .json(req);
@@ -1206,39 +1359,13 @@ async fn send_rpc(args: &CliArgs, req: &RpcRequest) -> Result<RpcResponse, (i32,
     #[cfg(unix)]
     {
         let sock_path = args.socket.clone().unwrap_or_else(default_socket_path);
-        let stream = tokio::net::UnixStream::connect(&sock_path)
-            .await
-            .map_err(|e| {
-                (
-                    ExitCode::DaemonUnreachable as i32,
-                    format!(
-                        "cannot connect to daemon socket {}: {e}",
-                        sock_path.display()
-                    ),
-                )
-            })?;
-        let (r, mut w) = stream.into_split();
-        let mut line = serde_json::to_string(req)
-            .map_err(|e| (ExitCode::Usage as i32, format!("serialize rpc request: {e}")))?;
-        line.push('\n');
-        w.write_all(line.as_bytes())
-            .await
-            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?;
-        w.flush()
-            .await
-            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?;
-        let mut reader = BufReader::new(r);
-        let mut resp_line = String::new();
-        reader
-            .read_line(&mut resp_line)
-            .await
-            .map_err(|e| (ExitCode::DaemonUnreachable as i32, e.to_string()))?;
-        serde_json::from_str(&resp_line).map_err(|e| {
-            (
-                ExitCode::RemoteError as i32,
-                format!("invalid daemon json: {e}"),
-            )
-        })
+        send_unix_rpc_with_limits(
+            &sock_path,
+            req,
+            UNIX_RPC_TIMEOUT,
+            MAX_UNIX_RPC_RESPONSE_BYTES,
+        )
+        .await
     }
     #[cfg(not(unix))]
     {
@@ -1267,8 +1394,10 @@ async fn run_watch(args: &CliArgs) -> i32 {
             eprintln!("error: failed writing subscribe request: {e}");
             return ExitCode::DaemonUnreachable as i32;
         }
-        let mut lines = BufReader::new(r).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(r);
+        while let Ok(BoundedLine::Line(line)) =
+            read_bounded_line(&mut reader, MAX_UNIX_RPC_RESPONSE_BYTES).await
+        {
             println!("{line}");
         }
         return ExitCode::Ok as i32;
@@ -1395,5 +1524,122 @@ mod tests {
             cancel: false,
         });
         assert!(snooze_err.is_err());
+    }
+
+    #[test]
+    fn http_rpc_client_builds_with_explicit_timeouts() {
+        assert_eq!(HTTP_RPC_CONNECT_TIMEOUT, std::time::Duration::from_secs(10));
+        assert_eq!(HTTP_RPC_REQUEST_TIMEOUT, std::time::Duration::from_secs(60));
+        assert!(build_http_rpc_client().is_ok());
+    }
+
+    #[cfg(unix)]
+    fn short_test_socket_dir() -> (PathBuf, PathBuf) {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = std::env::temp_dir().join(format!("pc-{short}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("s.sock");
+        (dir, sock)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_rpc_times_out_against_stalled_mock_socket() {
+        assert_eq!(UNIX_RPC_TIMEOUT, std::time::Duration::from_secs(60));
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let _server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            drop(stream);
+        });
+
+        let req = RpcRequest::new("ping", json!({}));
+        let (code, msg) = send_unix_rpc_with_limits(
+            &sock_path,
+            &req,
+            std::time::Duration::from_millis(50),
+            MAX_UNIX_RPC_RESPONSE_BYTES,
+        )
+        .await
+        .expect_err("stalled unix socket must time out");
+
+        assert_eq!(code, ExitCode::DaemonUnreachable as i32);
+        assert!(msg.contains("timed out"), "unexpected timeout message: {msg}");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_rpc_rejects_oversized_response_frame_above_16_mib() {
+        assert_eq!(MAX_UNIX_RPC_RESPONSE_BYTES, 16 * 1024 * 1024);
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line).await;
+
+            let mut oversized = vec![b'a'; 16 * 1024 * 1024 + 256];
+            oversized.push(b'\n');
+            let _ = w.write_all(&oversized).await;
+            let _ = w.flush().await;
+        });
+
+        let req = RpcRequest::new("ping", json!({}));
+        let (code, msg) = send_unix_rpc_with_limits(
+            &sock_path,
+            &req,
+            std::time::Duration::from_secs(5),
+            MAX_UNIX_RPC_RESPONSE_BYTES,
+        )
+        .await
+        .expect_err("oversized >16 MiB frame must be rejected");
+
+        assert_eq!(code, ExitCode::RemoteError as i32);
+        assert!(
+            msg.contains("exceeds maximum size"),
+            "unexpected oversized frame message: {msg}"
+        );
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_rpc_succeeds_for_valid_response_within_limits() {
+        let (tmp_dir, sock_path) = short_test_socket_dir();
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut reader = BufReader::new(r);
+            let mut req_line = String::new();
+            reader.read_line(&mut req_line).await.unwrap();
+            let parsed: RpcRequest = serde_json::from_str(req_line.trim()).unwrap();
+            let resp = RpcResponse::ok(parsed.id, json!({ "pong": true }));
+            let mut out = serde_json::to_string(&resp).unwrap();
+            out.push('\n');
+            w.write_all(out.as_bytes()).await.unwrap();
+            w.flush().await.unwrap();
+        });
+
+        let req = RpcRequest::new("ping", json!({}));
+        let resp = send_unix_rpc_with_limits(
+            &sock_path,
+            &req,
+            std::time::Duration::from_secs(5),
+            MAX_UNIX_RPC_RESPONSE_BYTES,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.result.unwrap()["pong"], true);
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

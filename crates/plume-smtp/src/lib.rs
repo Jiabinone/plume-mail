@@ -8,6 +8,9 @@ use lettre::{
     },
 };
 use plume_core::{AccountConfig, CoreError, MailSender, Result, SecretValue, SendRequest};
+use std::time::Duration;
+
+pub const SMTP_SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct SmtpSender {
     account: AccountConfig,
@@ -74,27 +77,16 @@ impl SmtpSender {
 
         Ok(message)
     }
-}
 
-fn parse_attachment_content_type(raw: &str) -> Result<ContentType> {
-    match ContentType::parse(raw) {
-        Ok(ct) => Ok(ct),
-        Err(_) => ContentType::parse("application/octet-stream")
-            .map_err(|e| CoreError::Protocol(format!("parse fallback content type: {e}"))),
-    }
-}
-
-#[async_trait]
-impl MailSender for SmtpSender {
-    async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
+    pub fn build_transport_with_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
         let smtp = self
             .account
             .smtp
             .as_ref()
             .ok_or_else(|| CoreError::Config("missing smtp config".to_owned()))?;
-        let message = self.build_message(req)?;
-        let raw_bytes = message.formatted();
-
         let user = smtp
             .username
             .as_deref()
@@ -116,19 +108,51 @@ impl MailSender for SmtpSender {
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&smtp.host)
                 .port(smtp.port)
                 .tls(tls)
-                .credentials(creds);
+                .credentials(creds)
+                .timeout(Some(timeout));
 
         if smtp.use_xoauth2 {
             transport_builder = transport_builder.authentication(vec![Mechanism::Xoauth2]);
         }
 
-        let transport = transport_builder.build();
-        transport
-            .send(message)
+        Ok(transport_builder.build())
+    }
+
+    pub async fn send_message_with_timeout(
+        &self,
+        req: &SendRequest,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        let transport = self.build_transport_with_timeout(timeout)?;
+        let message = self.build_message(req)?;
+        let raw_bytes = message.formatted();
+
+        tokio::time::timeout(timeout, transport.send(message))
             .await
+            .map_err(|_| {
+                CoreError::Network(format!(
+                    "smtp send timed out after {}s",
+                    timeout.as_secs_f64()
+                ))
+            })?
             .map_err(|e| CoreError::Network(format!("smtp send failed: {e}")))?;
 
         Ok(raw_bytes)
+    }
+}
+
+fn parse_attachment_content_type(raw: &str) -> Result<ContentType> {
+    match ContentType::parse(raw) {
+        Ok(ct) => Ok(ct),
+        Err(_) => ContentType::parse("application/octet-stream")
+            .map_err(|e| CoreError::Protocol(format!("parse fallback content type: {e}"))),
+    }
+}
+
+#[async_trait]
+impl MailSender for SmtpSender {
+    async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
+        self.send_message_with_timeout(req, SMTP_SEND_TIMEOUT).await
     }
 }
 
@@ -307,5 +331,109 @@ mod tests {
         assert!(raw.contains("Content-Type: application/octet-stream"));
         assert!(raw.contains("filename=\"blob.bin\""));
         let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[tokio::test]
+    async fn smtp_timeout_constant_and_transport_builders_preserve_modes() {
+        assert_eq!(SMTP_SEND_TIMEOUT, std::time::Duration::from_secs(30));
+
+        for (tls, starttls, use_xoauth2) in [
+            (true, false, false),
+            (false, true, false),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let account = AccountConfig {
+                id: AccountId::new("work"),
+                display_name: "Work".to_owned(),
+                email: EmailAddress::new(Some("Alice".to_owned()), "alice@example.com"),
+                color: AccountColor::Blue,
+                protocol: AccountProtocol::ImapSmtp,
+                enabled: true,
+                proxy: None,
+                sync_on_start: true,
+                imap: None,
+                smtp: Some(plume_core::SmtpConfig {
+                    host: "smtp.example.com".to_owned(),
+                    port: if tls { 465 } else { 587 },
+                    tls,
+                    starttls,
+                    username: Some("alice@example.com".to_owned()),
+                    use_xoauth2,
+                }),
+                jmap_session_url: None,
+                oauth: None,
+                secret: None,
+                signature: None,
+            };
+            let sender = SmtpSender::new(account, SecretValue::new("secret"));
+            assert!(sender.build_transport_with_timeout(SMTP_SEND_TIMEOUT).is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn smtp_transport_times_out_against_stalled_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let account = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(Some("Alice".to_owned()), "alice@example.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: Some(plume_core::SmtpConfig {
+                host: "127.0.0.1".to_owned(),
+                port: addr.port(),
+                tls: false,
+                starttls: false,
+                username: None,
+                use_xoauth2: false,
+            }),
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let sender = SmtpSender::new(account, SecretValue::new("secret"));
+        let req = SendRequest {
+            account_id: AccountId::new("work"),
+            idempotency_key: "k-timeout".to_owned(),
+            to: vec![EmailAddress::new(None, "bob@example.com")],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Timeout test".to_owned(),
+            text_body: "Hello".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+        let started = std::time::Instant::now();
+        let err = sender
+            .send_message_with_timeout(&req, std::time::Duration::from_millis(50))
+            .await
+            .expect_err("stalled SMTP server must time out");
+        assert!(
+            matches!(err, CoreError::Network(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Network timeout, got {err:?}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "SMTP send took too long to time out: {:?}, err={err}",
+            started.elapsed()
+        );
     }
 }

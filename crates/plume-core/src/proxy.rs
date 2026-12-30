@@ -1,8 +1,11 @@
 use crate::error::{CoreError, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use url::Url;
+
+pub const DEFAULT_TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyKind {
@@ -58,37 +61,68 @@ impl ProxyConfig {
     }
 }
 
-/// Connects a TCP stream directly or through an HTTP CONNECT / SOCKS5 / SOCKS5H proxy.
+/// Connects a TCP stream directly or through an HTTP CONNECT / SOCKS5 / SOCKS5H proxy
+/// using the default 15-second connect and handshake timeout.
 pub async fn connect_tcp(
     target_host: &str,
     target_port: u16,
     proxy: Option<&str>,
 ) -> Result<TcpStream> {
+    connect_tcp_with_timeout(target_host, target_port, proxy, DEFAULT_TCP_CONNECT_TIMEOUT).await
+}
+
+/// Connects a TCP stream directly or through an HTTP CONNECT / SOCKS5 / SOCKS5H proxy,
+/// failing with `CoreError::Network` or `CoreError::Proxy` if `timeout` elapses.
+pub async fn connect_tcp_with_timeout(
+    target_host: &str,
+    target_port: u16,
+    proxy: Option<&str>,
+    timeout: Duration,
+) -> Result<TcpStream> {
     let Some(proxy_str) = proxy.filter(|p| !p.trim().is_empty()) else {
-        return TcpStream::connect((target_host, target_port))
+        return tokio::time::timeout(timeout, TcpStream::connect((target_host, target_port)))
             .await
+            .map_err(|_| {
+                CoreError::Network(format!(
+                    "tcp connect {target_host}:{target_port} timed out after {}s",
+                    timeout.as_secs_f64()
+                ))
+            })?
             .map_err(|e| {
                 CoreError::Network(format!("tcp connect {target_host}:{target_port}: {e}"))
             });
     };
 
     let cfg = ProxyConfig::parse(proxy_str)?;
-    let mut stream = TcpStream::connect((cfg.host.as_str(), cfg.port))
-        .await
-        .map_err(|e| CoreError::Proxy(format!("connect proxy {}:{}: {e}", cfg.host, cfg.port)))?;
+    let proxy_host = cfg.host.clone();
+    let proxy_port = cfg.port;
+    tokio::time::timeout(timeout, async move {
+        let mut stream = TcpStream::connect((cfg.host.as_str(), cfg.port))
+            .await
+            .map_err(|e| {
+                CoreError::Proxy(format!("connect proxy {}:{}: {e}", cfg.host, cfg.port))
+            })?;
 
-    match cfg.kind {
-        ProxyKind::HttpConnect => {
-            handshake_http_connect(&mut stream, target_host, target_port, &cfg).await?;
+        match cfg.kind {
+            ProxyKind::HttpConnect => {
+                handshake_http_connect(&mut stream, target_host, target_port, &cfg).await?;
+            }
+            ProxyKind::Socks5LocalDns => {
+                handshake_socks5(&mut stream, target_host, target_port, &cfg, false).await?;
+            }
+            ProxyKind::Socks5RemoteDns => {
+                handshake_socks5(&mut stream, target_host, target_port, &cfg, true).await?;
+            }
         }
-        ProxyKind::Socks5LocalDns => {
-            handshake_socks5(&mut stream, target_host, target_port, &cfg, false).await?;
-        }
-        ProxyKind::Socks5RemoteDns => {
-            handshake_socks5(&mut stream, target_host, target_port, &cfg, true).await?;
-        }
-    }
-    Ok(stream)
+        Ok(stream)
+    })
+    .await
+    .map_err(|_| {
+        CoreError::Proxy(format!(
+            "proxy {proxy_host}:{proxy_port} connect/handshake timed out after {}s",
+            timeout.as_secs_f64()
+        ))
+    })?
 }
 
 async fn handshake_http_connect(
@@ -334,5 +368,55 @@ mod tests {
         s.read_exact(&mut out).await.unwrap();
         assert_eq!(&out, b"HI");
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn http_connect_times_out_against_stalled_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let proxy_url = format!("http://{addr}");
+        let err = connect_tcp_with_timeout(
+            "imap.gmail.com",
+            993,
+            Some(&proxy_url),
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect_err("stalled HTTP CONNECT proxy must time out");
+        assert!(
+            matches!(err, CoreError::Proxy(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Proxy timeout, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn socks5_times_out_against_stalled_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let proxy_url = format!("socks5h://{addr}");
+        let err = connect_tcp_with_timeout(
+            "imap.gmail.com",
+            993,
+            Some(&proxy_url),
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect_err("stalled SOCKS5 proxy must time out");
+        assert!(
+            matches!(err, CoreError::Proxy(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Proxy timeout, got {err:?}"
+        );
     }
 }

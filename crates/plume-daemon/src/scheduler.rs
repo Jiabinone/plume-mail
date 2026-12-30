@@ -11,11 +11,23 @@ use plume_smtp::SmtpSender;
 use std::sync::Arc;
 use tokio::time::{Duration, interval};
 
+fn create_skip_interval(period: Duration) -> tokio::time::Interval {
+    let mut tick = interval(period);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick
+}
+
+pub(crate) fn create_scheduler_intervals() -> (tokio::time::Interval, tokio::time::Interval) {
+    (
+        create_skip_interval(Duration::from_secs(1)),
+        create_skip_interval(Duration::from_secs(15)),
+    )
+}
+
 pub fn spawn_scheduler(state: Arc<DaemonState>) {
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
-        let mut fast_tick = interval(Duration::from_secs(1));
-        let mut slow_tick = interval(Duration::from_secs(15));
+        let (mut fast_tick, mut slow_tick) = create_scheduler_intervals();
         loop {
             tokio::select! {
                 _ = shutdown_rx.changed() => {
@@ -522,5 +534,35 @@ pub(crate) async fn gc_orphan_uploads(state: &Arc<DaemonState>) {
 fn cleanup_attachments(uploads_dir: &std::path::Path, atts: &[plume_core::OutboxAttachmentRef]) {
     for att in atts {
         let _ = attachments::delete_uploaded_attachment(uploads_dir, &att.upload_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::MissedTickBehavior;
+
+    #[tokio::test]
+    async fn scheduler_intervals_skip_missed_ticks_after_sleep() {
+        let (fast_tick, slow_tick) = create_scheduler_intervals();
+        assert_eq!(fast_tick.period(), Duration::from_secs(1));
+        assert_eq!(slow_tick.period(), Duration::from_secs(15));
+        assert_eq!(fast_tick.missed_tick_behavior(), MissedTickBehavior::Skip);
+        assert_eq!(slow_tick.missed_tick_behavior(), MissedTickBehavior::Skip);
+
+        let mut short_tick = create_skip_interval(Duration::from_millis(60));
+        short_tick.tick().await;
+
+        // Block the thread across multiple periods to simulate OS sleep/stall.
+        std::thread::sleep(Duration::from_millis(140));
+
+        // First tick after wake returns immediately, and missed intermediate ticks are skipped.
+        short_tick.tick().await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(15), short_tick.tick())
+                .await
+                .is_err(),
+            "skip interval must not burst missed ticks after sleep"
+        );
     }
 }

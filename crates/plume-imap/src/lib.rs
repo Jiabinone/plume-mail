@@ -29,6 +29,57 @@ impl async_imap::Authenticator for XOAuth2Authenticator {
 
 const FETCH_BATCH_MAX_MESSAGES: usize = 10;
 const FETCH_BATCH_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const IMAP_TLS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const IMAP_NETEASE_ID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const IMAP_LOGOUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+async fn logout_with_timeout<T>(session: async_imap::Session<T>)
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
+{
+    logout_with_timeout_duration(session, IMAP_LOGOUT_TIMEOUT).await;
+}
+
+async fn logout_with_timeout_duration<T>(
+    mut session: async_imap::Session<T>,
+    timeout: std::time::Duration,
+) where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
+{
+    let _ = tokio::time::timeout(timeout, session.logout()).await;
+}
+
+async fn tls_handshake_with_timeout(
+    connector: &TlsConnector,
+    server_name: ServerName<'static>,
+    tcp: TcpStream,
+    timeout: std::time::Duration,
+) -> Result<TlsStream<TcpStream>> {
+    tokio::time::timeout(timeout, connector.connect(server_name, tcp))
+        .await
+        .map_err(|_| {
+            CoreError::Network(format!(
+                "imap tls handshake timed out after {}s",
+                timeout.as_secs_f64()
+            ))
+        })?
+        .map_err(|e| CoreError::Network(format!("imap tls handshake: {e}")))
+}
+
+async fn send_netease_id_with_timeout<T>(
+    session: &mut async_imap::Session<T>,
+    timeout: std::time::Duration,
+) where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
+{
+    let _ = tokio::time::timeout(
+        timeout,
+        session.run_command_and_check_ok(
+            r#"ID ("name" "Plume Mail" "version" "0.1.0" "vendor" "Plume")"#,
+        ),
+    )
+    .await;
+}
 
 fn shared_tls_connector() -> Result<TlsConnector> {
     static CONNECTOR: std::sync::OnceLock<TlsConnector> = std::sync::OnceLock::new();
@@ -82,13 +133,13 @@ impl ImapBackend {
         }
     }
 
-    async fn put_session(&self, mut session: async_imap::Session<TlsStream<TcpStream>>) {
+    async fn put_session(&self, session: async_imap::Session<TlsStream<TcpStream>>) {
         let mut guard = self.session.lock().await;
         if guard.is_none() {
             *guard = Some(session);
         } else {
             drop(guard);
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), session.logout()).await;
+            logout_with_timeout(session).await;
         }
     }
 
@@ -103,10 +154,9 @@ impl ImapBackend {
         let connector = shared_tls_connector()?;
         let server_name = ServerName::try_from(imap.host.clone())
             .map_err(|e| CoreError::Config(format!("invalid imap host '{}': {e}", imap.host)))?;
-        let tls_stream = connector
-            .connect(server_name, tcp)
-            .await
-            .map_err(|e| CoreError::Network(format!("imap tls handshake: {e}")))?;
+        let tls_stream =
+            tls_handshake_with_timeout(&connector, server_name, tcp, IMAP_TLS_HANDSHAKE_TIMEOUT)
+                .await?;
 
         let mut client = async_imap::Client::new(tls_stream);
         // RFC 3501 / async-imap requirement: consume the initial `* OK` server greeting BEFORE sending LOGIN.
@@ -158,11 +208,7 @@ impl ImapBackend {
             || host_lower.contains("126.com")
             || host_lower.contains("yeah.net")
         {
-            let _ = session
-                .run_command_and_check_ok(
-                    r#"ID ("name" "Plume Mail" "version" "0.1.0" "vendor" "Plume")"#,
-                )
-                .await;
+            send_netease_id_with_timeout(&mut session, IMAP_NETEASE_ID_TIMEOUT).await;
         }
         Ok(session)
     }
@@ -237,11 +283,11 @@ impl ImapBackend {
             return Ok(IdleEvent::Cancelled);
         }
 
-        let mut session = idle
+        let session = idle
             .done()
             .await
             .map_err(|e| CoreError::Protocol(format!("imap idle done: {e}")))?;
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(event)
     }
     async fn list_folders_on_session(
@@ -526,8 +572,8 @@ impl MailBackend for ImapBackend {
 
     async fn close(&self) {
         let session = { self.session.lock().await.take() };
-        if let Some(mut s) = session {
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), s.logout()).await;
+        if let Some(s) = session {
+            logout_with_timeout(s).await;
         }
     }
 
@@ -545,7 +591,7 @@ impl MailBackend for ImapBackend {
             .try_collect()
             .await
             .map_err(|e| CoreError::Protocol(format!("imap collect: {e}")))?;
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         let f = fetches
             .into_iter()
             .next()
@@ -682,7 +728,7 @@ impl MailBackend for ImapBackend {
             .uid_search(criteria)
             .await
             .map_err(|e| CoreError::Protocol(format!("imap uid_search: {e}")))?;
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         let mut list: Vec<u32> = uids.into_iter().collect();
         list.sort_unstable_by(|a, b| b.cmp(a));
         list.truncate(limit);
@@ -724,7 +770,7 @@ impl MailBackend for ImapBackend {
                 .map_err(|e| CoreError::Protocol(format!("imap uid_store: {e}")))?;
             let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
         }
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(())
     }
 
@@ -783,7 +829,7 @@ impl MailBackend for ImapBackend {
                 .map_err(|e| CoreError::Protocol(format!("imap expunge after copy: {e}")))?;
             let _: Vec<_> = expunge_stream.try_collect().await.unwrap_or_default();
         }
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(())
     }
 
@@ -813,7 +859,7 @@ impl MailBackend for ImapBackend {
             .await
             .map_err(|e| CoreError::Protocol(format!("imap expunge: {e}")))?;
         let _: Vec<_> = expunge_stream.try_collect().await.unwrap_or_default();
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(())
     }
 
@@ -858,7 +904,7 @@ impl MailBackend for ImapBackend {
                 let _: Vec<_> = stream.try_collect().await.unwrap_or_default();
             }
         }
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(())
     }
 
@@ -929,7 +975,7 @@ impl MailBackend for ImapBackend {
                 let _: Vec<_> = exp.try_collect().await.unwrap_or_default();
             }
         }
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(MessageUid(final_uid))
     }
 
@@ -939,7 +985,7 @@ impl MailBackend for ImapBackend {
         let _ = session
             .append(&sent_folder, Some("(\\Seen)"), None, raw_rfc822)
             .await;
-        let _ = session.logout().await;
+        logout_with_timeout(session).await;
         Ok(())
     }
 
@@ -1710,5 +1756,84 @@ mod tests {
         assert!(sanitize_imap_message_id("<x@y\" OR ALL>").is_none());
         assert!(sanitize_imap_message_id("<x@y\r\nLOGOUT>").is_none());
         assert!(sanitize_imap_message_id("   ").is_none());
+    }
+
+    async fn open_mock_imap_session() -> (
+        async_imap::Session<tokio::io::DuplexStream>,
+        tokio::io::DuplexStream,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let server_task = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_io);
+            let mut reader = BufReader::new(read_half);
+            write_half
+                .write_all(b"* OK [CAPABILITY IMAP4rev1] Mock IMAP Ready\r\n")
+                .await
+                .unwrap();
+            let mut login_line = String::new();
+            reader.read_line(&mut login_line).await.unwrap();
+            let tag = login_line.split_whitespace().next().unwrap();
+            write_half
+                .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                .await
+                .unwrap();
+            reader.into_inner().unsplit(write_half)
+        });
+
+        let mut client = async_imap::Client::new(client_io);
+        client.read_response().await.unwrap();
+        let session = client.login("user@example.com", "secret").await.unwrap();
+        let server_io = server_task.await.unwrap();
+        (session, server_io)
+    }
+
+    #[tokio::test]
+    async fn logout_with_timeout_completes_when_server_stalls() {
+        let (session, _server_io) = open_mock_imap_session().await;
+        let started = std::time::Instant::now();
+        logout_with_timeout_duration(session, std::time::Duration::from_millis(50)).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "stalled LOGOUT must abort after timeout"
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_handshake_with_timeout_returns_network_error_on_stalled_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+
+        let tcp = TcpStream::connect(addr).await.unwrap();
+        let connector = shared_tls_connector().unwrap();
+        let server_name = ServerName::try_from("imap.example.com".to_owned()).unwrap();
+        let err = tls_handshake_with_timeout(
+            &connector,
+            server_name,
+            tcp,
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect_err("stalled TLS handshake must time out");
+        assert!(
+            matches!(err, CoreError::Network(ref msg) if msg.contains("timed out")),
+            "expected CoreError::Network timeout, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_netease_id_with_timeout_does_not_hang_on_stalled_server() {
+        let (mut session, _server_io) = open_mock_imap_session().await;
+        let started = std::time::Instant::now();
+        send_netease_id_with_timeout(&mut session, std::time::Duration::from_millis(50)).await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "stalled NetEase ID command must abort after timeout"
+        );
     }
 }

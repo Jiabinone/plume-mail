@@ -85,11 +85,92 @@ pub async fn serve_unix_socket(
 }
 
 #[cfg(unix)]
+const MAX_UNIX_RPC_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(unix)]
+enum BoundedLine {
+    Line(String),
+    TooLong,
+    InvalidUtf8,
+    Eof,
+}
+
+#[cfg(unix)]
+async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            return Ok(match String::from_utf8(buf) {
+                Ok(s) => BoundedLine::Line(s),
+                Err(_) => BoundedLine::InvalidUtf8,
+            });
+        }
+
+        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
+            if buf.len() + newline_pos > max_bytes {
+                reader.consume(newline_pos + 1);
+                return Ok(BoundedLine::TooLong);
+            }
+            buf.extend_from_slice(&available[..newline_pos]);
+            reader.consume(newline_pos + 1);
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            return Ok(match String::from_utf8(buf) {
+                Ok(s) => BoundedLine::Line(s),
+                Err(_) => BoundedLine::InvalidUtf8,
+            });
+        }
+
+        let len = available.len();
+        if buf.len() + len > max_bytes {
+            reader.consume(len);
+            return Ok(BoundedLine::TooLong);
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+}
+
+#[cfg(unix)]
 async fn handle_unix_client(state: Arc<DaemonState>, stream: tokio::net::UnixStream) {
     let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
 
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        let line = match read_bounded_line(&mut reader, MAX_UNIX_RPC_LINE_BYTES).await {
+            Ok(BoundedLine::Line(l)) => l,
+            Ok(BoundedLine::TooLong) => {
+                let err = RpcResponse::err(
+                    "",
+                    ERR_INVALID_REQUEST,
+                    format!(
+                        "request line exceeds maximum size of {} bytes",
+                        MAX_UNIX_RPC_LINE_BYTES
+                    ),
+                );
+                let _ = write_json_line(&mut writer, &err).await;
+                return;
+            }
+            Ok(BoundedLine::InvalidUtf8) => {
+                let err = RpcResponse::err("", ERR_INVALID_REQUEST, "invalid utf-8 in request");
+                if write_json_line(&mut writer, &err).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            Ok(BoundedLine::Eof) | Err(_) => return,
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -98,7 +179,9 @@ async fn handle_unix_client(state: Arc<DaemonState>, stream: tokio::net::UnixStr
             Ok(r) => r,
             Err(e) => {
                 let err = RpcResponse::err("", ERR_INVALID_REQUEST, format!("invalid json: {e}"));
-                let _ = write_json_line(&mut writer, &err).await;
+                if write_json_line(&mut writer, &err).await.is_err() {
+                    return;
+                }
                 continue;
             }
         };
@@ -111,6 +194,7 @@ async fn handle_unix_client(state: Arc<DaemonState>, stream: tokio::net::UnixStr
             let mut rx = state.events_tx.subscribe();
             let mut shutdown_rx = state.shutdown_tx.subscribe();
             let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(25));
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
@@ -360,5 +444,171 @@ async fn http_tempmail_inbound(
             Json(msg).into_response()
         }
         Err(e) => (StatusCode::NOT_FOUND, e.to_string()).into_response(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::{DaemonConfig, ServeMode, demo};
+    use plume_core::Vault;
+    use plume_store::Store;
+    use std::collections::{HashMap, HashSet};
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixStream;
+    use tokio::sync::{Mutex, broadcast, watch};
+
+    async fn spawn_test_unix_server() -> (Arc<DaemonState>, PathBuf, PathBuf, tokio::task::JoinHandle<()>) {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-srv-test-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let sock_path = dir.join("daemon.sock");
+        let store = Store::open_in_memory().unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(64);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: Some(sock_path.clone()),
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
+        });
+
+        let st = Arc::clone(&state);
+        let sp = sock_path.clone();
+        let handle = tokio::spawn(async move {
+            serve_unix_socket(st, sp).await.unwrap();
+        });
+
+        for _ in 0..50 {
+            if sock_path.exists() && UnixStream::connect(&sock_path).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        (state, dir, sock_path, handle)
+    }
+
+    #[tokio::test]
+    async fn unix_socket_roundtrip_and_malformed_json_recovery() {
+        let (state, dir, sock_path, handle) = spawn_test_unix_server().await;
+        let stream = UnixStream::connect(&sock_path).await.unwrap();
+        let (r, mut w) = stream.into_split();
+        let mut reader = BufReader::new(r);
+
+        w.write_all(b"{not-valid-json\n").await.unwrap();
+        w.flush().await.unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let err_resp: RpcResponse = serde_json::from_str(&line).unwrap();
+        assert_eq!(err_resp.error.unwrap().code, ERR_INVALID_REQUEST);
+
+        let ping = serde_json::to_string(&RpcRequest::new("ping", serde_json::json!({}))).unwrap();
+        w.write_all(format!("{ping}\n").as_bytes()).await.unwrap();
+        w.flush().await.unwrap();
+        line.clear();
+        reader.read_line(&mut line).await.unwrap();
+        let ok_resp: RpcResponse = serde_json::from_str(&line).unwrap();
+        assert!(ok_resp.error.is_none());
+        assert_eq!(ok_resp.result.unwrap()["pong"], true);
+
+        let _ = state.shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unix_socket_rejects_oversized_line_with_newline_and_closes() {
+        let (state, dir, sock_path, handle) = spawn_test_unix_server().await;
+        let stream = UnixStream::connect(&sock_path).await.unwrap();
+        let (r, mut w) = stream.into_split();
+        let mut reader = BufReader::new(r);
+
+        let mut oversized = vec![b'x'; 16 * 1024 * 1024 + 128];
+        oversized.push(b'\n');
+        w.write_all(&oversized).await.unwrap();
+        w.flush().await.unwrap();
+
+        let mut line = String::new();
+        let n = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+            .await
+            .expect("server must respond promptly to oversized line")
+            .unwrap();
+        assert!(n > 0);
+        let err_resp: RpcResponse = serde_json::from_str(&line).unwrap();
+        assert_eq!(err_resp.error.unwrap().code, ERR_INVALID_REQUEST);
+
+        line.clear();
+        let eof = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+            .await
+            .expect("server must close connection after oversized line")
+            .unwrap();
+        assert_eq!(eof, 0, "socket must be closed after oversized line error");
+
+        let _ = state.shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unix_socket_rejects_oversized_line_without_newline_and_closes() {
+        let (state, dir, sock_path, handle) = spawn_test_unix_server().await;
+        let stream = UnixStream::connect(&sock_path).await.unwrap();
+        let (r, mut w) = stream.into_split();
+        let mut reader = BufReader::new(r);
+
+        let oversized = vec![b'y'; 16 * 1024 * 1024 + 64 * 1024];
+        // Write concurrently while keeping write half open; bounded reader must reject without waiting for '\n'.
+        let writer_task = tokio::spawn(async move {
+            let _ = w.write_all(&oversized).await;
+            let _ = w.flush().await;
+            w
+        });
+
+        let mut line = String::new();
+        let n = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+            .await
+            .expect("server must reject oversized unterminated line without waiting for newline")
+            .unwrap();
+        assert!(n > 0);
+        let err_resp: RpcResponse = serde_json::from_str(&line).unwrap();
+        assert_eq!(err_resp.error.unwrap().code, ERR_INVALID_REQUEST);
+
+        line.clear();
+        let eof = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+            .await
+            .expect("server must close connection after oversized unterminated line")
+            .unwrap();
+        assert_eq!(eof, 0);
+
+        writer_task.abort();
+
+        let _ = state.shutdown_tx.send(true);
+        let _ = handle.await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

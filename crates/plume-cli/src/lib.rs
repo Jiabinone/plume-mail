@@ -362,7 +362,10 @@ pub async fn run_cli(args: CliArgs) -> i32 {
 
     if let Some(err) = resp.error {
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&err).unwrap());
+            match format_pretty_json(&err) {
+                Ok(s) => println!("{s}"),
+                Err(e) => eprintln!("rpc error ({}): {} ({e})", err.code, err.message),
+            }
         } else {
             eprintln!("rpc error ({}): {}", err.code, err.message);
         }
@@ -404,11 +407,24 @@ pub async fn run_cli(args: CliArgs) -> i32 {
     }
 
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        match format_pretty_json(&result) {
+            Ok(s) => println!("{s}"),
+            Err(e) => return emit_cli_error(true, ExitCode::RemoteError as i32, &e),
+        }
     } else {
         print_human(&args.command, &result);
     }
     ExitCode::Ok as i32
+}
+
+fn format_pretty_json<T: Serialize>(val: &T) -> Result<String, String> {
+    serde_json::to_string_pretty(val).map_err(|e| format!("serialize json output: {e}"))
+}
+
+fn rpc_req<T: Serialize>(method: &str, params: T) -> Result<RpcRequest, String> {
+    let val =
+        serde_json::to_value(params).map_err(|e| format!("serialize {method} params: {e}"))?;
+    Ok(RpcRequest::new(method, val))
 }
 
 fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
@@ -446,45 +462,42 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 limit: *limit,
                 offset: 0,
             };
-            RpcRequest::new("messages.list", serde_json::to_value(params).unwrap())
+            rpc_req("messages.list", params)?
         }
         CliCommand::Read {
             message_id,
             allow_remote,
-        } => RpcRequest::new(
+        } => rpc_req(
             "messages.read",
-            serde_json::to_value(MessageReadParams {
+            MessageReadParams {
                 message_id: MessageId::new(message_id),
                 allow_remote: *allow_remote,
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Search {
             query,
             account,
             remote,
             limit,
-        } => RpcRequest::new(
+        } => rpc_req(
             "messages.search",
-            serde_json::to_value(MessageSearchParams {
+            MessageSearchParams {
                 query: query.clone(),
                 account_id: account.as_deref().map(AccountId::new),
                 folder: None,
                 remote: *remote,
                 limit: *limit,
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Download {
             message_id, part, ..
-        } => RpcRequest::new(
+        } => rpc_req(
             "attachments.download",
-            serde_json::to_value(AttachmentDownloadParams {
+            AttachmentDownloadParams {
                 message_id: MessageId::new(message_id),
                 part_id: part.clone(),
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Send {
             account,
             idempotency_key,
@@ -513,29 +526,27 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 follow_up_after_secs: None,
                 draft_uid: None,
             };
-            RpcRequest::new("send.enqueue", serde_json::to_value(req).unwrap())
+            rpc_req("send.enqueue", req)?
         }
-        CliCommand::CancelSend { outbox_id } => RpcRequest::new(
+        CliCommand::CancelSend { outbox_id } => rpc_req(
             "send.cancel",
-            serde_json::to_value(OutboxCancelParams {
+            OutboxCancelParams {
                 outbox_id: OutboxId::new(outbox_id),
-            })
-            .unwrap(),
-        ),
-        CliCommand::Outbox { pending_only } => RpcRequest::new(
+            },
+        )?,
+        CliCommand::Outbox { pending_only } => rpc_req(
             "outbox.list",
-            serde_json::to_value(OutboxListParams {
+            OutboxListParams {
                 pending_only: *pending_only,
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Flag {
             message_id,
             read,
             starred,
-        } => RpcRequest::new(
+        } => rpc_req(
             "messages.set_flags",
-            serde_json::to_value(MessageFlagsParams {
+            MessageFlagsParams {
                 message_id: MessageId::new(message_id),
                 flags: MessageFlagsUpdate {
                     read: *read,
@@ -543,47 +554,42 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                     needs_reply: None,
                     pinned: None,
                 },
-            })
-            .unwrap(),
-        ),
-        CliCommand::Move { message_id, to } => RpcRequest::new(
+            },
+        )?,
+        CliCommand::Move { message_id, to } => rpc_req(
             "messages.move",
-            serde_json::to_value(MessageMoveParams {
+            MessageMoveParams {
                 message_id: MessageId::new(message_id),
                 to_folder: FolderPath::new(to),
-            })
-            .unwrap(),
-        ),
-        CliCommand::Delete { message_id } => RpcRequest::new(
+            },
+        )?,
+        CliCommand::Delete { message_id } => rpc_req(
             "messages.delete",
-            serde_json::to_value(MessageIdParams {
+            MessageIdParams {
                 message_id: MessageId::new(message_id),
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Snooze {
             message_id,
             until_ts,
             cancel,
         } => {
             if *cancel {
-                RpcRequest::new(
+                rpc_req(
                     "snooze.cancel",
-                    serde_json::to_value(MessageIdParams {
+                    MessageIdParams {
                         message_id: MessageId::new(message_id),
-                    })
-                    .unwrap(),
-                )
+                    },
+                )?
             } else {
                 let ts = until_ts.ok_or_else(|| "provide --until-ts or --cancel".to_owned())?;
-                RpcRequest::new(
+                rpc_req(
                     "snooze.set",
-                    serde_json::to_value(SnoozeSetParams {
+                    SnoozeSetParams {
                         message_id: MessageId::new(message_id),
                         until_ts: ts,
-                    })
-                    .unwrap(),
-                )
+                    },
+                )?
             }
         }
         CliCommand::Followup {
@@ -592,23 +598,21 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
             dismiss,
         } => {
             if *dismiss {
-                RpcRequest::new(
+                rpc_req(
                     "followup.dismiss",
-                    serde_json::to_value(MessageIdParams {
+                    MessageIdParams {
                         message_id: MessageId::new(message_id),
-                    })
-                    .unwrap(),
-                )
+                    },
+                )?
             } else {
                 let ts = at_ts.ok_or_else(|| "provide --at-ts or --dismiss".to_owned())?;
-                RpcRequest::new(
+                rpc_req(
                     "followup.set",
-                    serde_json::to_value(FollowUpSetParams {
+                    FollowUpSetParams {
                         message_id: MessageId::new(message_id),
                         remind_at_ts: ts,
-                    })
-                    .unwrap(),
-                )
+                    },
+                )?
             }
         }
         CliCommand::Otp => RpcRequest::new("otp.list", json!({})),
@@ -619,83 +623,75 @@ fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
                 prefix,
                 note,
                 ttl_secs,
-            } => RpcRequest::new(
+            } => rpc_req(
                 "tempmail.create",
-                serde_json::to_value(TempAliasCreateParams {
+                TempAliasCreateParams {
                     domain: domain.clone(),
                     prefix: prefix.clone(),
                     note: note.clone(),
                     ttl_secs: *ttl_secs,
-                })
-                .unwrap(),
-            ),
-            TempMailAction::Delete { alias_id } => RpcRequest::new(
+                },
+            )?,
+            TempMailAction::Delete { alias_id } => rpc_req(
                 "tempmail.delete",
-                serde_json::to_value(TempAliasIdParams {
+                TempAliasIdParams {
                     alias_id: AliasId::new(alias_id),
-                })
-                .unwrap(),
-            ),
-            TempMailAction::Messages { alias_id } => RpcRequest::new(
+                },
+            )?,
+            TempMailAction::Messages { alias_id } => rpc_req(
                 "tempmail.messages",
-                serde_json::to_value(TempAliasIdParams {
+                TempAliasIdParams {
                     alias_id: AliasId::new(alias_id),
-                })
-                .unwrap(),
-            ),
+                },
+            )?,
         },
         CliCommand::Ai { action } => match action {
-            AiAction::Summarize { message_id } => RpcRequest::new(
+            AiAction::Summarize { message_id } => rpc_req(
                 "ai.summarize",
-                serde_json::to_value(AiMessageParams {
+                AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
                     output_language: None,
                     instruction: None,
-                })
-                .unwrap(),
-            ),
-            AiAction::Translate { message_id, lang } => RpcRequest::new(
+                },
+            )?,
+            AiAction::Translate { message_id, lang } => rpc_req(
                 "ai.translate",
-                serde_json::to_value(AiMessageParams {
+                AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: Some(lang.clone()),
                     output_language: None,
                     instruction: None,
-                })
-                .unwrap(),
-            ),
-            AiAction::Todos { message_id } => RpcRequest::new(
+                },
+            )?,
+            AiAction::Todos { message_id } => rpc_req(
                 "ai.extract_todos",
-                serde_json::to_value(AiMessageParams {
+                AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
                     output_language: None,
                     instruction: None,
-                })
-                .unwrap(),
-            ),
+                },
+            )?,
             AiAction::Reply {
                 message_id,
                 instruction,
-            } => RpcRequest::new(
+            } => rpc_req(
                 "ai.draft_reply",
-                serde_json::to_value(AiMessageParams {
+                AiMessageParams {
                     message_id: MessageId::new(message_id),
                     target_language: None,
                     output_language: None,
                     instruction: instruction.clone(),
-                })
-                .unwrap(),
-            ),
+                },
+            )?,
         },
-        CliCommand::Sync { account } => RpcRequest::new(
+        CliCommand::Sync { account } => rpc_req(
             "accounts.sync_now",
-            serde_json::to_value(AccountIdParams {
+            AccountIdParams {
                 account_id: AccountId::new(account),
-            })
-            .unwrap(),
-        ),
+            },
+        )?,
         CliCommand::Watch
         | CliCommand::Auth { .. }
         | CliCommand::Export { .. }
@@ -716,7 +712,10 @@ fn emit_cli_error(json_mode: bool, code: i32, msg: &str) -> i32 {
 
 fn emit_cli_output<T: Serialize>(json_mode: bool, val: &T, human_fn: impl FnOnce(&T)) -> i32 {
     if json_mode {
-        println!("{}", serde_json::to_string_pretty(val).unwrap_or_default());
+        match format_pretty_json(val) {
+            Ok(s) => println!("{s}"),
+            Err(e) => return emit_cli_error(true, ExitCode::RemoteError as i32, &e),
+        }
     } else {
         human_fn(val);
     }
@@ -1219,7 +1218,8 @@ async fn send_rpc(args: &CliArgs, req: &RpcRequest) -> Result<RpcResponse, (i32,
                 )
             })?;
         let (r, mut w) = stream.into_split();
-        let mut line = serde_json::to_string(req).unwrap();
+        let mut line = serde_json::to_string(req)
+            .map_err(|e| (ExitCode::Usage as i32, format!("serialize rpc request: {e}")))?;
         line.push('\n');
         w.write_all(line.as_bytes())
             .await
@@ -1259,9 +1259,14 @@ async fn run_watch(args: &CliArgs) -> i32 {
         };
         let (r, mut w) = stream.into_split();
         let sub = RpcRequest::new("events.subscribe", json!({}));
-        let _ = w
-            .write_all(format!("{}\n", serde_json::to_string(&sub).unwrap()).as_bytes())
-            .await;
+        let Ok(payload) = serde_json::to_string(&sub) else {
+            eprintln!("error: failed to serialize subscribe request");
+            return ExitCode::RemoteError as i32;
+        };
+        if let Err(e) = w.write_all(format!("{payload}\n").as_bytes()).await {
+            eprintln!("error: failed writing subscribe request: {e}");
+            return ExitCode::DaemonUnreachable as i32;
+        }
         let mut lines = BufReader::new(r).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             println!("{line}");
@@ -1332,4 +1337,63 @@ async fn run_oauth_authorize(
 
 fn print_human(_cmd: &CliCommand, val: &Value) {
     println!("{}", serde_json::to_string_pretty(val).unwrap_or_default());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingSerialize;
+    impl Serialize for FailingSerialize {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(serde::ser::Error::custom("intentional cli serialization failure"))
+        }
+    }
+
+    #[test]
+    fn rpc_req_and_format_pretty_json_propagate_serialization_errors() {
+        let err = rpc_req("messages.list", FailingSerialize)
+            .expect_err("failing Serialize must return Err instead of panicking");
+        assert!(err.contains("intentional cli serialization failure"));
+
+        let json_err = format_pretty_json(&FailingSerialize)
+            .expect_err("failing Serialize must return Err instead of panicking");
+        assert!(json_err.contains("intentional cli serialization failure"));
+
+        let ok = rpc_req("ping", json!({ "n": 1 })).unwrap();
+        assert_eq!(ok.method, "ping");
+        assert_eq!(ok.params["n"], 1);
+    }
+
+    #[test]
+    fn build_rpc_request_builds_valid_requests_without_panicking() {
+        let list = build_rpc_request(&CliCommand::List {
+            account: None,
+            folder: None,
+            smart: Some("unified_inbox".to_owned()),
+            unread: true,
+            limit: 10,
+        })
+        .unwrap();
+        assert_eq!(list.method, "messages.list");
+
+        let bad_smart = build_rpc_request(&CliCommand::List {
+            account: None,
+            folder: None,
+            smart: Some("does-not-exist".to_owned()),
+            unread: false,
+            limit: 10,
+        });
+        assert!(bad_smart.is_err());
+
+        let snooze_err = build_rpc_request(&CliCommand::Snooze {
+            message_id: "m1".to_owned(),
+            until_ts: None,
+            cancel: false,
+        });
+        assert!(snooze_err.is_err());
+    }
 }

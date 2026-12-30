@@ -128,8 +128,7 @@ impl GmailBackend {
                         format!("read attachment '{}': {e}", att.filename),
                     ))
                 })?;
-                let ct = ContentType::parse(&att.content_type)
-                    .unwrap_or_else(|_| ContentType::parse("application/octet-stream").unwrap());
+                let ct = parse_attachment_content_type(&att.content_type)?;
                 mixed = mixed.singlepart(Attachment::new(att.filename.clone()).body(bytes, ct));
             }
             builder
@@ -138,6 +137,14 @@ impl GmailBackend {
         };
 
         Ok(message.formatted())
+    }
+}
+
+fn parse_attachment_content_type(raw: &str) -> Result<ContentType> {
+    match ContentType::parse(raw) {
+        Ok(ct) => Ok(ct),
+        Err(_) => ContentType::parse("application/octet-stream")
+            .map_err(|e| CoreError::Protocol(format!("parse fallback content type: {e}"))),
     }
 }
 
@@ -1714,5 +1721,58 @@ mod tests {
             .expect("POST /messages/m-sys-1/modify should be called after 409 recovery");
         assert_eq!(modify_req["addLabelIds"], serde_json::json!(["Label_fin"]));
         assert_eq!(modify_req["removeLabelIds"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn build_raw_mime_falls_back_to_octet_stream_on_invalid_attachment_mime() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let tmp_path = std::env::temp_dir().join(format!("plume-gmail-bad-mime-{short}.bin"));
+        std::fs::write(&tmp_path, b"raw-bytes").unwrap();
+
+        let acct = AccountConfig {
+            id: AccountId::new("gmail"),
+            display_name: "Gmail".to_owned(),
+            email: EmailAddress::new(Some("Jiabin".to_owned()), "me@gmail.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::GmailApi,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend = GmailBackend::new(acct, SecretValue::new("tok")).unwrap();
+        let req = SendRequest {
+            account_id: AccountId::new("gmail"),
+            idempotency_key: "k-bad-mime".to_owned(),
+            to: vec![EmailAddress::new(None, "bob@example.com")],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Fallback MIME".to_owned(),
+            text_body: "Body".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![plume_core::OutboxAttachmentRef {
+                upload_id: "u1".to_owned(),
+                filename: "blob.bin".to_owned(),
+                content_type: "invalid///mime;type".to_owned(),
+                path: tmp_path.display().to_string(),
+            }],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+        };
+
+        let raw = backend.build_raw_mime(&req).unwrap();
+        let raw_str = String::from_utf8(raw).unwrap();
+        assert!(raw_str.contains("Content-Type: application/octet-stream"));
+        assert!(raw_str.contains("filename=\"blob.bin\""));
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

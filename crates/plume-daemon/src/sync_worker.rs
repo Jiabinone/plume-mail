@@ -12,9 +12,17 @@ use tokio::time::{Duration, sleep};
 struct WorkerSignature {
     enabled: bool,
     protocol: AccountProtocol,
+    email: String,
     imap_host: Option<String>,
     imap_port: Option<u16>,
+    imap_tls: Option<bool>,
+    imap_starttls: Option<bool>,
+    imap_use_xoauth2: Option<bool>,
     imap_user: Option<String>,
+    jmap_session_url: Option<String>,
+    oauth_provider: Option<String>,
+    oauth_client_id: Option<String>,
+    oauth_token_file: Option<String>,
     proxy: Option<String>,
     imap_idle_enabled: bool,
     background_sync_interval_secs: u64,
@@ -25,9 +33,17 @@ impl WorkerSignature {
         Self {
             enabled: cfg.enabled,
             protocol: cfg.protocol,
+            email: cfg.email.address.clone(),
             imap_host: cfg.imap.as_ref().map(|i| i.host.clone()),
             imap_port: cfg.imap.as_ref().map(|i| i.port),
+            imap_tls: cfg.imap.as_ref().map(|i| i.tls),
+            imap_starttls: cfg.imap.as_ref().map(|i| i.starttls),
+            imap_use_xoauth2: cfg.imap.as_ref().map(|i| i.use_xoauth2),
             imap_user: cfg.imap.as_ref().and_then(|i| i.username.clone()),
+            jmap_session_url: cfg.jmap_session_url.clone(),
+            oauth_provider: cfg.oauth.as_ref().map(|o| o.provider.clone()),
+            oauth_client_id: cfg.oauth.as_ref().map(|o| o.client_id.clone()),
+            oauth_token_file: cfg.oauth.as_ref().map(|o| o.token_file.clone()),
             proxy: cfg.proxy.clone(),
             imap_idle_enabled,
             background_sync_interval_secs: interval_secs,
@@ -326,5 +342,95 @@ async fn sleep_interruptible(
         _ = sleep(Duration::from_secs(secs)) => true,
         _ = cancel_rx.changed() => !*cancel_rx.borrow(),
         _ = shutdown_rx.changed() => !*shutdown_rx.borrow(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plume_core::{AccountColor, EmailAddress, ImapConfig, OAuthAccountConfig};
+
+    fn sample_account_config() -> AccountConfig {
+        AccountConfig {
+            id: AccountId::new("acct-1"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(None, "alice@example.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: Some(ImapConfig {
+                host: "imap.example.com".to_owned(),
+                port: 993,
+                tls: true,
+                starttls: false,
+                username: Some("alice@example.com".to_owned()),
+                use_xoauth2: false,
+            }),
+            smtp: None,
+            jmap_session_url: Some("https://jmap.example.com/.well-known/jmap".to_owned()),
+            oauth: Some(OAuthAccountConfig {
+                provider: "google".to_owned(),
+                client_id: "cid-1".to_owned(),
+                client_secret_key: None,
+                token_file: "/tmp/token.json".to_owned(),
+            }),
+            secret: None,
+            signature: None,
+        }
+    }
+
+    #[test]
+    fn worker_signature_detects_tls_jmap_and_oauth_changes() {
+        let base = sample_account_config();
+        let base_sig = WorkerSignature::from_config(&base, true, 120);
+
+        let mut tls_changed = base.clone();
+        tls_changed.imap.as_mut().unwrap().tls = false;
+        tls_changed.imap.as_mut().unwrap().starttls = true;
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&tls_changed, true, 120),
+            "IMAP TLS/STARTTLS change must change WorkerSignature"
+        );
+
+        let mut xoauth_changed = base.clone();
+        xoauth_changed.imap.as_mut().unwrap().use_xoauth2 = true;
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&xoauth_changed, true, 120),
+            "IMAP use_xoauth2 change must change WorkerSignature"
+        );
+
+        let mut jmap_changed = base.clone();
+        jmap_changed.jmap_session_url = Some("https://jmap2.example.com/session".to_owned());
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&jmap_changed, true, 120),
+            "JMAP session URL change must change WorkerSignature"
+        );
+
+        let mut oauth_provider_changed = base.clone();
+        oauth_provider_changed.oauth.as_mut().unwrap().provider = "microsoft".to_owned();
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&oauth_provider_changed, true, 120),
+            "OAuth provider change must change WorkerSignature"
+        );
+
+        let mut email_changed = base.clone();
+        email_changed.email = EmailAddress::new(None, "alice+new@example.com");
+        assert_ne!(
+            base_sig,
+            WorkerSignature::from_config(&email_changed, true, 120),
+            "Account email change must change WorkerSignature"
+        );
+
+        assert_eq!(
+            base_sig,
+            WorkerSignature::from_config(&base, true, 120),
+            "identical config must produce identical WorkerSignature"
+        );
     }
 }

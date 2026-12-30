@@ -58,6 +58,18 @@ fn parse_params<T: DeserializeOwned>(params: Value) -> Result<T, String> {
     serde_json::from_value(val).map_err(|e| format!("invalid params: {e}"))
 }
 
+fn serialize_rpc_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|e| format!("serialize response: {e}"))
+}
+
+fn ok_serialized<T: serde::Serialize>(id: impl Into<String>, value: T) -> RpcResponse {
+    let id = id.into();
+    match serialize_rpc_value(value) {
+        Ok(val) => RpcResponse::ok(id, val),
+        Err(msg) => RpcResponse::err(id, ERR_INTERNAL, msg),
+    }
+}
+
 fn map_store_err(id: &str, err: StoreError) -> RpcResponse {
     match err {
         StoreError::NotFound(m) => RpcResponse::err(id, ERR_NOT_FOUND, m),
@@ -445,14 +457,13 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 );
             }
 
-            RpcResponse::ok(
+            ok_serialized(
                 id,
-                serde_json::to_value(OAuthStartResult {
+                OAuthStartResult {
                     session_id,
                     authorize_url,
                     redirect_uri,
-                })
-                .unwrap(),
+                },
             )
         }
         "oauth.status" => {
@@ -503,14 +514,13 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 match resolve_account_secret(state, &effective_cfg).await {
                     Ok(s) => s,
                     Err(e) => {
-                        return RpcResponse::ok(
+                        return ok_serialized(
                             id,
-                            serde_json::to_value(AccountTestResult {
+                            AccountTestResult {
                                 ok: false,
                                 message: format!("Secret error: {e}"),
                                 folders_found: 0,
-                            })
-                            .unwrap(),
+                            },
                         );
                     }
                 }
@@ -520,34 +530,31 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     let list_res = backend.list_folders().await;
                     backend.close().await;
                     match list_res {
-                        Ok(folders) => RpcResponse::ok(
+                        Ok(folders) => ok_serialized(
                             id,
-                            serde_json::to_value(AccountTestResult {
+                            AccountTestResult {
                                 ok: true,
                                 message: format!("Connected successfully ({} folders)", folders.len()),
                                 folders_found: folders.len(),
-                            })
-                            .unwrap(),
+                            },
                         ),
-                        Err(e) => RpcResponse::ok(
+                        Err(e) => ok_serialized(
                             id,
-                            serde_json::to_value(AccountTestResult {
+                            AccountTestResult {
                                 ok: false,
                                 message: e.to_string(),
                                 folders_found: 0,
-                            })
-                            .unwrap(),
+                            },
                         ),
                     }
                 }
-                Err(e) => RpcResponse::ok(
+                Err(e) => ok_serialized(
                     id,
-                    serde_json::to_value(AccountTestResult {
+                    AccountTestResult {
                         ok: false,
                         message: e.to_string(),
                         folders_found: 0,
-                    })
-                    .unwrap(),
+                    },
                 ),
             }
         }
@@ -3922,7 +3929,8 @@ async fn handle_ai_rpc(
                     output_lang.as_deref(),
                 )
                 .await
-                .map(|r| serde_json::to_value(r).unwrap()),
+                .map_err(|e| e.to_string())
+                .and_then(serialize_rpc_value),
             "ai.translate" => {
                 let lang = p
                     .target_language
@@ -3930,13 +3938,13 @@ async fn handle_ai_rpc(
                 client
                     .translate(&detail.summary.subject, &detail.text_body, &lang)
                     .await
-                    .map(|(s, b)| {
-                        serde_json::to_value(AiTranslateResult {
+                    .map_err(|e| e.to_string())
+                    .and_then(|(s, b)| {
+                        serialize_rpc_value(AiTranslateResult {
                             target_language: lang,
                             translated_subject: s,
                             translated_body: b,
                         })
-                        .unwrap()
                     })
             }
             "ai.extract_todos" => client
@@ -3946,7 +3954,8 @@ async fn handle_ai_rpc(
                     output_lang.as_deref(),
                 )
                 .await
-                .map(|r| serde_json::to_value(r).unwrap()),
+                .map_err(|e| e.to_string())
+                .and_then(serialize_rpc_value),
             _ => client
                 .draft_reply(
                     &detail.summary.subject,
@@ -3956,12 +3965,12 @@ async fn handle_ai_rpc(
                     output_lang.as_deref(),
                 )
                 .await
-                .map(|(s, b)| {
-                    serde_json::to_value(AiDraftReplyResult {
+                .map_err(|e| e.to_string())
+                .and_then(|(s, b)| {
+                    serialize_rpc_value(AiDraftReplyResult {
                         subject: s,
                         body: b,
                     })
-                    .unwrap()
                 }),
         };
         return match result_val {
@@ -3974,7 +3983,7 @@ async fn handle_ai_rpc(
                 }
                 RpcResponse::ok(id, v)
             }
-            Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+            Err(e) => RpcResponse::err(id, ERR_INTERNAL, e),
         };
     }
 
@@ -3989,33 +3998,37 @@ async fn handle_ai_rpc(
                 .chain(detail.text_body.chars())
                 .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
         };
-        let val = match method {
+        return match method {
             "ai.summarize" => {
                 if is_cjk {
-                    serde_json::to_value(plume_core::AiSummaryResult {
-                        tldr: format!(
-                            "摘要：《{}》：{}",
-                            detail.summary.subject, detail.summary.snippet
-                        ),
-                        bullet_points: vec![
-                            format!("发件人：{}", detail.summary.from.display_label()),
-                            "在「设置 → AI 助手」配置 OpenAI 兼容接口即可启用实时大模型分析。"
-                                .to_owned(),
-                        ],
-                    })
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        plume_core::AiSummaryResult {
+                            tldr: format!(
+                                "摘要：《{}》：{}",
+                                detail.summary.subject, detail.summary.snippet
+                            ),
+                            bullet_points: vec![
+                                format!("发件人：{}", detail.summary.from.display_label()),
+                                "在「设置 → AI 助手」配置 OpenAI 兼容接口即可启用实时大模型分析。"
+                                    .to_owned(),
+                            ],
+                        },
+                    )
                 } else {
-                    serde_json::to_value(plume_core::AiSummaryResult {
-                        tldr: format!(
-                            "Summary of \"{}\": {}",
-                            detail.summary.subject, detail.summary.snippet
-                        ),
-                        bullet_points: vec![
-                            format!("Sender: {}", detail.summary.from.display_label()),
-                            "Configure your OpenAI-compatible API endpoint in Settings -> AI Assistant for live LLM analysis.".to_owned(),
-                        ],
-                    })
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        plume_core::AiSummaryResult {
+                            tldr: format!(
+                                "Summary of \"{}\": {}",
+                                detail.summary.subject, detail.summary.snippet
+                            ),
+                            bullet_points: vec![
+                                format!("Sender: {}", detail.summary.from.display_label()),
+                                "Configure your OpenAI-compatible API endpoint in Settings -> AI Assistant for live LLM analysis.".to_owned(),
+                            ],
+                        },
+                    )
                 }
             }
             "ai.translate" => {
@@ -4025,26 +4038,32 @@ async fn handle_ai_rpc(
                 } else {
                     "[Translated]"
                 };
-                serde_json::to_value(AiTranslateResult {
-                    target_language: target_lang,
-                    translated_subject: format!("{} {}", prefix, detail.summary.subject),
-                    translated_body: detail.text_body.clone(),
-                })
-                .unwrap()
+                ok_serialized(
+                    id,
+                    AiTranslateResult {
+                        target_language: target_lang,
+                        translated_subject: format!("{} {}", prefix, detail.summary.subject),
+                        translated_body: detail.text_body.clone(),
+                    },
+                )
             }
             "ai.extract_todos" => {
                 if is_cjk {
-                    serde_json::to_value(vec![plume_core::AiTodoItem {
-                        task: format!("审阅并回复《{}》", detail.summary.subject),
-                        due_hint: Some("今天 16:00".to_owned()),
-                    }])
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        vec![plume_core::AiTodoItem {
+                            task: format!("审阅并回复《{}》", detail.summary.subject),
+                            due_hint: Some("今天 16:00".to_owned()),
+                        }],
+                    )
                 } else {
-                    serde_json::to_value(vec![plume_core::AiTodoItem {
-                        task: format!("Review & respond to \"{}\"", detail.summary.subject),
-                        due_hint: Some("Today 16:00".to_owned()),
-                    }])
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        vec![plume_core::AiTodoItem {
+                            task: format!("Review & respond to \"{}\"", detail.summary.subject),
+                            due_hint: Some("Today 16:00".to_owned()),
+                        }],
+                    )
                 }
             }
             _ => {
@@ -4068,11 +4087,13 @@ async fn handle_ai_rpc(
                             detail.summary.subject
                         )
                     };
-                    serde_json::to_value(AiDraftReplyResult {
-                        subject: format!("Re: {}", detail.summary.subject),
-                        body,
-                    })
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        AiDraftReplyResult {
+                            subject: format!("Re: {}", detail.summary.subject),
+                            body,
+                        },
+                    )
                 } else {
                     let body = if let Some(instr) = instr_note {
                         format!(
@@ -4088,15 +4109,16 @@ async fn handle_ai_rpc(
                             detail.summary.subject
                         )
                     };
-                    serde_json::to_value(AiDraftReplyResult {
-                        subject: format!("Re: {}", detail.summary.subject),
-                        body,
-                    })
-                    .unwrap()
+                    ok_serialized(
+                        id,
+                        AiDraftReplyResult {
+                            subject: format!("Re: {}", detail.summary.subject),
+                            body,
+                        },
+                    )
                 }
             }
         };
-        return RpcResponse::ok(id, val);
     }
 
     RpcResponse::err(
@@ -8592,5 +8614,34 @@ mod offline_queue_tests {
         assert_eq!(del_resp.result.unwrap()["deleted"], true);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+    use serde::Serialize;
+
+    struct FailingSerialize;
+    impl Serialize for FailingSerialize {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(serde::ser::Error::custom("intentional serialization failure"))
+        }
+    }
+
+    #[test]
+    fn ok_serialized_returns_structured_internal_error_on_serialization_failure() {
+        let ok = ok_serialized("req-1", json!({ "ok": true }));
+        assert!(ok.error.is_none());
+        assert_eq!(ok.result.unwrap()["ok"], true);
+
+        let err = ok_serialized("req-2", FailingSerialize);
+        assert!(err.result.is_none());
+        let rpc_err = err.error.expect("failing Serialize must produce RpcError");
+        assert_eq!(rpc_err.code, ERR_INTERNAL);
+        assert!(rpc_err.message.contains("intentional serialization failure"));
     }
 }

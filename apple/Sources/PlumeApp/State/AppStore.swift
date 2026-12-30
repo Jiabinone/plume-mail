@@ -501,8 +501,10 @@ final class AppStore {
     }
     private var syncDismissTask: Task<Void, Never>? = nil
     private var errorDismissTask: Task<Void, Never>? = nil
+    private var copiedToastDismissTask: Task<Void, Never>? = nil
     private var sentDraftCache = BoundedCache<String, ComposeDraftState>(capacity: 32)
     private var loadMessagesGeneration: Int = 0
+    private var loadMessageDetailGeneration: Int = 0
     private var pinnedMessageIdForNextLoad: String? = nil
 
     private var eventTask: Task<Void, Never>?
@@ -720,15 +722,19 @@ final class AppStore {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         errorDismissTask?.cancel()
-        withAnimation(PlumeMotion.snappy) {
+        copiedToastDismissTask?.cancel()
+        copiedToastDismissTask = nil
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             copiedToastLabel = nil
             copiedToastValue = nil
             actionError = trimmed
         }
         errorDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard let self, !Task.isCancelled, self.actionError == trimmed else { return }
-            withAnimation(PlumeMotion.snappy) {
+            guard let self, !Task.isCancelled else { return }
+            defer { self.errorDismissTask = nil }
+            guard self.actionError == trimmed else { return }
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: self.shouldReduceMotion) {
                 self.actionError = nil
             }
         }
@@ -737,7 +743,7 @@ final class AppStore {
     func dismissError() {
         errorDismissTask?.cancel()
         errorDismissTask = nil
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             actionError = nil
         }
     }
@@ -1181,7 +1187,7 @@ final class AppStore {
         guard !isBatchSyncingAll, !syncingAccountIds.contains(id) else { return }
         syncDismissTask?.cancel()
         let acctLabel = accounts.first(where: { $0.id == id })?.displayName
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             syncingAccountIds.insert(id)
             syncActivity = SyncActivityState(
                 phase: .syncing,
@@ -1198,7 +1204,7 @@ final class AppStore {
             let synced = try await client.syncAccount(id: id)
             await refreshAll()
             let finalSteps = max(syncActivity?.totalSteps ?? 1, 1)
-            withAnimation(PlumeMotion.standard) {
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
                 syncingAccountIds.remove(id)
                 syncActivity = SyncActivityState(
                     phase: .completed(newCount: synced),
@@ -1213,7 +1219,7 @@ final class AppStore {
             }
             scheduleSyncActivityDismiss(afterSeconds: 2.4)
         } catch {
-            withAnimation(PlumeMotion.standard) {
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
                 syncingAccountIds.remove(id)
                 syncActivity = SyncActivityState(
                     phase: .failed(message: error.localizedDescription),
@@ -1250,7 +1256,7 @@ final class AppStore {
         syncDismissTask?.cancel()
 
         if targetAccounts.isEmpty || !isConnected {
-            withAnimation(PlumeMotion.snappy) {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                 syncActivity = SyncActivityState(
                     phase: .syncing,
                     accountId: nil,
@@ -1263,7 +1269,7 @@ final class AppStore {
                 )
             }
             await refreshAll()
-            withAnimation(PlumeMotion.standard) {
+            PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
                 if isConnected {
                     syncActivity = SyncActivityState(
                         phase: .completed(newCount: 0),
@@ -1318,7 +1324,7 @@ final class AppStore {
             }
         }
 
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             for acct in targetAccounts {
                 syncingAccountIds.insert(acct.id)
             }
@@ -1374,7 +1380,7 @@ final class AppStore {
                 batchCompletedAccountIds.insert(outcome.id)
                 batchAccountProgress[outcome.id] = 1.0
                 let avgFraction = batchAccountProgress.values.reduce(0, +) / Double(max(totalCount, 1))
-                withAnimation(.easeOut(duration: 0.22)) {
+                PlumeMotion.perform(Animation.easeOut(duration: 0.22), reduceMotion: shouldReduceMotion) {
                     syncingAccountIds.remove(outcome.id)
                     if var current = syncActivity, current.phase == .syncing {
                         current.completedSteps = batchCompletedAccountIds.count
@@ -1394,7 +1400,7 @@ final class AppStore {
             .joined(separator: "\n")
         let failedIds = failures.map(\.id)
 
-        withAnimation(PlumeMotion.standard) {
+        PlumeMotion.perform(PlumeMotion.standard, reduceMotion: shouldReduceMotion) {
             if failures.isEmpty {
                 syncActivity = SyncActivityState(
                     phase: .completed(newCount: totalSynced),
@@ -1443,15 +1449,59 @@ final class AppStore {
     private func scheduleSyncActivityDismiss(afterSeconds seconds: Double) {
         syncDismissTask?.cancel()
         let nanos = UInt64(seconds * 1_000_000_000)
-        syncDismissTask = Task {
+        syncDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: nanos)
-            guard !Task.isCancelled else { return }
-            if syncActivity?.phase != .syncing {
-                withAnimation(PlumeMotion.standard) {
-                    syncActivity = nil
+            guard let self, !Task.isCancelled else { return }
+            defer { self.syncDismissTask = nil }
+            if self.syncActivity?.phase != .syncing {
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: self.shouldReduceMotion) {
+                    self.syncActivity = nil
                 }
             }
         }
+    }
+
+    var hasActiveTransientTimerTasks: Bool {
+        pendingMarkReadTask != nil
+            || autoSummarizeTask != nil
+            || autoTranslateTask != nil
+            || triageUndoDismissTask != nil
+            || syncDismissTask != nil
+            || errorDismissTask != nil
+            || copiedToastDismissTask != nil
+    }
+
+    func cancelTransientTimerTasks() {
+        pendingMarkReadTask?.cancel()
+        pendingMarkReadTask = nil
+        pendingMarkReadMessageId = nil
+
+        autoSummarizeTask?.cancel()
+        autoSummarizeTask = nil
+
+        autoTranslateTask?.cancel()
+        autoTranslateTask = nil
+
+        triageUndoDismissTask?.cancel()
+        triageUndoDismissTask = nil
+
+        syncDismissTask?.cancel()
+        syncDismissTask = nil
+
+        errorDismissTask?.cancel()
+        errorDismissTask = nil
+
+        copiedToastDismissTask?.cancel()
+        copiedToastDismissTask = nil
+    }
+
+    func disconnect() {
+        isConnected = false
+        eventTask?.cancel()
+        eventTask = nil
+        cancelTransientTimerTasks()
+        loadMessagesGeneration += 1
+        loadMessageDetailGeneration += 1
     }
 
     func setAppearance(_ appearance: AppAppearance) {
@@ -1687,6 +1737,7 @@ final class AppStore {
         appliedRemoteBaseURL = remoteBaseURL
         appliedRemoteToken = remoteToken
 
+        disconnect()
         if connectionMode == "remote", let url = URL(string: remoteBaseURL) {
             await client.updateConfig(.remoteHTTP(baseURL: url, token: remoteToken))
         } else {
@@ -1972,7 +2023,7 @@ final class AppStore {
             }
             await loadMessages()
         } catch {
-            isConnected = false
+            disconnect()
             statusError = error.localizedDescription
         }
     }
@@ -2195,6 +2246,8 @@ final class AppStore {
     }
 
     func loadMessageDetail(id: String, allowRemote: Bool) async {
+        loadMessageDetailGeneration += 1
+        let generation = loadMessageDetailGeneration
         let switchedMessage = selectedDetail?.summary.id != id
         if pendingMarkReadMessageId != id {
             pendingMarkReadTask?.cancel()
@@ -2230,7 +2283,7 @@ final class AppStore {
 
         do {
             var detail = try await client.readMessage(id: id, allowRemote: allowRemote)
-            guard selectedMessageId == id else { return }
+            guard generation == loadMessageDetailGeneration, selectedMessageId == id else { return }
             if markAsReadDelay == .immediate {
                 if cachedUnread != nil {
                     detail.summary.isRead = true
@@ -2248,10 +2301,11 @@ final class AppStore {
                 threadMessages = []
             }
             let fetchedThread = (try? await client.getThread(messageId: id)) ?? []
-            guard selectedMessageId == id else { return }
+            guard generation == loadMessageDetailGeneration, selectedMessageId == id else { return }
             threadMessages = fetchedThread
             if !detail.summary.isDraft,
                !showTranslationBar,
+               generation == loadMessageDetailGeneration,
                selectedMessageId == id {
                 let sample = detail.summary.subject + "\n" + (detail.textBody.isEmpty ? (detail.sanitizedHtml ?? "") : detail.textBody)
                 let nativeTarget = defaultTranslationTarget
@@ -2269,6 +2323,7 @@ final class AppStore {
                         try? await Task.sleep(nanoseconds: 180_000_000)
                         guard let self,
                               !Task.isCancelled,
+                              self.loadMessageDetailGeneration == generation,
                               self.selectedMessageId == id,
                               !self.showTranslationBar,
                               let currentDetail = self.selectedDetail,
@@ -2288,11 +2343,13 @@ final class AppStore {
                settings.ai.autoSummarize,
                !detail.summary.isDraft,
                aiSummary == nil,
+               generation == loadMessageDetailGeneration,
                selectedMessageId == id {
                 autoSummarizeTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     guard let self,
                           !Task.isCancelled,
+                          self.loadMessageDetailGeneration == generation,
                           self.selectedMessageId == id,
                           self.settings.ai.enabled,
                           self.settings.ai.autoSummarize else {
@@ -2305,6 +2362,7 @@ final class AppStore {
                 }
             }
         } catch {
+            guard generation == loadMessageDetailGeneration, selectedMessageId == id else { return }
             statusError = error.localizedDescription
             if isConnected {
                 showError(error.localizedDescription)
@@ -2346,16 +2404,23 @@ final class AppStore {
     func copyWithToast(value: String, label: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
+        presentToast(label: label, value: value)
+    }
+
+    private func presentToast(label: String, value: String) {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             copiedToastLabel = label
             copiedToastValue = value
         }
-        Task {
+        copiedToastDismissTask?.cancel()
+        copiedToastDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
-            if copiedToastValue == value && copiedToastLabel == label {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
-                    copiedToastLabel = nil
-                    copiedToastValue = nil
+            guard let self, !Task.isCancelled else { return }
+            defer { self.copiedToastDismissTask = nil }
+            if self.copiedToastValue == value && self.copiedToastLabel == label {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: self.shouldReduceMotion) {
+                    self.copiedToastLabel = nil
+                    self.copiedToastValue = nil
                 }
             }
         }
@@ -2590,7 +2655,7 @@ final class AppStore {
         let wasSelected = selectedMessageId == msg.id || selectedMessageIds.contains(msg.id)
 
         if viewingStarred && !newStarred {
-            withAnimation(PlumeMotion.snappy) {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                 messages.removeAll { $0.id == msg.id }
             }
             if wasSelected {
@@ -2620,7 +2685,7 @@ final class AppStore {
             await refreshCounts()
         } catch {
             if viewingStarred && !newStarred {
-                withAnimation(PlumeMotion.snappy) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                     if !messages.contains(where: { $0.id == msg.id }) {
                         let insertAt = min(removedIndex ?? 0, messages.count)
                         messages.insert(msg, at: insertAt)
@@ -2893,19 +2958,7 @@ final class AppStore {
     }
 
     func showActionToast(_ label: String) {
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
-            copiedToastLabel = label
-            copiedToastValue = ""
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            if copiedToastLabel == label && copiedToastValue == "" {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
-                    copiedToastLabel = nil
-                    copiedToastValue = nil
-                }
-            }
-        }
+        presentToast(label: label, value: "")
     }
 
     private func optimisticallyRemove(ids: Set<String>) -> [(index: Int, message: MessageSummary)] {
@@ -2920,7 +2973,7 @@ final class AppStore {
         let affectedSelection = (selectedMessageId.map { ids.contains($0) } ?? false)
             || !selectedMessageIds.isDisjoint(with: ids)
 
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             messages.removeAll { ids.contains($0.id) }
             recentUnreadMessages.removeAll { ids.contains($0.id) }
             // Optimistically decrement sidebar folder & account counts so badges react in 0ms.
@@ -2964,7 +3017,7 @@ final class AppStore {
     private func rollbackRemoved(_ removed: [(index: Int, message: MessageSummary)]) {
         guard !removed.isEmpty else { return }
         let sorted = removed.sorted(by: { $0.index < $1.index })
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             for entry in sorted {
                 if !messages.contains(where: { $0.id == entry.message.id }) {
                     let insertAt = min(entry.index, messages.count)
@@ -3217,7 +3270,7 @@ final class AppStore {
         let previousDetail = selectedDetail
         let previousFolders = folders
 
-        withAnimation(PlumeMotion.snappy) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
             messages = []
             selectSingleMessage(nil)
             selectedDetail = nil
@@ -3244,7 +3297,7 @@ final class AppStore {
             _ = try await client.emptyTrash(accountId: accountId)
             await refreshCounts()
         } catch {
-            withAnimation(PlumeMotion.snappy) {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                 messages = previousMessages
                 selectedMessageIds = previousSelection
                 selectedMessageId = previousSelection.count == 1 ? previousSelection.first : nil
@@ -5279,10 +5332,12 @@ final class AppStore {
 
     private func startEventLoop() {
         eventTask?.cancel()
-        eventTask = Task {
-            let stream = await client.subscribeEvents()
+        let apiClient = self.client
+        eventTask = Task { [weak self] in
+            let stream = await apiClient.subscribeEvents()
             for await event in stream {
-                handleEvent(event)
+                guard let self, !Task.isCancelled else { break }
+                self.handleEvent(event)
             }
         }
     }
@@ -5346,7 +5401,7 @@ final class AppStore {
             }
             if state == .syncing {
                 syncDismissTask?.cancel()
-                withAnimation(PlumeMotion.snappy) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
                     syncingAccountIds.insert(accountId)
                     if !isBatchSyncingAll, syncActivity == nil || syncActivity?.phase != .syncing {
                         syncActivity = SyncActivityState(
@@ -5381,7 +5436,7 @@ final class AppStore {
                         : min(1.0, Double(completed) / Double(total))
                     batchAccountProgress[accountId] = max(batchAccountProgress[accountId] ?? 0, computedFraction)
                     let avgFraction = batchAccountProgress.values.reduce(0, +) / Double(max(batchTargetAccountIds.count, 1))
-                    withAnimation(.easeOut(duration: 0.22)) {
+                    PlumeMotion.perform(Animation.easeOut(duration: 0.22), reduceMotion: shouldReduceMotion) {
                         if var current = syncActivity, current.phase == .syncing {
                             current.progressFraction = max(current.progressFraction, min(0.98, avgFraction))
                             syncActivity = current
@@ -5420,7 +5475,7 @@ final class AppStore {
             let sameAccount = syncActivity?.accountId == accountId && syncActivity?.phase == .syncing
             let nextFraction = sameAccount ? max(syncActivity?.progressFraction ?? 0, computedFraction) : computedFraction
             syncDismissTask?.cancel()
-            withAnimation(.easeOut(duration: 0.22)) {
+            PlumeMotion.perform(Animation.easeOut(duration: 0.22), reduceMotion: shouldReduceMotion) {
                 syncingAccountIds.insert(accountId)
                 syncActivity = SyncActivityState(
                     phase: .syncing,

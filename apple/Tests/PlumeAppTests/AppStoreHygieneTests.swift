@@ -1,0 +1,457 @@
+import Darwin
+import Foundation
+import Testing
+import PlumeModels
+import PlumeClient
+@testable import PlumeApp
+
+@MainActor
+private func triggerOfflineSyncAndReturnWeakStore() async -> WeakBox<AppStore> {
+    let store = await makeTestStore(socketPath: "/tmp/plume-nonexistent-\(UUID().uuidString).sock")
+    store.isConnected = false
+    await store.syncAllAccounts()
+    #expect(store.syncActivity != nil)
+    return WeakBox(store)
+}
+
+private final class WeakBox<T: AnyObject>: @unchecked Sendable {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
+}
+
+private func makeHygieneTestSocketPath(_ label: String) -> String {
+    "/tmp/plume-hygiene-\(label)-\(UUID().uuidString.prefix(8)).sock"
+}
+
+private func bindHygieneUnixSocket(at path: String) throws -> Int32 {
+    unlink(path)
+    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else {
+        throw PlumeClientError.connectionFailed("socket() failed: errno \(errno)")
+    }
+    var noSigPipe: Int32 = 1
+    _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let pathBytes = Array(path.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in pathBytes.enumerated() {
+            buf[i] = b
+        }
+        buf[pathBytes.count] = 0
+    }
+    let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let bindRes = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+            Darwin.bind(fd, sa, addrLen)
+        }
+    }
+    guard bindRes == 0 else {
+        let err = errno
+        Darwin.close(fd)
+        throw PlumeClientError.connectionFailed("bind() failed: errno \(err)")
+    }
+    guard Darwin.listen(fd, 16) == 0 else {
+        let err = errno
+        Darwin.close(fd)
+        throw PlumeClientError.connectionFailed("listen() failed: errno \(err)")
+    }
+    return fd
+}
+
+private func acceptHygieneConnection(listenFd: Int32, timeoutMs: Int32 = 5_000) -> Int32 {
+    let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+    var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
+    while true {
+        let remaining = Int32(max(1, Int((deadline.timeIntervalSinceNow * 1000.0).rounded(.up))))
+        let res = Darwin.poll(&pfd, 1, remaining)
+        if res < 0 {
+            if errno == EINTR && deadline.timeIntervalSinceNow > 0 { continue }
+            return -1
+        }
+        if res == 0 { return -1 }
+        return Darwin.accept(listenFd, nil, nil)
+    }
+}
+
+private func writeAllHygieneBytes(fd: Int32, data: Data) {
+    data.withUnsafeBytes { rawBuf in
+        guard let base = rawBuf.baseAddress else { return }
+        var sent = 0
+        while sent < data.count {
+            let n = Darwin.write(fd, base.advanced(by: sent), data.count - sent)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            if n == 0 { return }
+            sent += n
+        }
+    }
+}
+
+private func readLineHygieneBytes(fd: Int32) -> Data? {
+    var raw = Data()
+    var chunk = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let n = Darwin.read(fd, &chunk, chunk.count)
+        if n < 0 {
+            if errno == EINTR { continue }
+            return nil
+        }
+        if n == 0 { break }
+        raw.append(contentsOf: chunk[0..<n])
+        if let nl = raw.firstIndex(of: 0x0A) {
+            return Data(raw.prefix(upTo: nl))
+        }
+    }
+    return raw.isEmpty ? nil : raw
+}
+
+private struct RpcRequestEnvelope: Decodable {
+    let id: String
+    let method: String
+    let params: [String: AnyCodableValue]?
+}
+
+private enum AnyCodableValue: Decodable {
+    case string(String)
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case null
+    case other
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? c.decode(Int.self) { self = .int(i) }
+        else if let d = try? c.decode(Double.self) { self = .double(d) }
+        else { self = .other }
+    }
+
+    var stringValue: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+
+    var boolValue: Bool? {
+        if case .bool(let b) = self { return b }
+        return nil
+    }
+}
+
+private struct RpcSuccessEnvelope<T: Encodable>: Encodable {
+    let id: String
+    let result: T
+}
+
+private struct TestRpcError: Encodable {
+    let code: Int
+    let message: String
+}
+
+private struct RpcErrorEnvelope: Encodable {
+    let id: String
+    let error: TestRpcError
+}
+
+private func makeSummary(id: String, threadId: String, subject: String) -> MessageSummary {
+    MessageSummary(
+        id: id,
+        accountId: "acct-1",
+        folderPath: "INBOX",
+        uid: 1,
+        messageIdHeader: "<\(id)@example.com>",
+        threadId: threadId,
+        subject: subject,
+        from: EmailAddress(name: "Sender", address: "sender@example.com"),
+        to: [EmailAddress(name: "Me", address: "me@example.com")],
+        dateTs: 1_767_000_000,
+        snippet: subject,
+        isRead: true,
+        isStarred: false,
+        isDraft: false,
+        hasAttachments: false,
+        needsReply: false
+    )
+}
+
+private func makeDetail(id: String, threadId: String, body: String, remoteAllowed: Bool) -> MessageDetail {
+    MessageDetail(
+        summary: makeSummary(id: id, threadId: threadId, subject: "Subject \(id)"),
+        cc: [],
+        textBody: body,
+        remoteAllowed: remoteAllowed
+    )
+}
+
+private final class ConcurrentRpcServer: @unchecked Sendable {
+    let socketPath: String
+    private let listenFd: Int32
+    private let thread: Thread
+    private let stopLock = NSLock()
+    private var stopped = false
+
+    init(
+        label: String,
+        handler: @escaping @Sendable (_ method: String, _ params: [String: AnyCodableValue], _ reqId: String) -> Data
+    ) throws {
+        self.socketPath = makeHygieneTestSocketPath(label)
+        self.listenFd = try bindHygieneUnixSocket(at: socketPath)
+
+        let lfd = self.listenFd
+        let box = StopBox()
+        self.stopBox = box
+        self.thread = Thread {
+            while !box.isStopped {
+                let conn = acceptHygieneConnection(listenFd: lfd, timeoutMs: 100)
+                guard conn >= 0 else { continue }
+                Thread.detachNewThread {
+                    defer { Darwin.close(conn) }
+                    guard let reqData = readLineHygieneBytes(fd: conn),
+                          let req = try? JSONDecoder().decode(RpcRequestEnvelope.self, from: reqData) else {
+                        return
+                    }
+                    var resp = handler(req.method, req.params ?? [:], req.id)
+                    resp.append(0x0A)
+                    writeAllHygieneBytes(fd: conn, data: resp)
+                }
+            }
+        }
+        self.thread.start()
+    }
+
+    private let stopBox: StopBox
+
+    private final class StopBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+        var isStopped: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return flag
+        }
+        func stop() {
+            lock.lock()
+            flag = true
+            lock.unlock()
+        }
+    }
+
+    func stop() {
+        stopBox.stop()
+        Darwin.close(listenFd)
+        unlink(socketPath)
+    }
+}
+
+@MainActor
+private func makeTestStore(socketPath: String) async -> AppStore {
+    setenv("PLUME_NO_HOTKEY", "1", 1)
+    let store = AppStore()
+    await store.client.updateConfig(.localSocket(path: socketPath))
+    store.isConnected = true
+    store.markAsReadDelay = .manual
+    return store
+}
+
+@Suite("AppStore Hygiene Tests")
+struct AppStoreHygieneTests {
+    @Test @MainActor func loadMessageDetailDiscardsStaleSuccessOnRapidSameMessageReload() async throws {
+        let encoder = JSONEncoder()
+        let server = try ConcurrentRpcServer(label: "stale-same-id") { method, params, reqId in
+            let msgId = params["message_id"]?.stringValue ?? ""
+            let allowRemote = params["allow_remote"]?.boolValue ?? false
+            switch method {
+            case "messages.read":
+                if !allowRemote {
+                    // Older local-only request stalls longer than the newer remote-allowed request.
+                    Thread.sleep(forTimeInterval: 0.22)
+                    let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "stale-local-body", remoteAllowed: false)
+                    return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
+                } else {
+                    Thread.sleep(forTimeInterval: 0.02)
+                    let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "fresh-remote-body", remoteAllowed: true)
+                    return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
+                }
+            case "messages.thread":
+                let tag = allowRemote ? "fresh" : "stale"
+                let thread = [makeSummary(id: "\(msgId)-\(tag)", threadId: "t-\(msgId)", subject: tag)]
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: thread))) ?? Data()
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        store.selectSingleMessage("msg-1")
+
+        let staleTask = Task { @MainActor in
+            await store.loadMessageDetail(id: "msg-1", allowRemote: false)
+        }
+        try await Task.sleep(for: .milliseconds(25))
+
+        // User rapidly triggers a newer detail load for the same message with allowRemote: true.
+        let freshTask = Task { @MainActor in
+            await store.loadMessageDetail(id: "msg-1", allowRemote: true)
+        }
+
+        await freshTask.value
+        await staleTask.value
+
+        #expect(store.selectedDetail?.summary.id == "msg-1")
+        #expect(store.selectedDetail?.textBody == "fresh-remote-body")
+        #expect(store.selectedDetail?.remoteAllowed == true)
+    }
+
+    @Test @MainActor func loadMessageDetailDiscardsStaleErrorAcrossRapidNavigation() async throws {
+        let encoder = JSONEncoder()
+        let server = try ConcurrentRpcServer(label: "stale-error") { method, params, reqId in
+            let msgId = params["message_id"]?.stringValue ?? ""
+            switch method {
+            case "messages.read":
+                if msgId == "msg-slow-fail" {
+                    Thread.sleep(forTimeInterval: 0.22)
+                    return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: 500, message: "stale failure from earlier message")))) ?? Data()
+                } else {
+                    Thread.sleep(forTimeInterval: 0.02)
+                    let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "ok-body-\(msgId)", remoteAllowed: false)
+                    return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
+                }
+            case "messages.thread":
+                let thread = [makeSummary(id: msgId, threadId: "t-\(msgId)", subject: "Subject \(msgId)")]
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: thread))) ?? Data()
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        store.selectSingleMessage("msg-slow-fail")
+
+        let staleFailingTask = Task { @MainActor in
+            await store.loadMessageDetail(id: "msg-slow-fail", allowRemote: false)
+        }
+        try await Task.sleep(for: .milliseconds(25))
+
+        // Rapidly press `j` to move to the next message before the earlier read fails.
+        store.selectSingleMessage("msg-fast-ok")
+        await store.loadMessageDetail(id: "msg-fast-ok", allowRemote: false)
+        await staleFailingTask.value
+
+        #expect(store.selectedMessageId == "msg-fast-ok")
+        #expect(store.selectedDetail?.summary.id == "msg-fast-ok")
+        #expect(store.selectedDetail?.textBody == "ok-body-msg-fast-ok")
+        #expect(store.statusError == nil)
+        #expect(store.actionError == nil)
+    }
+
+    @Test @MainActor func loadMessageDetailDiscardsStaleThreadWhenSuperseded() async throws {
+        let encoder = JSONEncoder()
+        let server = try ConcurrentRpcServer(label: "stale-thread") { method, params, reqId in
+            let msgId = params["message_id"]?.stringValue ?? ""
+            switch method {
+            case "messages.read":
+                let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "body-\(msgId)", remoteAllowed: false)
+                return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
+            case "messages.thread":
+                if msgId == "msg-1" {
+                    Thread.sleep(forTimeInterval: 0.22)
+                    let staleThread = [makeSummary(id: "stale-thread-item", threadId: "t-msg-1", subject: "Stale")]
+                    return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: staleThread))) ?? Data()
+                } else {
+                    Thread.sleep(forTimeInterval: 0.02)
+                    let freshThread = [makeSummary(id: "fresh-thread-item", threadId: "t-msg-2", subject: "Fresh")]
+                    return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: freshThread))) ?? Data()
+                }
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        store.selectSingleMessage("msg-1")
+
+        let staleTask = Task { @MainActor in
+            await store.loadMessageDetail(id: "msg-1", allowRemote: false)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+
+        store.selectSingleMessage("msg-2")
+        await store.loadMessageDetail(id: "msg-2", allowRemote: false)
+        await staleTask.value
+
+        #expect(store.selectedMessageId == "msg-2")
+        #expect(store.threadMessages.map(\.id) == ["fresh-thread-item"])
+    }
+
+    @Test @MainActor func scheduleSyncActivityDismissDoesNotStronglyRetainAppStore() async throws {
+        let weakBox = await triggerOfflineSyncAndReturnWeakStore()
+
+        // Allow cooperative main-actor cleanup to settle; weakBox.value must not be retained by the 5s timer task.
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(weakBox.value == nil)
+    }
+
+    @Test @MainActor func disconnectAndConnectionResetCancelPendingTransientTimerTasks() async throws {
+        let store = await makeTestStore(socketPath: "/tmp/plume-nonexistent-\(UUID().uuidString).sock")
+        store.showError("Temporary banner error")
+        #expect(store.actionError == "Temporary banner error")
+        #expect(store.hasActiveTransientTimerTasks)
+
+        // Failed refreshAll() simulates daemon disconnect and must cancel transient timer tasks cleanly.
+        await store.refreshAll()
+        #expect(store.isConnected == false)
+        #expect(!store.hasActiveTransientTimerTasks)
+
+        // Explicit disconnect/reset must also cancel pending transient timer tasks and clear connection state.
+        store.isConnected = true
+        store.showActionToast("Saved")
+        #expect(store.hasActiveTransientTimerTasks)
+        store.disconnect()
+        #expect(store.isConnected == false)
+        #expect(!store.hasActiveTransientTimerTasks)
+    }
+
+    @Test @MainActor func plumeMotionAdaptsAnimationsUnderReduceMotion() {
+        #expect(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: true) == PlumeMotion.reducedMotionCrossfade)
+        #expect(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: true) == PlumeMotion.reducedMotionCrossfade)
+        #expect(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: false) == PlumeMotion.snappy)
+        #expect(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: false) == PlumeMotion.standard)
+
+        var mutatedUnderReduceMotion = false
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: true) {
+            mutatedUnderReduceMotion = true
+        }
+        #expect(mutatedUnderReduceMotion)
+
+        var mutatedKeyboard = false
+        PlumeMotion.perform(PlumeMotion.keyboard, reduceMotion: false) {
+            mutatedKeyboard = true
+        }
+        #expect(mutatedKeyboard)
+    }
+
+    @Test func appStoreHasZeroRawWithAnimationCallsAndUsesWeakSyncDismissTask() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let appStoreURL = testFileURL
+            .deletingLastPathComponent() // PlumeAppTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // apple
+            .appendingPathComponent("Sources/PlumeApp/State/AppStore.swift")
+        let source = try String(contentsOf: appStoreURL, encoding: .utf8)
+
+        #expect(!source.contains("withAnimation("))
+        #expect(source.contains("PlumeMotion.perform("))
+        #expect(source.contains("loadMessageDetailGeneration"))
+        #expect(source.contains("syncDismissTask = Task { [weak self]"))
+    }
+}

@@ -27,7 +27,8 @@ final class DaemonLauncher {
         }
         proc.environment = env
 
-        if let logHandle = openDaemonLogHandle(socketPath: socketPath) {
+        let logHandle = openDaemonLogHandle(socketPath: socketPath)
+        if let logHandle {
             proc.standardOutput = logHandle
             proc.standardError = logHandle
         } else {
@@ -35,7 +36,12 @@ final class DaemonLauncher {
             proc.standardError = FileHandle.nullDevice
         }
         do {
-            try proc.run()
+            do {
+                // Close parent's duplicated log descriptor immediately after spawn (or failure)
+                // so PlumeApp does not retain an open daemon.log FD across log rotations/restarts.
+                defer { try? logHandle?.close() }
+                try proc.run()
+            }
             self.process = proc
             _ = await LocalDaemonSocketHelper.waitUntilDaemonReady(
                 socketPath: socketPath,

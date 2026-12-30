@@ -68,9 +68,19 @@ private struct RawRpcResponse<R: Decodable>: Decodable {
 public actor PlumeAPIClient {
     private var config: ConnectionConfig
     private let session: URLSession
+    private let localSocketTimeoutSeconds: TimeInterval
 
     public init(config: ConnectionConfig = .defaultLocal) {
         self.config = config
+        self.localSocketTimeoutSeconds = UnixRpcRunner.defaultTimeoutSeconds
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30
+        self.session = URLSession(configuration: cfg)
+    }
+
+    internal init(config: ConnectionConfig, localSocketTimeoutSeconds: TimeInterval) {
+        self.config = config
+        self.localSocketTimeoutSeconds = localSocketTimeoutSeconds
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30
         self.session = URLSession(configuration: cfg)
@@ -1187,8 +1197,14 @@ public actor PlumeAPIClient {
     }
 
     private func sendOverUnixSocket(path: String, payload: Data) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            let runner = UnixRpcRunner(path: path, payload: payload, continuation: continuation)
+        let timeoutSeconds = localSocketTimeoutSeconds
+        return try await withCheckedThrowingContinuation { continuation in
+            let runner = UnixRpcRunner(
+                path: path,
+                payload: payload,
+                timeoutSeconds: timeoutSeconds,
+                continuation: continuation
+            )
             runner.start()
         }
     }
@@ -1206,6 +1222,9 @@ public actor PlumeAPIClient {
                     case .remoteHTTP(let baseURL, let token):
                         await Self.streamSSEEvents(baseURL: baseURL, token: token, session: urlSession, continuation: continuation)
                     }
+                    if Task.isCancelled {
+                        break
+                    }
                     try? await Task.sleep(nanoseconds: backoff * 1_000_000_000)
                     backoff = min(backoff * 2, 15)
                 }
@@ -1221,9 +1240,13 @@ public actor PlumeAPIClient {
         path: String,
         continuation: AsyncStream<DaemonEvent>.Continuation
     ) async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let runner = UnixEventRunner(path: path, continuation: continuation, done: done)
-            runner.start()
+        let runner = UnixEventRunner(path: path, continuation: continuation)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                runner.start(done: done)
+            }
+        } onCancel: {
+            runner.cancel()
         }
     }
 

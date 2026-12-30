@@ -1,8 +1,8 @@
 use plume_core::{
     AccountConfig, AccountId, AccountSyncState, AiConfig, AiModelInfo, AiSummaryResult, AliasId,
     AppSettings, FolderPath, MailCategory, MailRule, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, RulePreviewResult, SenderPreference, SmartFolder,
-    SmartFolderCounts, TempMessage,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, ReplyTemplate, RulePreviewResult, SavedSearch,
+    SenderPreference, SmartFolder, SmartFolderCounts, TempMessage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -329,6 +329,33 @@ pub struct SenderPrefResult {
 pub struct SenderVipSetParams {
     pub sender_addr: String,
     pub is_vip: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SenderProfileParams {
+    pub sender_addr: String,
+    #[serde(default)]
+    pub recent_limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedSearchUpsertParams {
+    pub saved_search: SavedSearch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedSearchDeleteParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplyTemplateUpsertParams {
+    pub template: ReplyTemplate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplyTemplateDeleteParams {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -698,8 +725,10 @@ pub use plume_core::{
     IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
     MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
     ProviderPreset as ProtoProviderPreset, RagEmailCandidate,
-    RagEmailCandidate as ProtoRagEmailCandidate, RulePreviewResult as ProtoRulePreviewResult,
-    RuleRunResult as ProtoRuleRunResult, SendRequest as ProtoSendRequest, StructuredSearchQuery,
+    RagEmailCandidate as ProtoRagEmailCandidate, ReplyTemplate as ProtoReplyTemplate,
+    RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
+    SavedSearch as ProtoSavedSearch, SendRequest as ProtoSendRequest, SenderProfile,
+    SenderProfile as ProtoSenderProfile, StructuredSearchQuery,
     StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };

@@ -12,11 +12,13 @@ struct SidebarView: View {
 
     @State private var expandedAccountIds: Set<String> = []
     @State private var focusExpanded: Bool = true
+    @State private var savedViewsExpanded: Bool = true
     @State private var toolsExpanded: Bool = true
     @State private var mailboxesExpanded: Bool = true
     @State private var accountsExpanded: Bool = true
     @State private var hoveredSectionKey: String? = nil
     @State private var hoveredSelection: SidebarSelection? = nil
+    @State private var hoveredSavedViewId: String? = nil
     @State private var hoveredAccountId: String? = nil
     @State private var hoveringSyncAll: Bool = false
     @State private var pendingDeleteAccount: AccountInfo? = nil
@@ -47,6 +49,20 @@ struct SidebarView: View {
                 if focusExpanded {
                     ForEach(focusFolders) { sf in
                         smartFolderRow(sf)
+                    }
+                }
+
+                // Section 1.5: Saved Smart Views
+                if !store.savedSearches.isEmpty {
+                    collapsibleSectionHeader(
+                        key: "saved_views",
+                        title: store.l("sidebar.section.saved_views"),
+                        isExpanded: $savedViewsExpanded
+                    )
+                    if savedViewsExpanded {
+                        ForEach(store.savedSearches) { saved in
+                            savedViewRow(saved)
+                        }
                     }
                 }
 
@@ -256,14 +272,83 @@ struct SidebarView: View {
 
     // MARK: - Smart Folder Rows
 
+    private var hasActiveSavedView: Bool {
+        store.activeSavedSearchId != nil && !store.searchText.isEmpty
+    }
+
+    @ViewBuilder
+    private func savedViewRow(_ saved: SavedSearch) -> some View {
+        let isSelected = store.activeSavedSearchId == saved.id && !store.searchText.isEmpty
+        let isHovered = hoveredSavedViewId == saved.id
+        let tint = savedViewTint(for: saved.color)
+
+        Button {
+            store.applySavedSearch(saved)
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: saved.icon)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(tint)
+                    .frame(width: 20)
+
+                Text(saved.name)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: PlumeMetrics.space1)
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .help(saved.query)
+        .onHover { hovering in
+            hoveredSavedViewId = hovering ? saved.id : (hoveredSavedViewId == saved.id ? nil : hoveredSavedViewId)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                Task { await store.deleteSavedSearch(id: saved.id) }
+            } label: {
+                Label(store.l("saved_views.action.delete"), systemImage: "trash")
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func savedViewTint(for color: String) -> Color {
+        switch color.lowercased() {
+        case "indigo": palette.accentPrimary
+        case "blue": .blue
+        case "teal": palette.accentOtp
+        case "purple": palette.accentAi
+        case "amber": palette.accentStar
+        case "green": palette.accentSuccess
+        default: palette.accentPrimary
+        }
+    }
+
     @ViewBuilder
     private func smartFolderRow(_ sf: SmartFolder) -> some View {
         let selection = SidebarSelection.smart(sf)
-        let isSelected = store.selection == selection
+        let isSelected = store.selection == selection && !hasActiveSavedView
         let isHovered = hoveredSelection == selection
 
         Button {
-            store.selectSidebar(selection)
+            let wasSavedView = store.activeSavedSearchId != nil
+            store.activeSavedSearchId = nil
+            if wasSavedView && store.selection == selection {
+                store.clearSearch(reload: true)
+            } else {
+                store.selectSidebar(selection)
+            }
         } label: {
             HStack(spacing: PlumeMetrics.space2) {
                 Image(systemName: sf.systemImage)
@@ -402,6 +487,7 @@ struct SidebarView: View {
                     expandedAccountIds.insert(acct.id)
                     let cleanedName = cleanedFolderDisplayName(inbox.displayName)
                     let folderLabel = inbox.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? cleanedName
+                    store.activeSavedSearchId = nil
                     store.selectSidebar(.folder(accountId: acct.id, path: inbox.path, displayName: folderLabel))
                 }
             } label: {
@@ -445,10 +531,11 @@ struct SidebarView: View {
         let cleanedName = cleanedFolderDisplayName(folder.displayName)
         let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? cleanedName
         let folderSelection = SidebarSelection.folder(accountId: accountId, path: folder.path, displayName: folderLabel)
-        let isSelected = store.selection == folderSelection
+        let isSelected = store.selection == folderSelection && !hasActiveSavedView
         let isHovered = hoveredSelection == folderSelection
 
         Button {
+            store.activeSavedSearchId = nil
             store.selectSidebar(folderSelection)
         } label: {
             HStack(spacing: PlumeMetrics.space2) {

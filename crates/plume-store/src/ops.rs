@@ -4,13 +4,14 @@ use plume_core::{
     AttachmentCategory, AttachmentMeta, AuthCheckStatus, EmailAddress, EmailAuthResults,
     FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MailRule, MessageDetail,
     MessageFlagsUpdate, MessageId, MessageSummary, MessageUid, OtpRecord, OutboxId, OutboxItem,
-    OutboxStatus, RagEmailCandidate, RuleAction, RuleActionKind, RuleAffectedMessage,
-    RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode, RulePreviewResult,
-    RuleRunResult, SecurityAnalysisInput, SendRequest, SenderPreference, SmartFolder,
-    SmartFolderCounts, SpecialUse, SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput,
-    analyze_message_security, classify_attachment, classify_message, evaluate_rule,
-    extract_rag_keywords, parse_authentication_results, parse_search_query, sanitize_email_html,
-    validate_rule,
+    OutboxStatus, RagEmailCandidate, ReplyTemplate, RuleAction, RuleActionKind,
+    RuleAffectedMessage, RuleApplyMessageResult, RuleCondition, RuleEvalInput, RuleMatchMode,
+    RulePreviewResult, RuleRunResult, SavedSearch, SecurityAnalysisInput, SendRequest,
+    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SpecialUse,
+    SubscriptionSenderSummary, TempAlias, TempMessage, TriageInput, analyze_message_security,
+    classify_attachment, classify_message, evaluate_rule, extract_rag_keywords,
+    normalize_template_shortcut, parse_authentication_results, parse_search_query,
+    sanitize_email_html, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -4859,6 +4860,458 @@ fn outbox_status_str(status: OutboxStatus) -> &'static str {
         OutboxStatus::Canceled => "canceled",
         OutboxStatus::Failed => "failed",
     }
+}
+
+fn map_saved_search(r: &Row<'_>) -> rusqlite::Result<SavedSearch> {
+    Ok(SavedSearch {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        query: r.get(2)?,
+        icon: r.get(3)?,
+        color: r.get(4)?,
+        position: r.get(5)?,
+        created_at_ts: r.get(6)?,
+        updated_at_ts: r.get(7)?,
+    })
+}
+
+fn normalize_saved_search_color(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "blue" => "blue".to_owned(),
+        "indigo" => "indigo".to_owned(),
+        "purple" => "purple".to_owned(),
+        "amber" => "amber".to_owned(),
+        "green" => "green".to_owned(),
+        "teal" => "teal".to_owned(),
+        _ => "indigo".to_owned(),
+    }
+}
+
+pub fn list_saved_searches(conn: &mut Connection) -> StoreResult<Vec<SavedSearch>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, query, icon, color, position, created_at_ts, updated_at_ts
+         FROM saved_searches
+         ORDER BY position ASC, created_at_ts ASC, id ASC",
+    )?;
+    let rows = stmt.query_map([], map_saved_search)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn upsert_saved_search(
+    conn: &mut Connection,
+    saved_search: &SavedSearch,
+    now_ts: i64,
+) -> StoreResult<SavedSearch> {
+    let name = saved_search.name.trim();
+    if name.is_empty() {
+        return Err(StoreError::InvalidState(
+            "saved search name cannot be empty".to_owned(),
+        ));
+    }
+    if name.chars().count() > 60 {
+        return Err(StoreError::InvalidState(
+            "saved search name must be at most 60 characters".to_owned(),
+        ));
+    }
+    let query = saved_search.query.trim();
+    if query.is_empty() {
+        return Err(StoreError::InvalidState(
+            "saved search query cannot be empty".to_owned(),
+        ));
+    }
+
+    let id = {
+        let trimmed = saved_search.id.trim();
+        if trimmed.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+
+    let icon = {
+        let trimmed = saved_search.icon.trim();
+        if trimmed.is_empty() {
+            "bookmark.fill".to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let color = normalize_saved_search_color(&saved_search.color);
+
+    let existing_created: Option<i64> = conn
+        .query_row(
+            "SELECT created_at_ts FROM saved_searches WHERE id = ?1",
+            params![&id],
+            |r| r.get(0),
+        )
+        .optional()?;
+
+    let created_at_ts = existing_created.unwrap_or(if saved_search.created_at_ts > 0 {
+        saved_search.created_at_ts
+    } else {
+        now_ts
+    });
+
+    conn.execute(
+        "INSERT INTO saved_searches (
+            id, name, query, icon, color, position, created_at_ts, updated_at_ts
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            query = excluded.query,
+            icon = excluded.icon,
+            color = excluded.color,
+            position = excluded.position,
+            updated_at_ts = excluded.updated_at_ts",
+        params![
+            &id,
+            name,
+            query,
+            &icon,
+            &color,
+            saved_search.position,
+            created_at_ts,
+            now_ts,
+        ],
+    )?;
+
+    Ok(SavedSearch {
+        id,
+        name: name.to_owned(),
+        query: query.to_owned(),
+        icon,
+        color,
+        position: saved_search.position,
+        created_at_ts,
+        updated_at_ts: now_ts,
+    })
+}
+
+pub fn delete_saved_search(conn: &mut Connection, id: &str) -> StoreResult<bool> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let affected = conn.execute("DELETE FROM saved_searches WHERE id = ?1", params![trimmed])?;
+    Ok(affected > 0)
+}
+
+fn map_reply_template(r: &Row<'_>) -> rusqlite::Result<ReplyTemplate> {
+    Ok(ReplyTemplate {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        shortcut: r.get(2)?,
+        body: r.get(3)?,
+        usage_count: r.get::<_, i64>(4)?.max(0) as u64,
+        created_at_ts: r.get(5)?,
+        updated_at_ts: r.get(6)?,
+    })
+}
+
+pub fn list_reply_templates(conn: &mut Connection) -> StoreResult<Vec<ReplyTemplate>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, shortcut, body, usage_count, created_at_ts, updated_at_ts
+         FROM reply_templates
+         ORDER BY usage_count DESC, updated_at_ts DESC, id ASC",
+    )?;
+    let rows = stmt.query_map([], map_reply_template)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+pub fn upsert_reply_template(
+    conn: &mut Connection,
+    template: &ReplyTemplate,
+    now_ts: i64,
+) -> StoreResult<ReplyTemplate> {
+    let title = template.title.trim();
+    if title.is_empty() {
+        return Err(StoreError::InvalidState(
+            "reply template title cannot be empty".to_owned(),
+        ));
+    }
+    if title.chars().count() > 80 {
+        return Err(StoreError::InvalidState(
+            "reply template title must be at most 80 characters".to_owned(),
+        ));
+    }
+    if template.body.trim().is_empty() {
+        return Err(StoreError::InvalidState(
+            "reply template body cannot be empty".to_owned(),
+        ));
+    }
+
+    let id = {
+        let trimmed = template.id.trim();
+        if trimmed.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+
+    let shortcut = normalize_template_shortcut(&template.shortcut);
+
+    let existing: Option<(u64, i64)> = conn
+        .query_row(
+            "SELECT usage_count, created_at_ts FROM reply_templates WHERE id = ?1",
+            params![&id],
+            |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get(1)?)),
+        )
+        .optional()?;
+
+    let (usage_count, created_at_ts) = match existing {
+        Some((prev_usage, prev_created)) => (prev_usage, prev_created),
+        None => (
+            template.usage_count,
+            if template.created_at_ts > 0 {
+                template.created_at_ts
+            } else {
+                now_ts
+            },
+        ),
+    };
+
+    conn.execute(
+        "INSERT INTO reply_templates (
+            id, title, shortcut, body, usage_count, created_at_ts, updated_at_ts
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            shortcut = excluded.shortcut,
+            body = excluded.body,
+            updated_at_ts = excluded.updated_at_ts",
+        params![
+            &id,
+            title,
+            &shortcut,
+            &template.body,
+            usage_count as i64,
+            created_at_ts,
+            now_ts,
+        ],
+    )?;
+
+    Ok(ReplyTemplate {
+        id,
+        title: title.to_owned(),
+        shortcut,
+        body: template.body.clone(),
+        usage_count,
+        created_at_ts,
+        updated_at_ts: now_ts,
+    })
+}
+
+pub fn delete_reply_template(conn: &mut Connection, id: &str) -> StoreResult<bool> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    let affected = conn.execute("DELETE FROM reply_templates WHERE id = ?1", params![trimmed])?;
+    Ok(affected > 0)
+}
+
+pub fn record_reply_template_use(
+    conn: &mut Connection,
+    id: &str,
+    now_ts: i64,
+) -> StoreResult<ReplyTemplate> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err(StoreError::NotFound("reply template ''".to_owned()));
+    }
+    let affected = conn.execute(
+        "UPDATE reply_templates
+         SET usage_count = usage_count + 1, updated_at_ts = ?2
+         WHERE id = ?1",
+        params![trimmed, now_ts],
+    )?;
+    if affected == 0 {
+        return Err(StoreError::NotFound(format!("reply template '{trimmed}'")));
+    }
+    conn.query_row(
+        "SELECT id, title, shortcut, body, usage_count, created_at_ts, updated_at_ts
+         FROM reply_templates
+         WHERE id = ?1",
+        params![trimmed],
+        map_reply_template,
+    )
+    .map_err(StoreError::from)
+}
+
+pub fn get_sender_profile(
+    conn: &mut Connection,
+    sender_addr: &str,
+    recent_limit: usize,
+) -> StoreResult<SenderProfile> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidState(
+            "sender_addr cannot be empty".to_owned(),
+        ));
+    }
+    let limit = recent_limit.clamp(1, 20);
+
+    const VISIBLE_SENDER_WHERE: &str = "lower(trim(m.from_addr)) = ?1
+        AND m.is_draft = 0
+        AND lower(m.folder_path) NOT LIKE '%trash%'
+        AND lower(m.folder_path) NOT LIKE '%deleted%'
+        AND lower(m.folder_path) != 'bin'
+        AND lower(m.folder_path) NOT LIKE '%/bin'
+        AND lower(m.folder_path) NOT LIKE '%.bin'
+        AND lower(m.folder_path) NOT LIKE '%junk%'
+        AND lower(m.folder_path) NOT LIKE '%spam%'
+        AND lower(m.folder_path) NOT LIKE '%draft%'
+        AND m.folder_path NOT LIKE '%草稿%'
+        AND m.folder_path NOT LIKE '%已删除%'
+        AND m.folder_path NOT LIKE '%废纸篓%'
+        AND m.folder_path NOT LIKE '%垃圾%'
+        AND NOT EXISTS (
+            SELECT 1 FROM folders f
+            WHERE f.account_id = m.account_id
+              AND f.path = m.folder_path
+              AND f.special_use IN ('trash', 'drafts', 'junk')
+        )
+        AND NOT (
+            m.message_id_header IS NOT NULL
+            AND trim(m.message_id_header) != ''
+            AND EXISTS (
+                SELECT 1 FROM messages mt
+                WHERE mt.account_id = m.account_id
+                  AND mt.message_id_header = m.message_id_header
+                  AND (
+                      lower(mt.folder_path) LIKE '%trash%'
+                      OR lower(mt.folder_path) LIKE '%deleted%'
+                      OR lower(mt.folder_path) = 'bin'
+                      OR lower(mt.folder_path) LIKE '%/bin'
+                      OR lower(mt.folder_path) LIKE '%.bin'
+                      OR mt.folder_path LIKE '%已删除%'
+                      OR mt.folder_path LIKE '%废纸篓%'
+                      OR EXISTS (
+                          SELECT 1 FROM folders ft
+                          WHERE ft.account_id = mt.account_id
+                            AND ft.path = mt.folder_path
+                            AND ft.special_use = 'trash'
+                      )
+                  )
+            )
+        )";
+
+    let dedup_cte = format!(
+        "WITH deduped AS (
+             SELECT m.*,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY m.account_id, COALESCE(NULLIF(trim(m.message_id_header), ''), m.id)
+                        ORDER BY CASE WHEN lower(m.folder_path) = 'inbox' THEN 0 ELSE 1 END, m.date_ts DESC, m.id DESC
+                    ) AS rn
+             FROM messages m
+             WHERE {VISIBLE_SENDER_WHERE}
+         )"
+    );
+
+    let stats_sql = format!(
+        "{dedup_cte}
+         SELECT COUNT(*),
+                COALESCE(SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END), 0),
+                MIN(date_ts),
+                MAX(date_ts)
+         FROM deduped
+         WHERE rn = 1"
+    );
+    let (total_messages, unread_messages, first_seen_ts, last_seen_ts): (
+        u64,
+        u64,
+        Option<i64>,
+        Option<i64>,
+    ) = conn.query_row(&stats_sql, params![&normalized], |r| {
+        Ok((
+            r.get::<_, i64>(0)?.max(0) as u64,
+            r.get::<_, i64>(1)?.max(0) as u64,
+            r.get(2)?,
+            r.get(3)?,
+        ))
+    })?;
+
+    let name_sql = format!(
+        "{dedup_cte}
+         SELECT trim(from_name)
+         FROM deduped
+         WHERE rn = 1
+           AND from_name IS NOT NULL
+           AND trim(from_name) != ''
+         ORDER BY date_ts DESC, id DESC
+         LIMIT 1"
+    );
+    let sender_name: Option<String> = conn
+        .query_row(&name_sql, params![&normalized], |r| r.get(0))
+        .optional()?;
+
+    let att_sql = format!(
+        "{dedup_cte}
+         SELECT COUNT(*)
+         FROM message_attachments ma
+         INNER JOIN deduped d ON d.id = ma.message_id AND d.rn = 1
+         WHERE ma.is_inline = 0"
+    );
+    let attachment_count: u64 = conn.query_row(&att_sql, params![&normalized], |r| {
+        Ok(r.get::<_, i64>(0)?.max(0) as u64)
+    })?;
+
+    let preference = get_sender_preference(conn, &normalized)?;
+    let is_vip = preference
+        .as_ref()
+        .and_then(|p| p.is_vip)
+        .unwrap_or(false);
+
+    let is_trusted_remote: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM trusted_senders WHERE sender_addr = ?1)",
+            params![&normalized],
+            |r| Ok(r.get::<_, i32>(0)? != 0),
+        )?;
+
+    let recent_sql = format!(
+        "{dedup_cte}
+         SELECT d.id, d.account_id, d.folder_path, d.uid, d.message_id_header, d.thread_id, d.subject,
+                d.from_name, d.from_addr, d.to_json, d.date_ts, d.snippet, d.is_read, d.is_starred, d.is_draft,
+                d.has_attachments, d.needs_reply, d.snooze_until_ts, d.follow_up_at_ts, d.otp_code, d.otp_service,
+                d.mail_category, d.category_source, d.list_unsubscribe_url, d.list_unsubscribe_mailto, d.list_unsubscribe_post,
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(d.from_addr)) AND sp.is_vip = 1) AS is_vip,
+                d.is_pinned
+         FROM deduped d
+         WHERE d.rn = 1
+         ORDER BY d.date_ts DESC, d.id DESC
+         LIMIT ?2"
+    );
+    let mut stmt = conn.prepare(&recent_sql)?;
+    let rows = stmt.query_map(params![&normalized, limit as i64], map_message_summary)?;
+    let mut recent_messages = Vec::new();
+    for r in rows {
+        recent_messages.push(r?);
+    }
+
+    Ok(SenderProfile {
+        sender_addr: normalized,
+        sender_name,
+        total_messages,
+        unread_messages,
+        attachment_count,
+        first_seen_ts,
+        last_seen_ts,
+        is_vip,
+        is_trusted_remote,
+        preference,
+        recent_messages,
+    })
 }
 
 fn parse_outbox_status(s: &str) -> OutboxStatus {
@@ -10077,5 +10530,426 @@ mod tests {
         assert_eq!(found[0].id.as_str(), "work:INBOX:1");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn saved_searches_crud_validation_and_ordering() {
+        let store = Store::open_in_memory().unwrap();
+
+        // Empty name or query rejected
+        let err_name = store
+            .upsert_saved_search(
+                SavedSearch {
+                    id: String::new(),
+                    name: "   ".to_owned(),
+                    query: "is:unread".to_owned(),
+                    icon: String::new(),
+                    color: String::new(),
+                    position: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err_name, StoreError::InvalidState(_)));
+
+        let err_query = store
+            .upsert_saved_search(
+                SavedSearch {
+                    id: String::new(),
+                    name: "Unread".to_owned(),
+                    query: "   ".to_owned(),
+                    icon: String::new(),
+                    color: String::new(),
+                    position: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err_query, StoreError::InvalidState(_)));
+
+        // Insert with blank id generates UUID and defaults icon/color
+        let s1 = store
+            .upsert_saved_search(
+                SavedSearch {
+                    id: String::new(),
+                    name: "  VIP Unread  ".to_owned(),
+                    query: "  is:vip is:unread ".to_owned(),
+                    icon: String::new(),
+                    color: "unknown-color".to_owned(),
+                    position: 2,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        assert!(!s1.id.is_empty());
+        assert_eq!(s1.name, "VIP Unread");
+        assert_eq!(s1.query, "is:vip is:unread");
+        assert_eq!(s1.icon, "bookmark.fill");
+        assert_eq!(s1.color, "indigo");
+        assert_eq!(s1.created_at_ts, 1_700_000_100);
+
+        let s2 = store
+            .upsert_saved_search(
+                SavedSearch {
+                    id: "view-invoices".to_owned(),
+                    name: "Invoices".to_owned(),
+                    query: "has:attachment category:updates".to_owned(),
+                    icon: "doc.text.fill".to_owned(),
+                    color: "teal".to_owned(),
+                    position: 1,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_200,
+            )
+            .await
+            .unwrap();
+        assert_eq!(s2.id, "view-invoices");
+        assert_eq!(s2.color, "teal");
+
+        // Ordered by position ASC
+        let listed = store.list_saved_searches().await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "view-invoices");
+        assert_eq!(listed[1].id, s1.id);
+
+        // Update preserves created_at_ts
+        let updated = store
+            .upsert_saved_search(
+                SavedSearch {
+                    id: s1.id.clone(),
+                    name: "VIP Focus".to_owned(),
+                    query: "is:vip".to_owned(),
+                    icon: "crown.fill".to_owned(),
+                    color: "amber".to_owned(),
+                    position: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_500,
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.created_at_ts, 1_700_000_100);
+        assert_eq!(updated.updated_at_ts, 1_700_000_500);
+        assert_eq!(updated.color, "amber");
+
+        // Delete
+        assert!(store.delete_saved_search(s1.id.clone()).await.unwrap());
+        assert!(!store.delete_saved_search(s1.id).await.unwrap());
+        assert_eq!(store.list_saved_searches().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn reply_templates_crud_shortcut_normalization_and_usage_ordering() {
+        let store = Store::open_in_memory().unwrap();
+
+        // Empty title or body rejected
+        assert!(matches!(
+            store
+                .upsert_reply_template(
+                    ReplyTemplate {
+                        id: String::new(),
+                        title: "  ".to_owned(),
+                        shortcut: "/ack".to_owned(),
+                        body: "Hello".to_owned(),
+                        usage_count: 0,
+                        created_at_ts: 0,
+                        updated_at_ts: 0,
+                    },
+                    1_700_000_000,
+                )
+                .await
+                .unwrap_err(),
+            StoreError::InvalidState(_)
+        ));
+        assert!(matches!(
+            store
+                .upsert_reply_template(
+                    ReplyTemplate {
+                        id: String::new(),
+                        title: "Ack".to_owned(),
+                        shortcut: "/ack".to_owned(),
+                        body: "   ".to_owned(),
+                        usage_count: 0,
+                        created_at_ts: 0,
+                        updated_at_ts: 0,
+                    },
+                    1_700_000_000,
+                )
+                .await
+                .unwrap_err(),
+            StoreError::InvalidState(_)
+        ));
+
+        let t1 = store
+            .upsert_reply_template(
+                ReplyTemplate {
+                    id: String::new(),
+                    title: "  Quick Ack ".to_owned(),
+                    shortcut: "  /ACK  ".to_owned(),
+                    body: "Hi {{sender_name}}, received!".to_owned(),
+                    usage_count: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        assert!(!t1.id.is_empty());
+        assert_eq!(t1.title, "Quick Ack");
+        assert_eq!(t1.shortcut, "ack");
+
+        let t2 = store
+            .upsert_reply_template(
+                ReplyTemplate {
+                    id: "tpl-meet".to_owned(),
+                    title: "Meeting".to_owned(),
+                    shortcut: "//Meet".to_owned(),
+                    body: "Let's meet tomorrow.".to_owned(),
+                    usage_count: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_200,
+            )
+            .await
+            .unwrap();
+        assert_eq!(t2.shortcut, "meet");
+
+        // Record use on t1 -> t1 rises above t2
+        let used = store
+            .record_reply_template_use(t1.id.clone(), 1_700_000_300)
+            .await
+            .unwrap();
+        assert_eq!(used.usage_count, 1);
+        assert_eq!(used.updated_at_ts, 1_700_000_300);
+
+        let listed = store.list_reply_templates().await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, t1.id);
+        assert_eq!(listed[1].id, "tpl-meet");
+
+        // Recording use on missing id returns NotFound
+        assert!(matches!(
+            store
+                .record_reply_template_use("non-existent".to_owned(), 1_700_000_400)
+                .await
+                .unwrap_err(),
+            StoreError::NotFound(_)
+        ));
+
+        // Delete
+        assert!(store.delete_reply_template("tpl-meet".to_owned()).await.unwrap());
+        assert!(!store.delete_reply_template("tpl-meet".to_owned()).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn sender_profile_aggregates_visible_messages_attachments_and_flags() {
+        let store = Store::open_in_memory().unwrap();
+        let acct = sample_account();
+        store.upsert_account(acct.clone()).await.unwrap();
+        store
+            .upsert_folders(
+                acct.id.clone(),
+                vec![
+                    FolderInfo {
+                        account_id: acct.id.clone(),
+                        path: FolderPath::new("INBOX"),
+                        display_name: "Inbox".to_owned(),
+                        special_use: SpecialUse::Inbox,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: acct.id.clone(),
+                        path: FolderPath::new("Trash"),
+                        display_name: "Trash".to_owned(),
+                        special_use: SpecialUse::Trash,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                    FolderInfo {
+                        account_id: acct.id.clone(),
+                        path: FolderPath::new("Drafts"),
+                        display_name: "Drafts".to_owned(),
+                        special_use: SpecialUse::Drafts,
+                        unread_count: 0,
+                        total_count: 0,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let make_msg = |uid: u32, folder: &str, ts: i64, is_read: bool, is_draft: bool, name: Option<&str>, atts: Vec<AttachmentMeta>| {
+            UpsertMessageInput {
+                id: MessageId::new(format!("work:{folder}:{uid}")),
+                account_id: acct.id.clone(),
+                folder_path: FolderPath::new(folder),
+                uid: MessageUid(uid),
+                message_id_header: None,
+                thread_id: format!("t-{uid}"),
+                in_reply_to: None,
+                references: vec![],
+                subject: format!("Subject {uid}"),
+                from_name: name.map(str::to_owned),
+                from_addr: "Bob@Example.com".to_owned(),
+                to: vec![],
+                cc: vec![],
+                date_ts: ts,
+                snippet: "snippet".to_owned(),
+                text_body: "body".to_owned(),
+                html_body: None,
+                attachments: atts,
+                is_read,
+                is_starred: false,
+                is_draft,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 256,
+            }
+        };
+
+        // Visible msg 1 (older, read, 1 non-inline + 1 inline attachment)
+        store
+            .upsert_message(make_msg(
+                1,
+                "INBOX",
+                1_700_000_100,
+                true,
+                false,
+                Some("Bob Old"),
+                vec![
+                    AttachmentMeta {
+                        part_id: "p1".to_owned(),
+                        filename: "invoice.pdf".to_owned(),
+                        content_type: "application/pdf".to_owned(),
+                        size_bytes: 1000,
+                        content_id: None,
+                        is_inline: false,
+                    },
+                    AttachmentMeta {
+                        part_id: "p2".to_owned(),
+                        filename: "logo.png".to_owned(),
+                        content_type: "image/png".to_owned(),
+                        size_bytes: 200,
+                        content_id: Some("cid:logo".to_owned()),
+                        is_inline: true,
+                    },
+                ],
+            ))
+            .await
+            .unwrap();
+
+        // Visible msg 2 (newer, unread, 1 non-inline attachment)
+        store
+            .upsert_message(make_msg(
+                2,
+                "INBOX",
+                1_700_000_500,
+                false,
+                false,
+                Some("Bob Latest"),
+                vec![AttachmentMeta {
+                    part_id: "p1".to_owned(),
+                    filename: "spec.docx".to_owned(),
+                    content_type: "application/octet-stream".to_owned(),
+                    size_bytes: 2048,
+                    content_id: None,
+                    is_inline: false,
+                }],
+            ))
+            .await
+            .unwrap();
+
+        // Excluded: Trash message with attachment
+        store
+            .upsert_message(make_msg(
+                3,
+                "Trash",
+                1_700_000_900,
+                false,
+                false,
+                Some("Bob Trash"),
+                vec![AttachmentMeta {
+                    part_id: "p1".to_owned(),
+                    filename: "deleted.pdf".to_owned(),
+                    content_type: "application/pdf".to_owned(),
+                    size_bytes: 500,
+                    content_id: None,
+                    is_inline: false,
+                }],
+            ))
+            .await
+            .unwrap();
+
+        // Excluded: Draft message
+        store
+            .upsert_message(make_msg(
+                4,
+                "Drafts",
+                1_700_000_950,
+                false,
+                true,
+                Some("Bob Draft"),
+                vec![],
+            ))
+            .await
+            .unwrap();
+
+        store
+            .set_sender_vip("bob@example.com".to_owned(), true, 1_700_001_000)
+            .await
+            .unwrap();
+        store
+            .trust_sender("bob@example.com".to_owned())
+            .await
+            .unwrap();
+
+        let profile = store
+            .get_sender_profile("  BOB@EXAMPLE.COM ".to_owned(), 5)
+            .await
+            .unwrap();
+        assert_eq!(profile.sender_addr, "bob@example.com");
+        assert_eq!(profile.sender_name.as_deref(), Some("Bob Latest"));
+        assert_eq!(profile.total_messages, 2);
+        assert_eq!(profile.unread_messages, 1);
+        assert_eq!(profile.attachment_count, 2);
+        assert_eq!(profile.first_seen_ts, Some(1_700_000_100));
+        assert_eq!(profile.last_seen_ts, Some(1_700_000_500));
+        assert!(profile.is_vip);
+        assert!(profile.is_trusted_remote);
+        assert!(profile.preference.is_some());
+        assert_eq!(profile.recent_messages.len(), 2);
+        assert_eq!(profile.recent_messages[0].id.as_str(), "work:INBOX:2");
+        assert_eq!(profile.recent_messages[1].id.as_str(), "work:INBOX:1");
+
+        // Clamping recent_limit=1
+        let limited = store
+            .get_sender_profile("bob@example.com".to_owned(), 1)
+            .await
+            .unwrap();
+        assert_eq!(limited.recent_messages.len(), 1);
+        assert_eq!(limited.recent_messages[0].id.as_str(), "work:INBOX:2");
     }
 }

@@ -1,8 +1,8 @@
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountProtocol, AttachmentMeta, EmailAddress,
-    FolderInfo, FolderPath, MailRule, MessageFlagsUpdate, MessageId, MessageUid, RuleAction,
-    RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
-    SendRequest, SpecialUse,
+    FolderInfo, FolderPath, MailRule, MessageFlagsUpdate, MessageId, MessageUid, ReplyTemplate,
+    RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
+    SavedSearch, SendRequest, SpecialUse,
 };
 use plume_store::{Store, UpsertMessageInput};
 
@@ -104,12 +104,91 @@ async fn seed_demo_vip_senders_if_empty(
     Ok(())
 }
 
+async fn seed_demo_saved_searches_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_saved_searches().await?.is_empty() {
+        return Ok(());
+    }
+    let views = vec![
+        SavedSearch {
+            id: "demo-saved-view-invoices".to_owned(),
+            name: "账单与发票".to_owned(),
+            query: "has:attachment category:updates".to_owned(),
+            icon: "doc.text.fill".to_owned(),
+            color: "teal".to_owned(),
+            position: 0,
+            created_at_ts: now - 3600,
+            updated_at_ts: now - 3600,
+        },
+        SavedSearch {
+            id: "demo-saved-view-vip-unread".to_owned(),
+            name: "VIP 未读".to_owned(),
+            query: "is:vip is:unread".to_owned(),
+            icon: "crown.fill".to_owned(),
+            color: "amber".to_owned(),
+            position: 1,
+            created_at_ts: now - 1800,
+            updated_at_ts: now - 1800,
+        },
+    ];
+    for view in views {
+        store.upsert_saved_search(view, now).await?;
+    }
+    Ok(())
+}
+
+async fn seed_demo_reply_templates_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_reply_templates().await?.is_empty() {
+        return Ok(());
+    }
+    let templates = vec![
+        ReplyTemplate {
+            id: "demo-template-ack".to_owned(),
+            title: "收到并确认".to_owned(),
+            shortcut: "ack".to_owned(),
+            body: "{{sender_name}} 你好，\n\n邮件已收到，我这边确认没有问题，按计划推进即可。\n\n谢谢！".to_owned(),
+            usage_count: 0,
+            created_at_ts: now - 3600,
+            updated_at_ts: now - 3600,
+        },
+        ReplyTemplate {
+            id: "demo-template-meet".to_owned(),
+            title: "预约沟通时间".to_owned(),
+            shortcut: "meet".to_owned(),
+            body: "{{sender_name}} 你好，\n\n关于「{{subject}}」，我这边明天下午 2:00–5:00 都方便，看你哪段合适？".to_owned(),
+            usage_count: 0,
+            created_at_ts: now - 2400,
+            updated_at_ts: now - 2400,
+        },
+        ReplyTemplate {
+            id: "demo-template-thx".to_owned(),
+            title: "Thanks & Follow-up".to_owned(),
+            shortcut: "thx".to_owned(),
+            body: "Hi {{sender_name}},\n\nThanks for the update! I'll review this shortly and get back to you by end of day.\n\nBest,\n{{my_name}}".to_owned(),
+            usage_count: 0,
+            created_at_ts: now - 1200,
+            updated_at_ts: now - 1200,
+        },
+    ];
+    for template in templates {
+        store.upsert_reply_template(template, now).await?;
+    }
+    Ok(())
+}
+
 pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     if !store.list_account_configs().await?.is_empty() {
         seed_demo_rules_if_empty(store, now).await?;
         seed_demo_vip_senders_if_empty(store, now).await?;
+        seed_demo_saved_searches_if_empty(store, now).await?;
+        seed_demo_reply_templates_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -1060,6 +1139,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
 
     seed_demo_rules_if_empty(store, now).await?;
     seed_demo_vip_senders_if_empty(store, now).await?;
+    seed_demo_saved_searches_if_empty(store, now).await?;
+    seed_demo_reply_templates_if_empty(store, now).await?;
 
     Ok(())
 }

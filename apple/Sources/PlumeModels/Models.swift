@@ -40,6 +40,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var briefingTab: String?
     public var demoAskQuestion: String?
     public var inboxTab: InboxTriageFilter?
+    public var expandThread: Bool
+    public var openDossier: Bool
 
     public init(
         language: AppLanguage? = nil,
@@ -60,7 +62,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         openBriefing: Bool = false,
         briefingTab: String? = nil,
         demoAskQuestion: String? = nil,
-        inboxTab: InboxTriageFilter? = nil
+        inboxTab: InboxTriageFilter? = nil,
+        expandThread: Bool = false,
+        openDossier: Bool = false
     ) {
         self.language = language
         self.appearance = appearance
@@ -81,6 +85,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.briefingTab = briefingTab
         self.demoAskQuestion = demoAskQuestion
         self.inboxTab = inboxTab
+        self.expandThread = expandThread
+        self.openDossier = openDossier
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -144,6 +150,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         }
         let demoAskQuestion = value(flag: "--demo-ask", envKey: "PLUME_DEMO_ASK")
         let inboxTab = value(flag: "--inbox-tab", envKey: "PLUME_INBOX_TAB").flatMap { InboxTriageFilter.from(raw: $0) }
+        let expandThread = boolFlag("--expand-thread", envKey: "PLUME_EXPAND_THREAD")
+        let openDossier = boolFlag("--open-dossier", envKey: "PLUME_OPEN_DOSSIER")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -164,7 +172,9 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             openBriefing: openBriefing,
             briefingTab: briefingTab,
             demoAskQuestion: demoAskQuestion,
-            inboxTab: inboxTab
+            inboxTab: inboxTab,
+            expandThread: expandThread,
+            openDossier: openDossier
         )
     }
 }

@@ -5,9 +5,10 @@ use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AliasId, AppSettings,
     AttachmentCategory, AttachmentMeta, FolderInfo, FolderPath, IndexedAttachmentItem,
     MailCategory, MailRule, MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary,
-    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate,
-    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SendRequest, SenderPreference,
-    SmartFolder, SmartFolderCounts, SubscriptionSenderSummary, TempAlias, TempMessage,
+    MessageUid, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate, ReplyTemplate,
+    RuleApplyMessageResult, RulePreviewResult, RuleRunResult, SavedSearch, SendRequest,
+    SenderPreference, SenderProfile, SmartFolder, SmartFolderCounts, SubscriptionSenderSummary,
+    TempAlias, TempMessage,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -726,6 +727,60 @@ impl Store {
         now_ts: i64,
     ) -> StoreResult<RuleApplyMessageResult> {
         self.exec(move |conn| ops::apply_enabled_rules_to_message(conn, &message_id, now_ts))
+            .await
+    }
+
+    pub async fn list_saved_searches(&self) -> StoreResult<Vec<SavedSearch>> {
+        self.exec(ops::list_saved_searches).await
+    }
+
+    pub async fn upsert_saved_search(
+        &self,
+        saved_search: SavedSearch,
+        now_ts: i64,
+    ) -> StoreResult<SavedSearch> {
+        self.exec(move |conn| ops::upsert_saved_search(conn, &saved_search, now_ts))
+            .await
+    }
+
+    pub async fn delete_saved_search(&self, id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_saved_search(conn, &id))
+            .await
+    }
+
+    pub async fn list_reply_templates(&self) -> StoreResult<Vec<ReplyTemplate>> {
+        self.exec(ops::list_reply_templates).await
+    }
+
+    pub async fn upsert_reply_template(
+        &self,
+        template: ReplyTemplate,
+        now_ts: i64,
+    ) -> StoreResult<ReplyTemplate> {
+        self.exec(move |conn| ops::upsert_reply_template(conn, &template, now_ts))
+            .await
+    }
+
+    pub async fn delete_reply_template(&self, id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_reply_template(conn, &id))
+            .await
+    }
+
+    pub async fn record_reply_template_use(
+        &self,
+        id: String,
+        now_ts: i64,
+    ) -> StoreResult<ReplyTemplate> {
+        self.exec(move |conn| ops::record_reply_template_use(conn, &id, now_ts))
+            .await
+    }
+
+    pub async fn get_sender_profile(
+        &self,
+        sender_addr: String,
+        recent_limit: usize,
+    ) -> StoreResult<SenderProfile> {
+        self.exec(move |conn| ops::get_sender_profile(conn, &sender_addr, recent_limit))
             .await
     }
 }

@@ -33,6 +33,13 @@ struct MessageDetailView: View {
     @State private var customFollowUpDate: Date = Date().addingTimeInterval(3600 * 24 * 3)
     @State private var showSecurityDetails: Bool = false
     @State private var pendingSuspiciousLink: SuspiciousLinkWarning? = nil
+    @State private var showSenderDossier: Bool = false
+    @State private var isAvatarHovered: Bool = false
+    @State private var isSenderNameHovered: Bool = false
+
+    private var isSenderHeaderHovered: Bool {
+        isAvatarHovered || isSenderNameHovered
+    }
 
     var body: some View {
         Group {
@@ -68,6 +75,14 @@ struct MessageDetailView: View {
             manualLightPaperOverride = nil
             showSecurityDetails = false
             pendingSuspiciousLink = nil
+            showSenderDossier = false
+            consumeLaunchOpenDossierIfNeeded()
+        }
+        .onAppear {
+            consumeLaunchOpenDossierIfNeeded()
+        }
+        .onChange(of: store.launchOpenDossier) { _, _ in
+            consumeLaunchOpenDossierIfNeeded()
         }
         .alert(
             store.l("security.link_guard.title"),
@@ -192,6 +207,16 @@ struct MessageDetailView: View {
                     message: error.localizedDescription
                 )
             }
+        }
+    }
+
+    private func consumeLaunchOpenDossierIfNeeded() {
+        guard store.launchOpenDossier, store.selectedDetail != nil else { return }
+        store.launchOpenDossier = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard store.selectedDetail != nil else { return }
+            showSenderDossier = true
         }
     }
 
@@ -325,21 +350,12 @@ struct MessageDetailView: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
-            // Thread History Bar
+            // Interactive Thread Conversation Timeline
             if store.threadMessages.count > 1 {
-                HStack(spacing: PlumeMetrics.space2 - 2) {
-                    Image(systemName: "bubble.left.and.bubble.right")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.inkTertiary)
-                    Text(store.lf("detail.conversation_count", Int64(store.threadMessages.count)))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.inkSecondary)
-                    Spacer()
-                }
-                .padding(.horizontal, PlumeMetrics.space6)
-                .padding(.vertical, PlumeMetrics.space2)
-                .background(palette.surfaceSubtle.opacity(0.6))
+                ThreadTimelineView(
+                    store: store,
+                    currentMessageId: detail.summary.id
+                )
 
                 Rectangle()
                     .fill(palette.borderSubtle)
@@ -755,19 +771,76 @@ struct MessageDetailView: View {
             }
 
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                PlumeAvatarBadge(
-                    name: detail.summary.from.displayLabel,
-                    color: deterministicAvatarColor(for: detail.summary.from.address),
-                    size: 38,
-                    shape: .circle
-                )
+                Button {
+                    showSenderDossier.toggle()
+                } label: {
+                    PlumeAvatarBadge(
+                        name: detail.summary.from.displayLabel,
+                        color: deterministicAvatarColor(for: detail.summary.from.address),
+                        size: 38,
+                        shape: .circle
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isSenderHeaderHovered || showSenderDossier
+                                    ? palette.accentPrimary.opacity(0.55)
+                                    : Color.clear,
+                                lineWidth: 1.5
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(store.l("dossier.button_help"))
+                .onHover { hovering in
+                    withAnimation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion)) {
+                        isAvatarHovered = hovering
+                    }
+                }
+                .popover(isPresented: $showSenderDossier, arrowEdge: .bottom) {
+                    SenderDossierPopover(
+                        store: store,
+                        senderAddr: detail.summary.from.address,
+                        fallbackName: detail.summary.from.displayLabel,
+                        accountId: detail.summary.accountId,
+                        onDismiss: { showSenderDossier = false }
+                    )
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .center, spacing: 6) {
-                        Text(detail.summary.from.displayLabel)
-                            .plumeFont(PlumeTypography.cardTitle)
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
+                        Button {
+                            showSenderDossier.toggle()
+                        } label: {
+                            Text(detail.summary.from.displayLabel)
+                                .plumeFont(PlumeTypography.cardTitle)
+                                .foregroundStyle(
+                                    isSenderHeaderHovered || showSenderDossier
+                                        ? palette.accentPrimary
+                                        : palette.inkPrimary
+                                )
+                                .underline(isSenderHeaderHovered, color: palette.accentPrimary.opacity(0.65))
+                                .lineLimit(1)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                        .fill(
+                                            isSenderHeaderHovered || showSenderDossier
+                                                ? palette.surfaceHover
+                                                : Color.clear
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .help(store.l("dossier.button_help"))
+                        .onHover { hovering in
+                            withAnimation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion)) {
+                                isSenderNameHovered = hovering
+                            }
+                        }
 
                         let isVipSender = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
                         Button {

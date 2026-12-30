@@ -219,6 +219,8 @@ final class AppStore {
         return false
     }
 
+    private var suppressNextMultiSelectLoadForId: String? = nil
+
     func selectSingleMessage(_ id: String?) {
         selectedMessageId = id
         selectedMessageIds = id.map { [$0] } ?? []
@@ -226,11 +228,22 @@ final class AppStore {
 
     func syncSelectionFromMultiSelect(_ ids: Set<String>) {
         if ids.count == 1, let only = ids.first {
+            if suppressNextMultiSelectLoadForId == only {
+                suppressNextMultiSelectLoadForId = nil
+                return
+            }
             if selectedMessageId != only {
                 selectedMessageId = only
             }
             Task { await loadMessageDetail(id: only, allowRemote: false) }
         } else if ids.isEmpty {
+            // Preserve an active out-of-list thread sibling (e.g. Sent/Archive message opened from ThreadTimelineView)
+            // when SwiftUI's List reconciles an unknown selection back to empty.
+            if let currentId = selectedMessageId,
+               !messages.contains(where: { $0.id == currentId }),
+               threadMessages.contains(where: { $0.id == currentId }) {
+                return
+            }
             selectedMessageId = nil
             selectedDetail = nil
             threadMessages = []
@@ -278,6 +291,13 @@ final class AppStore {
     var aiRuleParsing: Bool = false
     var ruleStatusMessage: String? = nil
     var ruleErrorMessage: String? = nil
+
+    // Saved Smart Views & Quick Reply Templates
+    var savedSearches: [SavedSearch] = []
+    var activeSavedSearchId: String? = nil
+    var replyTemplates: [ReplyTemplate] = []
+    var launchExpandThread: Bool = false
+    var launchOpenDossier: Bool = false
 
     var searchText: String = ""
     var remoteSearch: Bool = false
@@ -523,6 +543,8 @@ final class AppStore {
         self.launchDemoAskQuestion = launchOptions.demoAskQuestion
         self.launchDemoTriggerAiSearch = launchOptions.demoTriggerAiSearch
         self.launchSnapshotOutPath = launchOptions.snapshotOutPath
+        self.launchExpandThread = launchOptions.expandThread
+        self.launchOpenDossier = launchOptions.openDossier
 
         let initialConfig: ConnectionConfig
         if mode == "remote", let url = URL(string: baseURL) {
@@ -657,6 +679,7 @@ final class AppStore {
     func selectSidebar(_ newSelection: SidebarSelection) {
         let hadSearch = !searchText.isEmpty || remoteSearch
         let previousUnreadOnly = unreadOnly
+        activeSavedSearchId = nil
         pinnedMessageIdForNextLoad = nil
         searchText = ""
         remoteSearch = false
@@ -930,6 +953,7 @@ final class AppStore {
             targetSelection = .folder(accountId: accountId, path: path, displayName: displayName)
         }
 
+        activeSavedSearchId = nil
         unreadOnly = false
         searchText = ""
         remoteSearch = false
@@ -951,12 +975,17 @@ final class AppStore {
     }
 
     func openMessageInInbox(id: String) {
+        activeSavedSearchId = nil
         searchText = ""
         remoteSearch = false
         invalidateAiSearchExplanation(bumpGeneration: true)
         unreadOnly = false
         pinnedMessageIdForNextLoad = id
-        selection = .smart(.unifiedInbox)
+        inboxTriageFilter = .all
+        if selection != .smart(.unifiedInbox) {
+            suppressNextSelectionReload = true
+            selection = .smart(.unifiedInbox)
+        }
         selectSingleMessage(id)
         Task {
             await loadMessages(preservingMessageId: id)
@@ -1542,6 +1571,8 @@ final class AppStore {
             async let trusted = client.listTrustedSenders()
             async let senderPrefs = client.listSenderPreferences()
             async let rules = client.listMailRules()
+            async let savedViews = client.listSavedSearches()
+            async let templates = client.listReplyTemplates()
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
@@ -1561,6 +1592,12 @@ final class AppStore {
             }
             if let loadedRules = try? await rules {
                 mailRules = loadedRules
+            }
+            if let loadedSavedViews = try? await savedViews {
+                savedSearches = loadedSavedViews
+            }
+            if let loadedTemplates = try? await templates {
+                replyTemplates = loadedTemplates
             }
             tempAliases = try await aliases
             outboxItems = try await outbox
@@ -1796,6 +1833,9 @@ final class AppStore {
                 sendReadFlagInBackground(for: unreadSummary)
             }
             selectedDetail = detail
+            if !threadMessages.contains(where: { $0.threadId == detail.summary.threadId }) {
+                threadMessages = []
+            }
             let fetchedThread = (try? await client.getThread(messageId: id)) ?? []
             guard selectedMessageId == id else { return }
             threadMessages = fetchedThread
@@ -2342,6 +2382,9 @@ final class AppStore {
         for idx in messages.indices where SenderPreference.normalizedAddress(messages[idx].from.address) == senderNorm {
             messages[idx].isVip = isVip
         }
+        for idx in threadMessages.indices where SenderPreference.normalizedAddress(threadMessages[idx].from.address) == senderNorm {
+            threadMessages[idx].isVip = isVip
+        }
         if var detail = selectedDetail,
            SenderPreference.normalizedAddress(detail.summary.from.address) == senderNorm {
             detail.summary.isVip = isVip
@@ -2624,6 +2667,215 @@ final class AppStore {
         } catch {
             showError(error.localizedDescription)
         }
+    }
+
+    // MARK: - Saved Smart Views
+
+    func saveSavedSearch(
+        id: String = "",
+        name: String,
+        query: String,
+        icon: String = "bookmark.fill",
+        color: String = "indigo"
+    ) async -> SavedSearch? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedQuery.isEmpty else { return nil }
+        let existingPosition = savedSearches.first(where: { $0.id == id })?.position
+        let nextPosition = (savedSearches.map(\.position).max() ?? -1) + 1
+        let draft = SavedSearch(
+            id: id,
+            name: trimmedName,
+            query: trimmedQuery,
+            icon: icon,
+            color: color,
+            position: existingPosition ?? nextPosition
+        )
+        do {
+            let saved = try await client.upsertSavedSearch(draft)
+            if let idx = savedSearches.firstIndex(where: { $0.id == saved.id }) {
+                savedSearches[idx] = saved
+            } else {
+                savedSearches.append(saved)
+            }
+            activeSavedSearchId = saved.id
+            showActionToast(lf("toast.saved_view_saved", saved.name))
+            return saved
+        } catch {
+            showError(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func deleteSavedSearch(id: String) async {
+        let previous = savedSearches
+        savedSearches.removeAll { $0.id == id }
+        if activeSavedSearchId == id {
+            activeSavedSearchId = nil
+        }
+        do {
+            _ = try await client.deleteSavedSearch(id: id)
+            showActionToast(l("toast.saved_view_deleted"))
+        } catch {
+            savedSearches = previous
+            showError(error.localizedDescription)
+        }
+    }
+
+    func applySavedSearch(_ saved: SavedSearch) {
+        activeSavedSearchId = saved.id
+        if selection != .smart(.unifiedInbox) {
+            suppressNextSelectionReload = true
+            selection = .smart(.unifiedInbox)
+        }
+        inboxTriageFilter = .all
+        unreadOnly = false
+        remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        searchText = saved.query
+        Task { await loadMessages() }
+    }
+
+    // MARK: - Quick Reply Templates
+
+    func saveReplyTemplate(
+        id: String = "",
+        title: String,
+        shortcut: String,
+        body: String
+    ) async -> ReplyTemplate? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty, !trimmedBody.isEmpty else { return nil }
+        let existingUsage = replyTemplates.first(where: { $0.id == id })?.usageCount ?? 0
+        let draft = ReplyTemplate(
+            id: id,
+            title: trimmedTitle,
+            shortcut: ReplyTemplateRenderer.normalizeShortcut(shortcut),
+            body: trimmedBody,
+            usageCount: existingUsage
+        )
+        do {
+            let saved = try await client.upsertReplyTemplate(draft)
+            if let idx = replyTemplates.firstIndex(where: { $0.id == saved.id }) {
+                replyTemplates[idx] = saved
+            } else {
+                replyTemplates.insert(saved, at: 0)
+            }
+            showActionToast(l("toast.template_saved"))
+            return saved
+        } catch {
+            showError(error.localizedDescription)
+            return nil
+        }
+    }
+
+    func deleteReplyTemplate(id: String) async {
+        let previous = replyTemplates
+        replyTemplates.removeAll { $0.id == id }
+        do {
+            _ = try await client.deleteReplyTemplate(id: id)
+            showActionToast(l("toast.template_deleted"))
+        } catch {
+            replyTemplates = previous
+            showError(error.localizedDescription)
+        }
+    }
+
+    func composeTemplateContext() -> ReplyTemplateRenderer.Context {
+        let parsedFirst = AccountOnboardingHelper.parseRecipientAddresses(composeState.to).first
+        let parsedEmail = parsedFirst?.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedName = parsedFirst?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (resolvedName?.isEmpty ?? true), let email = parsedEmail, !email.isEmpty {
+            if let detailFrom = selectedDetail?.summary.from,
+               detailFrom.address.caseInsensitiveCompare(email) == .orderedSame,
+               let detailName = detailFrom.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !detailName.isEmpty {
+                resolvedName = detailName
+            } else if let matched = messages.first(where: { $0.from.address.caseInsensitiveCompare(email) == .orderedSame }),
+                      let msgName = matched.from.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !msgName.isEmpty {
+                resolvedName = msgName
+            }
+        }
+        let myName = accounts.first(where: { $0.id == composeState.accountId })?.email.name
+            ?? accounts.first(where: { $0.id == composeState.accountId })?.displayName
+        return ReplyTemplateRenderer.Context(
+            senderName: resolvedName,
+            senderEmail: parsedEmail,
+            subject: composeState.subject,
+            myName: myName
+        )
+    }
+
+    func insertReplyTemplateIntoCompose(_ template: ReplyTemplate) {
+        let rendered = ReplyTemplateRenderer.render(
+            body: template.body,
+            context: composeTemplateContext()
+        )
+        composeState.body = ReplyTemplateRenderer.insertRendered(rendered, into: composeState.body)
+        recordReplyTemplateUsageInBackground(template.id)
+    }
+
+    @discardableResult
+    func expandTrailingSlashInCompose() -> Bool {
+        guard let expansion = ReplyTemplateRenderer.expandTrailingSlash(
+            in: composeState.body,
+            templates: replyTemplates,
+            context: composeTemplateContext()
+        ) else {
+            return false
+        }
+        composeState.body = expansion.expanded
+        recordReplyTemplateUsageInBackground(expansion.matchedTemplate.id)
+        return true
+    }
+
+    private func recordReplyTemplateUsageInBackground(_ templateId: String) {
+        if let idx = replyTemplates.firstIndex(where: { $0.id == templateId }) {
+            replyTemplates[idx].usageCount += 1
+        }
+        Task {
+            if let updated = try? await client.recordReplyTemplateUse(id: templateId),
+               let idx = replyTemplates.firstIndex(where: { $0.id == updated.id }) {
+                replyTemplates[idx] = updated
+            }
+        }
+    }
+
+    // MARK: - Sender Dossier & Thread Timeline
+
+    func fetchSenderProfile(senderAddr: String, recentLimit: Int = 5) async throws -> SenderProfile {
+        try await client.getSenderProfile(senderAddr: senderAddr, recentLimit: recentLimit)
+    }
+
+    func filterMessagesBySender(_ senderAddr: String) {
+        let trimmed = senderAddr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        activeSavedSearchId = nil
+        if selection != .smart(.unifiedInbox) {
+            suppressNextSelectionReload = true
+            selection = .smart(.unifiedInbox)
+        }
+        inboxTriageFilter = .all
+        unreadOnly = false
+        remoteSearch = false
+        invalidateAiSearchExplanation(bumpGeneration: true)
+        searchText = SearchQueryParser.applyingChip(
+            SearchFilterChip(kind: .from, value: trimmed),
+            to: ""
+        )
+        Task { await loadMessages() }
+    }
+
+    func openThreadMessage(id: String) async {
+        guard selectedMessageId != id else { return }
+        selectedMessageId = id
+        if messages.contains(where: { $0.id == id }) {
+            suppressNextMultiSelectLoadForId = id
+            selectedMessageIds = [id]
+        }
+        await loadMessageDetail(id: id, allowRemote: false)
     }
 
     // MARK: - Per-Sender Reading Preferences
@@ -3935,6 +4187,9 @@ final class AppStore {
         if let idx = messages.firstIndex(where: { $0.id == updated.id }) {
             messages[idx] = updated
         }
+        if let tIdx = threadMessages.firstIndex(where: { $0.id == updated.id }) {
+            threadMessages[tIdx] = updated
+        }
         if selectedDetail?.summary.id == updated.id {
             selectedDetail?.summary = updated
         }
@@ -4485,6 +4740,11 @@ final class AppStore {
         if aiExplainedQuery != trimmedNew {
             invalidateAiSearchExplanation(bumpGeneration: true)
         }
+        if let activeId = activeSavedSearchId,
+           let activeSaved = savedSearches.first(where: { $0.id == activeId }),
+           activeSaved.query.trimmingCharacters(in: .whitespacesAndNewlines) != trimmedNew {
+            activeSavedSearchId = nil
+        }
         if !oldValue.isEmpty && newValue.isEmpty {
             Task { await loadMessages() }
         }
@@ -4492,6 +4752,7 @@ final class AppStore {
 
     func clearSearch(reload: Bool = false) {
         let hadSearch = !searchText.isEmpty || remoteSearch
+        activeSavedSearchId = nil
         searchText = ""
         remoteSearch = false
         invalidateAiSearchExplanation(bumpGeneration: true)

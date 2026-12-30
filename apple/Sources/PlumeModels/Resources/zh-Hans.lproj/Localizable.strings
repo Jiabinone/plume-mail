@@ -993,6 +993,53 @@
 "search.filter.quick.accounts" = "按账户";
 "search.filter.quick.categories" = "按分类";
 
+/* Saved Smart Views */
+"sidebar.section.saved_views" = "已保存视图";
+"saved_views.save_button_help" = "保存当前筛选为智能视图";
+"saved_views.popover.title" = "保存智能视图";
+"saved_views.popover.name_placeholder" = "视图名称（如：VIP 未读）";
+"saved_views.popover.icon_label" = "图标";
+"saved_views.popover.color_label" = "颜色";
+"saved_views.popover.save" = "保存视图";
+"saved_views.action.delete" = "删除已保存视图";
+"toast.saved_view_saved" = "已保存视图「%@」";
+"toast.saved_view_deleted" = "已删除保存的视图";
+"palette.saved_view.subtitle" = "已保存视图 · %@";
+
+/* Quick Reply Templates */
+"compose.templates.button" = "模板";
+"compose.templates.help" = "插入或管理快捷回复模板";
+"compose.templates.title" = "快捷回复模板";
+"compose.templates.search_placeholder" = "搜索模板或 /快捷词…";
+"compose.templates.new" = "新建模板";
+"compose.templates.empty" = "暂无匹配模板";
+"compose.templates.editor.title_placeholder" = "模板名称";
+"compose.templates.editor.shortcut_placeholder" = "快捷词（如 ack）";
+"compose.templates.editor.body_placeholder" = "支持 {{sender_name}}、{{subject}}、{{date}}、{{my_name}}";
+"compose.templates.editor.save" = "保存";
+"compose.templates.expand_slash" = "展开 /%@ → %@";
+"toast.template_saved" = "模板已保存";
+"toast.template_deleted" = "模板已删除";
+
+/* Sender Dossier */
+"dossier.button_help" = "查看发件人速览与往来记录";
+"dossier.metric.messages" = "总邮件";
+"dossier.metric.unread" = "未读";
+"dossier.metric.attachments" = "附件";
+"dossier.action.filter_sender" = "筛选往来邮件";
+"dossier.action.create_rule" = "创建自动规则";
+"dossier.action.trust_images" = "信任图片";
+"dossier.action.images_trusted" = "已信任图片";
+"dossier.recent.title" = "最近往来";
+"dossier.recent.empty" = "暂无该发件人的其他往来邮件。";
+"dossier.loading" = "正在加载发件人信息…";
+
+/* Interactive Thread Timeline */
+"thread.timeline.toggle_help" = "展开或收起会话时间线";
+"thread.timeline.prev_help" = "会话中的上一封邮件";
+"thread.timeline.next_help" = "会话中的下一封邮件";
+"thread.timeline.viewing_badge" = "当前";
+
 /* Security & Phishing Shield */
 "security.auth.status.pass" = "通过";
 "security.auth.status.fail" = "失败";

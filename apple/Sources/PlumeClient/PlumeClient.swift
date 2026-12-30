@@ -928,6 +928,56 @@ public actor PlumeAPIClient {
         )
     }
 
+    // MARK: - Saved Smart Views, Reply Templates & Sender Dossier
+
+    public func listSavedSearches() async throws -> [SavedSearch] {
+        try await callEmpty(method: "saved_searches.list")
+    }
+
+    public func upsertSavedSearch(_ savedSearch: SavedSearch) async throws -> SavedSearch {
+        struct P: Encodable, Sendable { let saved_search: SavedSearch }
+        return try await call(method: "saved_searches.upsert", params: P(saved_search: savedSearch))
+    }
+
+    public func deleteSavedSearch(id: String) async throws -> Bool {
+        struct P: Encodable, Sendable { let id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let res: Res = try await call(method: "saved_searches.delete", params: P(id: id))
+        return res.deleted
+    }
+
+    public func listReplyTemplates() async throws -> [ReplyTemplate] {
+        try await callEmpty(method: "templates.list")
+    }
+
+    public func upsertReplyTemplate(_ template: ReplyTemplate) async throws -> ReplyTemplate {
+        struct P: Encodable, Sendable { let template: ReplyTemplate }
+        return try await call(method: "templates.upsert", params: P(template: template))
+    }
+
+    public func deleteReplyTemplate(id: String) async throws -> Bool {
+        struct P: Encodable, Sendable { let id: String }
+        struct Res: Decodable, Sendable { let deleted: Bool }
+        let res: Res = try await call(method: "templates.delete", params: P(id: id))
+        return res.deleted
+    }
+
+    public func recordReplyTemplateUse(id: String) async throws -> ReplyTemplate {
+        struct P: Encodable, Sendable { let id: String }
+        return try await call(method: "templates.record_use", params: P(id: id))
+    }
+
+    public func getSenderProfile(senderAddr: String, recentLimit: Int = 5) async throws -> SenderProfile {
+        struct P: Encodable, Sendable {
+            let sender_addr: String
+            let recent_limit: Int
+        }
+        return try await call(
+            method: "senders.profile",
+            params: P(sender_addr: senderAddr, recent_limit: recentLimit)
+        )
+    }
+
     // MARK: - Transports
 
     private func sendOverHTTP(baseURL: URL, token: String, payload: Data) async throws -> Data {

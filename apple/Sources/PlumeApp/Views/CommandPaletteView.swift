@@ -535,6 +535,21 @@ struct CommandPaletteView: View {
                 }
             )
         }
+        for saved in store.savedSearches {
+            all.append(
+                PaletteItem(
+                    id: "saved-view-\(saved.id)",
+                    group: .view,
+                    title: saved.name,
+                    subtitle: store.lf("palette.saved_view.subtitle", saved.query),
+                    searchKeywords: "saved view search \(saved.name) \(saved.query) 视图 搜索 保存",
+                    icon: saved.icon,
+                    shortcut: nil
+                ) {
+                    store.applySavedSearch(saved)
+                }
+            )
+        }
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
             return all
         }

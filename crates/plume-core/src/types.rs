@@ -830,6 +830,68 @@ pub struct SmartFolderCounts {
     pub inbox_newsletters: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSearch {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub query: String,
+    #[serde(default = "default_saved_search_icon")]
+    pub icon: String,
+    #[serde(default = "default_saved_search_color")]
+    pub color: String,
+    #[serde(default)]
+    pub position: i64,
+    #[serde(default)]
+    pub created_at_ts: i64,
+    #[serde(default)]
+    pub updated_at_ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub shortcut: String,
+    pub body: String,
+    #[serde(default)]
+    pub usage_count: u64,
+    #[serde(default)]
+    pub created_at_ts: i64,
+    #[serde(default)]
+    pub updated_at_ts: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SenderProfile {
+    pub sender_addr: String,
+    #[serde(default)]
+    pub sender_name: Option<String>,
+    pub total_messages: u64,
+    pub unread_messages: u64,
+    pub attachment_count: u64,
+    #[serde(default)]
+    pub first_seen_ts: Option<i64>,
+    #[serde(default)]
+    pub last_seen_ts: Option<i64>,
+    pub is_vip: bool,
+    pub is_trusted_remote: bool,
+    #[serde(default)]
+    pub preference: Option<SenderPreference>,
+    #[serde(default)]
+    pub recent_messages: Vec<MessageSummary>,
+}
+
+fn default_saved_search_icon() -> String {
+    "bookmark.fill".to_owned()
+}
+
+fn default_saved_search_color() -> String {
+    "indigo".to_owned()
+}
+
 fn default_true() -> bool {
     true
 }

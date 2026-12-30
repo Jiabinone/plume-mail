@@ -207,6 +207,33 @@ CREATE TABLE IF NOT EXISTS mail_rules (
 
 CREATE INDEX IF NOT EXISTS idx_mail_rules_enabled_priority
     ON mail_rules(enabled, priority ASC, created_at_ts ASC);
+
+CREATE TABLE IF NOT EXISTS saved_searches (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'bookmark.fill',
+    color TEXT NOT NULL DEFAULT 'indigo',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_searches_position
+    ON saved_searches(position ASC, created_at_ts ASC);
+
+CREATE TABLE IF NOT EXISTS reply_templates (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    shortcut TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reply_templates_usage
+    ON reply_templates(usage_count DESC, updated_at_ts DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {

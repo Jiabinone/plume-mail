@@ -12,6 +12,11 @@ struct MessageListView: View {
     @State private var hoveredSplitTab: InboxTriageFilter? = nil
     @State private var showQuickFilterPopover: Bool = false
     @State private var quickFilterFromDraft: String = ""
+    @State private var showSaveViewPopover: Bool = false
+    @State private var saveViewNameDraft: String = ""
+    @State private var saveViewIconDraft: String = "bookmark.fill"
+    @State private var saveViewColorDraft: String = "indigo"
+    @State private var isSavingView: Bool = false
 
     private var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -113,6 +118,7 @@ struct MessageListView: View {
 
                 if !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     aiSearchParseButton
+                    saveViewBookmarkButton
                 }
 
                 if !store.searchText.isEmpty {
@@ -123,6 +129,7 @@ struct MessageListView: View {
                         helpText: store.l("list.search.clear"),
                         accessibilityLabelText: store.l("list.search.clear")
                     ) {
+                        store.activeSavedSearchId = nil
                         store.clearSearch()
                     }
                 }
@@ -175,18 +182,19 @@ struct MessageListView: View {
                 searchText: store.searchText
             ).isEmpty
             let showEmptyTrash = store.isViewingTrash && !store.messages.isEmpty
-            let showTrailingBatchAction = showArchiveAllPromos || showMarkAllRead || showEmptyTrash
+            let showSearchScope = !store.searchText.isEmpty
+            let showTrailingBatchAction = showArchiveAllPromos || showMarkAllRead || showEmptyTrash || showSearchScope
 
             HStack(spacing: 6) {
                 unreadFilterPill
 
                 quickFilterMenuButton
 
-                if !store.searchText.isEmpty {
+                Spacer(minLength: PlumeMetrics.space1)
+
+                if showSearchScope {
                     searchScopePill
                 }
-
-                Spacer(minLength: PlumeMetrics.space1)
 
                 if showArchiveAllPromos {
                     archiveAllNoisePill
@@ -476,6 +484,235 @@ struct MessageListView: View {
         .accessibilityLabel(store.l(store.isParsingAiSearch ? "search.ai.parsing" : "search.ai.parse_help"))
     }
 
+    private var trimmedSearchQuery: String {
+        store.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var matchingSavedSearch: SavedSearch? {
+        let q = trimmedSearchQuery
+        guard !q.isEmpty else { return nil }
+        if let activeId = store.activeSavedSearchId,
+           let active = store.savedSearches.first(where: {
+               $0.id == activeId && $0.query.trimmingCharacters(in: .whitespacesAndNewlines) == q
+           }) {
+            return active
+        }
+        return store.savedSearches.first {
+            $0.query.trimmingCharacters(in: .whitespacesAndNewlines) == q
+        }
+    }
+
+    private var saveViewBookmarkButton: some View {
+        let isAlreadySaved = matchingSavedSearch != nil
+        return Button {
+            if let existing = matchingSavedSearch {
+                saveViewNameDraft = existing.name
+                saveViewIconDraft = existing.icon
+                saveViewColorDraft = existing.color
+            } else {
+                saveViewNameDraft = ""
+                saveViewIconDraft = "bookmark.fill"
+                saveViewColorDraft = "indigo"
+            }
+            showSaveViewPopover.toggle()
+        } label: {
+            Image(systemName: isAlreadySaved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 11.5, weight: isAlreadySaved ? .semibold : .medium))
+                .foregroundStyle(isAlreadySaved ? palette.accentPrimary : palette.inkSecondary)
+                .frame(width: 20, height: 20)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(isAlreadySaved ? palette.accentPrimarySoft : .clear)
+                )
+                .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(store.l("saved_views.save_button_help"))
+        .accessibilityLabel(store.l("saved_views.save_button_help"))
+        .popover(isPresented: $showSaveViewPopover, arrowEdge: .bottom) {
+            saveViewPopoverContent
+        }
+    }
+
+    private var saveViewPopoverContent: some View {
+        let selectedTint = savedViewTint(for: saveViewColorDraft)
+        let canSave = !saveViewNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !trimmedSearchQuery.isEmpty
+            && !isSavingView
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(store.l("saved_views.popover.title"))
+                    .plumeFont(PlumeTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+
+                Text(trimmedSearchQuery)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .fill(palette.surfaceSubtle)
+                    )
+                    .overlay(
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                            .strokeBorder(palette.borderSubtle, lineWidth: 0.75)
+                    )
+            }
+
+            TextField(store.l("saved_views.popover.name_placeholder"), text: $saveViewNameDraft)
+                .textFieldStyle(.roundedBorder)
+                .plumeFont(PlumeTypography.callout)
+                .onSubmit {
+                    if canSave {
+                        submitSaveView()
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(store.l("saved_views.popover.icon_label"))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4),
+                    spacing: 6
+                ) {
+                    ForEach(SavedSearch.presetIcons, id: \.self) { iconName in
+                        let isPicked = saveViewIconDraft == iconName
+                        Button {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                saveViewIconDraft = iconName
+                            }
+                        } label: {
+                            Image(systemName: iconName)
+                                .font(.system(size: 13, weight: isPicked ? .semibold : .regular))
+                                .foregroundStyle(isPicked ? selectedTint : palette.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(
+                                            isPicked
+                                                ? selectedTint.opacity(palette.isDark ? 0.22 : 0.14)
+                                                : palette.surfaceSubtle
+                                        )
+                                )
+                                .overlay(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .strokeBorder(
+                                            isPicked
+                                                ? selectedTint.opacity(palette.isDark ? 0.55 : 0.42)
+                                                : palette.borderSubtle,
+                                            lineWidth: isPicked ? 1.25 : 0.75
+                                        )
+                                )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(store.l("saved_views.popover.color_label"))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+
+                HStack(spacing: 10) {
+                    ForEach(SavedSearch.presetColors, id: \.self) { colorToken in
+                        let dotColor = savedViewTint(for: colorToken)
+                        let isPicked = saveViewColorDraft == colorToken
+                        Button {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                saveViewColorDraft = colorToken
+                            }
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(dotColor)
+                                    .frame(width: 18, height: 18)
+                                if isPicked {
+                                    Circle()
+                                        .strokeBorder(dotColor, lineWidth: 1.75)
+                                        .frame(width: 24, height: 24)
+                                }
+                            }
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+            Button {
+                submitSaveView()
+            } label: {
+                HStack(spacing: 6) {
+                    if isSavingView {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                    }
+                    Text(store.l("saved_views.popover.save"))
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(canSave ? palette.accentPrimary : palette.accentPrimary.opacity(0.45))
+                )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .disabled(!canSave)
+        }
+        .padding(12)
+        .frame(width: 248)
+    }
+
+    private func savedViewTint(for color: String) -> Color {
+        switch color.lowercased() {
+        case "indigo": palette.accentPrimary
+        case "blue": .blue
+        case "teal": palette.accentOtp
+        case "purple": palette.accentAi
+        case "amber": palette.accentStar
+        case "green": palette.accentSuccess
+        default: palette.accentPrimary
+        }
+    }
+
+    private func submitSaveView() {
+        let name = saveViewNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !trimmedSearchQuery.isEmpty, !isSavingView else { return }
+        let existingId = matchingSavedSearch?.id ?? ""
+        isSavingView = true
+        Task {
+            let saved = await store.saveSavedSearch(
+                id: existingId,
+                name: name,
+                query: store.searchText,
+                icon: saveViewIconDraft,
+                color: saveViewColorDraft
+            )
+            isSavingView = false
+            if saved != nil {
+                showSaveViewPopover = false
+            }
+        }
+    }
+
     private func activeSearchChipsBar(_ chips: [SearchFilterChip]) -> some View {
         PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
             ForEach(chips) { chip in
@@ -762,6 +999,7 @@ struct MessageListView: View {
                 lineWidth: 1
             )
         )
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func scopeSegmentButton(title: String, isRemote: Bool) -> some View {

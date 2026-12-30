@@ -10,6 +10,7 @@ pub mod sanitize;
 pub mod search;
 pub mod secret;
 pub mod security;
+pub mod templates;
 pub mod traits;
 pub mod triage;
 pub mod types;
@@ -42,6 +43,7 @@ pub use security::{
     SecurityAnalysisInput, SecurityRiskLevel, SecuritySignal, SecuritySignalKind,
     analyze_message_security, parse_authentication_results, parse_mailbox,
 };
+pub use templates::*;
 pub use traits::{FetchedMessage, MailBackend, MailSender, MessageFlagsUpdate, SyncDelta};
 pub use triage::{TriageConfidence, TriageInput, TriageResult, classify_message};
 pub use types::*;

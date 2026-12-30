@@ -993,6 +993,53 @@
 "search.filter.quick.accounts" = "Account";
 "search.filter.quick.categories" = "Category";
 
+/* Saved Smart Views */
+"sidebar.section.saved_views" = "Saved Views";
+"saved_views.save_button_help" = "Save current search as a view";
+"saved_views.popover.title" = "Save Smart View";
+"saved_views.popover.name_placeholder" = "View name (e.g. Unread VIPs)";
+"saved_views.popover.icon_label" = "Icon";
+"saved_views.popover.color_label" = "Color";
+"saved_views.popover.save" = "Save View";
+"saved_views.action.delete" = "Delete Saved View";
+"toast.saved_view_saved" = "Saved view \"%@\"";
+"toast.saved_view_deleted" = "Deleted saved view";
+"palette.saved_view.subtitle" = "Saved View · %@";
+
+/* Quick Reply Templates */
+"compose.templates.button" = "Templates";
+"compose.templates.help" = "Insert or manage quick reply templates";
+"compose.templates.title" = "Quick Templates";
+"compose.templates.search_placeholder" = "Search templates or /shortcut…";
+"compose.templates.new" = "New Template";
+"compose.templates.empty" = "No matching templates";
+"compose.templates.editor.title_placeholder" = "Template title";
+"compose.templates.editor.shortcut_placeholder" = "Shortcut (e.g. ack)";
+"compose.templates.editor.body_placeholder" = "Use {{sender_name}}, {{subject}}, {{date}}, {{my_name}}";
+"compose.templates.editor.save" = "Save";
+"compose.templates.expand_slash" = "Expand /%@ → %@";
+"toast.template_saved" = "Template saved";
+"toast.template_deleted" = "Template deleted";
+
+/* Sender Dossier */
+"dossier.button_help" = "View sender profile & history";
+"dossier.metric.messages" = "Messages";
+"dossier.metric.unread" = "Unread";
+"dossier.metric.attachments" = "Attachments";
+"dossier.action.filter_sender" = "Filter All Mail";
+"dossier.action.create_rule" = "Create Rule";
+"dossier.action.trust_images" = "Trust Images";
+"dossier.action.images_trusted" = "Images Trusted";
+"dossier.recent.title" = "Recent Messages";
+"dossier.recent.empty" = "No other messages from this sender.";
+"dossier.loading" = "Loading profile…";
+
+/* Interactive Thread Timeline */
+"thread.timeline.toggle_help" = "Expand or collapse conversation timeline";
+"thread.timeline.prev_help" = "Previous message in conversation";
+"thread.timeline.next_help" = "Next message in conversation";
+"thread.timeline.viewing_badge" = "Viewing";
+
 /* Security & Phishing Shield */
 "security.auth.status.pass" = "Pass";
 "security.auth.status.fail" = "Fail";

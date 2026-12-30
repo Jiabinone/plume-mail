@@ -22,6 +22,7 @@ struct ComposeWindowView: View {
     @State private var showBccField: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var pasteMonitor: Any? = nil
+    @State private var showTemplatesPopover: Bool = false
 
     // Compose Translation state
     @State private var selectedEngine: TranslationEngine = .system
@@ -145,6 +146,20 @@ struct ComposeWindowView: View {
 
     private var canSendNow: Bool {
         !isSending && hasValidRecipient && !hasUploadingAttachments && !hasFailedAttachments
+    }
+
+    private var pendingSlashExpansion: (token: String, template: ReplyTemplate)? {
+        guard let tokenMatch = ReplyTemplateRenderer.trailingSlashToken(in: store.composeState.body) else {
+            return nil
+        }
+        guard let expansion = ReplyTemplateRenderer.expandTrailingSlash(
+            in: store.composeState.body,
+            templates: store.replyTemplates,
+            context: store.composeTemplateContext()
+        ) else {
+            return nil
+        }
+        return (token: tokenMatch.token, template: expansion.matchedTemplate)
     }
 
     private var privacyAccentColor: Color {
@@ -377,6 +392,17 @@ struct ComposeWindowView: View {
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
 
+            // Trailing `/shortcut` Quick Template Expansion Pill
+            if let slashMatch = pendingSlashExpansion {
+                slashExpansionBar(
+                    token: slashMatch.token,
+                    template: slashMatch.template
+                )
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.bottom, PlumeMetrics.space2)
+                .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
+
             // Floating Frosted Footer Toolbar
             footerToolbar
                 .padding(.horizontal, 14)
@@ -405,6 +431,7 @@ struct ComposeWindowView: View {
             draftSaved = false
             sendError = nil
             isSending = false
+            showTemplatesPopover = false
             showBccField = !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             resetTranslationStateForNewSession()
             store.clearComposePolishState()
@@ -751,6 +778,8 @@ struct ComposeWindowView: View {
 
                 attachButton
 
+                templatesButton
+
                 polishMenu
 
                 translateMenu
@@ -834,6 +863,98 @@ struct ComposeWindowView: View {
         .fixedSize()
         .help(store.l("compose.attach.button_help"))
         .accessibilityLabel(store.l("compose.attach.button_help"))
+    }
+
+    private var templatesButton: some View {
+        let isActive = showTemplatesPopover
+        let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+        return Button {
+            showTemplatesPopover.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "text.insert")
+                    .font(.system(size: 12, weight: .medium))
+                Text(store.l("compose.templates.button"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(isActive ? palette.accentPrimary : palette.inkPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                pillShape.fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
+            )
+            .overlay(
+                pillShape.strokeBorder(
+                    isActive
+                        ? palette.accentPrimary.opacity(0.32)
+                        : palette.borderStrong.opacity(0.72),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(pillShape)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize()
+        .help(store.l("compose.templates.help"))
+        .accessibilityLabel(store.l("compose.templates.help"))
+        .popover(isPresented: $showTemplatesPopover, arrowEdge: .top) {
+            ReplyTemplatesPopover(
+                store: store,
+                onInsert: { template in
+                    store.insertReplyTemplateIntoCompose(template)
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                },
+                onDismiss: {
+                    showTemplatesPopover = false
+                }
+            )
+        }
+    }
+
+    private func slashExpansionBar(
+        token: String,
+        template: ReplyTemplate
+    ) -> some View {
+        let pillShape = Capsule()
+        return HStack(spacing: PlumeMetrics.space2) {
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    if store.expandTrailingSlashInCompose() {
+                        draftSaved = false
+                        scheduleDraftAutosave()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "text.insert")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
+
+                    Text(store.lf("compose.templates.expand_slash", token, template.title))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.accentPrimary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(pillShape.fill(palette.accentPrimarySoft))
+                .overlay(
+                    pillShape.strokeBorder(
+                        palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.28),
+                        lineWidth: 1
+                    )
+                )
+                .contentShape(pillShape)
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+            .focusEffectDisabled()
+
+            Spacer()
+        }
     }
 
     private var attachmentStrip: some View {

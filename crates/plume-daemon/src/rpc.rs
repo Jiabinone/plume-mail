@@ -29,10 +29,11 @@ use plume_protocol::{
     ERR_NOT_FOUND, FolderSyncParams, FoldersListParams, FollowUpSetParams, MessageFlagsParams,
     MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams,
     MessageSetCategoryParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
-    OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams, RpcRequest,
-    RpcResponse, RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams,
-    SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams, SenderVipSetParams,
-    SnoozeSetParams,
+    OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams,
+    ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcRequest, RpcResponse,
+    RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams, SavedSearchDeleteParams,
+    SavedSearchUpsertParams, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
+    SenderProfileParams, SenderVipSetParams, SnoozeSetParams,
     SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
@@ -1814,6 +1815,86 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         id,
                         serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
                     )
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "senders.profile" => {
+            let p: SenderProfileParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let limit = p.recent_limit.unwrap_or(5);
+            match state.store.get_sender_profile(p.sender_addr, limit).await {
+                Ok(profile) => {
+                    RpcResponse::ok(id, serde_json::to_value(profile).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "saved_searches.list" => match state.store.list_saved_searches().await {
+            Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+            Err(e) => map_store_err(&id, e),
+        },
+        "saved_searches.upsert" => {
+            let p: SavedSearchUpsertParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.upsert_saved_search(p.saved_search, now).await {
+                Ok(saved) => {
+                    RpcResponse::ok(id, serde_json::to_value(saved).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "saved_searches.delete" => {
+            let p: SavedSearchDeleteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.delete_saved_search(p.id).await {
+                Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "templates.list" => match state.store.list_reply_templates().await {
+            Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+            Err(e) => map_store_err(&id, e),
+        },
+        "templates.upsert" => {
+            let p: ReplyTemplateUpsertParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.upsert_reply_template(p.template, now).await {
+                Ok(template) => {
+                    RpcResponse::ok(id, serde_json::to_value(template).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "templates.delete" => {
+            let p: ReplyTemplateDeleteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.delete_reply_template(p.id).await {
+                Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "templates.record_use" => {
+            let p: ReplyTemplateDeleteParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.record_reply_template_use(p.id, now).await {
+                Ok(template) => {
+                    RpcResponse::ok(id, serde_json::to_value(template).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
             }

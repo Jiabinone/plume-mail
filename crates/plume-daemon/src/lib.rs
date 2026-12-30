@@ -8296,4 +8296,205 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn demo_mode_rpc_saved_searches_templates_and_sender_profile() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-new-features-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        demo::seed_demo_data(&store).await.unwrap();
+        // Idempotent re-seed must not duplicate rows
+        demo::seed_demo_data(&store).await.unwrap();
+
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: true,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+        });
+
+        // 1. Saved searches: seeded 2 demo views, upsert new, delete
+        let list_ss = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("saved_searches.list", serde_json::json!({})),
+        )
+        .await;
+        assert!(list_ss.error.is_none());
+        let views: Vec<plume_core::SavedSearch> =
+            serde_json::from_value(list_ss.result.unwrap()).unwrap();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].name, "账单与发票");
+        assert_eq!(views[0].query, "has:attachment category:updates");
+        assert_eq!(views[1].name, "VIP 未读");
+        assert_eq!(views[1].query, "is:vip is:unread");
+
+        let upsert_ss = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "saved_searches.upsert",
+                serde_json::json!({
+                    "saved_search": {
+                        "id": "",
+                        "name": "GitHub Alerts",
+                        "query": "from:github.com",
+                        "icon": "",
+                        "color": "",
+                        "position": 5
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_ss.error.is_none());
+        let created_ss: plume_core::SavedSearch =
+            serde_json::from_value(upsert_ss.result.unwrap()).unwrap();
+        assert!(!created_ss.id.is_empty());
+        assert_eq!(created_ss.icon, "bookmark.fill");
+        assert_eq!(created_ss.color, "indigo");
+
+        let del_ss = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "saved_searches.delete",
+                serde_json::json!({ "id": created_ss.id }),
+            ),
+        )
+        .await;
+        assert!(del_ss.error.is_none());
+        assert_eq!(del_ss.result.unwrap()["deleted"], true);
+
+        // 2. Reply templates: seeded 3 demo templates, upsert, record_use, delete
+        let list_tpl = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("templates.list", serde_json::json!({})),
+        )
+        .await;
+        assert!(list_tpl.error.is_none());
+        let templates: Vec<plume_core::ReplyTemplate> =
+            serde_json::from_value(list_tpl.result.unwrap()).unwrap();
+        assert_eq!(templates.len(), 3);
+        assert!(templates.iter().any(|t| t.shortcut == "ack"));
+        assert!(templates.iter().any(|t| t.shortcut == "meet"));
+        assert!(templates.iter().any(|t| t.shortcut == "thx"));
+
+        let upsert_tpl = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "templates.upsert",
+                serde_json::json!({
+                    "template": {
+                        "id": "",
+                        "title": "Follow-up Ping",
+                        "shortcut": "/PING",
+                        "body": "Hi {{sender_name}}, just checking in on {{subject}}."
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_tpl.error.is_none());
+        let created_tpl: plume_core::ReplyTemplate =
+            serde_json::from_value(upsert_tpl.result.unwrap()).unwrap();
+        assert_eq!(created_tpl.shortcut, "ping");
+        assert_eq!(created_tpl.usage_count, 0);
+
+        let used_tpl_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "templates.record_use",
+                serde_json::json!({ "id": created_tpl.id }),
+            ),
+        )
+        .await;
+        assert!(used_tpl_resp.error.is_none());
+        let used_tpl: plume_core::ReplyTemplate =
+            serde_json::from_value(used_tpl_resp.result.unwrap()).unwrap();
+        assert_eq!(used_tpl.usage_count, 1);
+
+        let del_tpl = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "templates.delete",
+                serde_json::json!({ "id": created_tpl.id }),
+            ),
+        )
+        .await;
+        assert!(del_tpl.error.is_none());
+        assert_eq!(del_tpl.result.unwrap()["deleted"], true);
+
+        // 3. Sender profile: 林知遥 (zhiyao.lin@studio.example.com) has 2 demo messages, VIP=true, 3 attachments
+        let prof_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "senders.profile",
+                serde_json::json!({
+                    "sender_addr": "Zhiyao.Lin@Studio.Example.com",
+                    "recent_limit": 5
+                }),
+            ),
+        )
+        .await;
+        assert!(prof_resp.error.is_none());
+        let profile: plume_core::SenderProfile =
+            serde_json::from_value(prof_resp.result.unwrap()).unwrap();
+        assert_eq!(profile.sender_addr, "zhiyao.lin@studio.example.com");
+        assert_eq!(profile.sender_name.as_deref(), Some("林知遥"));
+        assert!(profile.total_messages >= 2);
+        assert!(profile.unread_messages >= 1);
+        assert!(profile.attachment_count >= 3);
+        assert!(profile.is_vip);
+        assert!(!profile.is_trusted_remote);
+        assert!(profile.first_seen_ts.is_some());
+        assert!(profile.last_seen_ts.is_some());
+        assert!(!profile.recent_messages.is_empty());
+
+        // Trust sender and verify is_trusted_remote flips to true
+        let _ = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "privacy.trust_sender",
+                serde_json::json!({ "sender_address": "zhiyao.lin@studio.example.com" }),
+            ),
+        )
+        .await;
+        let prof_trusted: plume_core::SenderProfile = serde_json::from_value(
+            rpc::dispatch_rpc(
+                &state,
+                RpcRequest::new(
+                    "senders.profile",
+                    serde_json::json!({ "sender_addr": "zhiyao.lin@studio.example.com" }),
+                ),
+            )
+            .await
+            .result
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(prof_trusted.is_trusted_remote);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

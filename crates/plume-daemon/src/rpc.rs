@@ -1429,22 +1429,78 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .await
                 .unwrap_or_else(|_| SecretValue::new(""));
             match build_backend(&cfg, secret) {
-                Ok(backend) => match backend
-                    .fetch_attachment(&detail.summary.folder_path, detail.summary.uid, &p.part_id)
-                    .await
-                {
-                    Ok((meta, bytes)) => RpcResponse::ok(
-                        id,
-                        serde_json::to_value(AttachmentDownloadResult {
-                            filename: meta.filename,
-                            content_type: meta.content_type,
-                            size_bytes: bytes.len() as u64,
-                            data_base64: B64.encode(&bytes),
-                        })
-                        .unwrap_or(Value::Null),
-                    ),
-                    Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
-                },
+                Ok(backend) => {
+                    let primary_res = backend
+                        .fetch_attachment(&detail.summary.folder_path, detail.summary.uid, &p.part_id)
+                        .await;
+                    let final_res = match primary_res {
+                        Ok(ok) => Ok(ok),
+                        Err(plume_core::CoreError::NotFound(_))
+                            if detail
+                                .summary
+                                .message_id_header
+                                .as_deref()
+                                .is_some_and(|s| !s.trim().is_empty()) =>
+                        {
+                            let msg_id_hdr = detail.summary.message_id_header.as_deref().unwrap_or("");
+                            let folders = state
+                                .store
+                                .list_folders(Some(detail.summary.account_id.clone()))
+                                .await
+                                .unwrap_or_default();
+                            let mut fallbacks: Vec<FolderPath> = Vec::new();
+                            let priority = [
+                                SpecialUse::Archive,
+                                SpecialUse::All,
+                                SpecialUse::Inbox,
+                                SpecialUse::Sent,
+                            ];
+                            for target in priority {
+                                for f in folders.iter().filter(|f| f.special_use == target) {
+                                    if f.path != detail.summary.folder_path
+                                        && !fallbacks.contains(&f.path)
+                                    {
+                                        fallbacks.push(f.path.clone());
+                                    }
+                                }
+                            }
+                            for f in &folders {
+                                if f.path != detail.summary.folder_path
+                                    && !matches!(
+                                        f.special_use,
+                                        SpecialUse::Trash | SpecialUse::Junk | SpecialUse::Drafts
+                                    )
+                                    && !fallbacks.contains(&f.path)
+                                {
+                                    fallbacks.push(f.path.clone());
+                                }
+                            }
+                            backend
+                                .fetch_attachment_by_message_id(
+                                    &detail.summary.folder_path,
+                                    &fallbacks,
+                                    msg_id_hdr,
+                                    &p.part_id,
+                                )
+                                .await
+                        }
+                        Err(other) => Err(other),
+                    };
+                    backend.close().await;
+                    match final_res {
+                        Ok((meta, bytes)) => RpcResponse::ok(
+                            id,
+                            serde_json::to_value(AttachmentDownloadResult {
+                                filename: meta.filename,
+                                content_type: meta.content_type,
+                                size_bytes: bytes.len() as u64,
+                                data_base64: B64.encode(&bytes),
+                            })
+                            .unwrap_or(Value::Null),
+                        ),
+                        Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+                    }
+                }
                 Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
             }
         }

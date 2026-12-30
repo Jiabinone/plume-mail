@@ -422,5 +422,60 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
         "INSERT OR IGNORE INTO schema_version(version) VALUES (8)",
         [],
     )?;
+
+    // Idempotent cleanup of previously indexed non-user protocol metadata parts
+    // (such as Gmail's hidden `text/vnd.google.email-reaction+json` emoji reactions).
+    let mut affected_stmt = conn.prepare(
+        "SELECT DISTINCT message_id FROM message_attachments
+         WHERE lower(trim(content_type)) IN (
+             'text/vnd.google.email-reaction+json',
+             'application/vnd.google.email-reaction+json'
+         )
+         OR (
+             lower(trim(filename)) IN ('', 'attachment.bin')
+             AND lower(trim(content_type)) IN (
+                 'message/delivery-status',
+                 'message/disposition-notification',
+                 'message/feedback-report',
+                 'text/rfc822-headers'
+             )
+         )",
+    )?;
+    let affected_ids: Vec<String> = affected_stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(affected_stmt);
+
+    if !affected_ids.is_empty() {
+        conn.execute(
+            "DELETE FROM message_attachments
+             WHERE lower(trim(content_type)) IN (
+                 'text/vnd.google.email-reaction+json',
+                 'application/vnd.google.email-reaction+json'
+             )
+             OR (
+                 lower(trim(filename)) IN ('', 'attachment.bin')
+                 AND lower(trim(content_type)) IN (
+                     'message/delivery-status',
+                     'message/disposition-notification',
+                     'message/feedback-report',
+                     'text/rfc822-headers'
+                 )
+             )",
+            [],
+        )?;
+        for mid in affected_ids {
+            conn.execute(
+                "UPDATE messages
+                 SET has_attachments = CASE
+                     WHEN EXISTS (SELECT 1 FROM message_attachments WHERE message_id = ?1) THEN 1
+                     ELSE 0
+                 END
+                 WHERE id = ?1",
+                [mid],
+            )?;
+        }
+    }
+
     Ok(())
 }

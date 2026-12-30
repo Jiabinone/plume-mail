@@ -69,6 +69,21 @@ pub trait MailBackend: Send + Sync {
         part_id: &str,
     ) -> Result<(AttachmentMeta, Vec<u8>)>;
 
+    /// Fallback attachment fetch locating the current remote UID via RFC 5322 `Message-ID`
+    /// when a cached UID has become stale (e.g. after archiving or cross-folder moves on IMAP).
+    async fn fetch_attachment_by_message_id(
+        &self,
+        preferred_folder: &FolderPath,
+        fallback_folders: &[FolderPath],
+        message_id_header: &str,
+        part_id: &str,
+    ) -> Result<(AttachmentMeta, Vec<u8>)> {
+        let _ = (preferred_folder, fallback_folders, message_id_header, part_id);
+        Err(crate::error::CoreError::NotFound(
+            "message not found on remote server".to_owned(),
+        ))
+    }
+
     async fn search_remote(
         &self,
         folder: &FolderPath,

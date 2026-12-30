@@ -84,6 +84,39 @@ pub struct IndexedAttachmentItem {
     pub message_date_ts: i64,
 }
 
+/// Returns `true` when a MIME part represents hidden protocol metadata (such as
+/// Gmail's `text/vnd.google.email-reaction+json` emoji reaction payload or unnamed
+/// delivery/disposition status reports) rather than a user-facing file attachment.
+pub fn is_non_user_attachment(content_type: &str, has_explicit_filename: bool) -> bool {
+    let mime = normalize_mime(content_type);
+    if matches!(
+        mime.as_str(),
+        "text/vnd.google.email-reaction+json" | "application/vnd.google.email-reaction+json"
+    ) {
+        return true;
+    }
+    if !has_explicit_filename
+        && matches!(
+            mime.as_str(),
+            "message/delivery-status"
+                | "message/disposition-notification"
+                | "message/feedback-report"
+                | "text/rfc822-headers"
+        )
+    {
+        return true;
+    }
+    false
+}
+
+/// Convenience predicate for an already-constructed [`AttachmentMeta`].
+/// Treats synthetic fallback names (`attachment.bin` / empty) as lacking an explicit filename.
+pub fn is_non_user_attachment_meta(filename: &str, content_type: &str) -> bool {
+    let trimmed = filename.trim();
+    let has_explicit = !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("attachment.bin");
+    is_non_user_attachment(content_type, has_explicit)
+}
+
 /// Deterministically classifies an attachment using its filename, MIME content type,
 /// and originating email subject.
 pub fn classify_attachment(
@@ -419,5 +452,38 @@ mod tests {
             classify_attachment("summary.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "本月账单汇总"),
             AttachmentCategory::PdfInvoice
         );
+    }
+
+    #[test]
+    fn filters_gmail_emoji_reactions_and_unnamed_protocol_parts() {
+        assert!(is_non_user_attachment(
+            "text/vnd.google.email-reaction+json; charset=utf-8",
+            false
+        ));
+        assert!(is_non_user_attachment(
+            "text/vnd.google.email-reaction+json",
+            true
+        ));
+        assert!(is_non_user_attachment_meta(
+            "attachment.bin",
+            "text/vnd.google.email-reaction+json"
+        ));
+        assert!(is_non_user_attachment_meta(
+            "attachment.bin",
+            "message/delivery-status"
+        ));
+        // Real named files and normal attachments remain visible
+        assert!(!is_non_user_attachment_meta(
+            "report.txt",
+            "message/delivery-status"
+        ));
+        assert!(!is_non_user_attachment_meta(
+            "invoice.pdf",
+            "application/pdf"
+        ));
+        assert!(!is_non_user_attachment_meta(
+            "invite.ics",
+            "text/calendar"
+        ));
     }
 }

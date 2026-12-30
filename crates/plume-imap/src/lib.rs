@@ -578,7 +578,7 @@ impl MailBackend for ImapBackend {
         uid: MessageUid,
         part_id: &str,
     ) -> Result<(AttachmentMeta, Vec<u8>)> {
-        let mut session = self.connect_session().await?;
+        let (mut session, _reused) = self.take_or_connect_session().await?;
         session
             .examine(folder.as_str())
             .await
@@ -591,38 +591,69 @@ impl MailBackend for ImapBackend {
             .try_collect()
             .await
             .map_err(|e| CoreError::Protocol(format!("imap collect: {e}")))?;
-        let _ = session.logout().await;
+        self.put_session(session).await;
         let raw = fetches
             .first()
             .and_then(|f| f.body())
             .ok_or_else(|| CoreError::NotFound(format!("message uid {uid}")))?;
-        let idx: usize = part_id
-            .parse()
-            .map_err(|_| CoreError::InvalidArgument(format!("invalid part_id '{part_id}'")))?;
-        let msg = MessageParser::default()
-            .parse(raw)
-            .ok_or_else(|| CoreError::Protocol("failed to parse MIME message".to_owned()))?;
-        let att = msg
-            .attachments()
-            .nth(idx)
-            .ok_or_else(|| CoreError::NotFound(format!("attachment part {part_id}")))?;
-        let filename = att.attachment_name().unwrap_or("attachment.bin").to_owned();
-        let content_type = att
-            .content_type()
-            .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream")))
-            .unwrap_or_else(|| "application/octet-stream".to_owned());
-        let data = att.decoded().into_owned();
-        Ok((
-            AttachmentMeta {
-                part_id: part_id.to_owned(),
-                filename,
-                content_type,
-                size_bytes: data.len() as u64,
-                content_id: att.content_id().map(ToOwned::to_owned),
-                is_inline: false,
-            },
-            data,
-        ))
+        extract_attachment_from_raw(raw, part_id)
+    }
+
+    async fn fetch_attachment_by_message_id(
+        &self,
+        preferred_folder: &FolderPath,
+        fallback_folders: &[FolderPath],
+        message_id_header: &str,
+        part_id: &str,
+    ) -> Result<(AttachmentMeta, Vec<u8>)> {
+        let Some(clean_mid) = sanitize_imap_message_id(message_id_header) else {
+            return Err(CoreError::NotFound("invalid Message-ID header".to_owned()));
+        };
+
+        let mut folders_to_scan: Vec<&FolderPath> = Vec::with_capacity(1 + fallback_folders.len());
+        folders_to_scan.push(preferred_folder);
+        for f in fallback_folders {
+            if !folders_to_scan.iter().any(|existing| existing.as_str() == f.as_str()) {
+                folders_to_scan.push(f);
+            }
+        }
+        folders_to_scan.truncate(8);
+
+        let (mut session, _reused) = self.take_or_connect_session().await?;
+        let query_bracketed = format!("HEADER Message-ID \"<{clean_mid}>\"");
+        let query_plain = format!("HEADER Message-ID \"{clean_mid}\"");
+
+        for folder in folders_to_scan {
+            if session.examine(folder.as_str()).await.is_err() {
+                continue;
+            }
+            let mut uids = session
+                .uid_search(&query_bracketed)
+                .await
+                .unwrap_or_default();
+            if uids.is_empty() {
+                uids = session.uid_search(&query_plain).await.unwrap_or_default();
+            }
+            if let Some(&found_uid) = uids.iter().max() {
+                let stream = session
+                    .uid_fetch(found_uid.to_string(), "(UID BODY.PEEK[])")
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap uid_fetch fallback: {e}")))?;
+                let fetches: Vec<_> = stream
+                    .try_collect()
+                    .await
+                    .map_err(|e| CoreError::Protocol(format!("imap collect fallback: {e}")))?;
+                if let Some(raw) = fetches.first().and_then(|f| f.body()) {
+                    self.put_session(session).await;
+                    return extract_attachment_from_raw(raw, part_id);
+                }
+            }
+        }
+
+        self.put_session(session).await;
+        Err(CoreError::NotFound(format!(
+            "message '{clean_mid}' no longer exists on server"
+        )))
     }
 
     async fn search_remote(
@@ -1108,16 +1139,26 @@ pub fn parse_rfc822(
     let attachments: Vec<AttachmentMeta> = msg
         .attachments()
         .enumerate()
-        .map(|(i, att)| AttachmentMeta {
-            part_id: i.to_string(),
-            filename: att.attachment_name().unwrap_or("attachment.bin").to_owned(),
-            content_type: att
+        .filter_map(|(i, att)| {
+            let content_type = att
                 .content_type()
                 .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream")))
-                .unwrap_or_else(|| "application/octet-stream".to_owned()),
-            size_bytes: att.decoded_len() as u64,
-            content_id: att.content_id().map(ToOwned::to_owned),
-            is_inline: false,
+                .unwrap_or_else(|| "application/octet-stream".to_owned());
+            let explicit_name = att
+                .attachment_name()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if plume_core::is_non_user_attachment(&content_type, explicit_name.is_some()) {
+                return None;
+            }
+            Some(AttachmentMeta {
+                part_id: i.to_string(),
+                filename: explicit_name.unwrap_or("attachment.bin").to_owned(),
+                content_type,
+                size_bytes: att.decoded_len() as u64,
+                content_id: att.content_id().map(ToOwned::to_owned),
+                is_inline: false,
+            })
         })
         .collect();
 
@@ -1392,6 +1433,63 @@ fn format_uid_sequence_chunks(uids: &[MessageUid], max_ranges_per_chunk: usize) 
     ranges.chunks(step).map(|c| c.join(",")).collect()
 }
 
+fn extract_attachment_from_raw(raw: &[u8], part_id: &str) -> Result<(AttachmentMeta, Vec<u8>)> {
+    let idx: usize = part_id
+        .parse()
+        .map_err(|_| CoreError::InvalidArgument(format!("invalid part_id '{part_id}'")))?;
+    let msg = MessageParser::default()
+        .parse(raw)
+        .ok_or_else(|| CoreError::Protocol("failed to parse MIME message".to_owned()))?;
+    let att = msg
+        .attachments()
+        .nth(idx)
+        .ok_or_else(|| CoreError::NotFound(format!("attachment part {part_id}")))?;
+    let filename = att.attachment_name().unwrap_or("attachment.bin").to_owned();
+    let content_type = att
+        .content_type()
+        .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream")))
+        .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let data = att.decoded().into_owned();
+    Ok((
+        AttachmentMeta {
+            part_id: part_id.to_owned(),
+            filename,
+            content_type,
+            size_bytes: data.len() as u64,
+            content_id: att.content_id().map(ToOwned::to_owned),
+            is_inline: false,
+        },
+        data,
+    ))
+}
+
+/// Sanitizes an RFC 5322 `Message-ID` header for safe interpolation inside an IMAP
+/// `HEADER Message-ID "..."` quoted string (prevents CRLF/quote/parenthesis injection).
+fn sanitize_imap_message_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let core = if let (Some(lt), Some(gt)) = (trimmed.find('<'), trimmed.find('>'))
+        && lt < gt
+    {
+        trimmed[lt + 1..gt].trim()
+    } else {
+        trimmed.trim_matches(['<', '>']).trim()
+    };
+    if core.is_empty() || core.len() > 255 {
+        return None;
+    }
+    if core.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(c, '"' | '\\' | '<' | '>' | '(' | ')' | '{' | '}')
+    }) {
+        return None;
+    }
+    Some(core.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1566,5 +1664,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn parse_rfc822_filters_gmail_emoji_reaction_while_preserving_real_attachment_part_id() {
+        let raw = concat!(
+            "From: Alice <alice@gmail.com>\r\n",
+            "To: Bob <bob@gmail.com>\r\n",
+            "Subject: Re: Hi\r\n",
+            "Message-ID: <msg-react-1@mail.gmail.com>\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/plain; charset=\"utf-8\"\r\n",
+            "\r\n",
+            "Reacted with thumbs up\r\n",
+            "--b1\r\n",
+            "Content-Type: text/vnd.google.email-reaction+json; charset=\"utf-8\"\r\n",
+            "\r\n",
+            "{\"version\":1,\"emoji\":\"\u{1F44D}\"}\r\n",
+            "--b1\r\n",
+            "Content-Type: application/pdf; name=\"invoice.pdf\"\r\n",
+            "Content-Disposition: attachment; filename=\"invoice.pdf\"\r\n",
+            "\r\n",
+            "%PDF-1.4\r\n",
+            "--b1--\r\n"
+        );
+        let parsed = parse_rfc822(1412, raw.as_bytes(), false, false, false, raw.len() as u64);
+        assert_eq!(parsed.attachments.len(), 1);
+        assert_eq!(parsed.attachments[0].filename, "invoice.pdf");
+        // Preserves original mail-parser part index ("1", not "0") so fetch_attachment finds invoice.pdf!
+        let (meta, bytes) =
+            extract_attachment_from_raw(raw.as_bytes(), &parsed.attachments[0].part_id).unwrap();
+        assert_eq!(meta.filename, "invoice.pdf");
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+    }
+
+    #[test]
+    fn sanitize_imap_message_id_strips_brackets_and_rejects_injection() {
+        assert_eq!(
+            sanitize_imap_message_id(" <abc.123@mail.gmail.com> (comment) ").as_deref(),
+            Some("abc.123@mail.gmail.com")
+        );
+        assert!(sanitize_imap_message_id("<x@y\" OR ALL>").is_none());
+        assert!(sanitize_imap_message_id("<x@y\r\nLOGOUT>").is_none());
+        assert!(sanitize_imap_message_id("   ").is_none());
     }
 }

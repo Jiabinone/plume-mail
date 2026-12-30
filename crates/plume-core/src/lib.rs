@@ -18,7 +18,10 @@ pub mod triage;
 pub mod types;
 pub mod unsubscribe;
 
-pub use attachments::{AttachmentCategory, IndexedAttachmentItem, classify_attachment};
+pub use attachments::{
+    AttachmentCategory, IndexedAttachmentItem, classify_attachment, is_non_user_attachment,
+    is_non_user_attachment_meta,
+};
 pub use briefing::{
     AiAskInboxResult, AiDailyBriefingResult, BriefingItem, BriefingSection, BriefingSectionKind,
     BriefingUrgency, InboxCitation, RagEmailCandidate, extract_rag_keywords,

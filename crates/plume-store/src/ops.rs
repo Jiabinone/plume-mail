@@ -439,7 +439,9 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             i32::from(input.is_read),
             i32::from(input.is_starred),
             i32::from(input.is_draft),
-            i32::from(!input.attachments.is_empty()),
+            i32::from(input.attachments.iter().any(|att| {
+                !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+            })),
             i32::from(input.needs_reply),
             input.snooze_until_ts,
             input.follow_up_at_ts,
@@ -499,7 +501,11 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             "DELETE FROM message_attachments WHERE message_id = ?1",
             params![&effective_message_id],
         )?;
-        for att in &input.attachments {
+        for att in input
+            .attachments
+            .iter()
+            .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
+        {
             let category = classify_attachment(&att.filename, &att.content_type, &input.subject);
             tx.execute(
                 "INSERT OR REPLACE INTO message_attachments (
@@ -864,7 +870,11 @@ pub fn get_message_detail(
         Some((t, h, att_json)) => (
             t,
             h,
-            serde_json::from_str::<Vec<AttachmentMeta>>(&att_json).unwrap_or_default(),
+            serde_json::from_str::<Vec<AttachmentMeta>>(&att_json)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
+                .collect(),
         ),
         None => (summary.snippet.clone(), None, Vec::new()),
     };
@@ -2457,6 +2467,19 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
 const VISIBLE_ATTACHMENT_WHERE: &str = "\
     a.is_inline = 0 \
     AND m.is_draft = 0 \
+    AND lower(trim(a.content_type)) NOT IN ( \
+        'text/vnd.google.email-reaction+json', \
+        'application/vnd.google.email-reaction+json' \
+    ) \
+    AND NOT ( \
+        lower(trim(a.filename)) IN ('', 'attachment.bin') \
+        AND lower(trim(a.content_type)) IN ( \
+            'message/delivery-status', \
+            'message/disposition-notification', \
+            'message/feedback-report', \
+            'text/rfc822-headers' \
+        ) \
+    ) \
     AND lower(m.folder_path) NOT LIKE '%trash%' \
     AND lower(m.folder_path) NOT LIKE '%deleted%' \
     AND lower(m.folder_path) != 'bin' \
@@ -2569,7 +2592,10 @@ pub fn backfill_message_attachments(conn: &mut Connection) -> StoreResult<usize>
     for c in candidates {
         let attachments: Vec<AttachmentMeta> =
             serde_json::from_str(&c.attachments_json).unwrap_or_default();
-        for att in attachments {
+        for att in attachments
+            .into_iter()
+            .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
+        {
             let category = classify_attachment(&att.filename, &att.content_type, &c.subject);
             tx.execute(
                 "INSERT OR IGNORE INTO message_attachments (
@@ -12174,5 +12200,91 @@ mod tests {
             .unwrap();
         assert_eq!(found_to.len(), 1);
         assert_eq!(found_to[0].id, MessageId::new("work:INBOX:701"));
+    }
+
+    #[test]
+    fn schema_cleanup_and_queries_exclude_gmail_emoji_reaction_metadata() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+        let msg_id = MessageId::new("work:INBOX:1412");
+
+        // Simulate a legacy DB that already indexed a Gmail emoji reaction as attachment.bin
+        upsert_message(
+            &mut conn,
+            &UpsertMessageInput {
+                id: msg_id.clone(),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(1412),
+                message_id_header: Some("<react-1412@mail.gmail.com>".to_owned()),
+                thread_id: "thread-react".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Re: 今天你还好吗".to_owned(),
+                from_name: Some("xueping cen".to_owned()),
+                from_addr: "cenxueping1998@gmail.com".to_owned(),
+                to: vec![EmailAddress::new(None, "me@example.com")],
+                cc: vec![],
+                date_ts: 1_767_000_000,
+                snippet: "👍".to_owned(),
+                text_body: "👍".to_owned(),
+                html_body: None,
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                attachments: vec![AttachmentMeta {
+                    part_id: "0".to_owned(),
+                    filename: "attachment.bin".to_owned(),
+                    content_type: "text/vnd.google.email-reaction+json".to_owned(),
+                    size_bytes: 40,
+                    content_id: None,
+                    is_inline: false,
+                }],
+                is_automated: false,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 400,
+            },
+        )
+        .unwrap();
+
+        // New upsert already skips indexing it AND get_message_detail filters it out
+        let listed = list_attachments(&mut conn, &ListAttachmentsQuery::default()).unwrap();
+        assert!(listed.is_empty());
+        let detail = get_message_detail(&mut conn, &msg_id, false, true).unwrap();
+        assert!(detail.attachments.is_empty());
+
+        // Simulate legacy dirty row already sitting in message_attachments before upgrade
+        conn.execute(
+            "INSERT INTO message_attachments (
+                message_id, account_id, part_id, filename, content_type, size_bytes,
+                category, is_inline, sender_name, sender_addr, subject, message_date_ts
+             ) VALUES (?1, 'work', '0', 'attachment.bin', 'text/vnd.google.email-reaction+json', 40, 'documents', 0, 'xueping', 'cen@gmail.com', 'Re: hi', 1767000000)",
+            params![msg_id.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET has_attachments = 1 WHERE id = ?1",
+            params![msg_id.as_str()],
+        )
+        .unwrap();
+
+        // Re-running initialize_schema purges the dirty row and clears has_attachments = 0
+        crate::schema::initialize_schema(&conn).unwrap();
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM message_attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+        let summary = get_message_summary(&mut conn, &msg_id).unwrap();
+        assert!(!summary.has_attachments);
     }
 }

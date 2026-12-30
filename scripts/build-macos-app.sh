@@ -12,6 +12,7 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 INSTALL_ENABLED="${PLUME_INSTALL:-1}"
 INSTALL_DIR="${PLUME_INSTALL_DIR:-/Applications}"
 AUTO_OPEN="${PLUME_OPEN:-0}"
+BUILD_MODE="${PLUME_BUILD_MODE:-release}" # release | fast (debug) | dist (LTO)
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,31 +32,90 @@ while [ $# -gt 0 ]; do
       AUTO_OPEN=1
       shift
       ;;
+    --fast|--debug)
+      BUILD_MODE="fast"
+      shift
+      ;;
+    --dist)
+      BUILD_MODE="dist"
+      shift
+      ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: $0 [--install|--no-install] [--install-dir <path>] [--open]" >&2
+      echo "Usage: $0 [--install|--no-install] [--install-dir <path>] [--open] [--fast|--dist]" >&2
       exit 1
       ;;
   esac
 done
 
-TOTAL_STEPS=4
+TOTAL_STEPS=3
 if [ "$INSTALL_ENABLED" = "1" ]; then
-  TOTAL_STEPS=5
+  TOTAL_STEPS=4
 fi
 
-echo "[1/${TOTAL_STEPS}] Building Rust plume release binary..."
-cargo build --release --bin plume --manifest-path "$ROOT_DIR/Cargo.toml"
+case "$BUILD_MODE" in
+  fast)
+    RUST_PROFILE_ARGS=()
+    RUST_BIN_PATH="$ROOT_DIR/target/debug/plume"
+    SWIFT_CONFIG="debug"
+    ;;
+  dist)
+    RUST_PROFILE_ARGS=(--profile dist)
+    RUST_BIN_PATH="$ROOT_DIR/target/dist/plume"
+    SWIFT_CONFIG="release"
+    ;;
+  *)
+    RUST_PROFILE_ARGS=(--release)
+    RUST_BIN_PATH="$ROOT_DIR/target/release/plume"
+    SWIFT_CONFIG="release"
+    ;;
+esac
 
-echo "[2/${TOTAL_STEPS}] Building macOS SwiftUI PlumeApp release binary..."
-swift build -c release --package-path "$ROOT_DIR/apple"
+SWIFT_OUT_DIR="$ROOT_DIR/apple/.build/${SWIFT_CONFIG}"
 
-echo "[3/${TOTAL_STEPS}] Assembling ${APP_NAME}.app bundle..."
+echo "[1/${TOTAL_STEPS}] Building Rust plume (${BUILD_MODE}) and SwiftUI PlumeApp (${SWIFT_CONFIG}) in parallel..."
+BUILD_LOG_DIR="$(mktemp -d)"
+cleanup_build_logs() {
+  rm -rf "$BUILD_LOG_DIR"
+}
+trap cleanup_build_logs EXIT
+
+RUST_LOG="$BUILD_LOG_DIR/rust.log"
+SWIFT_LOG="$BUILD_LOG_DIR/swift.log"
+
+cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
+RUST_PID=$!
+
+swift build -c "$SWIFT_CONFIG" --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
+SWIFT_PID=$!
+
+RUST_RC=0
+SWIFT_RC=0
+wait "$RUST_PID" || RUST_RC=$?
+wait "$SWIFT_PID" || SWIFT_RC=$?
+
+if [ "$RUST_RC" -ne 0 ] || [ "$SWIFT_RC" -ne 0 ]; then
+  if [ "$RUST_RC" -ne 0 ]; then
+    echo "--- Rust build failed (exit ${RUST_RC}) ---" >&2
+    cat "$RUST_LOG" >&2
+  fi
+  if [ "$SWIFT_RC" -ne 0 ]; then
+    echo "--- Swift build failed (exit ${SWIFT_RC}) ---" >&2
+    cat "$SWIFT_LOG" >&2
+  fi
+  exit 1
+fi
+cat "$RUST_LOG"
+cat "$SWIFT_LOG"
+rm -rf "$BUILD_LOG_DIR"
+trap - EXIT
+
+echo "[2/${TOTAL_STEPS}] Assembling ${APP_NAME}.app bundle..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/bin"
 
-cp "$ROOT_DIR/apple/.build/release/PlumeApp" "$MACOS_DIR/PlumeApp"
-cp "$ROOT_DIR/target/release/plume" "$RESOURCES_DIR/bin/plume"
+cp "$SWIFT_OUT_DIR/PlumeApp" "$MACOS_DIR/PlumeApp"
+cp "$RUST_BIN_PATH" "$RESOURCES_DIR/bin/plume"
 chmod +x "$MACOS_DIR/PlumeApp" "$RESOURCES_DIR/bin/plume"
 
 # Copy localization .lproj directories directly into Contents/Resources so macOS system menus & Bundle.main resolve them natively
@@ -64,8 +124,8 @@ for lproj in "$ROOT_DIR"/apple/Sources/PlumeModels/Resources/*.lproj; do
     cp -R "$lproj" "$RESOURCES_DIR/"
   fi
 done
-if [ -d "$ROOT_DIR/apple/.build/release/PlumeApple_PlumeModels.bundle" ]; then
-  cp -R "$ROOT_DIR/apple/.build/release/PlumeApple_PlumeModels.bundle" "$RESOURCES_DIR/"
+if [ -d "$SWIFT_OUT_DIR/PlumeApple_PlumeModels.bundle" ]; then
+  cp -R "$SWIFT_OUT_DIR/PlumeApple_PlumeModels.bundle" "$RESOURCES_DIR/"
 fi
 
 # Generate crisp programmatic macOS AppIcon.icns if not already present
@@ -197,10 +257,10 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
-  echo "[4/${TOTAL_STEPS}] Ad-hoc signing ${APP_NAME}.app..."
+  echo "[3/${TOTAL_STEPS}] Ad-hoc signing ${APP_NAME}.app..."
   codesign --force --deep --sign - "$APP_DIR"
 else
-  echo "[4/${TOTAL_STEPS}] Signing ${APP_NAME}.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
+  echo "[3/${TOTAL_STEPS}] Signing ${APP_NAME}.app with identity: ${SIGN_IDENTITY} (identifier: com.plume.mail)..."
   codesign --force --sign "$SIGN_IDENTITY" --identifier "com.plume.mail.daemon" "$RESOURCES_DIR/bin/plume"
   if [ -d "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle" ]; then
     codesign --force --sign "$SIGN_IDENTITY" "$RESOURCES_DIR/PlumeApple_PlumeModels.bundle"
@@ -214,7 +274,7 @@ echo "Built successfully: $APP_DIR"
 if [ "$INSTALL_ENABLED" = "1" ]; then
   INSTALL_DIR="${INSTALL_DIR%/}"
   INSTALL_APP="$INSTALL_DIR/${APP_NAME}.app"
-  echo "[5/${TOTAL_STEPS}] Installing ${APP_NAME}.app to ${INSTALL_APP}..."
+  echo "[4/${TOTAL_STEPS}] Installing ${APP_NAME}.app to ${INSTALL_APP}..."
 
   if [ ! -d "$INSTALL_DIR" ]; then
     mkdir -p "$INSTALL_DIR"

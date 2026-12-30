@@ -53,7 +53,6 @@ tokio = { version = "1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = { version = "0.7", features = ["rt", "compat"] }
-toml = "0.8"
 tower-http = { version = "0.6", features = ["cors", "trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -82,6 +81,14 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+debug = false
+
+[profile.dist]
+inherits = "release"
 lto = "thin"
 codegen-units = 1
-debug = "line-tables-only"
+incremental = false
+strip = "symbols"

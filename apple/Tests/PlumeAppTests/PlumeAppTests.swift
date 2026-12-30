@@ -833,11 +833,45 @@ import PlumeClient
         "calendar.recurrence.",
     ]
 
+    // Single-pass O(N) UTF-8 extraction of quoted key-like literals ("foo.bar_baz")
+    // including literals nested inside Swift string interpolation ("\(store.l("key"))"),
+    // replacing 1,150+ O(N) Unicode grapheme String.contains scans across ~1.2 MB of source.
+    var usedLiterals = Set<String>()
+    usedLiterals.reserveCapacity(4096)
+    let utf8 = Array(allSwiftSource.utf8)
+    @inline(__always)
+    func isKeyByte(_ b: UInt8) -> Bool {
+        (b >= 0x61 && b <= 0x7A) // a-z
+            || (b >= 0x41 && b <= 0x5A) // A-Z
+            || (b >= 0x30 && b <= 0x39) // 0-9
+            || b == 0x2E // .
+            || b == 0x5F // _
+            || b == 0x2D // -
+    }
+    var i = 0
+    while i < utf8.count {
+        if utf8[i] == 0x22 { // '"'
+            let start = i + 1
+            var j = start
+            while j < utf8.count && (j - start) <= 128 && isKeyByte(utf8[j]) {
+                j += 1
+            }
+            if j > start && j < utf8.count && utf8[j] == 0x22 {
+                if let literal = String(bytes: utf8[start..<j], encoding: .utf8) {
+                    usedLiterals.insert(literal)
+                }
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+
     let orphaned = en.keys.sorted().filter { key in
         if dynamicPrefixes.contains(where: { key.hasPrefix($0) }) {
             return false
         }
-        return !allSwiftSource.contains("\"\(key)\"")
+        return !usedLiterals.contains(key)
     }
     #expect(orphaned.isEmpty, "Orphaned localization keys (\(orphaned.count)): \(orphaned)")
 }

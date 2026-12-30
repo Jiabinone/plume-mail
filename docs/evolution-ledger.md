@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 7,
+  "last_completed_wave": 8,
   "delivered": [
     {
       "wave": 2,
@@ -127,6 +127,24 @@
       "id": "reader-in-message-find-and-quote-folding-01",
       "title": "Zero-JS In-Message Find (⌘F) & Collapsible Quoted Thread History",
       "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 8,
+      "id": "compose-preflight-guard-01",
+      "title": "Compose Pre-flight Send Guard (Forgotten Attachment, Secret/PII Redaction, External Domain & Large Group)",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 8,
+      "id": "raw-source-inspector-01",
+      "title": "Raw Message Source & RFC 5322 Headers Inspector (Hops, Auth Headers, MIME Tree & Raw Source)",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
+    },
+    {
+      "wave": 8,
+      "id": "cli-json-parity-01",
+      "title": "CLI --json Full Capability Parity (RAG, Labels, Rules, Privacy, Sync/Storage & Offline Queue) & Agent Skill Upgrade",
+      "reason": "零遗留审计连续 3 轮未清零，已整波回滚剥离"
     }
   ],
   "ui_qa_deferred": [],
@@ -193,6 +211,15 @@
       "gate": "Stage 3 timeout rolled back",
       "visual_qa": "跳过",
       "audit": "跳过"
+    },
+    {
+      "wave": 8,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "Wave 8 Round 1 Visual & Interaction QA PASSED (12/12 screenshots PASS, rc=0, 0 fails, 0 warns; visual_craft min=3.268/4, max=3.547/4, mean=3.388/4, all >= 3.2/4).\nTickets verified across zh-Hans/light & en/dark using Zero-Hijack background capture:\n- compose-preflight-guard-01:\n  * compose_zh_light.png: PASS (rc=0, visual_craft=3.311/4, overlap=0.029, contrast=0.032, jargon=0.005, media=0.008)\n  * compose_en_dark.png: PASS (rc=0, visual_craft=3.400/4, overlap=0.019, contrast=0.079, jargon=0.007, media=0.006)\n  * compose_preflight_popover_zh_light.png: PASS (rc=0, visual_craft=3.331/4, overlap=0.011, contrast=0.026, jargon=0.006, media=0.008)\n  * compose_preflight_popover_en_dark.png: PASS (rc=0, visual_craft=3.282/4, overlap=0.027, contrast=0.186, jargon=0.007, media=0.007)\n  * compose_preflight_sheet_zh_light.png: PASS (rc=0, visual_craft=3.460/4, overlap=0.011, contrast=0.032, jargon=0.004, media=0.007)\n  * compose_preflight_sheet_en_dark.png: PASS (rc=0, visual_craft=3.433/4, overlap=0.009, contrast=0.097, jargon=0.007, media=0.006)\n- raw-source-inspector-01:\n  * source_inspector_zh_light.png: PASS (rc=0, visual_craft=3.482/4, overlap=0.017, contrast=0.040, jargon=0.011, media=0.006)\n  * source_inspector_en_dark.png: PASS (rc=0, visual_craft=3.547/4, overlap=0.012, contrast=0.048, jargon=0.014, media=0.006)\n  * source_inspector_mime_zh_light.png: PASS (rc=0, visual_craft=3.308/4, overlap=0.017, contrast=0.034, jargon=0.006, media=0.006)\n  * source_inspector_mime_en_dark.png: PASS (rc=0, visual_craft=3.425/4, overlap=0.010, contrast=0.056, jargon=0.006, media=0.007)\n- Main UI regression check:\n  * main_zh_light.png: PASS (rc=0, visual_craft=3.412/4, overlap=0.196, contrast=0.063, jargon=0.006, media=0.009)\n  * main_en_dark.png: PASS (rc=0, visual_craft=3.268/4, overlap=0.242, contrast=0.101, jargon=0.012, media=0.008)\nScreenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave8_r1. Isolated processes and temporary PLUME_HOME directories verified cleaned.",
+      "audit": "连续 3 轮未清零，已完整剥离 ['compose-preflight-guard-01', 'raw-source-inspector-01', 'cli-json-parity-01'] 并通过全量门禁"
     }
   ]
 }
@@ -201,9 +228,9 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`7`
+- **最近完成 Wave**：`8`
 - **已清零交付项数**：`12`
-- **已剥离黑名单项数**：`6`
+- **已剥离黑名单项数**：`9`
 - **延迟视觉验收队列数**：`0`
 
 ## 已清零交付的功能
@@ -231,6 +258,9 @@ LEDGER_STATE_END -->
 | 7 | `send-as-aliases-and-identities-01` | Send-As Aliases, Per-Alias Identities & Reply-To Routing | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 7 | `scoped-local-rag-and-citations-01` | Scoped Local FTS5 RAG Ask-Inbox, Session History & Interactive Citation Grounding | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 | 7 | `reader-in-message-find-and-quote-folding-01` | Zero-JS In-Message Find (⌘F) & Collapsible Quoted Thread History | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 8 | `compose-preflight-guard-01` | Compose Pre-flight Send Guard (Forgotten Attachment, Secret/PII Redaction, External Domain & Large Group) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 8 | `raw-source-inspector-01` | Raw Message Source & RFC 5322 Headers Inspector (Hops, Auth Headers, MIME Tree & Raw Source) | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
+| 8 | `cli-json-parity-01` | CLI --json Full Capability Parity (RAG, Labels, Rules, Privacy, Sync/Storage & Offline Queue) & Agent Skill Upgrade | 零遗留审计连续 3 轮未清零，已整波回滚剥离 |
 
 ## UI_QA_DEFERRED 延迟视觉验收队列
 （暂无）
@@ -282,3 +312,21 @@ All isolated temporary PLUME_HOME directories and background PlumeApp/daemon pro
 - settings_connection_dark_en.png (Settings -> Connection, Dark, en): PASS (exit_code=0), visual_craft=3.355/4, layout_overlap_or_clip=0.023, contrast=0.098, dev_jargon=0.045, broken_media=0.007. Sync Health, Offline Mutation Queue, and Local Storage & Cache sections verified.
 Zero-Hijack isolation & cleanup verified (no leftover PlumeApp processes or /tmp/plume-qa-wave6-r1-* directories). | 零遗留清零通过 (R2): 已完成对 0e392f10dc6ee9488898a23cacf22c711d4fb7b3..HEAD 全部 4 个提交、21 个改动文件的逐行独立终审，并实测通过全量 Rust 与 Swift 验证（cargo test --workspace、cargo clippy --workspace --all-targets -- -D warnings 零告警、swift test --package-path apple 共 8 项 XCTest + 201 项 Swift Testing 全通过，含 EN/ZH 本地化键对齐与无孤立键检查）。Rust 侧零新增非测试 unwrap/panic、工作区级 unsafe_code = "forbid" 完整生效、Unix Socket 有界行读取与同步 Worker 凭据签名检测覆盖完备；Swift 侧零第三方依赖，Unix Socket 超时/帧上限/EINTR/SO_NOSIGPIPE 与任务取消同步（NSLock 保护 activeFd shutdown/close 无 FD 复用竞态）、DaemonLauncher 日志句柄回收、离线队列侧栏排版与相对时间格式化缓存均无遗留瑕疵，未发现任何 TODO/FIXME/unimplemented!/todo! 或半成品，判定通过。 |
 | 7 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |
+| 8 | 功能进化波 | False | 0 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | Wave 8 Round 1 Visual & Interaction QA PASSED (12/12 screenshots PASS, rc=0, 0 fails, 0 warns; visual_craft min=3.268/4, max=3.547/4, mean=3.388/4, all >= 3.2/4).
+Tickets verified across zh-Hans/light & en/dark using Zero-Hijack background capture:
+- compose-preflight-guard-01:
+  * compose_zh_light.png: PASS (rc=0, visual_craft=3.311/4, overlap=0.029, contrast=0.032, jargon=0.005, media=0.008)
+  * compose_en_dark.png: PASS (rc=0, visual_craft=3.400/4, overlap=0.019, contrast=0.079, jargon=0.007, media=0.006)
+  * compose_preflight_popover_zh_light.png: PASS (rc=0, visual_craft=3.331/4, overlap=0.011, contrast=0.026, jargon=0.006, media=0.008)
+  * compose_preflight_popover_en_dark.png: PASS (rc=0, visual_craft=3.282/4, overlap=0.027, contrast=0.186, jargon=0.007, media=0.007)
+  * compose_preflight_sheet_zh_light.png: PASS (rc=0, visual_craft=3.460/4, overlap=0.011, contrast=0.032, jargon=0.004, media=0.007)
+  * compose_preflight_sheet_en_dark.png: PASS (rc=0, visual_craft=3.433/4, overlap=0.009, contrast=0.097, jargon=0.007, media=0.006)
+- raw-source-inspector-01:
+  * source_inspector_zh_light.png: PASS (rc=0, visual_craft=3.482/4, overlap=0.017, contrast=0.040, jargon=0.011, media=0.006)
+  * source_inspector_en_dark.png: PASS (rc=0, visual_craft=3.547/4, overlap=0.012, contrast=0.048, jargon=0.014, media=0.006)
+  * source_inspector_mime_zh_light.png: PASS (rc=0, visual_craft=3.308/4, overlap=0.017, contrast=0.034, jargon=0.006, media=0.006)
+  * source_inspector_mime_en_dark.png: PASS (rc=0, visual_craft=3.425/4, overlap=0.010, contrast=0.056, jargon=0.006, media=0.007)
+- Main UI regression check:
+  * main_zh_light.png: PASS (rc=0, visual_craft=3.412/4, overlap=0.196, contrast=0.063, jargon=0.006, media=0.009)
+  * main_en_dark.png: PASS (rc=0, visual_craft=3.268/4, overlap=0.242, contrast=0.101, jargon=0.012, media=0.008)
+Screenshots saved to /Users/jiabinfeng/.gemini/antigravity/brain/e545d16c-4b13-4be5-be30-f219197aa02d/scratch/qa_shots/wave8_r1. Isolated processes and temporary PLUME_HOME directories verified cleaned. | 连续 3 轮未清零，已完整剥离 ['compose-preflight-guard-01', 'raw-source-inspector-01', 'cli-json-parity-01'] 并通过全量门禁 |

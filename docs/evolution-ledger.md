@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 4,
+  "last_completed_wave": 5,
   "delivered": [
     {
       "wave": 2,
@@ -47,6 +47,27 @@
       "title": "Menu Bar Quick Triage Actions & Interactive macOS Notification Center Actions",
       "commit_sha": "ae59bf15390186e5547f5315d91cbe682fdb063f",
       "summary": "严格遵循 TDD 完成 Wave 4 Ticket menubar-triage-and-interactive-notifications-01：新增 MenuBarTriageModels 与 MenuBarNotificationL10n（Unread/VIP/Needs Reply 持久化分栏、确定性过滤、通知路由与 100% 中英双语对齐），升级 MenuBarView 支持分段筛选、行内悬停快捷操作（已读/归档/星标）、全部已读、空状态与反馈提示，并在 NotificationService 与 MainSplitView 注册及分发 PLUME_MAIL / PLUME_REMINDER 交互式通知动作（后台分拣不抢占前台焦点）。已完成 Swift 全量单测（165/165 通过）、macOS App 构建、Rust workspace 编译与单测，以及 Zero-Hijack ui-qa 视觉验收，并已提交干净 commit 与 git bundle。"
+    },
+    {
+      "wave": 5,
+      "id": "domain-trust-and-privacy-policy-01",
+      "title": "Domain Trust Policy, Tracker Shield Analytics & Privacy Control Center",
+      "commit_sha": "ca73363e3f3f1f1e80deb21ca6d39d74ef1e0afe",
+      "summary": "Implemented end-to-end Domain Trust Policy (Trusted/Suspicious/Blocked), Tracker Shield Analytics (SQLite schema v10 + deterministic host aggregation), daemon JSON-RPC endpoints (security.list_policies, security.upsert_policy, security.delete_policy, security.privacy_stats) with --demo seed data, Settings -> Privacy Control Center (PrivacyPolicyDashboardView), Message Detail Security Shield popover with one-click domain policy actions, and 100% EN/ZH localization parity."
+    },
+    {
+      "wave": 5,
+      "id": "markdown-rich-compose-01",
+      "title": "Markdown Rich Compose Mode, Formatting Toolbar & Live HTML Email Preview",
+      "commit_sha": "714cb3c969e0a556fd748d8ad2a992e176f0b630",
+      "summary": "Implemented Markdown Rich Compose Mode, Formatting Toolbar, and Sandboxed Live HTML Preview for Plume Mail macOS Compose without third-party Swift dependencies. Verified 10/10 PlumeModelsTests and 182/182 PlumeAppTests, Rust workspace check, macOS app bundle build/install, and decision-gate ui-qa PASS across EN/ZH and Light/Dark modes; committed on branch workflow-self-927ca785 (d4c82fd) and exported git bundle."
+    },
+    {
+      "wave": 5,
+      "id": "triage-undo-and-inbox-zero-01",
+      "title": "Triage Action Undo Stack (⌘Z), Inbox Zero Flow & ⌘K Contextual Power Commands",
+      "commit_sha": "8418b96604bd2c8190ed83dcc1501a5fb656a798",
+      "summary": "按严格 TDD 完成了 Wave 5 Ticket `triage-undo-and-inbox-zero-01`：实现有界 LIFO `TriageUndoStack`（容量 25，精确记录单封与混合状态批量邮件的原始文件夹/已读/星标/静音快照）、按本地日历天重置的 `InboxZeroProgressStore`、有界 MRU `CommandPaletteRecentsStore` 与 `CommandPaletteRanking`、100% EN/ZH 对齐的 `TriageFlowL10n`；完成 `AppStore` 整理操作撤销接线与 `⌘Z` 快捷键（不抢占文本输入撤销）；交付 `TriageUndoToastView`、`InboxZeroStateView`、`MessageListView` 与 `CommandPaletteView` 上下文选中邮件指令及设置页直达快捷项。"
     }
   ],
   "blacklist": [
@@ -106,6 +127,15 @@
       "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
       "visual_qa": "6/6 screenshots PASS (exit_code=0, 0 fail_reasons, 0 warn_reasons, all visual_craft >= 3.2/4; min 3.343, mean 3.422, max 3.550):\n- main_light_zh.png: PASS (exit=0) | visual_craft=3.550/4, overlap=0.021, contrast=0.039, jargon=0.006, media=0.008\n- main_dark_en.png: PASS (exit=0) | visual_craft=3.488/4, overlap=0.029, contrast=0.083, jargon=0.007, media=0.008\n- settings_connection_light_zh.png: PASS (exit=0) | visual_craft=3.351/4, overlap=0.018, contrast=0.061, jargon=0.074, media=0.008\n- settings_connection_dark_en.png: PASS (exit=0) | visual_craft=3.378/4, overlap=0.024, contrast=0.082, jargon=0.033, media=0.007\n- compose_light_zh.png: PASS (exit=0) | visual_craft=3.343/4, overlap=0.016, contrast=0.139, jargon=0.004, media=0.009\n- compose_dark_en.png: PASS (exit=0) | visual_craft=3.421/4, overlap=0.011, contrast=0.154, jargon=0.006, media=0.008\nNon-blocking polish note: Sidebar offline queue pill truncates slightly at default sidebar width (\"1 项待同步 · 1 项...\" / \"1 pending · 1...\"). Temp PLUME_HOME and isolated processes fully cleaned up.",
       "audit": "零遗留清零通过 (R3): 已完成 `542cdb8a6b9ef3c239d07247315c1562deb13348..HEAD`（wave4 全部 5 次提交、34 个变更文件）的独立终审审计：\n1. 边界条件与并发/状态机：离线变更队列的原子认领、租约超时回收、队列锁与 `expected_updated_at_ts` 乐观并发、重试态合并保留重放、删除覆盖前序移动并继承原始远端目录、RFC 5322 引号/转义收件人解析与提交判断、签名草稿误恢复过滤、菜单栏零未读快照刷新触发等均已闭环无缺陷。\n2. Unicode 与本地化：`ContactAutocompleteStore` 具备大小写与变音符号折叠并支持 CJK；`en.lproj` / `zh-Hans.lproj` 与 `ComposeProductivityL10n` / `MenuBarNotificationL10n` 键值及格式占位符 100% 对齐。\n3. 安全与依赖：Rust 工作区强制 `unsafe_code = \"forbid\"`，无吞错或生产代码 panic，`apple/Package.swift` 零第三方 Swift 依赖，异步 Task 在视图切换/销毁时均正确取消。\n4. 完整性：新增代码无 `TODO`/`FIXME`/`unimplemented!`/`todo!` 或假按钮，`--demo` 已预置离线队列演示数据并支持交互重试。\n5. 验证结果：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `swift test --package-path apple`（182 项测试）全部通过，零可修复遗留风险。"
+    },
+    {
+      "wave": 5,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 3,
+      "gate": "cargo test + clippy + swift test + build-macos-app.sh --install 全部通过",
+      "visual_qa": "Wave 5 Visual & Interactive QA Round 2/3 PASSED (8/8 screenshots PASS, exit_code=0, 0 fail/warn reasons; visual_craft min=3.281/4 >= 3.2, avg=3.391/4, max=3.506/4):\n- 01_main_light_zh.png: PASS (exit 0), visual_craft=3.506/4 (overlap=0.0257, contrast=0.0391, jargon=0.0063, media=0.0071)\n- 02_compose_light_zh.png: PASS (exit 0), visual_craft=3.358/4 (overlap=0.0139, contrast=0.0819, jargon=0.0053, media=0.0060)\n- 03_compose_markdown_light_zh.png: PASS (exit 0), visual_craft=3.281/4 (overlap=0.0206, contrast=0.0206, jargon=0.0066, media=0.0069)\n- 04_main_dark_en.png: PASS (exit 0), visual_craft=3.492/4 (overlap=0.0244, contrast=0.0851, jargon=0.0081, media=0.0074)\n- 05_compose_dark_en.png: PASS (exit 0), visual_craft=3.374/4 (overlap=0.0253, contrast=0.0852, jargon=0.0055, media=0.0064)\n- 06_settings_privacy_light_zh.png: PASS (exit 0), visual_craft=3.339/4 (overlap=0.0165, contrast=0.0570, jargon=0.0046, media=0.0060)\n- 07_settings_privacy_dark_en.png: PASS (exit 0), visual_craft=3.368/4 (overlap=0.0211, contrast=0.0636, jargon=0.0049, media=0.0070)\n- 08_scheduled_inbox_zero_light_zh.png: PASS (exit 0), visual_craft=3.412/4 (overlap=0.0084, contrast=0.0179, jargon=0.0044, media=0.0071)\nAll isolated temporary PLUME_HOME directories and background PlumeApp/daemon processes were terminated and removed.",
+      "audit": "零遗留清零通过 (R3): 已完成 `5efd7ec6e3e878c581aa08f6ef1bd02eaa3a443c..HEAD`（6 个提交、33 个文件）的 wave5 第 3/3 轮独立终审审计，未发现任何可修复的遗留风险：\n1. 边界条件与状态机：Rust `normalize_policy_domain`/`domain_lookup_candidates`/`apply_domain_trust_policy` 与 Swift `DomainTrustPolicyHelper` 校验规则完全一致（拦截空输入、通配符、URL/端口、IP、多级公共后缀）；`MarkdownEmailRenderer` 具备深度上限（`maxBlockquoteDepth = 10`、`maxInlineDepth = 16`）、严格 URL scheme 过滤与 XSS 转义，`MarkdownFormattingHelper` 安全处理非法/越界 `NSRange`；`AppStore` 整理撤销栈具备防重入锁、单/批量与多消息线程精确恢复及失败回栈；`SandboxedMarkdownWebView` 与 Toast 定时任务均正确取消与防竞态。\n2. Unicode 与本地化：`en.lproj` / `zh-Hans.lproj`、`ComposeMarkdownL10n`、`TriageFlowL10n` 及内置 demo 备注的中英键值与格式占位符 100% 对齐，并通过自动化本地化一致性与孤立键测试。\n3. 安全与依赖：新增生产代码无 `unsafe`、无 `.unwrap()`/`.expect()`/`panic!`/`fatalError`/`try!`，错误处理链路完整（含 `upsert_message` SQLite 错误透传）；`apple/Package.swift` 保持零第三方 Swift 依赖。\n4. 完整性与演示数据：全量 diff 无 `TODO`/`FIXME`/`unimplemented!`/`todo!`、无假按钮或半成品；`--demo` 模式完整预置域名策略、追踪统计、Markdown 演示示例且隔离 `UserDefaults`。\n5. 自动化验证：`cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` 全量通过（0 警告）；`swift test --package-path apple` 全部 190 项测试（8 XCTest + 182 Swift Testing）通过。"
     }
   ]
 }
@@ -114,8 +144,8 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`4`
-- **已清零交付项数**：`6`
+- **最近完成 Wave**：`5`
+- **已清零交付项数**：`9`
 - **已剥离黑名单项数**：`3`
 - **延迟视觉验收队列数**：`0`
 
@@ -128,6 +158,9 @@ LEDGER_STATE_END -->
 | 4 | `offline-mutation-queue-01` | Offline Mutation Queue, Exponential-Backoff Auto-Replay & Pending Sync UI | `42f9ad61` | Completed Wave 4 ticket offline-mutation-queue-01 end-to-end: added pure #![forbid(unsafe_code)] offline mutation domain types & capped exponential backoff in plume-core, SQLite pending_mutations schema v9 + coalescing CRUD/reschedule/force-retry/discard ops in plume-store, RPC params & DaemonEvent::OfflineQueueUpdated in plume-protocol, remote mutation failure capture across set_flags/move/delete/batch/set_labels + 15s scheduler auto-replay + offline_queue.{list,retry_now,discard} RPCs + interactive --demo seeding in plume-daemon, and native macOS SwiftUI models, client, AppStore live sync, Settings -> Connection OfflineQueueSectionView, sidebar pending-sync indicator in SyncProgressViews, and 100% EN/ZH Localizable.strings parity. |
 | 4 | `compose-contacts-and-draft-recovery-01` | Frequent Contact Autocomplete & Crash-Safe Offline Draft Recovery in Compose | `b5fee030` | 按 TDD 流程完成了 Wave 4 Ticket compose-contacts-and-draft-recovery-01：实现 PLUME_HOME 隔离的常用联系人索引与排序引擎（ContactAutocompleteStore）、防崩溃本地草稿快照与远端冲突检测（LocalDraftRecoveryStore）、EN/ZH 100% 对等本地化（ComposeProductivityL10n），以及 ComposeWindowView 键盘优先自动补全浮窗（ContactAutocompletePopoverView）、恢复横幅（DraftRecoveryBannerView）与 660px 底部单行工具栏适配。全部 161 项 Swift 单元测试、Rust 工作区测试与 Clippy、以及 Zero-Hijack Peekaboo + decision-gate 视觉验收均已通过，已提交并生成非空 git bundle。 |
 | 4 | `menubar-triage-and-interactive-notifications-01` | Menu Bar Quick Triage Actions & Interactive macOS Notification Center Actions | `ae59bf15` | 严格遵循 TDD 完成 Wave 4 Ticket menubar-triage-and-interactive-notifications-01：新增 MenuBarTriageModels 与 MenuBarNotificationL10n（Unread/VIP/Needs Reply 持久化分栏、确定性过滤、通知路由与 100% 中英双语对齐），升级 MenuBarView 支持分段筛选、行内悬停快捷操作（已读/归档/星标）、全部已读、空状态与反馈提示，并在 NotificationService 与 MainSplitView 注册及分发 PLUME_MAIL / PLUME_REMINDER 交互式通知动作（后台分拣不抢占前台焦点）。已完成 Swift 全量单测（165/165 通过）、macOS App 构建、Rust workspace 编译与单测，以及 Zero-Hijack ui-qa 视觉验收，并已提交干净 commit 与 git bundle。 |
+| 5 | `domain-trust-and-privacy-policy-01` | Domain Trust Policy, Tracker Shield Analytics & Privacy Control Center | `ca73363e` | Implemented end-to-end Domain Trust Policy (Trusted/Suspicious/Blocked), Tracker Shield Analytics (SQLite schema v10 + deterministic host aggregation), daemon JSON-RPC endpoints (security.list_policies, security.upsert_policy, security.delete_policy, security.privacy_stats) with --demo seed data, Settings -> Privacy Control Center (PrivacyPolicyDashboardView), Message Detail Security Shield popover with one-click domain policy actions, and 100% EN/ZH localization parity. |
+| 5 | `markdown-rich-compose-01` | Markdown Rich Compose Mode, Formatting Toolbar & Live HTML Email Preview | `714cb3c9` | Implemented Markdown Rich Compose Mode, Formatting Toolbar, and Sandboxed Live HTML Preview for Plume Mail macOS Compose without third-party Swift dependencies. Verified 10/10 PlumeModelsTests and 182/182 PlumeAppTests, Rust workspace check, macOS app bundle build/install, and decision-gate ui-qa PASS across EN/ZH and Light/Dark modes; committed on branch workflow-self-927ca785 (d4c82fd) and exported git bundle. |
+| 5 | `triage-undo-and-inbox-zero-01` | Triage Action Undo Stack (⌘Z), Inbox Zero Flow & ⌘K Contextual Power Commands | `8418b966` | 按严格 TDD 完成了 Wave 5 Ticket `triage-undo-and-inbox-zero-01`：实现有界 LIFO `TriageUndoStack`（容量 25，精确记录单封与混合状态批量邮件的原始文件夹/已读/星标/静音快照）、按本地日历天重置的 `InboxZeroProgressStore`、有界 MRU `CommandPaletteRecentsStore` 与 `CommandPaletteRanking`、100% EN/ZH 对齐的 `TriageFlowL10n`；完成 `AppStore` 整理操作撤销接线与 `⌘Z` 快捷键（不抢占文本输入撤销）；交付 `TriageUndoToastView`、`InboxZeroStateView`、`MessageListView` 与 `CommandPaletteView` 上下文选中邮件指令及设置页直达快捷项。 |
 
 ## 已剥离黑名单
 | Wave | ID | 标题 | 剥离原因 |
@@ -164,3 +197,18 @@ Non-blocking polish note: Sidebar offline queue pill truncates slightly at defau
 3. 安全与依赖：Rust 工作区强制 `unsafe_code = "forbid"`，无吞错或生产代码 panic，`apple/Package.swift` 零第三方 Swift 依赖，异步 Task 在视图切换/销毁时均正确取消。
 4. 完整性：新增代码无 `TODO`/`FIXME`/`unimplemented!`/`todo!` 或假按钮，`--demo` 已预置离线队列演示数据并支持交互重试。
 5. 验证结果：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `swift test --package-path apple`（182 项测试）全部通过，零可修复遗留风险。 |
+| 5 | 功能进化波 | False | 3 | cargo test + clippy + swift test + build-macos-app.sh --install 全部通过 | Wave 5 Visual & Interactive QA Round 2/3 PASSED (8/8 screenshots PASS, exit_code=0, 0 fail/warn reasons; visual_craft min=3.281/4 >= 3.2, avg=3.391/4, max=3.506/4):
+- 01_main_light_zh.png: PASS (exit 0), visual_craft=3.506/4 (overlap=0.0257, contrast=0.0391, jargon=0.0063, media=0.0071)
+- 02_compose_light_zh.png: PASS (exit 0), visual_craft=3.358/4 (overlap=0.0139, contrast=0.0819, jargon=0.0053, media=0.0060)
+- 03_compose_markdown_light_zh.png: PASS (exit 0), visual_craft=3.281/4 (overlap=0.0206, contrast=0.0206, jargon=0.0066, media=0.0069)
+- 04_main_dark_en.png: PASS (exit 0), visual_craft=3.492/4 (overlap=0.0244, contrast=0.0851, jargon=0.0081, media=0.0074)
+- 05_compose_dark_en.png: PASS (exit 0), visual_craft=3.374/4 (overlap=0.0253, contrast=0.0852, jargon=0.0055, media=0.0064)
+- 06_settings_privacy_light_zh.png: PASS (exit 0), visual_craft=3.339/4 (overlap=0.0165, contrast=0.0570, jargon=0.0046, media=0.0060)
+- 07_settings_privacy_dark_en.png: PASS (exit 0), visual_craft=3.368/4 (overlap=0.0211, contrast=0.0636, jargon=0.0049, media=0.0070)
+- 08_scheduled_inbox_zero_light_zh.png: PASS (exit 0), visual_craft=3.412/4 (overlap=0.0084, contrast=0.0179, jargon=0.0044, media=0.0071)
+All isolated temporary PLUME_HOME directories and background PlumeApp/daemon processes were terminated and removed. | 零遗留清零通过 (R3): 已完成 `5efd7ec6e3e878c581aa08f6ef1bd02eaa3a443c..HEAD`（6 个提交、33 个文件）的 wave5 第 3/3 轮独立终审审计，未发现任何可修复的遗留风险：
+1. 边界条件与状态机：Rust `normalize_policy_domain`/`domain_lookup_candidates`/`apply_domain_trust_policy` 与 Swift `DomainTrustPolicyHelper` 校验规则完全一致（拦截空输入、通配符、URL/端口、IP、多级公共后缀）；`MarkdownEmailRenderer` 具备深度上限（`maxBlockquoteDepth = 10`、`maxInlineDepth = 16`）、严格 URL scheme 过滤与 XSS 转义，`MarkdownFormattingHelper` 安全处理非法/越界 `NSRange`；`AppStore` 整理撤销栈具备防重入锁、单/批量与多消息线程精确恢复及失败回栈；`SandboxedMarkdownWebView` 与 Toast 定时任务均正确取消与防竞态。
+2. Unicode 与本地化：`en.lproj` / `zh-Hans.lproj`、`ComposeMarkdownL10n`、`TriageFlowL10n` 及内置 demo 备注的中英键值与格式占位符 100% 对齐，并通过自动化本地化一致性与孤立键测试。
+3. 安全与依赖：新增生产代码无 `unsafe`、无 `.unwrap()`/`.expect()`/`panic!`/`fatalError`/`try!`，错误处理链路完整（含 `upsert_message` SQLite 错误透传）；`apple/Package.swift` 保持零第三方 Swift 依赖。
+4. 完整性与演示数据：全量 diff 无 `TODO`/`FIXME`/`unimplemented!`/`todo!`、无假按钮或半成品；`--demo` 模式完整预置域名策略、追踪统计、Markdown 演示示例且隔离 `UserDefaults`。
+5. 自动化验证：`cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings` 全量通过（0 警告）；`swift test --package-path apple` 全部 190 项测试（8 XCTest + 182 Swift Testing）通过。 |

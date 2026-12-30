@@ -770,6 +770,37 @@ async fn run_export(
     unread: bool,
     limit: Option<usize>,
 ) -> i32 {
+    if output.is_some() && output_dir.is_some() {
+        return emit_cli_error(
+            args.json,
+            ExitCode::Usage as i32,
+            "cannot specify both --output and --output-dir",
+        );
+    }
+    if matches!(format, ExportFormat::Mbox) && output_dir.is_some() {
+        return emit_cli_error(
+            args.json,
+            ExitCode::Usage as i32,
+            "--output-dir cannot be used with --format mbox; use --output <file.mbox>",
+        );
+    }
+    if query.is_some() && smart.is_some() {
+        return emit_cli_error(
+            args.json,
+            ExitCode::Usage as i32,
+            "cannot specify both --query and --smart",
+        );
+    }
+    if let Some(q) = query
+        && q.trim().is_empty()
+    {
+        return emit_cli_error(
+            args.json,
+            ExitCode::Usage as i32,
+            "--query must not be empty",
+        );
+    }
+
     let target = match format {
         ExportFormat::Mbox => match output {
             Some(p) => p.clone(),
@@ -843,12 +874,17 @@ async fn fetch_export_summaries(
     limit: Option<usize>,
 ) -> Result<Vec<MessageSummary>, (i32, String)> {
     if let Some(q) = query {
+        let search_limit = if unread || folder.is_some() {
+            limit.unwrap_or(500).max(500)
+        } else {
+            limit.unwrap_or(500)
+        };
         let params = serde_json::to_value(MessageSearchParams {
             query: q.to_owned(),
             account_id: account.map(AccountId::new),
             folder: folder.map(FolderPath::new),
             remote: false,
-            limit: limit.unwrap_or(500),
+            limit: search_limit,
         })
         .map_err(|e| (ExitCode::Usage as i32, e.to_string()))?;
         let val = call_rpc_ok(args, "messages.search", params).await?;

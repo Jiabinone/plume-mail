@@ -365,22 +365,23 @@ struct StorageAndSyncHealthView: View {
     }
 
     private func segmentedBar(for breakdown: StorageBreakdown) -> some View {
-        let activeSegments = breakdown.segments.filter { $0.bytes > 0 }
-
-        return GeometryReader { geo in
+        GeometryReader { geo in
             let totalWidth = max(geo.size.width, 1)
+            let layoutSegments = breakdown.barWidths(
+                totalWidth: Double(totalWidth),
+                minWidth: 4,
+                gap: 2
+            )
             HStack(spacing: 2) {
-                if activeSegments.isEmpty {
+                if layoutSegments.isEmpty {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(palette.surfaceSubtle)
                         .frame(width: totalWidth)
                 } else {
-                    let gapWidth = CGFloat(max(activeSegments.count - 1, 0)) * 2
-                    let usableWidth = max(totalWidth - gapWidth, 1)
-                    ForEach(activeSegments) { seg in
+                    ForEach(layoutSegments, id: \.kind) { seg in
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(segmentColor(for: seg.kind))
-                            .frame(width: max(4, usableWidth * seg.fraction))
+                            .frame(width: CGFloat(seg.width))
                     }
                 }
             }

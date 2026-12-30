@@ -328,3 +328,120 @@ import PlumeModels
     #expect(bill.invoiceNumber == "INV-9001")
     #expect(bill.status == .paid)
 }
+
+@Test func proseDoesNotFalselyCaptureInvoiceNumberOrPnr() {
+    let invoiceProse = StructuredEntityExtractor.extract(
+        subject: "Your invoice from Stripe is ready",
+        senderName: "Stripe",
+        senderAddress: "billing@stripe.com",
+        textBody: """
+        Your invoice from Stripe is ready.
+        Your receipt details are attached below.
+        Amount paid: $29.00
+        """
+    )
+    #expect(invoiceProse.count == 1)
+    guard case .bill(let bill) = invoiceProse.first else {
+        Issue.record("Expected bill entity, got \(invoiceProse)")
+        return
+    }
+    #expect(bill.invoiceNumber == nil)
+
+    let pnrProse = StructuredEntityExtractor.extract(
+        subject: "Flight UA857 Itinerary",
+        senderName: "United Airlines",
+        senderAddress: "receipts@united.com",
+        textBody: """
+        Flight: UA857
+        Route: SFO -> PVG
+        Your confirmation number is attached.
+        Confirmation number attached.
+        Booking reference details are in the PDF.
+        """
+    )
+    #expect(pnrProse.count == 1)
+    guard case .travel(let travel) = pnrProse.first else {
+        Issue.record("Expected travel entity, got \(pnrProse)")
+        return
+    }
+    #expect(travel.code == "UA857")
+    #expect(travel.pnr == nil)
+
+    // Strict 6-char uppercase IATA PNR after explicit delimiter still extracts cleanly
+    let validIataPnr = StructuredEntityExtractor.extract(
+        subject: "Flight NH848 Itinerary",
+        senderName: "ANA",
+        senderAddress: "info@ana.co.jp",
+        textBody: """
+        Flight: NH848
+        Route: HND -> SIN
+        Record Locator: ABCDEF
+        """
+    )
+    guard case .travel(let validTravel) = validIataPnr.first else {
+        Issue.record("Expected travel entity, got \(validIataPnr)")
+        return
+    }
+    #expect(validTravel.pnr == "ABCDEF")
+}
+
+@Test func paidInvoiceWithDueDateOrZeroAmountDueIsClassifiedAsPaid() {
+    let paidWithDueDateAndZeroBalance = StructuredEntityExtractor.extract(
+        subject: "Invoice #INV-2026-5501 Paid",
+        senderName: "Vercel Billing",
+        senderAddress: "billing@vercel.com",
+        textBody: """
+        Invoice #INV-2026-5501
+        Status: Paid
+        Amount paid: $20.00
+        Date paid: Dec 30, 2026
+        Due date: Jan 15, 2027
+        Amount due: $0.00
+        """
+    )
+    #expect(paidWithDueDateAndZeroBalance.count == 1)
+    guard case .bill(let paidBill) = paidWithDueDateAndZeroBalance.first else {
+        Issue.record("Expected paid bill entity, got \(paidWithDueDateAndZeroBalance)")
+        return
+    }
+    #expect(paidBill.status == .paid)
+    #expect(paidBill.invoiceNumber == "INV-2026-5501")
+
+    let unpaidPastDue = StructuredEntityExtractor.extract(
+        subject: "Past Due Invoice #INV-2026-5502",
+        senderName: "Vercel Billing",
+        senderAddress: "billing@vercel.com",
+        textBody: """
+        Invoice #INV-2026-5502
+        Past due notice
+        Amount due: $20.00
+        Due date: Dec 15, 2026
+        """
+    )
+    #expect(unpaidPastDue.count == 1)
+    guard case .bill(let dueBill) = unpaidPastDue.first else {
+        Issue.record("Expected due bill entity, got \(unpaidPastDue)")
+        return
+    }
+    #expect(dueBill.status == .due)
+}
+
+@Test func hugeHtmlBodyIsBoundedBeforeStrippingAndExtractsCleanly() {
+    let prefix = "<div>Invoice #INV-8888</div><div>Amount paid: $19.99</div>"
+    let padding = String(repeating: "<p>padding content</p>", count: 15_000) // > 300KB
+    let entities = StructuredEntityExtractor.extract(
+        subject: "Invoice #INV-8888",
+        senderName: "FastMail",
+        senderAddress: "billing@fastmail.com",
+        textBody: "",
+        htmlBody: prefix + padding
+    )
+    #expect(entities.count == 1)
+    guard case .bill(let bill) = entities.first else {
+        Issue.record("Expected bill entity, got \(entities)")
+        return
+    }
+    #expect(bill.invoiceNumber == "INV-8888")
+    #expect(bill.formattedAmount == "$19.99")
+    #expect(bill.status == .paid)
+}

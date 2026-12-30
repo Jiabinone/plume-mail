@@ -95,6 +95,25 @@ impl CachePruneRequest {
     pub fn should_clear_ai_cache(&self) -> bool {
         self.ai_cache_only.unwrap_or(false) || self.include_ai_cache.unwrap_or(false)
     }
+
+    /// Validates that request flags are mutually consistent.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.ai_cache_only == Some(true) {
+            if self.include_ai_cache == Some(false) {
+                return Err(
+                    "contradictory parameters: ai_cache_only=true cannot be combined with include_ai_cache=false"
+                        .to_owned(),
+                );
+            }
+            if self.older_than_days.is_some() {
+                return Err(
+                    "contradictory parameters: ai_cache_only=true cannot be combined with older_than_days"
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Result returned by `storage.prune_cache`.
@@ -178,6 +197,36 @@ mod tests {
         assert_eq!(both.effective_older_than_days(), 0);
         assert!(both.should_prune_attachments());
         assert!(both.should_clear_ai_cache());
+        assert!(empty.validate().is_ok());
+        assert!(ai_only.validate().is_ok());
+        assert!(both.validate().is_ok());
+    }
+
+    #[test]
+    fn cache_prune_request_validate_rejects_contradictory_flags() {
+        let conflicting_ai: CachePruneRequest = serde_json::from_str(
+            r#"{"ai_cache_only": true, "include_ai_cache": false}"#,
+        )
+        .unwrap();
+        assert!(conflicting_ai.validate().is_err());
+
+        let conflicting_days: CachePruneRequest = serde_json::from_str(
+            r#"{"ai_cache_only": true, "older_than_days": 30}"#,
+        )
+        .unwrap();
+        assert!(conflicting_days.validate().is_err());
+
+        let ai_only_with_true: CachePruneRequest = serde_json::from_str(
+            r#"{"ai_cache_only": true, "include_ai_cache": true}"#,
+        )
+        .unwrap();
+        assert!(ai_only_with_true.validate().is_ok());
+
+        let ai_only_false_with_days: CachePruneRequest = serde_json::from_str(
+            r#"{"ai_cache_only": false, "older_than_days": 7, "include_ai_cache": false}"#,
+        )
+        .unwrap();
+        assert!(ai_only_false_with_days.validate().is_ok());
     }
 
     #[test]

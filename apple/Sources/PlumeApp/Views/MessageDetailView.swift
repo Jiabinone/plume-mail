@@ -39,6 +39,7 @@ struct MessageDetailView: View {
     @State private var isSenderNameHovered: Bool = false
     @State private var structuredCardsEnabled: Bool = StructuredEntityPreferences.isEnabled()
     @State private var structuredCardsCollapsed: Bool = StructuredEntityPreferences.isCollapsed()
+    @State private var cachedStructuredEntities: (messageId: String, entities: [StructuredEntity])? = nil
 
     private var isSenderHeaderHovered: Bool {
         isAvatarHovered || isSenderNameHovered
@@ -80,11 +81,13 @@ struct MessageDetailView: View {
             pendingSuspiciousLink = nil
             showSenderDossier = false
             showLabelPicker = false
+            refreshStructuredEntities(for: store.selectedDetail)
             consumeLaunchOpenDossierIfNeeded()
         }
         .onAppear {
             structuredCardsEnabled = StructuredEntityPreferences.isEnabled()
             structuredCardsCollapsed = StructuredEntityPreferences.isCollapsed()
+            refreshStructuredEntities(for: store.selectedDetail)
             consumeLaunchOpenDossierIfNeeded()
         }
         .onChange(of: store.launchOpenDossier) { _, _ in
@@ -216,6 +219,18 @@ struct MessageDetailView: View {
         }
     }
 
+    private func refreshStructuredEntities(for detail: MessageDetail?) {
+        guard let detail, !isDraftDetail(detail) else {
+            cachedStructuredEntities = nil
+            return
+        }
+        if cachedStructuredEntities?.messageId == detail.summary.id {
+            return
+        }
+        let entities = StructuredEntityExtractor.extract(from: detail)
+        cachedStructuredEntities = (detail.summary.id, entities)
+    }
+
     private func consumeLaunchOpenDossierIfNeeded() {
         guard store.launchOpenDossier, store.selectedDetail != nil else { return }
         store.launchOpenDossier = false
@@ -267,7 +282,13 @@ struct MessageDetailView: View {
             return autoRecommendedLightPaper
         }()
 
-        let extractedEntities = isDraftDetail(detail) ? [] : StructuredEntityExtractor.extract(from: detail)
+        let extractedEntities: [StructuredEntity] = {
+            guard !isDraftDetail(detail) else { return [] }
+            if let cached = cachedStructuredEntities, cached.messageId == detail.summary.id {
+                return cached.entities
+            }
+            return []
+        }()
         let showStructuredCards = structuredCardsEnabled && !extractedEntities.isEmpty
 
         return VStack(spacing: 0) {

@@ -300,9 +300,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
-            let _ = state.vault.delete(&format!("account:{}", p.account_id));
+            let account_id = p.account_id.clone();
+            let _ = state.vault.delete(&format!("account:{}", account_id));
             match state.store.delete_account(p.account_id).await {
                 Ok(()) => {
+                    state.remove_sync_health(&account_id);
                     state.sync_config_tx.send_modify(|v| *v = v.wrapping_add(1));
                     emit_counts(state).await;
                     RpcResponse::ok(id, json!({ "deleted": true }))
@@ -548,6 +550,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            if let Err(e) = state.store.get_account_config(p.account_id.clone()).await {
+                return map_store_err(&id, e);
+            }
             state.record_sync_started(&p.account_id);
             if state.config.demo_mode {
                 let _ = state.events_tx.send(DaemonEvent::AccountStateChanged {
@@ -1500,11 +1505,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     backend.close().await;
                     match final_res {
                         Ok((meta, bytes)) => {
-                            // Best-effort local attachment cache write (never affects metadata)
-                            let cache_account_dir = state
-                                .attachment_cache_dir()
-                                .join(detail.summary.account_id.as_str());
-                            if std::fs::create_dir_all(&cache_account_dir).is_ok() {
+                            let size_bytes = bytes.len() as u64;
+                            let data_base64 = B64.encode(&bytes);
+                            // Best-effort local attachment cache write off the async worker (never affects metadata)
+                            if let Some(safe_account_segment) =
+                                sanitize_cache_path_segment(detail.summary.account_id.as_str())
+                            {
+                                let cache_account_dir =
+                                    state.attachment_cache_dir().join(safe_account_segment);
                                 let mut h: u64 = 0xcbf29ce484222325;
                                 for &b in detail.summary.id.as_str().as_bytes() {
                                     h ^= u64::from(b);
@@ -1517,15 +1525,25 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                     h = h.wrapping_mul(0x100000001b3);
                                 }
                                 let key = format!("{h:016x}.bin");
-                                let _ = std::fs::write(cache_account_dir.join(key), &bytes);
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    if std::fs::create_dir_all(&cache_account_dir).is_ok() {
+                                        let _ = std::fs::write(cache_account_dir.join(key), &bytes);
+                                    }
+                                })
+                                .await;
+                            } else {
+                                tracing::warn!(
+                                    account_id = %detail.summary.account_id.as_str(),
+                                    "skipping attachment cache write due to unsafe account_id path segment"
+                                );
                             }
                             RpcResponse::ok(
                                 id,
                                 serde_json::to_value(AttachmentDownloadResult {
                                     filename: meta.filename,
                                     content_type: meta.content_type,
-                                    size_bytes: bytes.len() as u64,
-                                    data_base64: B64.encode(&bytes),
+                                    size_bytes,
+                                    data_base64,
                                 })
                                 .unwrap_or(Value::Null),
                             )
@@ -2314,6 +2332,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                             };
                         }
                         if let Some(live) = telemetry.get(&acct.id) {
+                            let last_error = if matches!(
+                                live.state,
+                                SyncHealthState::Error | SyncHealthState::Backoff
+                            ) {
+                                live.last_error.clone().or(acct.last_error)
+                            } else {
+                                live.last_error.clone()
+                            };
                             AccountSyncHealth {
                                 account_id: acct.id,
                                 display_name: acct.display_name,
@@ -2325,7 +2351,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                 consecutive_errors: live.consecutive_errors,
                                 backoff_secs: live.backoff_secs,
                                 next_retry_ts: live.next_retry_ts,
-                                last_error: live.last_error.clone().or(acct.last_error),
+                                last_error,
                             }
                         } else {
                             let derived_state = match acct.state {
@@ -2376,13 +2402,27 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            if let Err(msg) = p.validate() {
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, msg);
+            }
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             let (pruned_attachments, reclaimed_attachment_bytes) = if p.should_prune_attachments() {
                 let cache_dir = state.attachment_cache_dir();
                 let older_than_days = p.effective_older_than_days();
-                match plume_store::ops::prune_attachment_cache(&cache_dir, older_than_days, now) {
-                    Ok(res) => res,
-                    Err(e) => return map_store_err(&id, e),
+                match tokio::task::spawn_blocking(move || {
+                    plume_store::ops::prune_attachment_cache(&cache_dir, older_than_days, now)
+                })
+                .await
+                {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(e)) => return map_store_err(&id, e),
+                    Err(e) => {
+                        return RpcResponse::err(
+                            id,
+                            ERR_INTERNAL,
+                            format!("attachment cache prune task failed: {e}"),
+                        );
+                    }
                 }
             } else {
                 (0, 0)
@@ -7628,4 +7668,23 @@ async fn sync_labels_to_remote_best_effort(
             backend.close().await;
         }
     });
+}
+
+/// Validates that an identifier is a single path-safe directory segment
+/// (rejecting empty strings, `.`, `..`, `/`, `\`, and control characters).
+pub(crate) fn sanitize_cache_path_segment(raw: &str) -> Option<&str> {
+    if raw.is_empty()
+        || raw == "."
+        || raw == ".."
+        || raw.contains('/')
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let mut comps = std::path::Path::new(raw).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Some(raw),
+        _ => None,
+    }
 }

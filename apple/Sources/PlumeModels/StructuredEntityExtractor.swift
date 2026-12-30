@@ -141,6 +141,25 @@ public enum StructuredEntity: Sendable, Equatable, Hashable, Identifiable {
 
 public enum StructuredEntityExtractor {
     private static let maxScanLength = 32_768
+    private static let maxRawHtmlScanLength = maxScanLength * 4
+
+    // MARK: - Precompiled HTML Sanitization Regexes
+
+    private static let htmlScriptStyleRegex = try! NSRegularExpression(
+        pattern: "(?is)<(script|style)[^>]*>.*?</\\1>"
+    )
+    private static let htmlBlockTagRegex = try! NSRegularExpression(
+        pattern: "(?i)<(br|p|div|tr|li|h[1-6])\\b[^>]*>"
+    )
+    private static let htmlAnyTagRegex = try! NSRegularExpression(
+        pattern: "<[^>]+>"
+    )
+    private static let htmlHorizontalSpaceRegex = try! NSRegularExpression(
+        pattern: "[ \\t\\r]+"
+    )
+    private static let htmlBlankLinesRegex = try! NSRegularExpression(
+        pattern: "\\n[ \\t]*\\n+"
+    )
 
     public static func extract(from detail: MessageDetail) -> [StructuredEntity] {
         extract(
@@ -199,7 +218,8 @@ public enum StructuredEntityExtractor {
         if !trimmedText.isEmpty {
             raw = trimmedText
         } else if let htmlBody, !htmlBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            raw = stripHtmlTags(htmlBody)
+            let boundedHtml = String(htmlBody.prefix(maxRawHtmlScanLength))
+            raw = stripHtmlTags(boundedHtml)
         } else {
             raw = ""
         }
@@ -212,21 +232,13 @@ public enum StructuredEntityExtractor {
     private static func stripHtmlTags(_ html: String) -> String {
         var text = html
         // Remove style and script blocks completely
-        text = replacingRegex(
-            pattern: "(?is)<(script|style)[^>]*>.*?</\\1>",
-            in: text,
-            with: " "
-        )
+        text = replacingRegex(htmlScriptStyleRegex, in: text, with: " ")
         // Preserve line breaks for block tags
-        text = replacingRegex(
-            pattern: "(?i)<(br|p|div|tr|li|h[1-6])\\b[^>]*>",
-            in: text,
-            with: "\n"
-        )
-        text = replacingRegex(pattern: "<[^>]+>", in: text, with: " ")
+        text = replacingRegex(htmlBlockTagRegex, in: text, with: "\n")
+        text = replacingRegex(htmlAnyTagRegex, in: text, with: " ")
         text = decodeHtmlEntities(text)
-        text = replacingRegex(pattern: "[ \\t\\r]+", in: text, with: " ")
-        text = replacingRegex(pattern: "\\n[ \\t]*\\n+", in: text, with: "\n")
+        text = replacingRegex(htmlHorizontalSpaceRegex, in: text, with: " ")
+        text = replacingRegex(htmlBlankLinesRegex, in: text, with: "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -269,7 +281,31 @@ public enum StructuredEntityExtractor {
     )
 
     private static let invoiceNumberRegex = try! NSRegularExpression(
-        pattern: #"(?i)(?:invoice\s*(?:no\.?|number|#|id)?|receipt\s*(?:no\.?|number|#)?|bill\s*(?:no\.?|#)|账单(?:编号|号)|发票(?:号码|号)|单号)\s*[:：#]?\s*#?([A-Z0-9][A-Z0-9\-]{3,28})"#
+        pattern: #"(?:(?i:(?:invoice|receipt|bill)\s*(?:no\.?|number|id)\s*[:：#]?|(?:invoice|receipt|bill)\s*[:：#]|(?:账单(?:编号|号)|发票(?:号码|号)|单号)\s*[:：#]?)\s*#?((?-i:(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9][A-Za-z0-9\-]{3,28}|[A-Z][A-Z0-9\-]{3,28}))|(?i:\b(?:invoice|receipt)\b)\s+#?((?-i:(?=[A-Za-z0-9\-]*\d)[A-Za-z0-9][A-Za-z0-9\-]{3,28})))"#
+    )
+
+    private static let amountPriorityRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:amount\s+paid|amount\s+due|total\s+due|total\s+paid|total|subtotal|应付|实付|金额|合计|总计)"#
+    )
+
+    private static let strongUnpaidRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\b(?:unpaid|past\s+due|overdue|payment\s+due|pay\s+now)\b|待支付|应付金额|未支付|待付款|请于.*前支付)"#
+    )
+
+    private static let dueAmountOrDateRegex = try! NSRegularExpression(
+        pattern: #"(?i)\b(?:amount\s+due|total\s+due|balance\s+due|due\s+on|due\s+date)\b"#
+    )
+
+    private static let zeroBalanceDueRegex = try! NSRegularExpression(
+        pattern: #"(?i)\b(?:amount\s+due|total\s+due|balance\s+due)\s*[:：]?\s*(?:[\$¥€£]|USD|CNY|RMB|EUR|GBP|HKD|JPY)?\s*0+(?:\.0{1,2})?\b"#
+    )
+
+    private static let explicitPaidRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\b(?:amount\s+paid|date\s+paid|total\s+paid|paid|payment\s+received|payment\s+confirmed|thank\s+you\s+for\s+your\s+payment|settled)\b|已支付|已付款|实付|付款成功|扣款成功|已结清)"#
+    )
+
+    private static let weakPaidRegex = try! NSRegularExpression(
+        pattern: #"(?i)\breceipt\b"#
     )
 
     private static let billDateRegex = try! NSRegularExpression(
@@ -291,7 +327,7 @@ public enum StructuredEntityExtractor {
             return nil
         }
 
-        let invoiceNumber = firstCapturedGroup(invoiceNumberRegex, in: combined)?
+        let invoiceNumber = firstNonEmptyCapturedGroup(invoiceNumberRegex, in: combined, groups: [1, 2])?
             .trimmingCharacters(in: CharacterSet(charactersIn: ".,;:()[]"))
         let dateText = firstCapturedGroup(billDateRegex, in: combined)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -319,11 +355,7 @@ public enum StructuredEntityExtractor {
     private static func extractAmount(in text: String) -> AmountMatch? {
         let lines = text.components(separatedBy: .newlines)
         // Prefer lines explicitly mentioning total/amount/paid/due/应付/实付
-        let priorityRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:amount\s+paid|amount\s+due|total\s+due|total\s+paid|total|subtotal|应付|实付|金额|合计|总计)"#
-        )
-
-        for line in lines where hasMatch(priorityRegex, in: line) {
+        for line in lines where hasMatch(amountPriorityRegex, in: line) {
             if let match = matchAmountInSingleString(line) {
                 return match
             }
@@ -376,17 +408,21 @@ public enum StructuredEntityExtractor {
     }
 
     private static func detectBillStatus(in text: String) -> BillStatus {
-        let dueRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:\b(?:amount\s+due|total\s+due|balance\s+due|payment\s+due|unpaid|past\s+due|due\s+on|due\s+date|pay\s+now)\b|待支付|应付金额|未支付|待付款|请于.*前支付)"#
-        )
-        let paidRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:\b(?:amount\s+paid|date\s+paid|paid|payment\s+received|payment\s+confirmed|receipt|thank\s+you\s+for\s+your\s+payment|settled)\b|已支付|已付款|实付|付款成功|扣款成功|已结清)"#
-        )
+        let hasStrongUnpaid = hasMatch(strongUnpaidRegex, in: text)
+        let hasExplicitPaid = hasMatch(explicitPaidRegex, in: text)
 
-        if hasMatch(dueRegex, in: text) {
+        if hasExplicitPaid && !hasStrongUnpaid {
+            return .paid
+        }
+        if hasStrongUnpaid {
             return .due
         }
-        if hasMatch(paidRegex, in: text) {
+
+        let withoutZeroDue = replacingRegex(zeroBalanceDueRegex, in: text, with: " ")
+        if hasMatch(dueAmountOrDateRegex, in: withoutZeroDue) {
+            return .due
+        }
+        if hasMatch(weakPaidRegex, in: text) || hasMatch(zeroBalanceDueRegex, in: text) {
             return .paid
         }
         return .unknown
@@ -483,22 +519,41 @@ public enum StructuredEntityExtractor {
         )
     }
 
+    private static let carrierRules: [(ParcelCarrier, NSRegularExpression)] = [
+        (.sfExpress, try! NSRegularExpression(pattern: #"(?i)(?:sf[\s\-]?express|顺丰速运|顺丰)"#)),
+        (.jd, try! NSRegularExpression(pattern: #"(?i)(?:jd\s*logistics|京东物流|jd\.com|京东快递|(?:\bJD[A-Z0-9]{10,}\b))"#)),
+        (.zto, try! NSRegularExpression(pattern: #"(?i)(?:\bzto\b|中通快递|中通)"#)),
+        (.yto, try! NSRegularExpression(pattern: #"(?i)(?:\byto\b|圆通速递|圆通)"#)),
+        (.sto, try! NSRegularExpression(pattern: #"(?i)(?:\bsto\b|申通快递|申通)"#)),
+        (.cainiao, try! NSRegularExpression(pattern: #"(?i)(?:\bcainiao\b|菜鸟裹裹|菜鸟)"#)),
+        (.ups, try! NSRegularExpression(pattern: #"(?i)(?:\bups\b|\b1Z[0-9A-Z]{16}\b)"#)),
+        (.fedex, try! NSRegularExpression(pattern: #"(?i)\bfedex\b"#)),
+        (.dhl, try! NSRegularExpression(pattern: #"(?i)\bdhl\b"#)),
+        (.usps, try! NSRegularExpression(pattern: #"(?i)\busps\b"#)),
+        (.amazon, try! NSRegularExpression(pattern: #"(?i)\bamazon\b"#)),
+    ]
+
+    private static let trackingRejectRegexes: [NSRegularExpression] = [
+        try! NSRegularExpression(pattern: #"^(?:19|20)\d{6}$"#),
+        try! NSRegularExpression(pattern: #"^1[3-9]\d{9}$"#),
+        try! NSRegularExpression(pattern: #"^(?:400|800)\d{7}$"#),
+    ]
+
+    private static let parcelDeliveredRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\bdelivered\b|已签收|已送达|投递成功|已放入.*快递柜|已由.*签收)"#
+    )
+
+    private static let parcelOutForDeliveryRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\bout\s+for\s+delivery\b|派送中|已派送|正在派送|即将送达)"#
+    )
+
+    private static let parcelInTransitRegex = try! NSRegularExpression(
+        pattern: #"(?i)(?:\bin\s+transit\b|运输中|正在运输|已发往|已到达.*分拣中心)"#
+    )
+
     private static func detectCarrier(in text: String) -> ParcelCarrier? {
-        let rules: [(ParcelCarrier, String)] = [
-            (.sfExpress, #"(?i)(?:sf[\s\-]?express|顺丰速运|顺丰)"#),
-            (.jd, #"(?i)(?:jd\s*logistics|京东物流|jd\.com|京东快递|(?:\bJD[A-Z0-9]{10,}\b))"#),
-            (.zto, #"(?i)(?:\bzto\b|中通快递|中通)"#),
-            (.yto, #"(?i)(?:\byto\b|圆通速递|圆通)"#),
-            (.sto, #"(?i)(?:\bsto\b|申通快递|申通)"#),
-            (.cainiao, #"(?i)(?:\bcainiao\b|菜鸟裹裹|菜鸟)"#),
-            (.ups, #"(?i)(?:\bups\b|\b1Z[0-9A-Z]{16}\b)"#),
-            (.fedex, #"(?i)\bfedex\b"#),
-            (.dhl, #"(?i)\bdhl\b"#),
-            (.usps, #"(?i)\busps\b"#),
-            (.amazon, #"(?i)\bamazon\b"#),
-        ]
-        for (carrier, pattern) in rules {
-            if let regex = try? NSRegularExpression(pattern: pattern), hasMatch(regex, in: text) {
+        for (carrier, regex) in carrierRules {
+            if hasMatch(regex, in: text) {
                 return carrier
             }
         }
@@ -525,13 +580,8 @@ public enum StructuredEntityExtractor {
         guard digitCount >= 6 else { return false }
 
         // Reject YYYYMMDD dates, Chinese mobile numbers (11 digits starting 13-19), 400/800 service lines
-        let rejectPatterns = [
-            #"^(?:19|20)\d{6}$"#,
-            #"^1[3-9]\d{9}$"#,
-            #"^(?:400|800)\d{7}$"#,
-        ]
-        for pattern in rejectPatterns {
-            if let regex = try? NSRegularExpression(pattern: pattern), hasMatch(regex, in: trimmed) {
+        for regex in trackingRejectRegexes {
+            if hasMatch(regex, in: trimmed) {
                 return false
             }
         }
@@ -539,23 +589,13 @@ public enum StructuredEntityExtractor {
     }
 
     private static func detectParcelStatus(in text: String) -> ParcelStatus {
-        let deliveredRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:\bdelivered\b|已签收|已送达|投递成功|已放入.*快递柜|已由.*签收)"#
-        )
-        let outForDeliveryRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:\bout\s+for\s+delivery\b|派送中|已派送|正在派送|即将送达)"#
-        )
-        let inTransitRegex = try! NSRegularExpression(
-            pattern: #"(?i)(?:\bin\s+transit\b|运输中|正在运输|已发往|已到达.*分拣中心)"#
-        )
-
-        if hasMatch(deliveredRegex, in: text) {
+        if hasMatch(parcelDeliveredRegex, in: text) {
             return .delivered
         }
-        if hasMatch(outForDeliveryRegex, in: text) {
+        if hasMatch(parcelOutForDeliveryRegex, in: text) {
             return .outForDelivery
         }
-        if hasMatch(inTransitRegex, in: text) {
+        if hasMatch(parcelInTransitRegex, in: text) {
             return .inTransit
         }
         return .shipped
@@ -600,7 +640,7 @@ public enum StructuredEntityExtractor {
     )
 
     private static let pnrRegex = try! NSRegularExpression(
-        pattern: #"(?im)(?:confirmation\s+(?:code|number|#|no\.?)(?:\s*\(PNR\))?|booking\s+(?:reference|code|id)|record\s+locator|\bPNR\b|订单号|取票号|预订号|确认码)\s*[:：#]?\s*([A-Z0-9]{5,14})\b"#
+        pattern: #"(?m)(?:(?i:(?:confirmation\s+(?:code|number|#|no\.?)(?:\s*\(PNR\))?|booking\s+(?:reference|code|id)|record\s+locator|\bPNR\b|订单号|取票号|预订号|确认码))\s*[:：#]\s*((?=[A-Z0-9]*\d)[A-Z0-9]{5,14}|[A-Z]{6})\b|(?i:(?:confirmation\s+(?:code|number|#|no\.?)(?:\s*\(PNR\))?|booking\s+(?:reference|code|id)|record\s+locator|\bPNR\b|订单号|取票号|预订号|确认码))\s+((?=[A-Z0-9]*\d)[A-Z0-9]{5,14})\b)"#
     )
 
     private static func extractTravel(subject: String, combined: String) -> TravelEntity? {
@@ -634,7 +674,7 @@ public enum StructuredEntityExtractor {
         let route = extractRoute(in: combined)
         let departureText = firstCapturedGroup(departureRegex, in: combined)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawPnr = firstCapturedGroup(pnrRegex, in: combined)?.uppercased()
+        let rawPnr = firstNonEmptyCapturedGroup(pnrRegex, in: combined, groups: [1, 2])?.uppercased()
         let pnr = (rawPnr == code) ? nil : rawPnr
 
         return TravelEntity(
@@ -687,8 +727,29 @@ public enum StructuredEntityExtractor {
         return value.isEmpty ? nil : value
     }
 
-    private static func replacingRegex(pattern: String, in text: String, with replacement: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    private static func firstNonEmptyCapturedGroup(
+        _ regex: NSRegularExpression,
+        in text: String,
+        groups: [Int]
+    ) -> String? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: range) else {
+            return nil
+        }
+        for group in groups where group < match.numberOfRanges {
+            let nsRange = match.range(at: group)
+            if nsRange.location != NSNotFound,
+               let swiftRange = Range(nsRange, in: text) {
+                let value = String(text[swiftRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func replacingRegex(_ regex: NSRegularExpression, in text: String, with replacement: String) -> String {
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, range: range, withTemplate: replacement)
     }

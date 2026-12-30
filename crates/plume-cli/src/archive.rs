@@ -574,10 +574,7 @@ impl InspectAccumulator {
             }
         }
 
-        if !headers
-            .get("subject")
-            .is_some_and(|s| !s.trim().is_empty())
-        {
+        if !headers.contains_key("subject") {
             self.warnings
                 .push(format!("{label}: missing Subject header"));
         }
@@ -771,7 +768,23 @@ fn inspect_eml_dir(dir: &Path) -> Result<ArchiveInspectionReport, String> {
             .and_then(|b| serde_json::from_slice::<ExportManifest>(&b).ok())
         {
             Some(manifest) => {
+                if manifest.message_count != manifest.messages.len() {
+                    acc.warnings.push(format!(
+                        "manifest message_count ({}) does not match manifest entries ({})",
+                        manifest.message_count,
+                        manifest.messages.len()
+                    ));
+                }
+                let expected_manifest_sha = compute_manifest_entries_sha(&manifest.messages);
+                if !manifest.sha256.eq_ignore_ascii_case(&expected_manifest_sha) {
+                    acc.warnings.push(format!(
+                        "manifest sha256 mismatch (expected {}, got {})",
+                        expected_manifest_sha, manifest.sha256
+                    ));
+                }
+                let mut indexed_files = HashSet::with_capacity(manifest.messages.len());
                 for entry in &manifest.messages {
+                    indexed_files.insert(entry.filename.as_str());
                     match file_hashes.get(&entry.filename) {
                         None => acc.warnings.push(format!(
                             "manifest entry '{}' is missing on disk",
@@ -782,6 +795,14 @@ fn inspect_eml_dir(dir: &Path) -> Result<ArchiveInspectionReport, String> {
                             entry.filename
                         )),
                         Some(_) => {}
+                    }
+                }
+                for name in file_hashes.keys() {
+                    if !indexed_files.contains(name.as_str()) {
+                        acc.warnings.push(format!(
+                            "unindexed .eml file '{}' is not listed in manifest.json",
+                            name
+                        ));
                     }
                 }
             }

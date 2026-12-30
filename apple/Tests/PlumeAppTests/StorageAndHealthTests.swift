@@ -204,3 +204,42 @@ import PlumeModels
             == "1 封邮件 · 1 个缓存附件"
     )
 }
+
+@Test func storageBreakdownBarWidthsNeverExceedUsableWidthForSkewedDistributions() {
+    let skewed = StorageBreakdown(
+        dbBytes: 100_000_003,
+        walBytes: 0,
+        totalDiskBytes: 100_000_003,
+        messageCount: 10,
+        cachedBodyCount: 10,
+        cachedBodyBytes: 100_000_000,
+        cachedAttachmentCount: 1,
+        cachedAttachmentBytes: 1,
+        aiCacheCount: 1,
+        aiCacheBytes: 1,
+        metadataAndIndexBytes: 1,
+        accounts: []
+    )
+
+    // Standard width: 3 tiny segments hit 4pt floor, dominant segment shrinks so total == usableWidth
+    let gap = 2.0
+    let totalWidth = 200.0
+    let widths = skewed.barWidths(totalWidth: totalWidth, minWidth: 4, gap: gap)
+    #expect(widths.count == 4)
+    let usableWidth = totalWidth - Double(widths.count - 1) * gap
+    let sum = widths.reduce(0.0) { $0 + $1.width }
+    #expect(sum <= usableWidth + 0.0001)
+    #expect(abs(sum - usableWidth) < 0.0001)
+    for seg in widths where seg.kind != .bodies {
+        #expect(abs(seg.width - 4.0) < 0.0001)
+    }
+    let bodiesWidth = widths.first(where: { $0.kind == .bodies })!.width
+    #expect(abs(bodiesWidth - (usableWidth - 12.0)) < 0.0001)
+
+    // Very narrow container where 4 * minWidth > usableWidth still never clips
+    let narrowTotal = 16.0
+    let narrowWidths = skewed.barWidths(totalWidth: narrowTotal, minWidth: 4, gap: gap)
+    let narrowUsable = narrowTotal - Double(narrowWidths.count - 1) * gap
+    let narrowSum = narrowWidths.reduce(0.0) { $0 + $1.width }
+    #expect(narrowSum <= narrowUsable + 0.0001)
+}

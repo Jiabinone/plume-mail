@@ -225,6 +225,58 @@ public struct StorageBreakdown: Codable, Sendable, Equatable {
             StorageSegment(kind: kind, bytes: bytes, fraction: Double(bytes) / denom)
         }
     }
+
+    /// Computes bar widths for active (> 0 byte) segments so tiny segments receive at least
+    /// `minWidth` (when space permits) and the sum of segment widths plus inter-segment gaps
+    /// never exceeds `totalWidth`.
+    public func barWidths(
+        totalWidth: Double,
+        minWidth: Double = 4,
+        gap: Double = 2
+    ) -> [(kind: StorageSegmentKind, width: Double)] {
+        let active = segments.filter { $0.bytes > 0 }
+        guard !active.isEmpty else { return [] }
+
+        let clampedTotal = max(totalWidth, 0)
+        let totalGap = Double(max(active.count - 1, 0)) * max(gap, 0)
+        let usableWidth = max(clampedTotal - totalGap, 0)
+        guard usableWidth > 0 else {
+            return active.map { ($0.kind, 0) }
+        }
+
+        let effectiveMin = min(max(minWidth, 0), usableWidth / Double(active.count))
+        var widths = Array(repeating: 0.0, count: active.count)
+        var locked = Array(repeating: false, count: active.count)
+        var remainingWidth = usableWidth
+
+        while true {
+            let unlockedIndices = active.indices.filter { !locked[$0] }
+            let unlockedWeight = unlockedIndices.reduce(0.0) { $0 + active[$1].fraction }
+            if unlockedIndices.isEmpty || unlockedWeight <= 0 {
+                break
+            }
+
+            var newlyLocked = false
+            for idx in unlockedIndices {
+                let share = remainingWidth * (active[idx].fraction / unlockedWeight)
+                if share < effectiveMin {
+                    widths[idx] = effectiveMin
+                    locked[idx] = true
+                    remainingWidth = max(0, remainingWidth - effectiveMin)
+                    newlyLocked = true
+                }
+            }
+
+            if !newlyLocked {
+                for idx in unlockedIndices {
+                    widths[idx] = remainingWidth * (active[idx].fraction / unlockedWeight)
+                }
+                break
+            }
+        }
+
+        return zip(active, widths).map { ($0.kind, $1) }
+    }
 }
 
 /// Result returned by `storage.prune_cache`.

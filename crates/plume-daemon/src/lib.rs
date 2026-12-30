@@ -168,6 +168,11 @@ impl DaemonState {
         entry.last_error = Some(error);
     }
 
+    pub fn remove_sync_health(&self, account_id: &AccountId) {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(account_id);
+    }
+
     pub fn sync_health_snapshot(&self) -> HashMap<AccountId, AccountSyncHealthTelemetry> {
         self.sync_health
             .lock()
@@ -9616,6 +9621,183 @@ mod tests {
             serde_json::from_value(vac_resp.result.unwrap()).unwrap();
         assert!(vac.before_bytes > 0);
         assert!(vac.after_bytes > 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sync_health_recovery_clears_stale_db_error_and_prevents_map_leaks() {
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let dir = PathBuf::from(format!("/tmp/plume-health-reg-{short}"));
+        let uploads_dir = dir.join("uploads");
+        std::fs::create_dir_all(&uploads_dir).unwrap();
+
+        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let vault = Vault::open_in_dir(&dir).unwrap();
+        let (events_tx, _) = broadcast::channel(32);
+        let (shutdown_tx, _) = watch::channel(false);
+        let (sync_config_tx, _) = watch::channel(0u64);
+        let state = Arc::new(DaemonState {
+            config: DaemonConfig {
+                home_dir: dir.clone(),
+                mode: ServeMode::Socket,
+                socket_path: None,
+                http_listen: None,
+                api_token: None,
+                webhook_secret: None,
+                demo_mode: false,
+            },
+            store,
+            vault,
+            uploads_dir,
+            events_tx,
+            shutdown_tx,
+            sync_config_tx,
+            active_account_syncs: Mutex::new(HashSet::new()),
+            started_at: Instant::now(),
+            api_token: None,
+            webhook_secret: None,
+            oauth_sessions: Mutex::new(HashMap::new()),
+            active_ai_streams: Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
+        });
+
+        // 1. Seed a real account with a stale SQLite last_error
+        let acct_id = AccountId::new("work-main");
+        let upsert_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "accounts.upsert",
+                serde_json::json!({
+                    "config": {
+                        "id": "work-main",
+                        "display_name": "Work",
+                        "email": { "name": "Work", "address": "work@example.com" },
+                        "color": "blue",
+                        "protocol": "imap_smtp",
+                        "enabled": true,
+                        "sync_on_start": false,
+                        "imap": { "host": "imap.example.com", "port": 993, "tls": true, "starttls": false, "username": "work@example.com", "use_xoauth2": false },
+                        "smtp": { "host": "smtp.example.com", "port": 465, "tls": true, "starttls": false, "username": "work@example.com", "use_xoauth2": false }
+                    }
+                }),
+            ),
+        )
+        .await;
+        assert!(upsert_resp.error.is_none());
+
+        state
+            .store
+            .set_account_state(
+                acct_id.clone(),
+                plume_core::AccountSyncState::Error,
+                None,
+                Some("stale sqlite timeout".to_owned()),
+            )
+            .await
+            .unwrap();
+
+        // 2. Live recovery to Healthy or Idle must NOT leak stale SQLite last_error
+        state.record_sync_success(&acct_id, 1_767_100_000);
+        let healthy_report: plume_core::SyncHealthReport = serde_json::from_value(
+            rpc::dispatch_rpc(&state, RpcRequest::new("sync.health", serde_json::json!({})))
+                .await
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        let entry = healthy_report
+            .accounts
+            .iter()
+            .find(|a| a.account_id == acct_id)
+            .unwrap();
+        assert_eq!(entry.state, SyncHealthState::Healthy);
+        assert_eq!(entry.last_error, None);
+
+        state.record_sync_idle(&acct_id);
+        let idle_report: plume_core::SyncHealthReport = serde_json::from_value(
+            rpc::dispatch_rpc(&state, RpcRequest::new("sync.health", serde_json::json!({})))
+                .await
+                .result
+                .unwrap(),
+        )
+        .unwrap();
+        let entry = idle_report
+            .accounts
+            .iter()
+            .find(|a| a.account_id == acct_id)
+            .unwrap();
+        assert_eq!(entry.state, SyncHealthState::Idle);
+        assert_eq!(entry.last_error, None);
+
+        // 3. Unknown account_id in accounts.sync_now returns error and does NOT leak into sync_health
+        let unknown_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "accounts.sync_now",
+                serde_json::json!({ "account_id": "nonexistent-acct" }),
+            ),
+        )
+        .await;
+        assert!(unknown_resp.error.is_some());
+        assert!(
+            !state
+                .sync_health_snapshot()
+                .contains_key(&AccountId::new("nonexistent-acct"))
+        );
+
+        // 4. accounts.delete removes telemetry entry from sync_health
+        assert!(state.sync_health_snapshot().contains_key(&acct_id));
+        let del_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "accounts.delete",
+                serde_json::json!({ "account_id": "work-main" }),
+            ),
+        )
+        .await;
+        assert!(del_resp.error.is_none());
+        assert!(!state.sync_health_snapshot().contains_key(&acct_id));
+
+        // 5. storage.prune_cache rejects contradictory flags with ERR_INVALID_PARAMS
+        let bad_prune_1 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "storage.prune_cache",
+                serde_json::json!({ "ai_cache_only": true, "include_ai_cache": false }),
+            ),
+        )
+        .await;
+        assert_eq!(
+            bad_prune_1.error.as_ref().map(|e| e.code),
+            Some(plume_protocol::ERR_INVALID_PARAMS)
+        );
+
+        let bad_prune_2 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new(
+                "storage.prune_cache",
+                serde_json::json!({ "ai_cache_only": true, "older_than_days": 30 }),
+            ),
+        )
+        .await;
+        assert_eq!(
+            bad_prune_2.error.as_ref().map(|e| e.code),
+            Some(plume_protocol::ERR_INVALID_PARAMS)
+        );
+
+        // 6. Attachment cache account_id path segment sanitization
+        assert_eq!(rpc::sanitize_cache_path_segment("work-main"), Some("work-main"));
+        assert_eq!(rpc::sanitize_cache_path_segment("user@example.com"), Some("user@example.com"));
+        assert_eq!(rpc::sanitize_cache_path_segment(""), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("."), None);
+        assert_eq!(rpc::sanitize_cache_path_segment(".."), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("../escape"), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("a/b"), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("a\\b"), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("bad\0id"), None);
+        assert_eq!(rpc::sanitize_cache_path_segment("bad\nid"), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

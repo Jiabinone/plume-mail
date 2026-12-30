@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
-  <h1>Plume</h1>
+  <h1>Plume Mail</h1>
   <p>
-    <strong>超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· 多协议同步 · 验证码自动提取复制 · 按账号独立代理 · 离线双语翻译 · Docker 自托管 · AI Agent CLI</strong>
+    <strong>本地优先的超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· Split Inbox 2.0 六分栏 · VIP 与置顶 · 搜索 2.0 与保存视图 · 本地 FTS5 RAG 每日简报/问答 · 钓鱼安全盾 · 附件票据中心 · 离线双语翻译 · Docker 自托管 · AI Agent CLI</strong>
   </p>
   <p>
     <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -24,22 +24,58 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/screenshot-zh.png" alt="Plume macOS 原生邮件客户端中文界面" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-zh-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-zh-light.png" />
+    <img src="docs/assets/screenshot-zh-dark.png" alt="Plume Mail — 原生 macOS SwiftUI 邮件客户端" width="100%" />
+  </picture>
 </p>
+
+---
+
+## 核心界面一览
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/feature-security.png" alt="钓鱼与安全防护盾" width="100%" />
+      <br />
+      <strong>钓鱼与安全防护盾</strong> — 解析 SPF/DKIM/DMARC 认证头、识别 Punycode 仿冒与伪装链接、统计屏蔽追踪器数量并拦截异常跳转。
+    </td>
+    <td width="50%">
+      <img src="docs/assets/feature-search-views.png" alt="搜索 2.0 与已保存智能视图" width="100%" />
+      <br />
+      <strong>搜索 2.0 与已保存智能视图</strong> — 支持 <code>is:vip</code>、<code>is:pinned</code>、<code>has:attachment</code> 等结构化胶囊筛选、AI 自然语言解析与侧边栏一键复用。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/feature-attachments.png" alt="跨账号附件与票据中心" width="100%" />
+      <br />
+      <strong>跨账号附件与票据中心</strong> — SQLite 索引全部账号的 PDF 票据、图片、文档与压缩包，内置原生 <code>QLPreviewView</code> QuickLook 预览弹窗。
+    </td>
+    <td width="50%">
+      <img src="docs/assets/feature-dark-reader.png" alt="HTML 深色阅读器 2.0" width="100%" />
+      <br />
+      <strong>HTML 深色阅读器 2.0</strong> — 深色高色度商业正文保色提亮、自动中和浅色渐变底块，含白底图片的商业邮件自动切暖白纸面并记住发件人偏好。
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 为什么选择 Plume？
 
-Plume 致力于打造一款**替代 Electron 的 macOS 原生邮件客户端**：底层采用内存安全的 **Rust 常驻引擎**，前端采用**零第三方依赖的纯 SwiftUI 原生界面**，并内置 **AI Agent 友好的 `--json` CLI 与 Skill**。
+Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮件客户端**：底层采用内存安全的 **Rust 常驻引擎（`#![forbid(unsafe_code)]`）**，前端采用**零第三方依赖的纯 SwiftUI 原生界面**，并内置 **AI Agent 友好的 `--json` CLI 与 Skill**。
 
-| 能力维度 | **Plume** | 传统 Electron 邮件客户端 | 网页邮箱 |
+| 能力维度 | **Plume Mail** | 传统 Electron 客户端 | 网页邮箱 |
 | --- | --- | --- | --- |
-| **原生体验与内存占用** | 纯 SwiftUI + Rust 引擎，极致轻量 | Chromium 内核占用高 | 依赖浏览器标签页 |
+| **原生体验与资源占用** | 纯 SwiftUI + Rust 引擎，零第三方 Swift 依赖 | Chromium 内核占用高 | 依赖浏览器标签页 |
 | **多协议同步** | IMAP/SMTP、Gmail API、Microsoft Graph、JMAP | 多为单一 IMAP | 仅限单一服务商 |
-| **按账号独立代理** | 支持单账号配置 `http://`、`socks5://`、`socks5h://` | 全局或不支持 | 仅浏览器级代理 |
-| **验证码自动提取** | 高精度中英文 OTP 识别 + 一键/自动复制 | 无或依赖插件 | 需手动翻找复制 |
-| **离线双语对照翻译** | 接入 macOS 原生离线翻译框架，支持原文/译文/双语对照 | 仅云端 API | 仅云端 |
+| **智能分栏与效率流** | 六分栏（主要/VIP/通知/订阅/推广/全部）、置顶、保存视图、自动规则 | 基础功能或付费插件 | 绑定单一服务商 |
+| **本地 AI 与 RAG** | 本地 FTS5 RAG 每日简报与可点击引用问答、流式摘要/回复/润色 | 依赖云端或缺失 | 仅云端 |
+| **安全与隐私防护** | 四协议认证头解析、钓鱼仿冒盾、可疑链接拦截、双层追踪像素屏蔽 | 仅基础图片屏蔽 | 服务端处理 |
+| **按账号独立代理** | 单账号独立配置 `http://`、`socks5://`、`socks5h://` | 全局或不支持 | 仅浏览器级代理 |
 | **AI Agent 自动化** | 原生 `--json` CLI + `SKILL.md`，凭据零暴露 | 无 | 需抓 Cookie/OAuth |
 | **Docker 自托管远程节点** | 远程 `HTTP JSON-RPC + SSE` + Mac 客户端无缝直连 | 仅本地 | 仅 SaaS |
 
@@ -47,48 +83,58 @@ Plume 致力于打造一款**替代 Electron 的 macOS 原生邮件客户端**�
 
 ## 核心特性
 
-### macOS 原生 SwiftUI 客户端 (`apple/`)
-- **纯 Apple SDK（零第三方 Swift 依赖）**，专为 macOS 15+ 打造。
-- **原生三栏 `NavigationSplitView`** 与智能视图（*统一收件箱、待回复、跟进提醒、验证码、稍后提醒、已加星标、定时发送、草稿箱、已发送、临时邮箱*）。
-- **键盘效率流**：`⌘K` 命令面板、`j`/`k` 快速切信、独立写信窗口与 2.5 秒草稿自动保存、`⌘R` 回复、`⌘E` 归档。
-- **菜单栏常驻与 Dock 角标**：`MenuBarExtra` 随时查看未读邮件与最新验证码一键复制，Dock 实时同步未读数。
-- **原生离线双语对照翻译**：集成 macOS 系统级离线翻译框架，支持原文 / 译文 / 双语对照阅读。
-- **多国语言国际化（i18n）**：采用标准 Apple `.lproj/Localizable.strings` 架构，默认跟随 macOS 系统语言，首批内置 **简体中文** 与 **English**，可在 **设置 → 通用** 免重启即时切换。
+### 智能收件箱、分拣与效率工作流
+- **Split Inbox 2.0 六分栏 & VIP 发件人**：统一收件箱内置自适应六分栏（**主要 / VIP / 通知 / 订阅 / 推广 / 全部**），支持 `⌃1`–`⌃6` 瞬切、零 Token 本地确定性分拣、按发件人记忆归类、按需 AI 深度分类以及按分栏一键批量操作（*归档全部推广*、*通知/订阅全部已读*）。
+- **邮件置顶与可展开会话时间线**：重要邮件一键置顶至「今天」上方独立分组；详情页支持展开/折叠纵向会话时间轴与上下步进切换，跨列表查看同会话不丢上下文。
+- **发件人速览卡片（Sender Dossier）**：点击详情页发件人头像或姓名即可弹出速览卡片，查看往来总数/未读/附件统计与最近 5 封往来，并一站完成 VIP 切换、信任远程图片、筛选全部往来与创建自动规则。
+- **搜索 2.0 与已保存智能视图**：基于 SQLite FTS5 `trigram` 毫秒级中英文检索，支持 `from:`、`to:`、`has:attachment`、`is:unread`、`is:starred`、`is:vip`、`is:pinned`、`category:`、`after:`、`before:`、`account:` 等可编辑胶囊、AI 自然语言转结构化筛选，以及侧边栏自定义名称/图标/颜色的「已保存视图」。
+- **快捷回复模板与完整写信闭环**：SQLite 持久化中英文回复模板，支持 `{{sender_name}}`、`{{subject}}`、`{{date}}`、`{{my_name}}` 变量替换与正文末尾 `/shortcut` 一键展开（自动避开签名与引用块）；独立写信窗支持附件上传、密送、按账号自动签名、2.5 秒自动保存草稿、**撤销发送（Undo Send）**与**定时发送（Scheduled Send）**。
+- **智能邮件规则引擎**：支持多条件/多动作自动化规则、执行前预览命中列表、命中统计及自然语言 AI 生成规则（默认非破坏性安全设计）。
+- **订阅管理中心与一键退订**：聚合订阅与推广发件人，统计阅读率与不活跃退订建议，支持 RFC 8058 一键退订与 AI 订阅速览。
+- **跨账号附件与票据中心**：自动索引全部账号附件并按 *PDF 票据*、*图片*、*文档*、*压缩包* 分类，内置原生 `QLPreviewView` QuickLook 预览弹窗、保存副本与访达定位。
+- **验证码助手、稍后提醒与跟进提醒**：高精度中英文 OTP 提取（列表/详情/状态栏一键复制或自动复制）、到期唤醒 Snooze 与待回复 Follow-up 追踪。
 
-### 超轻量 Rust 常驻引擎 (`crates/*`)
-- 全工作区 **`#![forbid(unsafe_code)]`**，纯 `rustls` + 内嵌 SQLite WAL & FTS5 `trigram` 全文检索（零 CGO、零 OpenSSL，支持毫秒级中文子串搜索）。
-- **Actor-per-Account 并发模型与多协议支持**：
-  - **IMAP/SMTP**：隐式 TLS / STARTTLS、`IMAP IDLE` 实时推送、RFC 6154 `SPECIAL-USE`、Modified `UTF-7` 中文文件夹解码。
-  - **OAuth2 PKCE (`XOAUTH2`)**：Google 与 Microsoft 安全授权。
-  - **现代协议**：Gmail REST API v1、Microsoft Graph API v1.0、JMAP (RFC 8620/8621)。
-- **本地/远程双模通信**：本机 `Unix Domain Socket (0600)` NDJSON RPC/事件流 + 远程 `HTTP JSON-RPC + SSE`（常量时间 Bearer Token 鉴权）。
+### 本地 AI、阅读体验与安全防护
+- **本地 FTS5 RAG 每日简报 & 向收件箱提问**：零外部向量库，直接基于本地 FTS5 召回生成每日收件箱摘要与带可点击引用的自然语言问答，点击引用直达原邮件。
+- **流式 AI 与离线双语对照翻译**：兼容 OpenAI API 与本地 CLI AI 后端，支持流式摘要、待办提取、回复起草与写信润色；原生接入 macOS 离线翻译框架，支持原文 / 译文 / 双语对照及按发件人自动翻译记忆。
+- **HTML 深色阅读器 2.0**：深色模式下对深蓝/藏青商业字体做保色提亮、自动中和浅色渐变与柔色卡片，并对含背景图/白底卡片的商业 HTML 邮件自动切换暖白纸面（支持按发件人覆盖记忆）。
+- **钓鱼与安全防护盾**：解析 SPF/DKIM/DMARC 认证结果、识别显示名仿冒、`Reply-To` 跨域名异常、Punycode 国际化域名仿冒与显示网址不一致链接（点击前二次确认拦截），配合 `ammonia` HTML 清洗与 `WKContentRuleList` 双层屏蔽远程追踪像素。
 
-### 效率工作流、隐私保护与国内/国际邮箱预设
-- **验证码智能助手**：自动识别中英文验证码，支持一键复制、自动复制与系统通知快捷操作。
-- **双阶段幂等 Outbox**：所有发信携带 `idempotency_key`，支持**撤销发送（Undo Send）**与**定时发送（Scheduled Send）**，重试绝不重复投递。
-- **稍后提醒（Snooze）与待回复跟进（Follow-up）**：重要邮件到期自动唤醒，发出邮件自动追踪对方是否回复。
-- **双层追踪像素拦截**：引擎层 `ammonia` HTML 清洗 + 客户端沙箱 `WKWebView` 与 `WKContentRuleList` 硬件级屏蔽外链图片、追踪像素与脚本。
-- **临时邮箱网关**：内置 Cloudflare Email Worker Webhook（`deploy/cloudflare-worker/worker.js`），随时生成一次性别名收信与提码。
-- **AI 助手**：支持 OpenAI 兼容接口进行邮件摘要、翻译与待办提取。
-- **按账号独立代理 & 10+ 邮箱开箱预设**：内置 **Gmail / Google Workspace**、**Outlook / Microsoft 365**、**苹果邮箱 (iCloud)**、**Fastmail (JMAP/IMAP)**、**QQ / Foxmail 邮箱**、**腾讯企业邮箱**、**网易 163 / 126 邮箱**、**阿里企业邮箱**、**LINUX DO 邮箱** 与自定义服务器预设，国内邮箱直连、海外邮箱单独挂代理互不干扰。
+### 超轻量 Rust 引擎、多协议与国内外邮箱预设
+- 全工作区 13 个 crate 严格 **`#![forbid(unsafe_code)]`**，纯 `rustls` TLS + 内嵌 SQLite WAL & FTS5（零 CGO、零 OpenSSL），凭据由 AES-256-GCM Vault（`0600`）加密隔离。
+- **Actor-per-Account 多协议同步**：IMAP/SMTP（隐式 TLS / STARTTLS、`IMAP IDLE` 推送、RFC 6154 `SPECIAL-USE`、Modified UTF-7 中文文件夹）、OAuth2 PKCE (`XOAUTH2`)、Gmail REST API v1、Microsoft Graph API v1.0 与 JMAP (RFC 8620/8621)。
+- **按账号独立代理 & 10+ 邮箱开箱预设**：内置 **Gmail / Google Workspace**、**Outlook / Microsoft 365**、**苹果邮箱 (iCloud)**、**Fastmail**、**QQ / Foxmail**、**腾讯企业邮箱**、**网易 163 / 126**、**阿里企业邮箱**、**LINUX DO 邮箱** 与自定义服务器预设，国内邮箱直连、海外邮箱单独挂代理互不干扰；内置 Cloudflare Email Worker 临时邮箱网关（`deploy/cloudflare-worker/worker.js`）。
+
+---
+
+## 常用快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `⌘K` | 打开命令面板（0ms 零延迟） |
+| `⌃1` – `⌃6` | 切换统一收件箱六分栏（主要 / VIP / 通知 / 订阅 / 推广 / 全部） |
+| `⌘1` – `⌘5` | 快速直达智能视图（统一收件箱 / 待回复 / 验证码 / 已星标 / 临时邮箱） |
+| `j` / `k` | 下一封 / 上一封邮件 |
+| `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | 写新邮件 / 回复 / 回复全部 / 转发 |
+| `⌘E` / `⌘U` / `⇧⌘L` / `⌘⌫` | 归档 / 切换已读未读 / 切换星标 / 删除 |
+| `t` / `s` / `h` | 切换翻译模式 / AI 总结 / 稍后提醒 |
 
 ---
 
 ## AI Agent 优先设计（`plume --json` 与 Agent Skill）
 
-Plume 让 AI Agent（Claude Code、Gemini、OpenClaw、Codex 等）能够安全读写、检索邮件、提取验证码并代发邮件，同时**绝不接触你的邮箱密码或 OAuth 凭据**：
+Plume 让 AI Agent（Claude Code、Gemini、Codex、OpenClaw 等）安全检索、分拣、提码与代发邮件，同时**绝不接触邮箱密码或 OAuth 凭据**：
 
-- **零凭据暴露**：密码与 Token 全部加密隔离在 `plume-daemon` 的 AES-256-GCM Vault（`0600`）中，Agent 仅通过 Socket/RPC 调用受控接口。
-- **幂等发信与撤回窗口**：`plume send` 强制 `--idempotency-key` 并支持 `--undo-secs` 撤回保护，防止 Agent 重试导致重复发信。
-- **结构化 JSON 与实时事件流**：全部命令支持 `--json`，`plume watch` 持续输出 NDJSON 实时事件。
+- **零凭据暴露**：密码与 Token 全部加密隔离在 `plume-daemon` Vault 中，Agent 仅通过本机 `Unix Domain Socket (0600)` 或 Bearer 鉴权 HTTP JSON-RPC 交互。
+- **幂等发信与撤回保护**：`plume send` 强制 `--idempotency-key` 并支持 `--undo-secs`，重试绝不重复发信。
 
 ```bash
-# 查看状态与未读统计
+# 查看引擎状态与各智能视图计数
 plume --json status
 
-# 查看智能视图、本地 FTS5 中文检索或远端检索、提取验证码
+# 查看收件箱、执行搜索 2.0 结构化检索或提取验证码
 plume --json list --smart unified_inbox --limit 20
-plume --json search "验证码"
+plume --json search "is:vip has:attachment 发票"
 plume --json otp
 
 # 带幂等键与 5 秒撤销窗口的安全发信
@@ -110,39 +156,38 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 
 ## 快速开始
 
-### 1. 构建并运行 macOS 客户端（推荐，含内置 Demo 预览模式）
+### 1. 构建并运行 macOS 原生客户端（macOS 15+）
 
 ```bash
-# 一键编译 Rust Release 引擎 + SwiftUI 原生客户端，打包 dist/Plume Mail.app 并自动安装到 /Applications/Plume Mail.app
-bash scripts/build-macos-app.sh
-# 常用参数：--no-install（仅打包到 dist/）、--install-dir <路径>、--open（完成后自动启动）
+# 一键编译 Rust Release 引擎 + SwiftUI 客户端，打包 dist/Plume Mail.app 并自动安装到 /Applications/Plume Mail.app
+bash scripts/build-macos-app.sh --install
+# 常用参数：--no-install（仅打包到 dist/）、--install-dir <路径>、--open（安装后自动打开）
 
-# 可选：首次创建 10 年期本地代码签名证书（固定 com.plume.mail 签名身份，避免重编重置系统权限）
+# 可选：首次创建 10 年期本地代码签名证书（固定 com.plume.mail 签名身份，重编不掉系统权限）
 bash scripts/create-local-signing-cert.sh
 
-# 方式 A：使用内置 Demo 数据立即体验全部界面与效率功能
+# 方式 A：内置 Demo 数据立即体验全部新功能（无需配置真实邮箱）
 PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 
-# 方式 B：正式运行（在 设置 -> 账户 中添加真实邮箱）
+# 方式 B：正式使用（在 设置 -> 账户 中添加真实邮箱）
 open "/Applications/Plume Mail.app"
 ```
 
 ### 2. 独立运行 Daemon 与 CLI
 
 ```bash
-# 启动本机常驻 Daemon（支持 --demo 预览模式）
 cargo run --release --bin plume -- daemon --mode both --listen 127.0.0.1:7878 --demo
 ```
 
-### 3. Docker 自托管（远程节点 + Mac 客户端远程连接）
+### 3. Docker 自托管（远程节点 + Mac 客户端远程直连）
 
 ```bash
 cp .env.example .env
-# 在 .env 中填入 PLUME_MASTER_KEY (openssl rand -base64 32)
+# 生成 32 字节主密钥：openssl rand -base64 32 -> 填入 .env 中的 PLUME_MASTER_KEY
 docker compose up -d --build
 ```
 
-随后在 `Plume Mail.app` 的 **设置 → 连接** 中切换为 **远程自托管节点**，填入节点地址与 Bearer Token 即可远程同步。
+随后在 `Plume Mail.app` 的 **设置 → 连接** 中切换为 **远程自托管节点**，填入节点地址与 Bearer Token 即可。
 
 ---
 
@@ -150,9 +195,9 @@ docker compose up -d --build
 
 - [架构设计](docs/architecture.md) — 引擎分层、安全不变量与双阶段 Outbox 状态机
 - [邮箱服务商配置指南](docs/provider-setup.md) — 常见国内外邮箱的 IMAP/SMTP/JMAP/OAuth2 配置
+- [功能规格书（SDD Specs）](docs/specs/) — Split Inbox 2.0、搜索 2.0、钓鱼安全盾、附件中心、本地 FTS5 RAG 简报、保存视图、快捷模板等完整设计文档
 - [AI Agent Skill 文档](skills/plume/SKILL.md) — Agent 安全护栏、CLI 命令与 HTTP JSON-RPC 示例
-- [安全策略](SECURITY.md) — 安全模型与漏洞反馈通道
-- [贡献指南](CONTRIBUTING.md) — 本地开发、新增多语言 `.lproj` 翻译与邮箱预设
+- [安全策略](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
 
 ---
 

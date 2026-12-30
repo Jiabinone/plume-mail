@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
-  <h1>Plume</h1>
+  <h1>Plume Mail</h1>
   <p>
-    <strong>Lightweight native macOS email client (SwiftUI + Rust daemon) with multi-protocol sync, auto OTP extraction, per-account proxy, offline translation, Docker self-hosting &amp; AI Agent CLI.</strong>
+    <strong>Local-first native macOS email client (SwiftUI + Rust daemon) with Split Inbox 2.0, VIP &amp; Pinned Mail, Search 2.0, Local FTS5 RAG Briefing, Phishing Shield, Attachments Hub, Offline Translation, Docker Self-Hosting &amp; AI Agent CLI.</strong>
   </p>
   <p>
     <strong>English</strong> · <a href="README_zh.md">简体中文</a>
@@ -27,72 +27,114 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-en-light.png" />
-    <img src="docs/assets/screenshot-en-light.png" alt="Plume macOS Email Client" width="100%" />
+    <img src="docs/assets/screenshot-en-dark.png" alt="Plume Mail — Native macOS SwiftUI Client" width="100%" />
   </picture>
 </p>
 
 ---
 
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/feature-security.png" alt="Phishing & Security Shield" width="100%" />
+      <br />
+      <strong>Phishing &amp; Security Shield</strong> — SPF/DKIM/DMARC verification, Punycode &amp; spoof detection, tracker counter, and suspicious link interception.
+    </td>
+    <td width="50%">
+      <img src="docs/assets/feature-search-views.png" alt="Search 2.0 & Saved Smart Views" width="100%" />
+      <br />
+      <strong>Search 2.0 &amp; Saved Smart Views</strong> — Structured filter chips (<code>is:vip</code>, <code>is:pinned</code>, <code>has:attachment</code>), AI query parsing, and 1-click sidebar views.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/feature-attachments.png" alt="Cross-Account Attachments & Receipts Hub" width="100%" />
+      <br />
+      <strong>Attachments &amp; Receipts Hub</strong> — SQLite-indexed PDFs, invoices, images, and archives across all accounts with embedded QuickLook preview.
+    </td>
+    <td width="50%">
+      <img src="docs/assets/feature-dark-reader.png" alt="HTML Dark Reader 2.0 & Split Inbox" width="100%" />
+      <br />
+      <strong>HTML Dark Reader 2.0</strong> — Automatic Atelier Light Paper for baked-graphic commercial emails plus hue-preserving dark contrast lift.
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Why Plume?
 
-Plume is an **Electron alternative** built for speed, privacy, and modern workflows: a memory-safe **Rust mail daemon** paired with a **zero-dependency native SwiftUI macOS client** and an **AI Agent-first CLI**.
+Plume is a **local-first Electron alternative** built for speed, privacy, and keyboard fluency: a memory-safe **Rust mail engine (`#![forbid(unsafe_code)]`)** paired with a **zero-dependency native SwiftUI macOS app** and an **AI Agent-first CLI**.
 
-| Capability | **Plume** | Electron Mail Clients | Webmail |
+| Capability | **Plume Mail** | Electron Clients | Webmail |
 | --- | --- | --- | --- |
-| **Native macOS UI & Footprint** | Pure SwiftUI + Rust daemon, low RAM | Heavy Chromium runtime | Browser tab overhead |
-| **Multi-Protocol Sync** | IMAP/SMTP, Gmail API, Microsoft Graph, JMAP | Usually IMAP only | Single provider |
-| **Per-Account Proxy** | Built-in `http://`, `socks5://`, `socks5h://` per account | Global or unsupported | Browser-wide only |
-| **Auto OTP Extraction** | High-precision EN/ZH detection + one-click / auto copy | Plugin or unsupported | Manual copy |
-| **Offline Translation** | macOS native Translation framework + bilingual reader | Cloud API only | Cloud only |
-| **AI Agent Automation** | `--json` CLI + `SKILL.md`, zero credential exposure | None | OAuth/cookie scraping |
-| **Self-Hosted Remote Mode** | Docker daemon (`HTTP JSON-RPC + SSE`) + Mac client | Local only | SaaS only |
+| **Native Footprint** | Pure SwiftUI + Rust daemon, zero third-party Swift deps | Heavy Chromium runtime | Browser tab overhead |
+| **Multi-Protocol Sync** | IMAP/SMTP, Gmail REST API, Microsoft Graph, JMAP | Usually IMAP only | Single provider |
+| **Split Inbox & Triage** | 6-way Split Inbox (`Primary/VIP/Updates/Digests/Promos/All`), Pins, Rules | Basic or paid add-on | Provider-locked |
+| **Local AI & RAG** | FTS5 RAG Daily Briefing & Cited Q&A, streaming summary/reply/polish | Cloud-heavy / none | Cloud-only |
+| **Security & Privacy** | SPF/DKIM/DMARC shield, link mismatch guard, dual-layer tracker blocking | Basic image blocking | Server-side |
+| **Per-Account Proxy** | Independent `http://`, `socks5://`, `socks5h://` per account | Global or unsupported | Browser-wide only |
+| **AI Agent Automation** | `--json` CLI + `SKILL.md` with zero credential exposure | None | Cookie / OAuth scraping |
+| **Self-Hosted Remote Mode** | Docker daemon (`HTTP JSON-RPC + SSE`) + native Mac client | Local only | SaaS only |
 
 ---
 
 ## Key Features
 
-### Native macOS SwiftUI Client (`apple/`)
-- **Zero third-party Swift dependencies** — built purely on Apple frameworks for macOS 15+.
-- **Three-pane `NavigationSplitView`** with Smart Views (*Unified Inbox, Needs Reply, Follow-ups, Verification Codes, Snoozed, Starred, Scheduled, Drafts, Sent, Temp Mail*).
-- **Keyboard-first workflow**: `⌘K` Command Palette, `j`/`k` navigation, `⌘N` standalone compose window with 2.5s auto-save drafts, `⌘R` reply, `⌘E` archive.
-- **Menu bar & Dock integration**: `MenuBarExtra` quick access to unread emails and recent OTP codes + live Dock unread badge.
-- **Native offline bilingual translation**: Powered by macOS's built-in Translation framework with original / translated / side-by-side bilingual reading modes.
-- **Multi-language UI (i18n)**: Standard Apple `.lproj/Localizable.strings` architecture. Follows macOS system language by default, ships with **English** and **Simplified Chinese**, and supports instant switching in **Settings → General**.
+### Smart Inbox, Triage & Productivity
+- **Split Inbox 2.0 & VIP Senders**: Six-way adaptive category bar (**Primary / VIP / Updates / Digests / Promos / All**) with `⌃1`–`⌃6` shortcuts, deterministic zero-token local classification, remembered per-sender routing, on-demand AI re-classification, and per-tab batch actions (*Archive All Promos*, *Mark All Read*).
+- **Pinned Emails & Interactive Thread Timeline**: Pin critical emails to a dedicated section above *Today*, and expand/step through multi-message conversations inline without losing context.
+- **Sender Dossier Popover**: Click any sender's avatar or name to inspect message/unread/attachment metrics, recent correspondence, VIP status, remote-image trust, and 1-click sender filtering or rule creation.
+- **Search 2.0 & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH substring matching) with structured operators (`from:`, `to:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `category:`, `after:`, `before:`, `account:`), editable chips, AI natural-language query parsing, and custom Sidebar Saved Views.
+- **Quick Reply Templates & Full Compose**: Reusable bilingual templates with deterministic variables (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`) and `/shortcut` expansion, standalone compose window with attachments, Bcc, per-account signatures, 2.5s draft auto-save, **Undo Send**, and **Scheduled Send**.
+- **Smart Mail Rules Engine**: Multi-condition/action automation with dry-run preview, hit stats, and natural-language AI rule generation (non-destructive by design).
+- **Subscription Hub & One-Click Unsubscribe**: Aggregates newsletters and promotions with read-rate analytics, inactive-sender recommendations, RFC 8058 one-click unsubscribe, and AI Newsletter Digest.
+- **Attachments & Receipts Hub**: Cross-account SQLite attachment index grouped by *PDF & Invoices*, *Images*, *Documents*, and *Archives*, with embedded native macOS `QLPreviewView` QuickLook sheet.
+- **OTP Verification Code Assistant, Snooze & Follow-up**: Automatic EN/ZH verification code extraction (with 1-click / auto-copy and `MenuBarExtra` quick access), Snooze wakeups, and reply tracking.
 
-### Ultra-Lightweight Rust Mail Engine (`crates/*`)
-- **`#![forbid(unsafe_code)]`** across the entire workspace, pure `rustls` TLS, and bundled SQLite WAL + FTS5 `trigram` full-text search (zero CGO, zero OpenSSL, fast Chinese & English substring search).
-- **Actor-per-Account architecture** with multi-protocol support:
-  - **IMAP/SMTP**: Implicit TLS & STARTTLS, `IMAP IDLE` push, RFC 6154 `SPECIAL-USE`, Modified `UTF-7` folder decoding.
-  - **OAuth2 PKCE (`XOAUTH2`)**: Google & Microsoft authentication.
-  - **REST & Modern Protocols**: Gmail REST API v1, Microsoft Graph API v1.0, and JMAP (RFC 8620/8621).
-- **Dual-mode transport**: Local `Unix Domain Socket (0600)` NDJSON RPC/event stream, or remote `HTTP JSON-RPC + SSE` with constant-time Bearer Token authentication.
+### Local-First AI, Reader & Security
+- **Daily Inbox Briefing & Ask Your Inbox (Local FTS5 RAG)**: Generates structured daily briefings and answers natural-language questions over your mailbox with clickable citations jumping straight to source emails — zero external vector DB required.
+- **Streaming AI & Offline Bilingual Translation**: OpenAI-compatible & local CLI AI backends for streaming summaries, action-item extraction, draft replies, and writing polish; native macOS offline Translation framework with Original / Translated / Bilingual modes and per-sender auto-translate memory.
+- **HTML Dark Reader 2.0**: Hue-preserving contrast lift for dark-navy commercial typography, light gradient neutralization, and automatic Atelier Light Paper for baked-graphic HTML emails (with per-sender override memory).
+- **Phishing & Security Shield**: Evaluates SPF/DKIM/DMARC authentication headers, display-name spoofing, `Reply-To` domain mismatches, Punycode/IDN homographs, and mismatched HTML link targets with an interactive confirmation guard, alongside `ammonia` HTML sanitization and `WKContentRuleList` remote-tracker blocking.
 
-### Productivity, Privacy & Provider Presets
-- **OTP Verification Code Assistant**: Extracts verification codes from incoming emails and temp mail with one-click copy, optional auto-copy, and macOS notification action buttons.
-- **Two-Phase Idempotent Outbox**: Every send uses an `idempotency_key`, supporting configurable **Undo Send** windows and **Scheduled Send** without duplicate delivery.
-- **Snooze & Follow-up Reminders**: Defer messages to resurface later and track sent emails awaiting replies.
-- **Dual-Layer Tracker Blocking**: Server-side HTML sanitization (`ammonia`) + sandboxed `WKWebView` with `WKContentRuleList` blocking remote images, tracking pixels, and JavaScript by default.
-- **Temp Mail Gateway**: Built-in Cloudflare Email Worker webhook integration (`deploy/cloudflare-worker/worker.js`) for disposable aliases.
-- **AI Assistant**: OpenAI-compatible email summarization, translation, and action-item extraction.
-- **Per-Account Proxy & 10+ Built-in Presets**: Independent `http://` / `socks5://` / `socks5h://` proxy per account, with one-click presets for **Gmail / Google Workspace**, **Outlook / Microsoft 365**, **iCloud (Apple Mail)**, **Fastmail (JMAP/IMAP)**, **QQ / Foxmail**, **Tencent Exmail**, **NetEase 163 / 126**, **Alibaba Enterprise Mail**, **LINUX DO Mail**, and **Custom IMAP/SMTP/JMAP**.
+### Rust Engine, Protocols & Provider Presets
+- **`#![forbid(unsafe_code)]`** across all 13 Rust crates, pure `rustls` TLS, bundled SQLite WAL + FTS5 (zero CGO, zero OpenSSL), encrypted AES-256-GCM credential vault (`0600`).
+- **Actor-per-Account multi-protocol sync**: IMAP/SMTP (Implicit TLS / STARTTLS, `IMAP IDLE`, RFC 6154 `SPECIAL-USE`, Modified UTF-7), OAuth2 PKCE (`XOAUTH2`), Gmail REST API v1, Microsoft Graph API v1.0, and JMAP (RFC 8620/8621).
+- **Per-Account Proxy & 10+ Presets**: Independent `http://` / `socks5://` / `socks5h://` proxy per account with built-in presets for **Gmail / Google Workspace**, **Outlook / Microsoft 365**, **iCloud**, **Fastmail**, **QQ / Foxmail**, **Tencent Exmail**, **NetEase 163 / 126**, **Alibaba Enterprise Mail**, **LINUX DO Mail**, and **Custom IMAP/SMTP/JMAP**, plus a Cloudflare Email Worker Temp Mail gateway (`deploy/cloudflare-worker/worker.js`).
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘K` | Open Command Palette (0ms) |
+| `⌃1` – `⌃6` | Switch Split Inbox tab (*Primary / VIP / Updates / Digests / Promos / All*) |
+| `⌘1` – `⌘5` | Jump to Smart Views (*Unified Inbox / Needs Reply / OTP / Starred / Temp Mail*) |
+| `j` / `k` | Next / Previous message |
+| `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | New message / Reply / Reply All / Forward |
+| `⌘E` / `⌘U` / `⇧⌘L` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Delete |
+| `t` / `s` / `h` | Cycle Translation / AI Summarize / Snooze |
 
 ---
 
 ## AI Agent-First Email (`plume --json` & Agent Skill)
 
-Plume is designed so AI agents (Claude Code, Gemini, OpenClaw, Codex, etc.) can safely triage, search, extract OTPs, draft, and send emails **without ever accessing your passwords or OAuth tokens**:
+AI agents (Claude Code, Gemini, Codex, OpenClaw, etc.) can triage, search, extract OTPs, draft, and send emails **without ever touching your passwords or OAuth tokens**:
 
-- **Zero Credential Exposure**: Secrets stay encrypted inside `plume-daemon`'s AES-256-GCM vault (`0600`). Agents only talk to the local Unix Socket or authenticated HTTP RPC.
-- **Safe Retries & Undo Window**: `plume send` requires `--idempotency-key` and supports `--undo-secs` so agents never double-send.
-- **Structured JSON & Event Streaming**: Every subcommand supports `--json`; `plume watch` streams real-time NDJSON events.
+- **Zero Credential Exposure**: Credentials remain encrypted inside `plume-daemon`'s vault; agents communicate solely over `Unix Domain Socket (0600)` or Bearer-authenticated HTTP JSON-RPC.
+- **Idempotent Delivery & Undo Protection**: `plume send` enforces `--idempotency-key` and supports `--undo-secs` so retries never duplicate messages.
 
 ```bash
-# Health & unread counts
+# Status & smart-folder counts
 plume --json status
 
-# List smart folders & search locally (FTS5 trigram) or remotely
+# List inbox, run structured Search 2.0, or extract OTP codes
 plume --json list --smart unified_inbox --limit 20
-plume --json search "verification code"
+plume --json search "is:vip has:attachment invoice"
 plume --json otp
 
 # Idempotent send with a 5-second undo window
@@ -118,23 +160,22 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 
 ```bash
 # Build Rust release engine + SwiftUI app, assemble dist/Plume Mail.app, and install to /Applications/Plume Mail.app
-bash scripts/build-macos-app.sh
+bash scripts/build-macos-app.sh --install
 # Options: --no-install (keep in dist/), --install-dir <path>, --open (launch after install)
 
 # Optional: create a 10-year local signing cert so macOS permissions persist across rebuilds
 bash scripts/create-local-signing-cert.sh
 
-# Option A: Try immediately with built-in Demo data (no real account needed)
+# Option A: Explore immediately with built-in Demo data (no real account required)
 PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 
-# Option B: Launch for real accounts (add accounts in Settings -> Accounts)
+# Option B: Launch for real mailboxes (add accounts in Settings -> Accounts)
 open "/Applications/Plume Mail.app"
 ```
 
-### 2. Run the Standalone Daemon & CLI
+### 2. Standalone Daemon & CLI
 
 ```bash
-# Start local daemon (supports --demo preview mode)
 cargo run --release --bin plume -- daemon --mode both --listen 127.0.0.1:7878 --demo
 ```
 
@@ -146,17 +187,17 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Then open `Plume Mail.app` → **Settings → Connection**, switch to **Remote Self-Hosted Node**, and enter your node URL and Bearer Token.
+Then open `Plume Mail.app` → **Settings → Connection**, switch to **Remote Self-Hosted Node**, and enter your server URL and Bearer Token.
 
 ---
 
 ## Documentation
 
-- [Architecture Overview](docs/architecture.md) — Engine internals, security invariants, and outbox state machine.
-- [Email Provider Setup Guide](docs/provider-setup.md) — IMAP/SMTP/JMAP/OAuth2 settings for supported providers.
+- [Architecture Overview](docs/architecture.md) — Engine internals, security invariants, and two-phase outbox state machine.
+- [Email Provider Setup Guide](docs/provider-setup.md) — IMAP/SMTP/JMAP/OAuth2 setup for supported providers.
+- [Feature Specs](docs/specs/) — Detailed SDD specifications for Split Inbox 2.0, Search 2.0, Phishing Shield, Attachments Hub, FTS5 RAG Briefing, Saved Views, Templates, and more.
 - [AI Agent Skill Reference](skills/plume/SKILL.md) — Guardrails, CLI commands, and HTTP JSON-RPC examples.
-- [Security Policy](SECURITY.md) — Threat model and vulnerability reporting.
-- [Contributing Guide](CONTRIBUTING.md) — Development workflow, adding `.lproj` translations, and adding provider presets.
+- [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
 
 ---
 
@@ -168,14 +209,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 swift test --package-path apple
 ```
-
-## Contributing
-
-Contributions are warmly welcome! Especially:
-- **New UI languages**: Add a `<locale>.lproj/Localizable.strings` folder under `apple/Sources/PlumeModels/Resources/`.
-- **More email provider presets**: Add entries in `crates/plume-core/src/presets.rs`.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## License
 

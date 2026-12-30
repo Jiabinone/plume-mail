@@ -295,19 +295,22 @@ public enum CalendarInviteHelper {
         }
 
         let tz = effectiveTimeZone(for: invite, override: nil, fallback: calendar.timeZone)
-        let monthFormatter = DateFormatter()
-        monthFormatter.locale = locale
-        monthFormatter.calendar = calendar
-        monthFormatter.timeZone = tz
-        monthFormatter.setLocalizedDateFormatFromTemplate("MMM")
+        let month = PlumeDateFormatterPool.shared.string(
+            from: startDate,
+            localizedTemplate: "MMM",
+            locale: locale,
+            timeZone: tz,
+            calendar: calendar
+        )
+        let day = PlumeDateFormatterPool.shared.string(
+            from: startDate,
+            dateFormat: "d",
+            locale: locale,
+            timeZone: tz,
+            calendar: calendar
+        )
 
-        let dayFormatter = DateFormatter()
-        dayFormatter.locale = locale
-        dayFormatter.calendar = calendar
-        dayFormatter.timeZone = tz
-        dayFormatter.dateFormat = "d"
-
-        return (monthFormatter.string(from: startDate), dayFormatter.string(from: startDate))
+        return (month, day)
     }
 
     /// Formats the invite's start/end time range for display, handling both all-day and timed events.
@@ -332,48 +335,72 @@ public enum CalendarInviteHelper {
         cal.timeZone = tz
 
         if invite.isAllDay {
-            let dateFmt = DateFormatter()
-            dateFmt.locale = locale
-            dateFmt.timeZone = tz
-            dateFmt.dateStyle = .medium
-            dateFmt.timeStyle = .none
-
             let allDayLabel = isZh ? "全天" : "All day"
-            let startText = dateFmt.string(from: startDate)
+            let startText = PlumeDateFormatterPool.shared.string(
+                from: startDate,
+                dateStyle: .medium,
+                timeStyle: .none,
+                locale: locale,
+                timeZone: tz
+            )
 
             if let endDate, endDate.timeIntervalSince(startDate) > 86_400 {
                 // RFC 5545 all-day DTEND is exclusive; display inclusive end day.
                 let inclusiveEnd = endDate.addingTimeInterval(-86_400)
                 if !cal.isDate(startDate, inSameDayAs: inclusiveEnd) {
-                    return "\(startText) – \(dateFmt.string(from: inclusiveEnd)) (\(allDayLabel))"
+                    let endText = PlumeDateFormatterPool.shared.string(
+                        from: inclusiveEnd,
+                        dateStyle: .medium,
+                        timeStyle: .none,
+                        locale: locale,
+                        timeZone: tz
+                    )
+                    return "\(startText) – \(endText) (\(allDayLabel))"
                 }
             }
             return "\(startText) (\(allDayLabel))"
         }
 
-        let dateFmt = DateFormatter()
-        dateFmt.locale = locale
-        dateFmt.timeZone = tz
-        dateFmt.dateStyle = .medium
-        dateFmt.timeStyle = .none
-
-        let timeFmt = DateFormatter()
-        timeFmt.locale = locale
-        timeFmt.timeZone = tz
-        timeFmt.dateStyle = .none
-        timeFmt.timeStyle = .short
+        let startDateText = PlumeDateFormatterPool.shared.string(
+            from: startDate,
+            dateStyle: .medium,
+            timeStyle: .none,
+            locale: locale,
+            timeZone: tz
+        )
+        let startTimeText = PlumeDateFormatterPool.shared.string(
+            from: startDate,
+            dateStyle: .none,
+            timeStyle: .short,
+            locale: locale,
+            timeZone: tz
+        )
 
         let tzLabel = tz.abbreviation(for: startDate) ?? invite.timezone
 
         let rangeText: String
         if let endDate, endDate > startDate {
+            let endTimeText = PlumeDateFormatterPool.shared.string(
+                from: endDate,
+                dateStyle: .none,
+                timeStyle: .short,
+                locale: locale,
+                timeZone: tz
+            )
             if cal.isDate(startDate, inSameDayAs: endDate) {
-                rangeText = "\(dateFmt.string(from: startDate)), \(timeFmt.string(from: startDate)) – \(timeFmt.string(from: endDate))"
+                rangeText = "\(startDateText), \(startTimeText) – \(endTimeText)"
             } else {
-                rangeText = "\(dateFmt.string(from: startDate)) \(timeFmt.string(from: startDate)) – \(dateFmt.string(from: endDate)) \(timeFmt.string(from: endDate))"
+                let endDateText = PlumeDateFormatterPool.shared.string(
+                    from: endDate,
+                    dateStyle: .medium,
+                    timeStyle: .none,
+                    locale: locale,
+                    timeZone: tz
+                )
+                rangeText = "\(startDateText) \(startTimeText) – \(endDateText) \(endTimeText)"
             }
         } else {
-            rangeText = "\(dateFmt.string(from: startDate)), \(timeFmt.string(from: startDate))"
+            rangeText = "\(startDateText), \(startTimeText)"
         }
 
         if let tzLabel, !tzLabel.isEmpty {
@@ -607,26 +634,40 @@ public enum CalendarInviteHelper {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.calendar = Calendar(identifier: .gregorian)
+        let posixLocale = Locale(identifier: "en_US_POSIX")
+        let gregorian = Calendar(identifier: .gregorian)
+        let utc = TimeZone(secondsFromGMT: 0) ?? .gmt
 
         if trimmed.count == 8 && trimmed.allSatisfy(\.isNumber) {
-            fmt.dateFormat = "yyyyMMdd"
-            fmt.timeZone = isAllDay ? (TimeZone(secondsFromGMT: 0) ?? .current) : (resolveTimeZone(identifier: timezone) ?? .current)
-            return fmt.date(from: trimmed)
+            let tz = isAllDay ? utc : (resolveTimeZone(identifier: timezone) ?? .current)
+            return PlumeDateFormatterPool.shared.date(
+                from: trimmed,
+                dateFormat: "yyyyMMdd",
+                locale: posixLocale,
+                timeZone: tz,
+                calendar: gregorian
+            )
         }
 
         if trimmed.count == 16 && (trimmed.hasSuffix("Z") || trimmed.hasSuffix("z")) {
-            fmt.dateFormat = "yyyyMMdd'T'HHmmss"
-            fmt.timeZone = TimeZone(secondsFromGMT: 0)
-            return fmt.date(from: String(trimmed.dropLast()))
+            return PlumeDateFormatterPool.shared.date(
+                from: String(trimmed.dropLast()),
+                dateFormat: "yyyyMMdd'T'HHmmss",
+                locale: posixLocale,
+                timeZone: utc,
+                calendar: gregorian
+            )
         }
 
         if trimmed.count == 15 && trimmed.contains("T") {
-            fmt.dateFormat = "yyyyMMdd'T'HHmmss"
-            fmt.timeZone = resolveTimeZone(identifier: timezone) ?? .current
-            return fmt.date(from: trimmed)
+            let tz = resolveTimeZone(identifier: timezone) ?? .current
+            return PlumeDateFormatterPool.shared.date(
+                from: trimmed,
+                dateFormat: "yyyyMMdd'T'HHmmss",
+                locale: posixLocale,
+                timeZone: tz,
+                calendar: gregorian
+            )
         }
 
         return nil
@@ -752,10 +793,11 @@ public enum CalendarInviteHelper {
     }
 
     private static func utcTimestampNow() -> String {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.timeZone = TimeZone(secondsFromGMT: 0)
-        fmt.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        return fmt.string(from: Date())
+        PlumeDateFormatterPool.shared.string(
+            from: Date(),
+            dateFormat: "yyyyMMdd'T'HHmmss'Z'",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        )
     }
 }

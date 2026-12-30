@@ -232,10 +232,12 @@ public enum ReplyTemplateRenderer {
         let cleanedSubject = stripSubjectPrefixes(context.subject ?? "")
         let resolvedMyName = context.myName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        let formattedDate = formatter.string(from: context.date)
+        let formattedDate = PlumeDateFormatterPool.shared.string(
+            from: context.date,
+            dateFormat: "yyyy-MM-dd",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: .current
+        )
 
         var output = body
         output = output.replacingOccurrences(of: "{{sender_name}}", with: resolvedSenderName)

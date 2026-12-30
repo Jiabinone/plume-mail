@@ -315,7 +315,7 @@ final class AppStore {
     var isLoadingAttachments: Bool = false
     var busyAttachmentIds: Set<String> = []
     private var attachmentLoadGeneration: Int = 0
-    private var cachedAttachmentURLs: [String: (accountId: String, url: URL)] = [:]
+    private var cachedAttachmentURLs = BoundedCache<String, (accountId: String, url: URL)>(capacity: 128)
     var quickLookSession: AttachmentQuickLookSession? = nil
 
     // Smart Mail Rules
@@ -336,7 +336,7 @@ final class AppStore {
     var launchOpenDossier: Bool = false
 
     // Inline Quick Reply
-    var quickReplyDrafts: [String: String] = [:]
+    var quickReplyDrafts = BoundedCache<String, String>(capacity: 64)
     var launchOpenQuickReply: Bool = false
     var quickReplyFocusNonce: Int = 0
     var hasCompletedLaunchRouting: Bool = false
@@ -416,7 +416,7 @@ final class AppStore {
     var translationError: String? = nil
     var pendingSystemTranslation: PendingSystemTranslation? = nil
     var systemTranslationRequestNonce: Int = 0
-    private var translationCache: [String: EmailTranslationResult] = [:]
+    private var translationCache = BoundedCache<String, EmailTranslationResult>(capacity: 64)
     private var autoTranslateTask: Task<Void, Never>? = nil
     private var manuallyDismissedTranslationMessageId: String? = nil
 
@@ -501,7 +501,7 @@ final class AppStore {
     }
     private var syncDismissTask: Task<Void, Never>? = nil
     private var errorDismissTask: Task<Void, Never>? = nil
-    private var sentDraftCache: [String: ComposeDraftState] = [:]
+    private var sentDraftCache = BoundedCache<String, ComposeDraftState>(capacity: 32)
     private var loadMessagesGeneration: Int = 0
     private var pinnedMessageIdForNextLoad: String? = nil
 
@@ -975,7 +975,7 @@ final class AppStore {
     }
 
     private func ensureDownloadedAttachmentURL(for item: IndexedAttachmentItem) async throws -> URL {
-        if let cached = cachedAttachmentURLs[item.id],
+        if let cached = cachedAttachmentURLs.value(forKey: item.id),
            FileManager.default.fileExists(atPath: cached.url.path) {
             return cached.url
         }
@@ -1123,7 +1123,7 @@ final class AppStore {
                currentSession.item.accountId == id || removedURLs.contains(currentSession.fileURL) {
                 quickLookSession = nil
             }
-            cachedAttachmentURLs = cachedAttachmentURLs.filter { $0.value.accountId != id }
+            cachedAttachmentURLs.removeAll { $0.value.accountId == id }
             async let accts = client.listAccounts()
             async let flds = client.listFolders()
             accounts = (try? await accts) ?? accounts.filter { $0.id != id }
@@ -4702,7 +4702,7 @@ final class AppStore {
         translationError = nil
 
         let cacheKey = "\(detail.summary.id)|\(resolvedEngine.rawValue)|\(resolvedTarget.rawValue)"
-        if let cached = translationCache[cacheKey] {
+        if let cached = translationCache.value(forKey: cacheKey) {
             activeTranslation = cached
             translationLoading = false
             return

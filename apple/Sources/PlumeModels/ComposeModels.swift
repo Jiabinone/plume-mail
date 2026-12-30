@@ -245,11 +245,13 @@ public struct ComposeAttachment: Identifiable, Sendable, Equatable, Hashable {
     }
 
     public static func clipboardImageFilename(date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return "screenshot-\(formatter.string(from: date)).png"
+        let timestamp = PlumeDateFormatterPool.shared.string(
+            from: date,
+            dateFormat: "yyyyMMdd-HHmmss",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        )
+        return "screenshot-\(timestamp).png"
     }
 
     private static func formatUnit(_ value: Double, unit: String) -> String {

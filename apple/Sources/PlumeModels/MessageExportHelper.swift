@@ -186,21 +186,23 @@ public enum MessageExportHelper {
     /// Formats a Unix epoch timestamp (seconds) as a deterministic UTC RFC 2822 date string
     /// (e.g. `Wed, 30 Dec 2026 10:00:00 +0000`) using `en_US_POSIX` locale and GMT timezone.
     public static func formatRFC2822Date(timestamp: Int64) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        PlumeDateFormatterPool.shared.string(
+            from: Date(timeIntervalSince1970: TimeInterval(timestamp)),
+            dateFormat: "EEE, dd MMM yyyy HH:mm:ss Z",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        )
     }
 
     /// Formats a Unix epoch timestamp (seconds) as a deterministic UTC ISO-8601 string
     /// (e.g. `2026-12-30T10:00:00Z`).
     private static func formatISO8601UTC(timestamp: Int64) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        PlumeDateFormatterPool.shared.string(
+            from: Date(timeIntervalSince1970: TimeInterval(timestamp)),
+            dateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt
+        )
     }
 
     // MARK: - Text, YAML & HTML Helpers

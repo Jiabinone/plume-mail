@@ -1292,6 +1292,10 @@
 "diagnostics.storage.segment.metadata" = "Database & Index";
 "diagnostics.storage.per_account" = "Per-Account Usage";
 "diagnostics.storage.account_meta" = "%d messages · %d cached attachments";
+"diagnostics.storage.message_count.one" = "%d message";
+"diagnostics.storage.message_count.other" = "%d messages";
+"diagnostics.storage.attachment_count.one" = "%d cached attachment";
+"diagnostics.storage.attachment_count.other" = "%d cached attachments";
 "diagnostics.storage.action.prune_30d" = "Prune Cache (30d)";
 "diagnostics.storage.action.clear_ai" = "Clear AI Cache";
 "diagnostics.storage.action.vacuum" = "Compact Database";

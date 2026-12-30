@@ -279,13 +279,32 @@ public struct VacuumResult: Codable, Sendable, Equatable {
 
 /// Thread-safe helper for human-readable local storage byte counts.
 public enum PlumeByteFormatter {
-    public static func format(_ bytes: UInt64) -> String {
+    public static func format(_ bytes: UInt64, localeCode: String = "en") -> String {
         let clamped = Int64(min(bytes, UInt64(Int64.max)))
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB]
-        formatter.countStyle = .file
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: clamped)
+        let style = ByteCountFormatStyle(
+            style: .file,
+            allowedUnits: [.bytes, .kb, .mb, .gb],
+            locale: Locale(identifier: localeCode)
+        )
+        return style.format(clamped)
+    }
+}
+
+/// Locale-aware formatting helpers for storage diagnostic metadata.
+public enum PlumeStorageFormatter {
+    public static func accountMeta(
+        messageCount: UInt64,
+        attachmentCount: UInt64,
+        localeCode: String
+    ) -> String {
+        let msgKey = messageCount == 1
+            ? "diagnostics.storage.message_count.one"
+            : "diagnostics.storage.message_count.other"
+        let attKey = attachmentCount == 1
+            ? "diagnostics.storage.attachment_count.one"
+            : "diagnostics.storage.attachment_count.other"
+        let msgText = L10n.format(msgKey, localeCode: localeCode, Int(messageCount))
+        let attText = L10n.format(attKey, localeCode: localeCode, Int(attachmentCount))
+        return "\(msgText) · \(attText)"
     }
 }

@@ -144,6 +144,10 @@ import PlumeModels
         "diagnostics.storage.segment.metadata",
         "diagnostics.storage.per_account",
         "diagnostics.storage.account_meta",
+        "diagnostics.storage.message_count.one",
+        "diagnostics.storage.message_count.other",
+        "diagnostics.storage.attachment_count.one",
+        "diagnostics.storage.attachment_count.other",
         "diagnostics.storage.action.prune_30d",
         "diagnostics.storage.action.clear_ai",
         "diagnostics.storage.action.vacuum",
@@ -164,4 +168,40 @@ import PlumeModels
         #expect(!en.isEmpty)
         #expect(!zh.isEmpty)
     }
+}
+
+@Test func byteFormatterRespectsExplicitAppLocale() {
+    let enSmall = PlumeByteFormatter.format(584, localeCode: "en")
+    #expect(enSmall == "584 bytes")
+    #expect(!enSmall.contains("字节"))
+
+    let zhSmall = PlumeByteFormatter.format(584, localeCode: "zh-Hans")
+    #expect(zhSmall.contains("584"))
+    #expect(zhSmall.contains("字节"))
+
+    let enOne = PlumeByteFormatter.format(1, localeCode: "en")
+    #expect(enOne == "1 byte")
+}
+
+@Test func storageAccountMetaPluralizesCorrectlyInEnglishAndChinese() {
+    #expect(
+        PlumeStorageFormatter.accountMeta(messageCount: 1, attachmentCount: 1, localeCode: "en")
+            == "1 message · 1 cached attachment"
+    )
+    #expect(
+        PlumeStorageFormatter.accountMeta(messageCount: 1, attachmentCount: 2, localeCode: "en")
+            == "1 message · 2 cached attachments"
+    )
+    #expect(
+        PlumeStorageFormatter.accountMeta(messageCount: 3, attachmentCount: 1, localeCode: "en")
+            == "3 messages · 1 cached attachment"
+    )
+    #expect(
+        PlumeStorageFormatter.accountMeta(messageCount: 0, attachmentCount: 0, localeCode: "en")
+            == "0 messages · 0 cached attachments"
+    )
+    #expect(
+        PlumeStorageFormatter.accountMeta(messageCount: 1, attachmentCount: 1, localeCode: "zh-Hans")
+            == "1 封邮件 · 1 个缓存附件"
+    )
 }

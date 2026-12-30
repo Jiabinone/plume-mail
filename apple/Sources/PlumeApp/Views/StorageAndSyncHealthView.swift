@@ -222,7 +222,9 @@ struct StorageAndSyncHealthView: View {
 
     private var storageCard: some View {
         let breakdown = store.storageBreakdown
-        let totalText = breakdown.map { PlumeByteFormatter.format($0.totalDiskBytes) } ?? "—"
+        let totalText = breakdown.map {
+            PlumeByteFormatter.format($0.totalDiskBytes, localeCode: store.effectiveLocaleCode)
+        } ?? "—"
 
         return SettingsSectionCard(
             title: store.l("diagnostics.storage.title"),
@@ -254,10 +256,10 @@ struct StorageAndSyncHealthView: View {
                                             .foregroundStyle(palette.inkPrimary)
                                             .lineLimit(1)
                                         Text(
-                                            String(
-                                                format: store.l("diagnostics.storage.account_meta"),
-                                                Int(acct.messageCount),
-                                                Int(acct.attachmentCount)
+                                            PlumeStorageFormatter.accountMeta(
+                                                messageCount: acct.messageCount,
+                                                attachmentCount: acct.attachmentCount,
+                                                localeCode: store.effectiveLocaleCode
                                             )
                                         )
                                         .plumeFont(PlumeTypography.caption)
@@ -266,7 +268,7 @@ struct StorageAndSyncHealthView: View {
 
                                     Spacer(minLength: 8)
 
-                                    Text(PlumeByteFormatter.format(acct.totalBytes))
+                                    Text(PlumeByteFormatter.format(acct.totalBytes, localeCode: store.effectiveLocaleCode))
                                         .plumeFont(PlumeTypography.caption)
                                         .fontWeight(.medium)
                                         .foregroundStyle(palette.inkSecondary)
@@ -393,8 +395,11 @@ struct StorageAndSyncHealthView: View {
 
     private func segmentLegend(for breakdown: StorageBreakdown) -> some View {
         LazyVGrid(
-            columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
-            spacing: 6
+            columns: [
+                GridItem(.flexible(), spacing: PlumeMetrics.space6, alignment: .leading),
+                GridItem(.flexible(), spacing: 0, alignment: .leading),
+            ],
+            spacing: PlumeMetrics.space2
         ) {
             ForEach(breakdown.segments) { seg in
                 HStack(spacing: 6) {
@@ -404,12 +409,14 @@ struct StorageAndSyncHealthView: View {
                     Text(segmentLabel(for: seg.kind))
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
-                    Spacer(minLength: 4)
-                    Text(PlumeByteFormatter.format(seg.bytes))
+                        .lineLimit(1)
+                    Spacer(minLength: PlumeMetrics.space2)
+                    Text(PlumeByteFormatter.format(seg.bytes, localeCode: store.effectiveLocaleCode))
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(palette.inkPrimary)
                         .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }

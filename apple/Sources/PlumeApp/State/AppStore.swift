@@ -1721,7 +1721,7 @@ final class AppStore {
                 aiCacheOnly: false
             )
             if res.prunedAttachments > 0 {
-                let bytesText = PlumeByteFormatter.format(res.reclaimedAttachmentBytes)
+                let bytesText = PlumeByteFormatter.format(res.reclaimedAttachmentBytes, localeCode: effectiveLocaleCode)
                 storageActionFeedback = String(
                     format: l("diagnostics.storage.feedback.pruned"),
                     Int(res.prunedAttachments),
@@ -1751,7 +1751,7 @@ final class AppStore {
                 aiCacheOnly: true
             )
             if res.clearedAiEntries > 0 {
-                let bytesText = PlumeByteFormatter.format(res.reclaimedAiBytes)
+                let bytesText = PlumeByteFormatter.format(res.reclaimedAiBytes, localeCode: effectiveLocaleCode)
                 storageActionFeedback = String(
                     format: l("diagnostics.storage.feedback.ai_cleared"),
                     Int(res.clearedAiEntries),
@@ -1777,13 +1777,13 @@ final class AppStore {
         do {
             let res = try await client.vacuumStorage()
             if res.reclaimedBytes > 0 {
-                let reclaimedText = PlumeByteFormatter.format(res.reclaimedBytes)
+                let reclaimedText = PlumeByteFormatter.format(res.reclaimedBytes, localeCode: effectiveLocaleCode)
                 storageActionFeedback = String(
                     format: l("diagnostics.storage.feedback.vacuumed"),
                     reclaimedText
                 )
             } else {
-                let afterText = PlumeByteFormatter.format(res.afterBytes)
+                let afterText = PlumeByteFormatter.format(res.afterBytes, localeCode: effectiveLocaleCode)
                 storageActionFeedback = String(
                     format: l("diagnostics.storage.feedback.vacuum_compact"),
                     afterText

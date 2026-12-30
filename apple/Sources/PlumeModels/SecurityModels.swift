@@ -285,6 +285,20 @@ public enum DomainTrustPolicyHelper {
         return min(1.0, max(0.0, ratio))
     }
 
+    /// Localizes built-in demo policy notes for the active UI locale while preserving custom notes verbatim.
+    public static func localizedNote(_ note: String, localeCode: String) -> String {
+        switch note {
+        case "Verified billing & payment partner":
+            return L10n.string("privacy.dashboard.demo_note.stripe", localeCode: localeCode)
+        case "Unverified invoice notifications":
+            return L10n.string("privacy.dashboard.demo_note.billing_notice", localeCode: localeCode)
+        case "Known aggressive tracking & spoofing domain":
+            return L10n.string("privacy.dashboard.demo_note.tracking_promo", localeCode: localeCode)
+        default:
+            return note
+        }
+    }
+
     private static func isIPv4Literal(_ candidate: String) -> Bool {
         let parts = candidate.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 4 else { return false }

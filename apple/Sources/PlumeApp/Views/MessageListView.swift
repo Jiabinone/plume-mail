@@ -1614,7 +1614,7 @@ struct MessageListView: View {
                                 )
                                 Text(store.lf("scheduled.send_at", formatted))
                                     .plumeFont(PlumeTypography.timestamp)
-                                    .foregroundStyle(palette.inkTertiary)
+                                    .foregroundStyle(palette.inkSecondary)
                             }
                             if item.status == .scheduled || item.status == .undoWindow {
                                 let isCanceling = store.cancelingOutboxIds.contains(item.id)
@@ -1633,11 +1633,18 @@ struct MessageListView: View {
                                             .fontWeight(.medium)
                                     }
                                     .foregroundStyle(palette.accentDanger)
-                                    .padding(.horizontal, 8)
+                                    .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
                                     .background(
                                         PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                            .fill(palette.accentDangerSoft)
+                                            .fill(isSelected ? palette.surfaceCardElevated : palette.accentDangerSoft)
+                                    )
+                                    .overlay(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .strokeBorder(
+                                                palette.accentDanger.opacity(isSelected ? 0.42 : 0.28),
+                                                lineWidth: 1
+                                            )
                                     )
                                 }
                                 .buttonStyle(PlumePressButtonStyle())

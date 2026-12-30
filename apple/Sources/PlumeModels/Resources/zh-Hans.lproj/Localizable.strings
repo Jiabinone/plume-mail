@@ -246,6 +246,12 @@
 "scheduled.send_at" = "计划发送时间：%@";
 "scheduled.empty_detail.title" = "选择一封定时邮件";
 "scheduled.empty_detail.description" = "在左侧选择待发送项目以查看收件人、正文或取消发送。";
+"scheduled.meta.from" = "发件账户";
+"scheduled.meta.to" = "收件人";
+"scheduled.meta.send_at" = "计划发送时间";
+"scheduled.meta.created_at" = "创建时间";
+"scheduled.delivery_card.title" = "待按时自动发送";
+"scheduled.delivery_card.desc" = "此邮件已保存在本地发件箱，到达计划时间后将自动发送。您可在投递前随时取消发送。";
 "badge.needs_reply" = "待回复";
 "badge.snoozed" = "已推迟";
 "badge.follow_up" = "跟进提醒";
@@ -1373,3 +1379,6 @@
 "privacy.dashboard.policies_empty_title" = "暂无域名策略";
 "privacy.dashboard.policies_empty_desc" = "添加可信合作方域名以静默良性 Reply-To 提醒，或将骚扰/仿冒域名标记为可疑或屏蔽。";
 "privacy.dashboard.refresh" = "刷新";
+"privacy.dashboard.demo_note.stripe" = "已认证的账单与支付合作方";
+"privacy.dashboard.demo_note.billing_notice" = "未经核验的发票通知域名";
+"privacy.dashboard.demo_note.tracking_promo" = "已知高频追踪与仿冒风险域名";

@@ -3182,43 +3182,120 @@ struct MessageDetailView: View {
     }
 
     private func scheduledDetailView(_ item: OutboxItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
-                HStack(alignment: .top, spacing: PlumeMetrics.space3) {
+        let senderDisplay: String = {
+            if let acc = store.accounts.first(where: { $0.id == item.accountId }) {
+                let addr = acc.email.address
+                if !acc.displayName.isEmpty && acc.displayName != addr {
+                    return "\(acc.displayName) <\(addr)>"
+                }
+                return addr
+            }
+            return item.accountId
+        }()
+        let recipientsDisplay: String = item.to.map { addr in
+            if let name = addr.name, !name.isEmpty {
+                return "\(name) <\(addr.address)>"
+            }
+            return addr.address
+        }.joined(separator: ", ")
+        let sendAtDate: Date? = item.sendAtTs.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        let formattedSendAt: String? = sendAtDate.map { date in
+            date.formatted(
+                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+            )
+        }
+        let relativeSendAt: String? = sendAtDate.flatMap { date in
+            guard date.timeIntervalSinceNow > 60 else { return nil }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = store.effectiveLocale
+            formatter.unitsStyle = .short
+            return formatter.localizedString(for: date, relativeTo: Date())
+        }
+        let formattedCreatedAt = Date(timeIntervalSince1970: TimeInterval(item.createdAtTs)).formatted(
+            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+        )
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space5) {
+                HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space3) {
                     Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
                         .plumeFont(PlumeTypography.detailSubject)
                         .foregroundStyle(palette.inkPrimary)
                         .textSelection(.enabled)
-                    Spacer()
+                    Spacer(minLength: PlumeMetrics.space2)
                     Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.semibold)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(palette.accentPrimarySoft)
+                        .background(Capsule().fill(palette.accentPrimarySoft))
+                        .overlay(Capsule().strokeBorder(palette.accentPrimary.opacity(0.22), lineWidth: 1))
                         .foregroundStyle(palette.accentPrimary)
-                        .clipShape(Capsule())
                 }
 
                 PlumeGlassCard(
                     cornerRadius: PlumeMetrics.radiusMd,
-                    padding: EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14),
-                    elevation: .flat
+                    padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16),
+                    elevation: .card
                 ) {
-                    VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                        Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
-                            .plumeFont(PlumeTypography.callout)
-                            .foregroundStyle(palette.inkSecondary)
-                        if let sendAt = item.sendAtTs {
-                            let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
-                                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                            )
-                            Label(store.lf("scheduled.send_at", formatted), systemImage: "calendar.badge.clock")
+                    VStack(alignment: .leading, spacing: 11) {
+                        scheduledMetaRow(label: store.l("scheduled.meta.from")) {
+                            Text(senderDisplay)
                                 .plumeFont(PlumeTypography.callout)
-                                .fontWeight(.medium)
                                 .foregroundStyle(palette.inkPrimary)
+                                .textSelection(.enabled)
                         }
+
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
+
+                        scheduledMetaRow(label: store.l("scheduled.meta.to")) {
+                            Text(recipientsDisplay)
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkPrimary)
+                                .textSelection(.enabled)
+                        }
+
+                        if let formattedSendAt {
+                            Rectangle()
+                                .fill(palette.borderSubtle)
+                                .frame(height: 1)
+
+                            scheduledMetaRow(label: store.l("scheduled.meta.send_at")) {
+                                HStack(spacing: 8) {
+                                    Label(formattedSendAt, systemImage: "calendar.badge.clock")
+                                        .plumeFont(PlumeTypography.callout)
+                                        .fontWeight(.medium)
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if let relativeSendAt {
+                                        Text(relativeSendAt)
+                                            .plumeFont(PlumeTypography.timestamp)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(palette.accentPrimary)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(palette.accentPrimarySoft))
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
+
+                        scheduledMetaRow(label: store.l("scheduled.meta.created_at")) {
+                            Text(formattedCreatedAt)
+                                .plumeFont(PlumeTypography.callout)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+
                         if let err = item.lastError, !err.isEmpty {
+                            Rectangle()
+                                .fill(palette.borderSubtle)
+                                .frame(height: 1)
+
                             Label(err, systemImage: "exclamationmark.triangle.fill")
                                 .plumeFont(PlumeTypography.caption)
                                 .foregroundStyle(palette.accentDanger)
@@ -3227,52 +3304,89 @@ struct MessageDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if item.status == .scheduled || item.status == .undoWindow {
-                    let isCanceling = store.cancelingOutboxIds.contains(item.id)
-                    HStack {
-                        Button(role: .destructive) {
-                            Task { await store.undoSend(outboxId: item.id) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isCanceling {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .scaleEffect(0.8)
-                                } else {
-                                    Image(systemName: "xmark.circle")
-                                        .font(.system(size: 12, weight: .semibold))
-                                }
-                                Text(store.l("action.cancel_send"))
-                                    .plumeFont(PlumeTypography.caption)
-                                    .fontWeight(.semibold)
-                            }
-                            .foregroundStyle(palette.accentDanger)
-                            .padding(.horizontal, PlumeMetrics.space3)
-                            .padding(.vertical, 7)
-                            .background(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .fill(palette.accentDangerSoft)
-                            )
-                            .overlay(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .strokeBorder(palette.accentDanger.opacity(0.28), lineWidth: 1)
-                            )
+                PlumeGlassCard(
+                    cornerRadius: PlumeMetrics.radiusMd,
+                    padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16),
+                    elevation: .flat
+                ) {
+                    HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                        ZStack {
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.accentPrimarySoft)
+                                .frame(width: 36, height: 36)
+                            Image(systemName: "clock.badge.checkmark")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(palette.accentPrimary)
                         }
-                        .buttonStyle(PlumePressButtonStyle())
-                        .disabled(isCanceling)
-                        Spacer()
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(store.l("scheduled.delivery_card.title"))
+                                .plumeFont(PlumeTypography.cardTitle)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(store.l("scheduled.delivery_card.desc"))
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: PlumeMetrics.space3)
+
+                        if item.status == .scheduled || item.status == .undoWindow {
+                            let isCanceling = store.cancelingOutboxIds.contains(item.id)
+                            Button(role: .destructive) {
+                                Task { await store.undoSend(outboxId: item.id) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isCanceling {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                            .scaleEffect(0.8)
+                                    } else {
+                                        Image(systemName: "xmark.circle")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                    }
+                                    Text(store.l("action.cancel_send"))
+                                        .plumeFont(PlumeTypography.caption)
+                                        .fontWeight(.semibold)
+                                }
+                                .foregroundStyle(palette.accentDanger)
+                                .padding(.horizontal, PlumeMetrics.space3 + 2)
+                                .padding(.vertical, 7)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.surfaceCardElevated)
+                                )
+                                .overlay(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .strokeBorder(palette.accentDanger.opacity(0.45), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(PlumePressButtonStyle())
+                            .disabled(isCanceling)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            .frame(maxWidth: 680, alignment: .leading)
             .padding(PlumeMetrics.space6)
-
-            Rectangle()
-                .fill(palette.borderSubtle)
-                .frame(height: 1)
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.canvasDetail)
+    }
+
+    @ViewBuilder
+    private func scheduledMetaRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space3) {
+            Text(label)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 96, alignment: .leading)
+            content()
+            Spacer(minLength: 0)
+        }
     }
 
     @ViewBuilder

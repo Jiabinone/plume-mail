@@ -185,7 +185,8 @@ private struct SettingsScrollContainer<Content: View>: View {
                 content()
             }
             .padding(.horizontal, PlumeMetrics.space5)
-            .padding(.vertical, PlumeMetrics.space4)
+            .padding(.top, PlumeMetrics.space4)
+            .padding(.bottom, PlumeMetrics.space5)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -347,7 +348,7 @@ struct SettingsActionButtonStyle: ButtonStyle {
             case .primary:
                 isEnabled
                     ? (isHovered ? palette.accentPrimary.opacity(0.90) : palette.accentPrimary)
-                    : palette.accentPrimary.opacity(0.35)
+                    : palette.surfaceSubtle
             case .secondary:
                 isHovered && isEnabled ? palette.surfaceHover : palette.surfaceSubtle
             case .destructive:
@@ -358,7 +359,7 @@ struct SettingsActionButtonStyle: ButtonStyle {
 
             let fg: Color = switch variant {
             case .primary:
-                palette.inkOnAccent.opacity(isEnabled ? 1.0 : 0.72)
+                isEnabled ? palette.inkOnAccent : palette.inkTertiary
             case .secondary:
                 isEnabled ? palette.inkPrimary : palette.inkTertiary
             case .destructive:
@@ -367,7 +368,11 @@ struct SettingsActionButtonStyle: ButtonStyle {
 
             let border: Color = switch variant {
             case .primary:
-                palette.isDark ? Color.white.opacity(0.16) : Color.clear
+                if !isEnabled {
+                    palette.borderSubtle
+                } else {
+                    palette.isDark ? Color.white.opacity(0.16) : Color.clear
+                }
             case .secondary:
                 isHovered && isEnabled ? palette.borderStrong : palette.borderSubtle
             case .destructive:

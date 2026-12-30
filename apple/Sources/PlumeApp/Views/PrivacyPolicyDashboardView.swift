@@ -56,7 +56,7 @@ struct PrivacyPolicyDashboardView: View {
             title: store.l("privacy.dashboard.shield_section"),
             footer: store.l("privacy.dashboard.shield_footer")
         ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: PlumeMetrics.space2 + 2) {
                     kpiTile(
                         title: store.l("privacy.dashboard.kpi.trackers_blocked"),
@@ -109,7 +109,7 @@ struct PrivacyPolicyDashboardView: View {
                             .padding(.vertical, PlumeMetrics.space1)
                     } else {
                         let maxHits = stats.topTrackerHosts.map(\.blockedCount).max() ?? 1
-                        VStack(spacing: 8) {
+                        VStack(spacing: 10) {
                             ForEach(stats.topTrackerHosts) { stat in
                                 trackerHostRow(stat, maxCount: maxHits)
                             }
@@ -121,7 +121,7 @@ struct PrivacyPolicyDashboardView: View {
     }
 
     private func kpiTile(title: String, value: String, icon: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
                     .font(.system(size: 11.5, weight: .semibold))
@@ -132,13 +132,13 @@ struct PrivacyPolicyDashboardView: View {
                     .lineLimit(1)
             }
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.system(size: 19, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.inkPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(
             PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
                 .fill(palette.surfaceSubtle.opacity(0.75))
@@ -151,7 +151,7 @@ struct PrivacyPolicyDashboardView: View {
 
     private func trackerHostRow(_ stat: TrackerHostStat, maxCount: Int) -> some View {
         let fraction = DomainTrustPolicyHelper.barWidthFraction(count: stat.blockedCount, maxCount: maxCount)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(stat.host)
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
@@ -167,14 +167,14 @@ struct PrivacyPolicyDashboardView: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(palette.surfaceSubtle)
-                        .frame(height: 5)
+                        .fill(palette.borderSubtle.opacity(palette.isDark ? 0.9 : 0.7))
+                        .frame(height: 3.5)
                     Capsule()
-                        .fill(palette.accentDanger.opacity(0.75))
-                        .frame(width: max(6, geo.size.width * fraction), height: 5)
+                        .fill(palette.accentDanger.opacity(palette.isDark ? 0.68 : 0.54))
+                        .frame(width: max(6, geo.size.width * fraction), height: 3.5)
                 }
             }
-            .frame(height: 5)
+            .frame(height: 3.5)
         }
     }
 
@@ -185,22 +185,12 @@ struct PrivacyPolicyDashboardView: View {
             title: store.lf("privacy.dashboard.policies_section", Int64(policies.count)),
             footer: store.l("privacy.dashboard.policies_footer")
         ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+            VStack(alignment: .leading, spacing: 10) {
                 addPolicyForm
 
                 SettingsRowDivider()
 
-                Picker("", selection: $selectedFilter) {
-                    Text(store.l("security.policy.filter.all")).tag(PolicyFilter.all)
-                    Text(DomainTrustLevel.trusted.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .tag(PolicyFilter.trusted)
-                    Text(DomainTrustLevel.suspicious.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .tag(PolicyFilter.suspicious)
-                    Text(DomainTrustLevel.blocked.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .tag(PolicyFilter.blocked)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                policyFilterBar
 
                 if filteredPolicies.isEmpty {
                     VStack(spacing: PlumeMetrics.space2) {
@@ -228,18 +218,62 @@ struct PrivacyPolicyDashboardView: View {
                         ForEach(Array(filteredPolicies.enumerated()), id: \.element.id) { idx, policy in
                             if idx > 0 {
                                 SettingsRowDivider()
-                                    .padding(.vertical, 6)
+                                    .padding(.vertical, 4)
                             }
                             policyRow(policy)
+                                .padding(.vertical, 3)
                         }
                     }
+                    .padding(.bottom, 2)
                 }
             }
         }
     }
 
+    private var policyFilterBar: some View {
+        HStack(spacing: 3) {
+            ForEach(PolicyFilter.allCases) { filter in
+                let isSelected = selectedFilter == filter
+                let label: String = switch filter {
+                case .all:
+                    store.l("security.policy.filter.all")
+                case .trusted:
+                    DomainTrustLevel.trusted.localizedTitle(localeCode: store.effectiveLocaleCode)
+                case .suspicious:
+                    DomainTrustLevel.suspicious.localizedTitle(localeCode: store.effectiveLocaleCode)
+                case .blocked:
+                    DomainTrustLevel.blocked.localizedTitle(localeCode: store.effectiveLocaleCode)
+                }
+                Button {
+                    selectedFilter = filter
+                } label: {
+                    Text(label)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(isSelected ? .semibold : .medium)
+                        .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                .fill(isSelected ? palette.surfaceCardElevated : Color.clear)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                .strokeBorder(isSelected ? palette.borderSubtle : Color.clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .fill(palette.surfaceSubtle)
+        )
+    }
+
     private var addPolicyForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 TextField(store.l("privacy.dashboard.domain_placeholder"), text: $newDomain)
                     .textFieldStyle(.roundedBorder)
@@ -269,12 +303,14 @@ struct PrivacyPolicyDashboardView: View {
                 .disabled(isSubmitting || newDomain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            TextField(store.l("privacy.dashboard.note_placeholder"), text: $newNote)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .onSubmit {
-                    Task { await submitNewPolicy() }
-                }
+            if !newDomain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !newNote.isEmpty {
+                TextField(store.l("privacy.dashboard.note_placeholder"), text: $newNote)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                    .onSubmit {
+                        Task { await submitNewPolicy() }
+                    }
+            }
 
             if let err = validationError {
                 HStack(spacing: 5) {
@@ -302,7 +338,7 @@ struct PrivacyPolicyDashboardView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !policy.note.isEmpty {
-                    Text(policy.note)
+                    Text(DomainTrustPolicyHelper.localizedNote(policy.note, localeCode: store.effectiveLocaleCode))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -324,26 +360,13 @@ struct PrivacyPolicyDashboardView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text(policy.level.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .fontWeight(.semibold)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                }
-                .foregroundStyle(color(for: policy.level))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3.5)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                        .fill(softBackground(for: policy.level))
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                        .strokeBorder(color(for: policy.level).opacity(0.25), lineWidth: 1)
-                )
+                Text(policy.level.localizedTitle(localeCode: store.effectiveLocaleCode))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(color(for: policy.level))
             }
             .menuStyle(.borderlessButton)
+            .tint(color(for: policy.level))
             .fixedSize()
 
             Button(store.l("action.remove"), role: .destructive) {
@@ -374,7 +397,7 @@ struct PrivacyPolicyDashboardView: View {
     private func reloadAll() async {
         isLoading = true
         defer { isLoading = false }
-        async let fetchedStats = try? store.client.privacyShieldStats(topLimit: 6)
+        async let fetchedStats = try? store.client.privacyShieldStats(topLimit: 4)
         async let fetchedPolicies = try? store.client.listDomainTrustPolicies(level: nil)
         if let s = await fetchedStats {
             stats = s

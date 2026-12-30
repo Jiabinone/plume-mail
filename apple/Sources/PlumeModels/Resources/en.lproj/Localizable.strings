@@ -246,6 +246,12 @@
 "scheduled.send_at" = "Scheduled for %@";
 "scheduled.empty_detail.title" = "Select a Scheduled Email";
 "scheduled.empty_detail.description" = "Choose an outgoing item to inspect recipients, body, or cancel sending.";
+"scheduled.meta.from" = "From";
+"scheduled.meta.to" = "To";
+"scheduled.meta.send_at" = "Scheduled For";
+"scheduled.meta.created_at" = "Created";
+"scheduled.delivery_card.title" = "Queued for Automatic Delivery";
+"scheduled.delivery_card.desc" = "This email is stored in your local outbox and will be sent automatically at the scheduled time. You can cancel sending at any time before delivery.";
 "badge.needs_reply" = "Needs Reply";
 "badge.snoozed" = "Snoozed";
 "badge.follow_up" = "Follow-up";
@@ -1373,3 +1379,6 @@
 "privacy.dashboard.policies_empty_title" = "No Domain Policies";
 "privacy.dashboard.policies_empty_desc" = "Add trusted partner domains to silence benign Reply-To alerts, or mark abusive domains as Suspicious or Blocked.";
 "privacy.dashboard.refresh" = "Refresh";
+"privacy.dashboard.demo_note.stripe" = "Verified billing & payment partner";
+"privacy.dashboard.demo_note.billing_notice" = "Unverified invoice notifications";
+"privacy.dashboard.demo_note.tracking_promo" = "Known aggressive tracking & spoofing domain";

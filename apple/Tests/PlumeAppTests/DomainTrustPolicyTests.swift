@@ -135,4 +135,27 @@ final class DomainTrustPolicyTests: XCTestCase {
             }
         }
     }
+
+    func testLocalizedDemoPolicyNotes() {
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.localizedNote("Verified billing & payment partner", localeCode: "zh-Hans"),
+            "已认证的账单与支付合作方"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.localizedNote("Unverified invoice notifications", localeCode: "zh-Hans"),
+            "未经核验的发票通知域名"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.localizedNote("Known aggressive tracking & spoofing domain", localeCode: "zh-Hans"),
+            "已知高频追踪与仿冒风险域名"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.localizedNote("Known aggressive tracking & spoofing domain", localeCode: "en"),
+            "Known aggressive tracking & spoofing domain"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.localizedNote("Custom partner note", localeCode: "zh-Hans"),
+            "Custom partner note"
+        )
+    }
 }

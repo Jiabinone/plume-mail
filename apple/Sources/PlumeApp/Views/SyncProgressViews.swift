@@ -147,68 +147,151 @@ struct SidebarSyncActivityBar: View {
                 .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
         }
+        .padding(.top, (store.offlineQueue.totalCount > 0 || store.syncActivity != nil) ? PlumeMetrics.space1 + 2 : 0)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.syncActivity)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.offlineQueue.totalCount)
     }
 
+    @ViewBuilder
     private func offlineQueueIndicator(for snapshot: OfflineQueueSnapshot) -> some View {
-        let hasFailed = snapshot.failedCount > 0
-        let accent = hasFailed ? palette.accentDanger : palette.accentWarning
-        let label: String
-        if snapshot.pendingCount > 0 && snapshot.failedCount > 0 {
-            label = String(
-                format: store.l("offline_queue.sidebar.mixed"),
-                snapshot.pendingCount,
-                snapshot.failedCount
-            )
-        } else if snapshot.failedCount > 0 {
-            label = String(format: store.l("offline_queue.sidebar.failed"), snapshot.failedCount)
-        } else {
-            label = String(format: store.l("offline_queue.sidebar.pending"), snapshot.pendingCount)
-        }
-
-        return PlumeGlassCard(
-            cornerRadius: PlumeMetrics.radiusMd,
-            padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10),
-            elevation: .card,
-            tint: accent,
-            borderColor: accent.opacity(palette.isDark ? 0.42 : 0.30)
+        if let presentation = OfflineQueueSidebarPresentation.make(
+            from: snapshot,
+            localeCode: store.effectiveLocaleCode
         ) {
-            HStack(spacing: 6) {
-                Image(systemName: hasFailed ? "exclamationmark.icloud.fill" : "icloud.and.arrow.up")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 14, height: 14)
+            let accent = presentation.hasFailed ? palette.accentDanger : palette.accentWarning
+            let iconName = presentation.hasFailed ? "exclamationmark.icloud.fill" : "icloud.and.arrow.up"
 
-                Text(label)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .monospacedDigit()
+            PlumeGlassCard(
+                cornerRadius: PlumeMetrics.radiusMd,
+                padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10),
+                elevation: .card,
+                tint: accent,
+                borderColor: accent.opacity(palette.isDark ? 0.42 : 0.30)
+            ) {
+                if presentation.isMixed {
+                    // Two-row compact layout prevents ellipsis truncation at default sidebar width (~216pt) in EN & ZH.
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: iconName)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .frame(width: 14, height: 14)
 
-                Spacer(minLength: PlumeMetrics.space1)
+                            Text(presentation.primaryText)
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: true, vertical: false)
 
-                Button {
-                    store.selectedSettingsTab = .connection
-                    openSettings()
-                } label: {
-                    Text(store.l("offline_queue.sidebar.inspect"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule().fill(hasFailed ? palette.accentDangerSoft : palette.accentWarningSoft)
-                        )
+                            Spacer(minLength: PlumeMetrics.space1)
+
+                            offlineQueueInspectButton(
+                                presentation: presentation,
+                                accent: accent
+                            )
+                        }
+
+                        if let secondaryText = presentation.secondaryText {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(palette.accentDanger)
+                                    .frame(width: 5, height: 5)
+
+                                Text(secondaryText)
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(palette.accentDanger)
+                                    .lineLimit(1)
+                                    .monospacedDigit()
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.leading, 20)
+                        }
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Image(systemName: iconName)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .frame(width: 14, height: 14)
+
+                            Text(presentation.primaryText)
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            Spacer(minLength: PlumeMetrics.space1)
+
+                            offlineQueueInspectButton(
+                                presentation: presentation,
+                                accent: accent
+                            )
+                        }
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Image(systemName: iconName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 14, height: 14)
+
+                                Text(presentation.primaryText)
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .monospacedDigit()
+
+                                Spacer(minLength: 0)
+                            }
+
+                            HStack {
+                                Spacer(minLength: 0)
+                                offlineQueueInspectButton(
+                                    presentation: presentation,
+                                    accent: accent
+                                )
+                            }
+                        }
+                    }
                 }
-                .buttonStyle(PlumePressButtonStyle())
             }
+            .help(presentation.fullSummary)
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.bottom, store.syncActivity == nil ? PlumeMetrics.space2 : 0)
+            .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
         }
-        .padding(.horizontal, PlumeMetrics.space2)
-        .padding(.bottom, store.syncActivity == nil ? PlumeMetrics.space2 : 0)
-        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+    }
+
+    private func offlineQueueInspectButton(
+        presentation: OfflineQueueSidebarPresentation,
+        accent: Color
+    ) -> some View {
+        Button {
+            store.selectedSettingsTab = .connection
+            openSettings()
+        } label: {
+            Text(presentation.inspectLabel)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule().fill(presentation.hasFailed ? palette.accentDangerSoft : palette.accentWarningSoft)
+                )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .fixedSize(horizontal: true, vertical: false)
+        .help(presentation.fullSummary)
+        .accessibilityLabel(presentation.accessibilityLabel)
     }
 
     private func retryButton(action: @escaping () -> Void) -> some View {

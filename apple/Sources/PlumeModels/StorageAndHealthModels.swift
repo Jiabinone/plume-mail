@@ -329,6 +329,45 @@ public struct VacuumResult: Codable, Sendable, Equatable {
     }
 }
 
+/// `@MainActor` cache of `RelativeDateTimeFormatter` instances keyed by locale identifier and units style
+/// to avoid per-render allocations while adapting immediately when the app locale changes.
+@MainActor
+public enum PlumeRelativeTimeFormatter {
+    private struct CacheKey: Hashable {
+        let localeCode: String
+        let unitsStyleRawValue: Int
+    }
+
+    private static var cache: [CacheKey: RelativeDateTimeFormatter] = [:]
+
+    public static func formatter(
+        localeCode: String,
+        unitsStyle: RelativeDateTimeFormatter.UnitsStyle = .abbreviated
+    ) -> RelativeDateTimeFormatter {
+        let trimmed = localeCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLocale = trimmed.isEmpty ? "en" : trimmed
+        let key = CacheKey(localeCode: effectiveLocale, unitsStyleRawValue: unitsStyle.rawValue)
+        if let existing = cache[key] {
+            return existing
+        }
+        let created = RelativeDateTimeFormatter()
+        created.locale = Locale(identifier: effectiveLocale)
+        created.unitsStyle = unitsStyle
+        cache[key] = created
+        return created
+    }
+
+    public static func string(
+        for date: Date,
+        relativeTo referenceDate: Date = Date(),
+        localeCode: String,
+        unitsStyle: RelativeDateTimeFormatter.UnitsStyle = .abbreviated
+    ) -> String {
+        formatter(localeCode: localeCode, unitsStyle: unitsStyle)
+            .localizedString(for: date, relativeTo: referenceDate)
+    }
+}
+
 /// Thread-safe helper for human-readable local storage byte counts.
 public enum PlumeByteFormatter {
     public static func format(_ bytes: UInt64, localeCode: String = "en") -> String {

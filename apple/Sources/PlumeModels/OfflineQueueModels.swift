@@ -188,3 +188,59 @@ public struct OfflineQueueSnapshot: Codable, Sendable, Equatable {
         self.totalCount = totalCount
     }
 }
+
+/// Truncation-free presentation model for the compact sidebar offline queue indicator.
+public struct OfflineQueueSidebarPresentation: Sendable, Equatable {
+    public let primaryText: String
+    public let secondaryText: String?
+    public let fullSummary: String
+    public let inspectLabel: String
+    public let accessibilityLabel: String
+    public let isMixed: Bool
+    public let hasFailed: Bool
+
+    public static func make(
+        from snapshot: OfflineQueueSnapshot,
+        localeCode: String
+    ) -> OfflineQueueSidebarPresentation? {
+        guard snapshot.totalCount > 0 else { return nil }
+
+        let inspectLabel = L10n.string("offline_queue.sidebar.inspect", localeCode: localeCode)
+        let hasPending = snapshot.pendingCount > 0
+        let hasFailed = snapshot.failedCount > 0
+        let isMixed = hasPending && hasFailed
+
+        let primaryText: String
+        let secondaryText: String?
+        let fullSummary: String
+
+        if isMixed {
+            primaryText = L10n.format("offline_queue.summary.pending", localeCode: localeCode, snapshot.pendingCount)
+            secondaryText = L10n.format("offline_queue.summary.failed", localeCode: localeCode, snapshot.failedCount)
+            fullSummary = L10n.format(
+                "offline_queue.sidebar.mixed",
+                localeCode: localeCode,
+                snapshot.pendingCount,
+                snapshot.failedCount
+            )
+        } else if hasFailed {
+            primaryText = L10n.format("offline_queue.sidebar.failed", localeCode: localeCode, snapshot.failedCount)
+            secondaryText = nil
+            fullSummary = primaryText
+        } else {
+            primaryText = L10n.format("offline_queue.sidebar.pending", localeCode: localeCode, snapshot.pendingCount)
+            secondaryText = nil
+            fullSummary = primaryText
+        }
+
+        return OfflineQueueSidebarPresentation(
+            primaryText: primaryText,
+            secondaryText: secondaryText,
+            fullSummary: fullSummary,
+            inspectLabel: inspectLabel,
+            accessibilityLabel: "\(fullSummary), \(inspectLabel)",
+            isMixed: isMixed,
+            hasFailed: hasFailed
+        )
+    }
+}

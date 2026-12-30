@@ -44,13 +44,13 @@ struct InboxBriefingSheet: View {
         }
         .frame(width: 720, height: 580)
         .background(palette.canvasDetail)
+        .task(id: store.briefingMode) {
+            guard store.briefingMode == .ask else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, store.briefingMode == .ask else { return }
+            askFieldFocused = true
+        }
         .task(id: store.isConnected) {
-            if store.briefingMode == .ask {
-                try? await Task.sleep(for: .milliseconds(50))
-                if store.briefingMode == .ask {
-                    askFieldFocused = true
-                }
-            }
             guard store.isConnected else { return }
             if store.briefingMode == .briefing
                 && store.dailyBriefing == nil
@@ -70,10 +70,6 @@ struct InboxBriefingSheet: View {
                     && store.briefingError == nil
                 {
                     Task { await store.loadDailyBriefing(forceRefresh: false) }
-                }
-            } else if newMode == .ask {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    askFieldFocused = true
                 }
             }
         }

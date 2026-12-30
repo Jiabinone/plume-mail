@@ -120,7 +120,7 @@ struct ThreadTimelineView: View {
             .focusEffectDisabled()
             .help(store.l("thread.timeline.toggle_help"))
             .onHover { hovering in
-                withAnimation(PlumeMotion.hover) {
+                PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
                     isHeaderHovered = hovering
                 }
             }
@@ -205,12 +205,8 @@ struct ThreadTimelineView: View {
                 proxy.scrollTo(currentMessageId, anchor: .center)
             }
             .onChange(of: currentMessageId) { _, newId in
-                if reduceMotion {
+                PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy, reduceMotion: reduceMotion) {
                     proxy.scrollTo(newId, anchor: .center)
-                } else {
-                    withAnimation(PlumeMotion.snappy) {
-                        proxy.scrollTo(newId, anchor: .center)
-                    }
                 }
             }
         }
@@ -339,7 +335,7 @@ struct ThreadTimelineView: View {
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .onHover { hovering in
-                withAnimation(PlumeMotion.hover) {
+                PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
                     hoveredRowId = hovering ? msg.id : (hoveredRowId == msg.id ? nil : hoveredRowId)
                 }
             }

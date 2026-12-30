@@ -165,9 +165,11 @@ struct CommandPaletteView: View {
             shouldScrollToSelection = false
             selectedIndex = 0
             searchFocused = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                searchFocused = true
-            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled else { return }
+            searchFocused = true
         }
         .onChange(of: query) { _, _ in
             shouldScrollToSelection = false

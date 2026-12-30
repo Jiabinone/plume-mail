@@ -278,10 +278,7 @@ struct OfflineQueueSectionView: View {
             let nextText: String
             if let ts = item.nextRetryTs {
                 let date = Date(timeIntervalSince1970: TimeInterval(ts))
-                let formatter = RelativeDateTimeFormatter()
-                formatter.locale = Locale(identifier: store.effectiveLocaleCode)
-                formatter.unitsStyle = .abbreviated
-                nextText = formatter.localizedString(for: date, relativeTo: Date())
+                nextText = PlumeRelativeTimeFormatter.string(for: date, localeCode: store.effectiveLocaleCode)
             } else {
                 nextText = "—"
             }

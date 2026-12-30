@@ -242,7 +242,7 @@ struct ReplyTemplatesPopover: View {
             )
         )
         .onHover { hovering in
-            withAnimation(PlumeMotion.hover) {
+            PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
                 hoveredTemplateId = hovering ? tpl.id : (hoveredTemplateId == tpl.id ? nil : hoveredTemplateId)
             }
         }

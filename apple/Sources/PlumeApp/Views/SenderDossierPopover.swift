@@ -10,6 +10,7 @@ struct SenderDossierPopover: View {
     let onDismiss: () -> Void
 
     @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
 
     @State private var profile: SenderProfile? = nil
@@ -351,7 +352,7 @@ struct SenderDossierPopover: View {
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .onHover { hovering in
-            withAnimation(PlumeMotion.hover) {
+            PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
                 hoveredRecentId = hovering ? msg.id : (hoveredRecentId == msg.id ? nil : hoveredRecentId)
             }
         }

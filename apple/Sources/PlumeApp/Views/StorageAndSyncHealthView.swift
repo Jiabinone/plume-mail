@@ -255,10 +255,7 @@ struct StorageAndSyncHealthView: View {
     }
 
     private func relativeTimeString(for date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: store.effectiveLocaleCode)
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        PlumeRelativeTimeFormatter.string(for: date, localeCode: store.effectiveLocaleCode)
     }
 
     // MARK: - Local Storage & Cache Card
@@ -411,7 +408,10 @@ struct StorageAndSyncHealthView: View {
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkTertiary)
             }
-            .animation(reduceMotion ? nil : PlumeMotion.snappy, value: store.storageActionFeedback)
+            .animation(
+                PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+                value: store.storageActionFeedback
+            )
         }
     }
 

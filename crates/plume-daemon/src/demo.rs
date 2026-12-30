@@ -89,11 +89,26 @@ async fn seed_demo_rules_if_empty(store: &Store, now: i64) -> Result<(), plume_s
     Ok(())
 }
 
+async fn seed_demo_vip_senders_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    let existing = store.list_sender_preferences().await?;
+    if existing.iter().any(|p| p.is_vip == Some(true)) {
+        return Ok(());
+    }
+    for addr in ["zhiyao.lin@studio.example.com", "alex.chen@gmail.com"] {
+        let _ = store.set_sender_vip(addr.to_owned(), true, now).await?;
+    }
+    Ok(())
+}
+
 pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     if !store.list_account_configs().await?.is_empty() {
         seed_demo_rules_if_empty(store, now).await?;
+        seed_demo_vip_senders_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -983,6 +998,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         .await;
 
     seed_demo_rules_if_empty(store, now).await?;
+    seed_demo_vip_senders_if_empty(store, now).await?;
 
     Ok(())
 }

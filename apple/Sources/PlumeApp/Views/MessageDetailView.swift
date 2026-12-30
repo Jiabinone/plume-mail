@@ -733,11 +733,52 @@ struct MessageDetailView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .center, spacing: 6) {
                         Text(detail.summary.from.displayLabel)
                             .plumeFont(PlumeTypography.cardTitle)
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
+
+                        let isVipSender = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
+                        Button {
+                            Task {
+                                await store.toggleSenderVip(
+                                    senderAddr: detail.summary.from.address,
+                                    displayName: detail.summary.from.displayLabel
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: isVipSender ? "crown.fill" : "crown")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                if isVipSender {
+                                    Text(store.l("vip.badge.short"))
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                            }
+                            .foregroundStyle(isVipSender ? palette.accentStar : palette.inkTertiary)
+                            .padding(.horizontal, isVipSender ? 6.5 : 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(
+                                    isVipSender
+                                        ? palette.accentStar.opacity(palette.isDark ? 0.18 : 0.14)
+                                        : palette.surfaceSubtle
+                                )
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isVipSender
+                                        ? palette.accentStar.opacity(palette.isDark ? 0.40 : 0.28)
+                                        : palette.borderSubtle,
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .focusEffectDisabled()
+                        .help(store.l(isVipSender ? "vip.button.remove_help" : "vip.button.add_help"))
+                        .accessibilityLabel(store.l(isVipSender ? "vip.action.remove" : "vip.action.add"))
 
                         Text("<\(detail.summary.from.address)>")
                             .plumeFont(PlumeTypography.caption)

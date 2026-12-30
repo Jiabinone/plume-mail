@@ -2035,9 +2035,24 @@ import PlumeClient
 @Test func triageModelsDecodeLegacyDefaultsAndEncodeSenderCategory() throws {
     // 1. MailCategory & InboxTriageFilter contracts
     #expect(MailCategory.allCases == [.primary, .promotions, .newsletters, .updates])
-    #expect(InboxTriageFilter.focused.rpcCategoryFilter == "focused")
+    #expect(InboxTriageFilter.allCases == [.primary, .vip, .updates, .newsletters, .promotions, .all])
+    #expect(InboxTriageFilter.primary.rpcCategoryFilter == "primary")
+    #expect(InboxTriageFilter.vip.rpcCategoryFilter == "vip")
+    #expect(InboxTriageFilter.updates.rpcCategoryFilter == "updates")
+    #expect(InboxTriageFilter.newsletters.rpcCategoryFilter == "newsletters")
+    #expect(InboxTriageFilter.promotions.rpcCategoryFilter == "promotions")
     #expect(InboxTriageFilter.all.rpcCategoryFilter == nil)
-    #expect(InboxTriageFilter.noise.rpcCategoryFilter == "noise")
+    #expect(InboxTriageFilter.from(raw: "vip") == .vip)
+    #expect(InboxTriageFilter.from(raw: "focused") == .primary)
+    #expect(InboxTriageFilter.from(raw: "noise") == .promotions)
+
+    let parsedOpts = PlumeLaunchOptions.parse(arguments: ["--inbox-tab", "vip"], environment: [:])
+    #expect(parsedOpts.inboxTab == .vip)
+
+    let vipSearch = SearchQueryParser.parse("is:vip invoice")
+    #expect(vipSearch.isVip == true)
+    #expect(vipSearch.toQueryString() == "is:vip invoice")
+    #expect(SearchQueryParser.extractChips(from: vipSearch).map(\.kind) == [.vip])
 
     // 2. MessageSummary legacy JSON (no category / category_source) defaults cleanly
     let legacySummaryJson = """
@@ -2403,30 +2418,47 @@ import PlumeClient
         makeSummary(id: "m-update", category: "updates"),
     ]
 
-    // Clean Unified Inbox + Noise filter: returns ONLY promotions & newsletters
+    // Clean Unified Inbox + Promotions filter: returns ONLY promotions (never newsletters)
     let allowed = InboxTriageFilter.noiseArchiveTargets(
         in: mixed,
         isUnifiedInbox: true,
-        activeFilter: .noise,
+        activeFilter: .promotions,
         isLoading: false,
         searchText: "   "
     )
-    #expect(allowed.map(\.id) == ["m-promo", "m-news"])
+    #expect(allowed.map(\.id) == ["m-promo"])
+
+    // Updates & Newsletters expose unread targets for Mark All Read
+    let unreadUpdates = InboxTriageFilter.markAllReadTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .updates,
+        isLoading: false,
+        searchText: ""
+    )
+    #expect(unreadUpdates.map(\.id) == ["m-update"])
 
     // Guard blocks when not in Unified Inbox
     #expect(InboxTriageFilter.noiseArchiveTargets(
         in: mixed,
         isUnifiedInbox: false,
-        activeFilter: .noise,
+        activeFilter: .promotions,
         isLoading: false,
         searchText: ""
     ).isEmpty)
 
-    // Guard blocks when filter is .focused or .all
+    // Guard blocks when filter is .primary, .newsletters, or .all
     #expect(InboxTriageFilter.noiseArchiveTargets(
         in: mixed,
         isUnifiedInbox: true,
-        activeFilter: .focused,
+        activeFilter: .primary,
+        isLoading: false,
+        searchText: ""
+    ).isEmpty)
+    #expect(InboxTriageFilter.noiseArchiveTargets(
+        in: mixed,
+        isUnifiedInbox: true,
+        activeFilter: .newsletters,
         isLoading: false,
         searchText: ""
     ).isEmpty)
@@ -2442,7 +2474,7 @@ import PlumeClient
     #expect(InboxTriageFilter.noiseArchiveTargets(
         in: mixed,
         isUnifiedInbox: true,
-        activeFilter: .noise,
+        activeFilter: .promotions,
         isLoading: true,
         searchText: ""
     ).isEmpty)
@@ -2451,16 +2483,16 @@ import PlumeClient
     #expect(InboxTriageFilter.noiseArchiveTargets(
         in: mixed,
         isUnifiedInbox: true,
-        activeFilter: .noise,
+        activeFilter: .promotions,
         isLoading: false,
         searchText: "invoice"
     ).isEmpty)
 
-    // Guard returns empty when no noise items are present
+    // Guard returns empty when no promotional items are present
     #expect(InboxTriageFilter.noiseArchiveTargets(
         in: focusedOnly,
         isUnifiedInbox: true,
-        activeFilter: .noise,
+        activeFilter: .promotions,
         isLoading: false,
         searchText: ""
     ).isEmpty)

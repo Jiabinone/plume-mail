@@ -1010,6 +1010,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
     public var engine: String?
     public var forceLightPaper: Bool?
     public var defaultCategory: MailCategory?
+    public var isVip: Bool?
     public var unsubscribedAtTs: Int64?
     public var updatedAtTs: Int64
 
@@ -1020,6 +1021,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         case engine
         case forceLightPaper = "force_light_paper"
         case defaultCategory = "default_category"
+        case isVip = "is_vip"
         case unsubscribedAtTs = "unsubscribed_at_ts"
         case updatedAtTs = "updated_at_ts"
     }
@@ -1031,6 +1033,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         engine: String? = nil,
         forceLightPaper: Bool? = nil,
         defaultCategory: MailCategory? = nil,
+        isVip: Bool? = nil,
         unsubscribedAtTs: Int64? = nil,
         updatedAtTs: Int64 = 0
     ) {
@@ -1040,6 +1043,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         self.engine = engine
         self.forceLightPaper = forceLightPaper
         self.defaultCategory = defaultCategory
+        self.isVip = isVip
         self.unsubscribedAtTs = unsubscribedAtTs
         self.updatedAtTs = updatedAtTs
     }
@@ -1052,6 +1056,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         self.engine = try c.decodeIfPresent(String.self, forKey: .engine)
         self.forceLightPaper = try c.decodeIfPresent(Bool.self, forKey: .forceLightPaper)
         self.defaultCategory = try c.decodeIfPresent(MailCategory.self, forKey: .defaultCategory)
+        self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip)
         self.unsubscribedAtTs = try c.decodeIfPresent(Int64.self, forKey: .unsubscribedAtTs)
         self.updatedAtTs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtTs) ?? 0
     }
@@ -1084,6 +1089,11 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
         } else {
             try c.encodeNil(forKey: .defaultCategory)
         }
+        if let isVip {
+            try c.encode(isVip, forKey: .isVip)
+        } else {
+            try c.encodeNil(forKey: .isVip)
+        }
         if let unsubscribedAtTs {
             try c.encode(unsubscribedAtTs, forKey: .unsubscribedAtTs)
         } else {
@@ -1098,6 +1108,7 @@ public struct SenderPreference: Codable, Sendable, Equatable, Identifiable {
             && engine == nil
             && forceLightPaper == nil
             && defaultCategory == nil
+            && isVip == nil
             && unsubscribedAtTs == nil
     }
 

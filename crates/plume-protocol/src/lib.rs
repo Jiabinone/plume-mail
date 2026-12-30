@@ -326,6 +326,12 @@ pub struct SenderPrefResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SenderVipSetParams {
+    pub sender_addr: String,
+    pub is_vip: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiMessageParams {
     pub message_id: MessageId,
     #[serde(default)]
@@ -937,6 +943,7 @@ mod tests {
             unsubscribe_url: None,
             unsubscribe_mailto: None,
             unsubscribe_one_click: false,
+            is_vip: false,
         };
         let res = AiClassifyMessageResult {
             message: summary,

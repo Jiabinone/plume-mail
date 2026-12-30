@@ -590,6 +590,19 @@ public actor PlumeAPIClient {
         return res.preference
     }
 
+    public func setSenderVip(senderAddr: String, isVip: Bool) async throws -> SenderPreference? {
+        struct P: Encodable, Sendable {
+            let sender_addr: String
+            let is_vip: Bool
+        }
+        struct Res: Decodable, Sendable { let preference: SenderPreference? }
+        let res: Res = try await call(
+            method: "senders.set_vip",
+            params: P(sender_addr: senderAddr, is_vip: isVip)
+        )
+        return res.preference
+    }
+
     public func deleteSenderPreference(senderAddr: String) async throws -> Bool {
         struct P: Encodable, Sendable { let sender_addr: String }
         struct Res: Decodable, Sendable { let deleted: Bool }

@@ -27,6 +27,9 @@ pub struct StructuredSearchQuery {
     /// Starred state filter (`is:starred` → `Some(true)`).
     #[serde(default)]
     pub is_starred: Option<bool>,
+    /// VIP sender filter (`is:vip` → `Some(true)`).
+    #[serde(default)]
+    pub is_vip: Option<bool>,
     /// Triage category filter (`category:primary|promotions|newsletters|updates`).
     #[serde(default)]
     pub category: Option<MailCategory>,
@@ -74,6 +77,7 @@ impl StructuredSearchQuery {
             || self.has_attachment.is_some()
             || self.is_read.is_some()
             || self.is_starred.is_some()
+            || self.is_vip.is_some()
             || self.category.is_some()
             || self.after_date.is_some()
             || self.after_ts.is_some()
@@ -157,6 +161,9 @@ impl StructuredSearchQuery {
         }
         if self.is_starred == Some(true) {
             parts.push("is:starred".to_owned());
+        }
+        if self.is_vip == Some(true) {
+            parts.push("is:vip".to_owned());
         }
         if let Some(category) = self.category {
             parts.push(format!("category:{}", category.as_str()));
@@ -478,6 +485,7 @@ pub fn parse_search_query(raw: &str) -> StructuredSearchQuery {
                         "unread" => out.is_read = Some(false),
                         "read" => out.is_read = Some(true),
                         "starred" => out.is_starred = Some(true),
+                        "vip" => out.is_vip = Some(true),
                         _ => out.text_terms.push(raw_tok),
                     },
                     "category" => {

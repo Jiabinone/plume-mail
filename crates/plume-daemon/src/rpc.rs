@@ -31,7 +31,8 @@ use plume_protocol::{
     MessageSetCategoryParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
     OAuthStartParams, OAuthStartResult, OutboxCancelParams, OutboxListParams, RpcRequest,
     RpcResponse, RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams,
-    SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams, SnoozeSetParams,
+    SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams, SenderVipSetParams,
+    SnoozeSetParams,
     SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
     SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
     TempAliasIdParams, TrustSenderParams, UpdateSettingsParams,
@@ -180,6 +181,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     temp_mail: 0,
                     subscriptions: 0,
                     attachments: 0,
+                    inbox_primary: 0,
+                    inbox_vip: 0,
+                    inbox_updates: 0,
                     inbox_promotions: 0,
                     inbox_newsletters: 0,
                 },
@@ -1721,6 +1725,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 has_engine,
                 has_force_light_paper,
                 has_default_category,
+                has_is_vip,
                 has_unsubscribed_at_ts,
             ) = match req.params.get("preference").and_then(Value::as_object) {
                 Some(obj) => (
@@ -1729,9 +1734,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     obj.contains_key("engine"),
                     obj.contains_key("force_light_paper"),
                     obj.contains_key("default_category"),
+                    obj.contains_key("is_vip"),
                     obj.contains_key("unsubscribed_at_ts"),
                 ),
-                None => (false, false, false, false, false, false),
+                None => (false, false, false, false, false, false, false),
             };
             let mut p: SenderPrefUpsertParams = match parse_params(req.params) {
                 Ok(v) => v,
@@ -1742,6 +1748,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 || !has_engine
                 || !has_force_light_paper
                 || !has_default_category
+                || !has_is_vip
                 || !has_unsubscribed_at_ts
             {
                 match state
@@ -1765,6 +1772,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         if !has_default_category {
                             p.preference.default_category = existing.default_category;
                         }
+                        if !has_is_vip {
+                            p.preference.is_vip = existing.is_vip;
+                        }
                         if !has_unsubscribed_at_ts {
                             p.preference.unsubscribed_at_ts = existing.unsubscribed_at_ts;
                         }
@@ -1774,6 +1784,27 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 }
             }
             match state.store.upsert_sender_preference(p.preference).await {
+                Ok(preference) => {
+                    emit_counts(state).await;
+                    RpcResponse::ok(
+                        id,
+                        serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
+                    )
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "senders.set_vip" => {
+            let p: SenderVipSetParams = match parse_params(req.params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .set_sender_vip(p.sender_addr, p.is_vip, now)
+                .await
+            {
                 Ok(preference) => {
                     emit_counts(state).await;
                     RpcResponse::ok(
@@ -3748,6 +3779,7 @@ pub(crate) async fn sync_folder_with_backend(
                 unsubscribe_url: unsub_info.https_url.clone(),
                 unsubscribe_mailto: unsub_info.mailto.clone(),
                 unsubscribe_one_click: unsub_info.one_click,
+                is_vip: false,
             })
         } else {
             None
@@ -5208,6 +5240,12 @@ pub(crate) fn summary_matches_structured_query(
         return false;
     }
 
+    if let Some(is_vip) = query.is_vip
+        && summary.is_vip != is_vip
+    {
+        return false;
+    }
+
     if let Some(category) = query.category
         && summary.category != category
     {
@@ -6640,6 +6678,7 @@ async fn handle_demo_simulate_incoming(
         unsubscribe_url: None,
         unsubscribe_mailto: None,
         unsubscribe_one_click: false,
+        is_vip: false,
     };
 
     let input = UpsertMessageInput {

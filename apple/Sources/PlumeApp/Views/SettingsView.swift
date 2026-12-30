@@ -1996,6 +1996,19 @@ private struct PrivacySettingsTab: View {
                     .truncationMode(.middle)
 
                 HStack(spacing: 5) {
+                    if pref.isVip == true {
+                        HStack(spacing: 3) {
+                            Image(systemName: "crown.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(store.l("settings.sender_prefs.badge.vip"))
+                                .plumeFont(PlumeTypography.timestamp)
+                        }
+                        .foregroundStyle(palette.accentStar)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(palette.accentStar.opacity(palette.isDark ? 0.18 : 0.14)))
+                    }
+
                     if pref.autoTranslate == true {
                         senderPrefBadge(
                             alwaysTranslateSummary(for: pref),

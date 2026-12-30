@@ -408,6 +408,26 @@ struct CommandPaletteView: View {
             },
         ]
         if let detail = store.selectedDetail {
+            let isVip = detail.summary.isVip || store.isSenderVip(address: detail.summary.from.address)
+            all.insert(
+                PaletteItem(
+                    id: "toggle-sender-vip",
+                    group: .action,
+                    title: store.l(isVip ? "palette.vip.remove_title" : "palette.vip.add_title"),
+                    subtitle: detail.summary.from.displayLabel,
+                    searchKeywords: "vip important sender crown star 重要 联系人 发件人",
+                    icon: isVip ? "crown.fill" : "crown",
+                    shortcut: nil
+                ) {
+                    Task {
+                        await store.toggleSenderVip(
+                            senderAddr: detail.summary.from.address,
+                            displayName: detail.summary.from.displayLabel
+                        )
+                    }
+                },
+                at: 1
+            )
             all.insert(
                 PaletteItem(
                     id: "forward-selected",
@@ -436,6 +456,25 @@ struct CommandPaletteView: View {
                     shortcut: nil
                 ) {
                     store.showEmptyTrashConfirm = true
+                }
+            )
+        }
+        for split in InboxTriageFilter.allCases {
+            let localized = split.localizedTitle(localeCode: store.effectiveLocaleCode)
+            let en = split.localizedTitle(localeCode: "en")
+            all.append(
+                PaletteItem(
+                    id: "split-\(split.id)",
+                    group: .view,
+                    title: localized,
+                    subtitle: store.lf("palette.split.subtitle", localized),
+                    searchKeywords: "split inbox tab \(localized) \(en) \(split.rawValue) 分栏 收件箱 主要 重要 通知 订阅 推广 全部 vip",
+                    icon: split.systemImage,
+                    shortcut: "⌃\(split.shortcutIndex)"
+                ) {
+                    store.selection = .smart(.unifiedInbox)
+                    store.clearSearch(reload: false)
+                    Task { await store.setInboxTriageFilter(split) }
                 }
             )
         }

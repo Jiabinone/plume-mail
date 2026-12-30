@@ -340,6 +340,8 @@ pub struct MessageSummary {
     pub unsubscribe_mailto: Option<String>,
     #[serde(default)]
     pub unsubscribe_one_click: bool,
+    #[serde(default)]
+    pub is_vip: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -754,6 +756,8 @@ pub struct SenderPreference {
     #[serde(default)]
     pub default_category: Option<MailCategory>,
     #[serde(default)]
+    pub is_vip: Option<bool>,
+    #[serde(default)]
     pub unsubscribed_at_ts: Option<i64>,
     #[serde(default)]
     pub updated_at_ts: i64,
@@ -766,6 +770,7 @@ impl SenderPreference {
             && self.engine.is_none()
             && self.force_light_paper.is_none()
             && self.default_category.is_none()
+            && self.is_vip.is_none()
             && self.unsubscribed_at_ts.is_none()
     }
 }
@@ -811,6 +816,12 @@ pub struct SmartFolderCounts {
     pub subscriptions: u64,
     #[serde(default)]
     pub attachments: u64,
+    #[serde(default)]
+    pub inbox_primary: u64,
+    #[serde(default)]
+    pub inbox_vip: u64,
+    #[serde(default)]
+    pub inbox_updates: u64,
     #[serde(default)]
     pub inbox_promotions: u64,
     #[serde(default)]
@@ -936,6 +947,7 @@ mod tests {
         }"#;
         let decoded: SenderPreference = serde_json::from_str(legacy_json).expect("decode legacy pref");
         assert_eq!(decoded.default_category, None);
+        assert_eq!(decoded.is_vip, None);
         assert_eq!(decoded.unsubscribed_at_ts, None);
         assert!(decoded.is_empty());
 
@@ -944,6 +956,12 @@ mod tests {
             ..decoded.clone()
         };
         assert!(!with_cat.is_empty());
+
+        let with_vip = SenderPreference {
+            is_vip: Some(true),
+            ..decoded.clone()
+        };
+        assert!(!with_vip.is_empty());
 
         let with_unsub = SenderPreference {
             unsubscribed_at_ts: Some(1_700_000_000),
@@ -968,6 +986,9 @@ mod tests {
         let decoded: SmartFolderCounts = serde_json::from_str(legacy_json).expect("decode legacy counts");
         assert_eq!(decoded.subscriptions, 0);
         assert_eq!(decoded.attachments, 0);
+        assert_eq!(decoded.inbox_primary, 0);
+        assert_eq!(decoded.inbox_vip, 0);
+        assert_eq!(decoded.inbox_updates, 0);
         assert_eq!(decoded.inbox_promotions, 0);
         assert_eq!(decoded.inbox_newsletters, 0);
         assert_eq!(

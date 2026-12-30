@@ -694,6 +694,12 @@ pub fn list_messages(
             "noise" => {
                 clauses.push("mail_category IN ('promotions', 'newsletters')".to_owned());
             }
+            "vip" => {
+                clauses.push(
+                    "EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(messages.from_addr)) AND sp.is_vip = 1)"
+                        .to_owned(),
+                );
+            }
             exact => {
                 bind_vals.push(rusqlite::types::Value::Text(exact.to_owned()));
                 clauses.push(format!("mail_category = ?{}", bind_vals.len()));
@@ -713,12 +719,14 @@ pub fn list_messages(
             "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
-                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                    is_vip
              FROM (
                  SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                         from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                         has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                         mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                        EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
                         ROW_NUMBER() OVER (
                             PARTITION BY account_id, COALESCE(NULLIF(message_id_header, ''), id)
                             ORDER BY CASE WHEN lower(folder_path) = 'inbox' THEN 0 ELSE 1 END, date_ts DESC
@@ -736,7 +744,8 @@ pub fn list_messages(
             "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
-                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
+                    mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
              FROM messages
              WHERE {}
              ORDER BY date_ts DESC
@@ -766,19 +775,20 @@ pub fn get_message_detail(
                     from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                     has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
                     mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip,
                     cc_json, in_reply_to, references_json,
                     auth_spf, auth_dkim, auth_dmarc, reply_to_addr
              FROM messages WHERE id = ?1",
             params![message_id.as_str()],
             |r| {
                 let summary = map_message_summary(r)?;
-                let cc_json: String = r.get(26)?;
-                let in_reply_to: Option<String> = r.get(27)?;
-                let refs_json: String = r.get(28)?;
-                let auth_spf: Option<String> = r.get(29)?;
-                let auth_dkim: Option<String> = r.get(30)?;
-                let auth_dmarc: Option<String> = r.get(31)?;
-                let reply_to_addr: Option<String> = r.get(32)?;
+                let cc_json: String = r.get(27)?;
+                let in_reply_to: Option<String> = r.get(28)?;
+                let refs_json: String = r.get(29)?;
+                let auth_spf: Option<String> = r.get(30)?;
+                let auth_dkim: Option<String> = r.get(31)?;
+                let auth_dmarc: Option<String> = r.get(32)?;
+                let reply_to_addr: Option<String> = r.get(33)?;
                 Ok((
                     summary,
                     cc_json,
@@ -900,7 +910,8 @@ pub fn get_thread(
         "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                 has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
-                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
+                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
          FROM messages WHERE thread_id = ?1 ORDER BY date_ts ASC",
     )?;
     let rows = stmt.query_map(params![thread_id], map_message_summary)?;
@@ -1018,6 +1029,19 @@ pub fn search_messages(
     if let Some(is_starred) = parsed.is_starred {
         clauses.push(format!("m.is_starred = {}", i32::from(is_starred)));
     }
+    if let Some(is_vip) = parsed.is_vip {
+        if is_vip {
+            clauses.push(
+                "EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1)"
+                    .to_owned(),
+            );
+        } else {
+            clauses.push(
+                "NOT EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1)"
+                    .to_owned(),
+            );
+        }
+    }
     if let Some(category) = parsed.category {
         bind_vals.push(rusqlite::types::Value::Text(category.as_str().to_owned()));
         clauses.push(format!("m.mail_category = ?{}", bind_vals.len()));
@@ -1077,7 +1101,8 @@ pub fn search_messages(
         "SELECT m.id, m.account_id, m.folder_path, m.uid, m.message_id_header, m.thread_id, m.subject,
                 m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
                 m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
-                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post
+                m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip
          {from_clause}
          WHERE {where_clause}
          ORDER BY m.date_ts DESC
@@ -1843,7 +1868,7 @@ pub fn set_message_category(
         if !normalized_sender.is_empty() {
             let existing_pref: Option<SenderPreference> = tx
                 .query_row(
-                    "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+                    "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts
                      FROM sender_preferences
                      WHERE sender_addr = ?1",
                     params![&normalized_sender],
@@ -1851,22 +1876,23 @@ pub fn set_message_category(
                 )
                 .optional()?;
 
-            let (auto_translate, display_mode, engine, force_light_paper, unsubscribed_at_ts) =
+            let (auto_translate, display_mode, engine, force_light_paper, is_vip, unsubscribed_at_ts) =
                 match existing_pref {
                     Some(p) => (
                         p.auto_translate.map(i64::from),
                         p.display_mode,
                         p.engine,
                         p.force_light_paper.map(i64::from),
+                        p.is_vip.map(i64::from),
                         p.unsubscribed_at_ts,
                     ),
-                    None => (None, None, None, None, None),
+                    None => (None, None, None, None, None, None),
                 };
 
             tx.execute(
                 "INSERT OR REPLACE INTO sender_preferences
-                 (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     &normalized_sender,
                     auto_translate,
@@ -1874,6 +1900,7 @@ pub fn set_message_category(
                     &engine,
                     force_light_paper,
                     cat_str,
+                    is_vip,
                     unsubscribed_at_ts,
                     now_ts,
                 ],
@@ -2931,6 +2958,7 @@ fn map_sender_preference(r: &Row<'_>) -> rusqlite::Result<SenderPreference> {
     let default_category = default_category_str
         .as_deref()
         .and_then(MailCategory::parse_loose);
+    let is_vip: Option<i64> = r.get(6)?;
     Ok(SenderPreference {
         sender_addr: r.get(0)?,
         auto_translate: auto_translate.map(|v| v != 0),
@@ -2938,8 +2966,9 @@ fn map_sender_preference(r: &Row<'_>) -> rusqlite::Result<SenderPreference> {
         engine: r.get(3)?,
         force_light_paper: force_light_paper.map(|v| v != 0),
         default_category,
-        unsubscribed_at_ts: r.get(6)?,
-        updated_at_ts: r.get(7)?,
+        is_vip: is_vip.map(|v| v != 0),
+        unsubscribed_at_ts: r.get(7)?,
+        updated_at_ts: r.get(8)?,
     })
 }
 
@@ -2953,7 +2982,7 @@ pub fn get_sender_preference(
     }
     let res = conn
         .query_row(
-            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts
              FROM sender_preferences
              WHERE sender_addr = ?1",
             params![normalized],
@@ -2965,9 +2994,9 @@ pub fn get_sender_preference(
 
 pub fn list_sender_preferences(conn: &mut Connection) -> StoreResult<Vec<SenderPreference>> {
     let mut stmt = conn.prepare(
-        "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+        "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts
          FROM sender_preferences
-         ORDER BY updated_at_ts DESC, sender_addr ASC",
+         ORDER BY COALESCE(is_vip, 0) DESC, updated_at_ts DESC, sender_addr ASC",
     )?;
     let rows = stmt.query_map([], map_sender_preference)?;
     let mut out = Vec::new();
@@ -3007,6 +3036,7 @@ pub fn upsert_sender_preference(
         engine,
         force_light_paper: pref.force_light_paper,
         default_category: pref.default_category,
+        is_vip: pref.is_vip.filter(|v| *v),
         unsubscribed_at_ts: pref.unsubscribed_at_ts,
         updated_at_ts: now_unix(),
     };
@@ -3021,8 +3051,8 @@ pub fn upsert_sender_preference(
 
     conn.execute(
         "INSERT OR REPLACE INTO sender_preferences
-         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             &normalized_pref.sender_addr,
             normalized_pref.auto_translate.map(i64::from),
@@ -3030,11 +3060,101 @@ pub fn upsert_sender_preference(
             &normalized_pref.engine,
             normalized_pref.force_light_paper.map(i64::from),
             normalized_pref.default_category.map(MailCategory::as_str),
+            normalized_pref.is_vip.map(i64::from),
             normalized_pref.unsubscribed_at_ts,
             normalized_pref.updated_at_ts,
         ],
     )?;
     Ok(Some(normalized_pref))
+}
+
+pub fn set_sender_vip(
+    conn: &mut Connection,
+    sender_addr: &str,
+    is_vip: bool,
+    now_ts: i64,
+) -> StoreResult<Option<SenderPreference>> {
+    let normalized = normalize_sender_addr(sender_addr);
+    if normalized.is_empty() {
+        return Err(StoreError::InvalidState(
+            "sender_addr must not be empty".to_owned(),
+        ));
+    }
+
+    let tx = conn.transaction()?;
+    let existing: Option<SenderPreference> = tx
+        .query_row(
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts
+             FROM sender_preferences
+             WHERE sender_addr = ?1",
+            params![&normalized],
+            map_sender_preference,
+        )
+        .optional()?;
+
+    let mut updated = match existing {
+        Some(p) => p,
+        None => SenderPreference {
+            sender_addr: normalized.clone(),
+            auto_translate: None,
+            display_mode: None,
+            engine: None,
+            force_light_paper: None,
+            default_category: None,
+            is_vip: None,
+            unsubscribed_at_ts: None,
+            updated_at_ts: now_ts,
+        },
+    };
+
+    updated.is_vip = is_vip.then_some(true);
+    updated.updated_at_ts = now_ts;
+
+    if is_vip {
+        if matches!(
+            updated.default_category,
+            Some(MailCategory::Promotions | MailCategory::Newsletters)
+        ) {
+            updated.default_category = Some(MailCategory::Primary);
+        }
+        tx.execute(
+            "UPDATE messages
+             SET mail_category = 'primary', category_source = 'sender_pref'
+             WHERE lower(trim(from_addr)) = ?1
+               AND mail_category IN ('promotions', 'newsletters')
+               AND (category_source IS NULL OR category_source != 'manual')",
+            params![&normalized],
+        )?;
+    }
+
+    let result = if updated.is_empty() {
+        tx.execute(
+            "DELETE FROM sender_preferences WHERE sender_addr = ?1",
+            params![&normalized],
+        )?;
+        None
+    } else {
+        tx.execute(
+            "INSERT OR REPLACE INTO sender_preferences
+             (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                &updated.sender_addr,
+                updated.auto_translate.map(i64::from),
+                &updated.display_mode,
+                &updated.engine,
+                updated.force_light_paper.map(i64::from),
+                updated.default_category.map(MailCategory::as_str),
+                updated.is_vip.map(i64::from),
+                updated.unsubscribed_at_ts,
+                updated.updated_at_ts,
+            ],
+        )?;
+        Some(updated)
+    };
+
+    tx.commit()?;
+    Ok(result)
 }
 
 pub fn delete_sender_preference(conn: &mut Connection, sender_addr: &str) -> StoreResult<bool> {
@@ -3304,6 +3424,31 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
         deduped_visible_attachments_cte()
     );
     let attachments = q(&attachments_sql)?;
+    let inbox_primary = q(
+        "SELECT COUNT(*) FROM messages
+         WHERE lower(folder_path) = 'inbox'
+           AND snooze_until_ts IS NULL
+           AND is_draft = 0
+           AND mail_category = 'primary'",
+    )?;
+    let inbox_vip = q(
+        "SELECT COUNT(*) FROM messages
+         WHERE lower(folder_path) = 'inbox'
+           AND snooze_until_ts IS NULL
+           AND is_draft = 0
+           AND EXISTS (
+               SELECT 1 FROM sender_preferences sp
+               WHERE sp.sender_addr = lower(trim(messages.from_addr))
+                 AND sp.is_vip = 1
+           )",
+    )?;
+    let inbox_updates = q(
+        "SELECT COUNT(*) FROM messages
+         WHERE lower(folder_path) = 'inbox'
+           AND snooze_until_ts IS NULL
+           AND is_draft = 0
+           AND mail_category = 'updates'",
+    )?;
     let inbox_promotions = q(
         "SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
@@ -3333,6 +3478,9 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
             temp_mail,
             subscriptions,
             attachments,
+            inbox_primary,
+            inbox_vip,
+            inbox_updates,
             inbox_promotions,
             inbox_newsletters,
         },
@@ -3507,7 +3655,7 @@ pub fn mark_sender_unsubscribed(
     let tx = conn.transaction()?;
     let existing: Option<SenderPreference> = tx
         .query_row(
-            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts
+            "SELECT sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts
              FROM sender_preferences
              WHERE sender_addr = ?1",
             params![&normalized],
@@ -3531,6 +3679,7 @@ pub fn mark_sender_unsubscribed(
             engine: None,
             force_light_paper: None,
             default_category: also_route_promotions.then_some(MailCategory::Promotions),
+            is_vip: None,
             unsubscribed_at_ts: Some(now_ts),
             updated_at_ts: now_ts,
         },
@@ -3538,8 +3687,8 @@ pub fn mark_sender_unsubscribed(
 
     tx.execute(
         "INSERT OR REPLACE INTO sender_preferences
-         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, unsubscribed_at_ts, updated_at_ts)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (sender_addr, auto_translate, display_mode, engine, force_light_paper, default_category, is_vip, unsubscribed_at_ts, updated_at_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             &updated.sender_addr,
             updated.auto_translate.map(i64::from),
@@ -3547,6 +3696,7 @@ pub fn mark_sender_unsubscribed(
             &updated.engine,
             updated.force_light_paper.map(i64::from),
             updated.default_category.map(MailCategory::as_str),
+            updated.is_vip.map(i64::from),
             updated.unsubscribed_at_ts,
             updated.updated_at_ts,
         ],
@@ -3895,6 +4045,7 @@ fn load_inbox_rule_candidates(
                 m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
                 m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
                 m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip,
                 COALESCE(b.text_body, '')
          FROM messages m
          LEFT JOIN message_bodies b
@@ -3920,7 +4071,7 @@ fn load_inbox_rule_candidates(
 
     let map_row = |r: &Row<'_>| -> rusqlite::Result<RuleCandidateRow> {
         let summary = map_message_summary(r)?;
-        let text_body: String = r.get(26)?;
+        let text_body: String = r.get(27)?;
         Ok(RuleCandidateRow { summary, text_body })
     };
 
@@ -4413,6 +4564,7 @@ pub fn apply_enabled_rules_to_message(
                     m.from_name, m.from_addr, m.to_json, m.date_ts, m.snippet, m.is_read, m.is_starred, m.is_draft,
                     m.has_attachments, m.needs_reply, m.snooze_until_ts, m.follow_up_at_ts, m.otp_code, m.otp_service,
                     m.mail_category, m.category_source, m.list_unsubscribe_url, m.list_unsubscribe_mailto, m.list_unsubscribe_post,
+                    EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(m.from_addr)) AND sp.is_vip = 1) AS is_vip,
                     COALESCE(b.text_body, '')
              FROM messages m
              LEFT JOIN message_bodies b
@@ -4422,7 +4574,7 @@ pub fn apply_enabled_rules_to_message(
             params![message_id.as_str()],
             |r| {
                 let summary = map_message_summary(r)?;
-                let text_body: String = r.get(26)?;
+                let text_body: String = r.get(27)?;
                 Ok(RuleCandidateRow { summary, text_body })
             },
         )
@@ -4536,7 +4688,8 @@ pub fn get_message_summary(
         "SELECT id, account_id, folder_path, uid, message_id_header, thread_id, subject,
                 from_name, from_addr, to_json, date_ts, snippet, is_read, is_starred, is_draft,
                 has_attachments, needs_reply, snooze_until_ts, follow_up_at_ts, otp_code, otp_service,
-                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post
+                mail_category, category_source, list_unsubscribe_url, list_unsubscribe_mailto, list_unsubscribe_post,
+                EXISTS (SELECT 1 FROM sender_preferences sp WHERE sp.sender_addr = lower(trim(from_addr)) AND sp.is_vip = 1) AS is_vip
          FROM messages WHERE id = ?1",
         params![message_id.as_str()],
         map_message_summary,
@@ -4583,6 +4736,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
     let unsubscribe_mailto: Option<String> = r.get(24)?;
     let unsubscribe_one_click =
         unsubscribe_url.is_some() && r.get::<_, i32>(25).unwrap_or(0) != 0;
+    let is_vip = r.get::<_, i32>(26).unwrap_or(0) != 0;
     Ok(MessageSummary {
         id: MessageId::new(r.get::<_, String>(0)?),
         account_id: AccountId::new(r.get::<_, String>(1)?),
@@ -4612,6 +4766,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         unsubscribe_url,
         unsubscribe_mailto,
         unsubscribe_one_click,
+        is_vip,
     })
 }
 
@@ -5434,6 +5589,7 @@ mod tests {
                 engine: None,
                 force_light_paper: None,
                 default_category: Some(plume_core::MailCategory::Primary),
+                is_vip: None,
                 unsubscribed_at_ts: None,
                 updated_at_ts: 0,
             })
@@ -5699,6 +5855,7 @@ mod tests {
                 engine: Some("ai".to_owned()),
                 force_light_paper: Some(true),
                 default_category: None,
+                is_vip: None,
                 unsubscribed_at_ts: None,
                 updated_at_ts: 1000,
             })
@@ -6062,6 +6219,7 @@ mod tests {
                 engine: None,
                 force_light_paper: Some(true),
                 default_category: None,
+                is_vip: None,
                 unsubscribed_at_ts: None,
                 updated_at_ts: now - 500,
             })

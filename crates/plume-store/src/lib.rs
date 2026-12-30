@@ -542,6 +542,16 @@ impl Store {
             .await
     }
 
+    pub async fn set_sender_vip(
+        &self,
+        sender_addr: String,
+        is_vip: bool,
+        now_ts: i64,
+    ) -> StoreResult<Option<SenderPreference>> {
+        self.exec(move |conn| ops::set_sender_vip(conn, &sender_addr, is_vip, now_ts))
+            .await
+    }
+
     pub async fn delete_sender_preference(&self, sender_addr: String) -> StoreResult<bool> {
         self.exec(move |conn| ops::delete_sender_preference(conn, &sender_addr))
             .await

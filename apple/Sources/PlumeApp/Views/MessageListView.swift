@@ -8,6 +8,8 @@ struct MessageListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @FocusState private var isSearchFocused: Bool
+    @Namespace private var splitInboxNamespace
+    @State private var hoveredSplitTab: InboxTriageFilter? = nil
     @State private var showQuickFilterPopover: Bool = false
     @State private var quickFilterFromDraft: String = ""
 
@@ -158,7 +160,24 @@ struct MessageListView: View {
             }
 
             // Compact filter & metadata row
-            HStack(spacing: PlumeMetrics.space2) {
+            let showArchiveAllPromos = !InboxTriageFilter.noiseArchiveTargets(
+                in: store.messages,
+                isUnifiedInbox: store.selection == .smart(.unifiedInbox),
+                activeFilter: store.inboxTriageFilter,
+                isLoading: store.isLoadingMessages,
+                searchText: store.searchText
+            ).isEmpty
+            let showMarkAllRead = !InboxTriageFilter.markAllReadTargets(
+                in: store.messages,
+                isUnifiedInbox: store.selection == .smart(.unifiedInbox),
+                activeFilter: store.inboxTriageFilter,
+                isLoading: store.isLoadingMessages,
+                searchText: store.searchText
+            ).isEmpty
+            let showEmptyTrash = store.isViewingTrash && !store.messages.isEmpty
+            let showTrailingBatchAction = showArchiveAllPromos || showMarkAllRead || showEmptyTrash
+
+            HStack(spacing: 6) {
                 unreadFilterPill
 
                 quickFilterMenuButton
@@ -169,17 +188,15 @@ struct MessageListView: View {
 
                 Spacer(minLength: PlumeMetrics.space1)
 
-                if !InboxTriageFilter.noiseArchiveTargets(
-                    in: store.messages,
-                    isUnifiedInbox: store.selection == .smart(.unifiedInbox),
-                    activeFilter: store.inboxTriageFilter,
-                    isLoading: store.isLoadingMessages,
-                    searchText: store.searchText
-                ).isEmpty {
+                if showArchiveAllPromos {
                     archiveAllNoisePill
                 }
 
-                if store.isViewingTrash && !store.messages.isEmpty {
+                if showMarkAllRead {
+                    markAllReadPill
+                }
+
+                if showEmptyTrash {
                     Button(role: .destructive) {
                         store.showEmptyTrashConfirm = true
                     } label: {
@@ -203,11 +220,16 @@ struct MessageListView: View {
                         )
                     }
                     .buttonStyle(PlumePressButtonStyle())
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(store.lf("list.item_count", Int64(visibleItemCount)))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
+                if !showTrailingBatchAction {
+                    Text(store.lf("list.item_count", Int64(visibleItemCount)))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
         .padding(.horizontal, PlumeMetrics.space3)
@@ -215,59 +237,107 @@ struct MessageListView: View {
         .padding(.bottom, PlumeMetrics.space2)
     }
 
+    private func splitTabAccentColor(for filter: InboxTriageFilter) -> Color {
+        switch filter {
+        case .primary: palette.accentPrimary
+        case .vip: palette.accentStar
+        case .updates: palette.accentOtp
+        case .newsletters: palette.accentAi
+        case .promotions: palette.accentWarning
+        case .all: palette.inkPrimary
+        }
+    }
+
     private var inboxTriageFilterBar: some View {
         HStack(spacing: 2) {
             ForEach(InboxTriageFilter.allCases) { filter in
                 let isActive = store.inboxTriageFilter == filter
-                let noiseCount = store.smartCounts.inboxNoiseCount
+                let isHovered = hoveredSplitTab == filter
+                let count = filter.count(from: store.smartCounts)
+                let tint = splitTabAccentColor(for: filter)
+                let title = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
+
                 Button {
                     Task { await store.setInboxTriageFilter(filter) }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(filter.localizedTitle(localeCode: store.effectiveLocaleCode))
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(isActive ? .semibold : .medium)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: isActive ? 4 : 2.5) {
+                        Image(systemName: isActive ? filter.activeSystemImage : filter.systemImage)
+                            .font(.system(size: isActive ? 10.5 : 11, weight: isActive ? .semibold : .medium))
+                            .foregroundStyle(
+                                isActive
+                                    ? tint
+                                    : (isHovered ? palette.inkPrimary : palette.inkSecondary)
+                            )
 
-                        if filter == .noise && noiseCount > 0 {
-                            Text("\(noiseCount)")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        if isActive {
+                            Text(title)
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+
+                        if count > 0 && filter != .all {
+                            Text(count > 99 ? "99+" : "\(count)")
+                                .font(.system(size: isActive ? 9.5 : 9, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                                .foregroundStyle(isActive ? palette.accentPrimary : palette.inkTertiary)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule().fill(
-                                        isActive
-                                            ? palette.accentPrimarySoft
-                                            : palette.surfaceCard.opacity(palette.isDark ? 0.75 : 0.9)
-                                    )
+                                .foregroundStyle(
+                                    isActive
+                                        ? tint
+                                        : (isHovered ? palette.inkSecondary : palette.inkTertiary)
                                 )
+                                .padding(.horizontal, isActive ? 4.5 : 2.5)
+                                .padding(.vertical, 0.5)
+                                .background {
+                                    if isActive {
+                                        Capsule().fill(tint.opacity(palette.isDark ? 0.18 : 0.13))
+                                    }
+                                }
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    .foregroundStyle(isActive ? palette.inkPrimary : palette.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        Capsule().fill(isActive ? palette.surfaceCardElevated : .clear)
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isActive
-                                ? (palette.increasedContrast ? palette.borderStrong : palette.borderSubtle)
-                                : .clear,
-                            lineWidth: 0.75
-                        )
-                    )
+                    .frame(maxWidth: isActive ? nil : .infinity, minHeight: 22)
+                    .padding(.horizontal, isActive ? 9 : 4)
+                    .padding(.vertical, 2.5)
+                    .background {
+                        if isActive {
+                            Capsule()
+                                .fill(palette.surfaceCardElevated)
+                                .overlay(
+                                    Capsule().fill(tint.opacity(palette.isDark ? 0.10 : 0.06))
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        tint.opacity(palette.isDark ? 0.34 : 0.22),
+                                        lineWidth: 0.75
+                                    )
+                                )
+                                .matchedGeometryEffect(id: "activeInboxSplitTab", in: splitInboxNamespace)
+                        } else if isHovered {
+                            Capsule().fill(palette.surfaceHover)
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(PlumePressButtonStyle())
-                .layoutPriority(filter == .noise ? 1 : 0)
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+                .focusEffectDisabled()
+                .layoutPriority(isActive ? 2 : 0)
+                .onHover { hovering in
+                    hoveredSplitTab = hovering ? filter : (hoveredSplitTab == filter ? nil : hoveredSplitTab)
+                }
+                .help(
+                    store.lf(
+                        "triage.filter.tooltip",
+                        title,
+                        Int64(count),
+                        Int64(filter.shortcutIndex)
+                    )
+                )
+                .accessibilityLabel(title)
             }
         }
-        .padding(2)
+        .padding(2.5)
         .background(Capsule().fill(palette.surfaceSubtle))
         .overlay(
             Capsule().strokeBorder(
@@ -276,9 +346,37 @@ struct MessageListView: View {
             )
         )
         .animation(
-            PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
+            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
             value: store.inboxTriageFilter
         )
+    }
+
+    private var markAllReadPill: some View {
+        Button {
+            Task { await store.markAllCurrentTabRead() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "envelope.open")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(store.l("triage.action.mark_all_read"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.accentPrimary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(palette.accentPrimarySoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.24),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var archiveAllNoisePill: some View {
@@ -305,6 +403,8 @@ struct MessageListView: View {
             )
         }
         .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var unreadFilterPill: some View {
@@ -338,6 +438,7 @@ struct MessageListView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var aiSearchParseButton: some View {
@@ -461,6 +562,7 @@ struct MessageListView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
         .help(store.l("search.filter.menu_help"))
         .popover(isPresented: $showQuickFilterPopover, arrowEdge: .bottom) {
             quickFilterPopoverContent
@@ -482,6 +584,13 @@ struct MessageListView: View {
                     title: store.l("search.filter.quick.starred")
                 ) {
                     store.applySearchChip(SearchFilterChip(kind: .starred, value: "true"))
+                    showQuickFilterPopover = false
+                }
+                quickFilterRowButton(
+                    icon: "crown.fill",
+                    title: store.l("search.filter.quick.vip")
+                ) {
+                    store.applySearchChip(SearchFilterChip(kind: .vip, value: "true"))
                     showQuickFilterPopover = false
                 }
                 quickFilterRowButton(
@@ -720,6 +829,22 @@ struct MessageListView: View {
                 actionTitle: nil,
                 action: nil
             )
+        case .smart(.unifiedInbox) where store.inboxTriageFilter != .all:
+            let filter = store.inboxTriageFilter
+            let filterTitle = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
+            return PlumeListEmptyState(
+                systemImage: filter.systemImage,
+                title: store.lf("triage.filter.empty.title", filterTitle),
+                subtitle: store.l(
+                    filter == .vip
+                        ? "triage.filter.empty.vip_description"
+                        : "triage.filter.empty.description"
+                ),
+                actionTitle: store.l("triage.filter.empty.show_all"),
+                action: {
+                    Task { await store.setInboxTriageFilter(.all) }
+                }
+            )
         default:
             return PlumeListEmptyState(
                 systemImage: "tray",
@@ -884,6 +1009,46 @@ struct MessageListView: View {
                             )
                         }
                         if contextTargets.count == 1 {
+                            let isVip = msg.isVip || store.isSenderVip(address: msg.from.address)
+                            Button {
+                                Task {
+                                    await store.toggleSenderVip(
+                                        senderAddr: msg.from.address,
+                                        displayName: msg.from.displayLabel
+                                    )
+                                }
+                            } label: {
+                                Label(
+                                    store.l(isVip ? "vip.action.remove" : "vip.action.add"),
+                                    systemImage: isVip ? "crown.fill" : "crown"
+                                )
+                            }
+                            if !msg.isDraft {
+                                Menu {
+                                    ForEach(MailCategory.allCases) { category in
+                                        Button {
+                                            Task {
+                                                await store.setMessageCategory(
+                                                    messageId: msg.id,
+                                                    category: category,
+                                                    applyToSender: true
+                                                )
+                                            }
+                                        } label: {
+                                            if msg.category == category {
+                                                Label(
+                                                    category.localizedTitle(localeCode: store.effectiveLocaleCode),
+                                                    systemImage: "checkmark"
+                                                )
+                                            } else {
+                                                Text(category.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Label(store.l("triage.context.move_to"), systemImage: "tray.2")
+                                }
+                            }
                             if msg.snoozeUntilTs != nil {
                                 Button {
                                     Task { await store.unsnoozeMessage(msg) }
@@ -1277,7 +1442,12 @@ private struct MessageRowView: View {
 
             // 3-step editorial typography stack
             VStack(alignment: .leading, spacing: contentSpacing) {
-                HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 5) {
+                    if message.isVip {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accentStar)
+                    }
                     Text(message.from.displayLabel)
                         .plumeFont(message.isRead ? PlumeTypography.rowSenderRead : PlumeTypography.rowSenderUnread)
                         .foregroundStyle(message.isRead ? palette.inkSecondary : palette.inkPrimary)
@@ -1898,7 +2068,7 @@ private struct SearchFilterChipView: View {
                     textEditorRow(placeholder: store.l("search.chip.edit.placeholder.account"))
                 }
 
-            case .hasAttachment, .starred:
+            case .hasAttachment, .starred, .vip:
                 Button(role: .destructive) {
                     store.removeSearchChip(chip)
                     showEditPopover = false

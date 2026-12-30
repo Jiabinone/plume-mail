@@ -157,6 +157,8 @@ struct AiParsedSearchDraft {
     #[serde(default)]
     is_starred: Option<bool>,
     #[serde(default)]
+    is_vip: Option<bool>,
+    #[serde(default)]
     category: Option<String>,
     #[serde(default, alias = "after")]
     after_date: Option<String>,
@@ -1698,12 +1700,13 @@ impl AiClient {
 
         let system = format!(
             "You are a deterministic email search query compiler for Plume Mail. Translate the user's natural-language search sentence into a single strict JSON object matching:\n\
-             {{\"from\":[],\"to\":[],\"has_attachment\":null,\"is_read\":null,\"is_starred\":null,\"category\":null,\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":[],\"explanation\":\"...\"}}\n\
+             {{\"from\":[],\"to\":[],\"has_attachment\":null,\"is_read\":null,\"is_starred\":null,\"is_vip\":null,\"category\":null,\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":[],\"explanation\":\"...\"}}\n\
              STRICT SCHEMA RULES:\n\
              - from / to: arrays of sender or recipient names, domains, or email addresses.\n\
              - has_attachment: true or null (use null if not requested).\n\
              - is_read: false for unread, true for read, or null if unspecified.\n\
              - is_starred: true or null (use null if not requested).\n\
+             - is_vip: true or null (use true when asking for VIP or important-contact emails, else null).\n\
              - category: ONLY one of \"primary\", \"promotions\", \"newsletters\", \"updates\", or null.\n\
              - after_date / before_date: inclusive UTC calendar dates formatted as \"YYYY-MM-DD\", or null. Resolve relative dates (today, yesterday, last week, this month) against the provided Today (UTC) date.\n\
              - account: account display name, email, or id from Available accounts if the user scoped the search to a specific account, otherwise null.\n\
@@ -1744,6 +1747,7 @@ impl AiClient {
             has_attachment: draft.has_attachment.filter(|&v| v),
             is_read: draft.is_read,
             is_starred: draft.is_starred.filter(|&v| v),
+            is_vip: draft.is_vip.filter(|&v| v),
             category,
             after_date: draft.after_date,
             after_ts: None,

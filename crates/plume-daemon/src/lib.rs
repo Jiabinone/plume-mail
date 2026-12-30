@@ -7183,6 +7183,7 @@ mod tests {
             unsubscribe_url: None,
             unsubscribe_mailto: None,
             unsubscribe_one_click: false,
+            is_vip: false,
         };
 
         let q_match = plume_core::parse_search_query(

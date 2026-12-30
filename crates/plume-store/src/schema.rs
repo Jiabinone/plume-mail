@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS sender_preferences (
     engine TEXT,
     force_light_paper INTEGER,
     default_category TEXT,
+    is_vip INTEGER,
     unsubscribed_at_ts INTEGER,
     updated_at_ts INTEGER NOT NULL
 );
@@ -244,6 +245,12 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     if !has_column(conn, "sender_preferences", "default_category")? {
         conn.execute(
             "ALTER TABLE sender_preferences ADD COLUMN default_category TEXT",
+            [],
+        )?;
+    }
+    if !has_column(conn, "sender_preferences", "is_vip")? {
+        conn.execute(
+            "ALTER TABLE sender_preferences ADD COLUMN is_vip INTEGER",
             [],
         )?;
     }

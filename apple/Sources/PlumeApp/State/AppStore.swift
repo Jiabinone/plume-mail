@@ -282,7 +282,7 @@ final class AppStore {
     var searchText: String = ""
     var remoteSearch: Bool = false
     var unreadOnly: Bool = false
-    var inboxTriageFilter: InboxTriageFilter = .focused
+    var inboxTriageFilter: InboxTriageFilter = .primary
     var isClassifyingMessage: Bool = false
     var isLoadingMessages: Bool = false
     var aiSearchExplanation: String? = nil
@@ -500,6 +500,9 @@ final class AppStore {
         self.launchSelectMessageId = launchOptions.selectMessageId
         if let sf = launchOptions.smartFolder {
             self.selection = .smart(sf)
+        }
+        if let tab = launchOptions.inboxTab {
+            self.inboxTriageFilter = tab
         }
         if let tabRaw = launchOptions.openSettingsTab, let tab = SettingsTab(rawValue: tabRaw) {
             self.selectedSettingsTab = tab
@@ -2278,6 +2281,80 @@ final class AppStore {
         await archiveMessages(noiseTargets)
     }
 
+    func markAllCurrentTabRead() async {
+        let targets = InboxTriageFilter.markAllReadTargets(
+            in: messages,
+            isUnifiedInbox: selection == .smart(.unifiedInbox),
+            activeFilter: inboxTriageFilter,
+            isLoading: isLoadingMessages,
+            searchText: searchText
+        )
+        guard !targets.isEmpty else {
+            return
+        }
+        await setMessagesRead(targets, isRead: true)
+    }
+
+    func isSenderVip(address: String) -> Bool {
+        senderPreference(for: address)?.isVip == true
+    }
+
+    private func applyLocalVipFlag(senderNorm: String, isVip: Bool) {
+        for idx in messages.indices where SenderPreference.normalizedAddress(messages[idx].from.address) == senderNorm {
+            messages[idx].isVip = isVip
+        }
+        if var detail = selectedDetail,
+           SenderPreference.normalizedAddress(detail.summary.from.address) == senderNorm {
+            detail.summary.isVip = isVip
+            selectedDetail = detail
+        }
+    }
+
+    func toggleSenderVip(senderAddr: String, displayName: String? = nil) async {
+        let norm = SenderPreference.normalizedAddress(senderAddr)
+        guard !norm.isEmpty else { return }
+
+        let currentlyVip = isSenderVip(address: norm)
+            || messages.contains { SenderPreference.normalizedAddress($0.from.address) == norm && $0.isVip }
+            || (selectedDetail.map {
+                SenderPreference.normalizedAddress($0.summary.from.address) == norm && $0.summary.isVip
+            } ?? false)
+        let nextVip = !currentlyVip
+
+        let seq = (senderPrefMutationSeq[norm] ?? 0) + 1
+        senderPrefMutationSeq[norm] = seq
+
+        let previous = senderPreferencesByAddress[norm]
+        var optimistic = previous ?? SenderPreference(senderAddr: norm)
+        optimistic.senderAddr = norm
+        optimistic.isVip = nextVip ? true : nil
+        upsertLocalSenderPreference(optimistic.isEmpty ? nil : optimistic, forNormalizedAddress: norm)
+        applyLocalVipFlag(senderNorm: norm, isVip: nextVip)
+
+        let label = (displayName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? senderAddr
+        showActionToast(
+            nextVip
+                ? lf("toast.vip_added", label)
+                : lf("toast.vip_removed", label)
+        )
+
+        do {
+            let persisted = try await client.setSenderVip(senderAddr: norm, isVip: nextVip)
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(persisted, forNormalizedAddress: norm)
+            applyLocalVipFlag(senderNorm: norm, isVip: persisted?.isVip == true)
+            await refreshCounts()
+            if selection == .smart(.unifiedInbox) && inboxTriageFilter != .all {
+                await loadMessages()
+            }
+        } catch {
+            guard senderPrefMutationSeq[norm] == seq else { return }
+            upsertLocalSenderPreference(previous, forNormalizedAddress: norm)
+            applyLocalVipFlag(senderNorm: norm, isVip: previous?.isVip == true)
+            showError(error.localizedDescription)
+        }
+    }
+
     func moveToInbox(_ msg: MessageSummary) async {
         await moveMessagesToInbox([msg])
     }
@@ -2621,10 +2698,14 @@ final class AppStore {
         do {
             _ = try await client.deleteSenderPreference(senderAddr: norm)
             guard senderPrefMutationSeq[norm] == seq else { return }
+            applyLocalVipFlag(senderNorm: norm, isVip: false)
             showActionToast(l("toast.sender_pref_reset"))
             async let countsTask: Void = refreshCounts()
             async let subsTask: Void = loadSubscriptions()
             _ = await (countsTask, subsTask)
+            if selection == .smart(.unifiedInbox) && inboxTriageFilter == .vip {
+                await loadMessages()
+            }
         } catch {
             guard senderPrefMutationSeq[norm] == seq else { return }
             upsertLocalSenderPreference(previous, forNormalizedAddress: norm)

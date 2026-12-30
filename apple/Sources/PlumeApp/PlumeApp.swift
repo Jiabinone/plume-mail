@@ -230,6 +230,18 @@ struct PlumeMailApp: App {
                     store.selectSidebar(.smart(.tempMail))
                 }
                 .keyboardShortcut("5", modifiers: .command)
+
+                Divider()
+
+                ForEach(InboxTriageFilter.allCases) { split in
+                    Button(split.localizedTitle(localeCode: store.effectiveLocaleCode)) {
+                        store.showCommandPalette = false
+                        store.selection = .smart(.unifiedInbox)
+                        store.clearSearch(reload: false)
+                        Task { await store.setInboxTriageFilter(split) }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(split.shortcutIndex)")), modifiers: .control)
+                }
             }
 
             CommandGroup(after: .toolbar) {

@@ -39,6 +39,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var openBriefing: Bool
     public var briefingTab: String?
     public var demoAskQuestion: String?
+    public var inboxTab: InboxTriageFilter?
 
     public init(
         language: AppLanguage? = nil,
@@ -58,7 +59,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         selectMessageId: String? = nil,
         openBriefing: Bool = false,
         briefingTab: String? = nil,
-        demoAskQuestion: String? = nil
+        demoAskQuestion: String? = nil,
+        inboxTab: InboxTriageFilter? = nil
     ) {
         self.language = language
         self.appearance = appearance
@@ -78,6 +80,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.openBriefing = openBriefing
         self.briefingTab = briefingTab
         self.demoAskQuestion = demoAskQuestion
+        self.inboxTab = inboxTab
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -140,6 +143,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             BriefingDrawerMode.from(raw: raw)?.rawValue
         }
         let demoAskQuestion = value(flag: "--demo-ask", envKey: "PLUME_DEMO_ASK")
+        let inboxTab = value(flag: "--inbox-tab", envKey: "PLUME_INBOX_TAB").flatMap { InboxTriageFilter.from(raw: $0) }
 
         return PlumeLaunchOptions(
             language: lang,
@@ -159,7 +163,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             selectMessageId: selectMessageId,
             openBriefing: openBriefing,
             briefingTab: briefingTab,
-            demoAskQuestion: demoAskQuestion
+            demoAskQuestion: demoAskQuestion,
+            inboxTab: inboxTab
         )
     }
 }
@@ -548,17 +553,79 @@ public enum MailCategory: String, Codable, Sendable, CaseIterable, Identifiable,
 }
 
 public enum InboxTriageFilter: String, Sendable, CaseIterable, Identifiable, Hashable {
-    case focused
+    case primary
+    case vip
+    case updates
+    case newsletters
+    case promotions
     case all
-    case noise
 
     public var id: String { rawValue }
 
     public var rpcCategoryFilter: String? {
         switch self {
-        case .focused: "focused"
+        case .primary: "primary"
+        case .vip: "vip"
+        case .updates: "updates"
+        case .newsletters: "newsletters"
+        case .promotions: "promotions"
         case .all: nil
-        case .noise: "noise"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .primary: "person.2"
+        case .vip: "crown"
+        case .updates: "bell"
+        case .newsletters: "newspaper"
+        case .promotions: "megaphone"
+        case .all: "tray.2"
+        }
+    }
+
+    public var activeSystemImage: String {
+        switch self {
+        case .primary: "person.2.fill"
+        case .vip: "crown.fill"
+        case .updates: "bell.fill"
+        case .newsletters: "newspaper.fill"
+        case .promotions: "megaphone.fill"
+        case .all: "tray.2.fill"
+        }
+    }
+
+    public var shortcutIndex: Int {
+        switch self {
+        case .primary: 1
+        case .vip: 2
+        case .updates: 3
+        case .newsletters: 4
+        case .promotions: 5
+        case .all: 6
+        }
+    }
+
+    public func count(from counts: SmartFolderCounts) -> Int {
+        switch self {
+        case .primary: counts.inboxPrimary
+        case .vip: counts.inboxVip
+        case .updates: counts.inboxUpdates
+        case .newsletters: counts.inboxNewsletters
+        case .promotions: counts.inboxPromotions
+        case .all: Int(counts.unifiedInbox)
+        }
+    }
+
+    public static func from(raw: String) -> InboxTriageFilter? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "primary", "focused": return .primary
+        case "vip": return .vip
+        case "updates", "update", "notifications": return .updates
+        case "newsletters", "newsletter", "digests", "digest": return .newsletters
+        case "promotions", "promotion", "promos", "promo", "noise": return .promotions
+        case "all": return .all
+        default: return nil
         }
     }
 
@@ -566,8 +633,8 @@ public enum InboxTriageFilter: String, Sendable, CaseIterable, Identifiable, Has
         L10n.string("triage.filter.\(rawValue)", localeCode: localeCode)
     }
 
-    /// Returns only `.promotions` and `.newsletters` messages when the user is viewing
-    /// Unified Inbox -> Noise with no active search query and no in-flight message load.
+    /// Returns promotional messages eligible for one-click non-destructive bulk archive
+    /// when viewing Unified Inbox -> Promotions with no active search query or in-flight load.
     public static func noiseArchiveTargets(
         in messages: [MessageSummary],
         isUnifiedInbox: Bool,
@@ -576,12 +643,30 @@ public enum InboxTriageFilter: String, Sendable, CaseIterable, Identifiable, Has
         searchText: String
     ) -> [MessageSummary] {
         guard isUnifiedInbox,
-              activeFilter == .noise,
+              activeFilter == .promotions,
               !isLoading,
               searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
-        return messages.filter { $0.category == .promotions || $0.category == .newsletters }
+        return messages.filter { $0.category == .promotions }
+    }
+
+    /// Returns unread messages eligible for one-click "Mark All Read" on Updates or Digests tabs.
+    public static func markAllReadTargets(
+        in messages: [MessageSummary],
+        isUnifiedInbox: Bool,
+        activeFilter: InboxTriageFilter,
+        isLoading: Bool,
+        searchText: String
+    ) -> [MessageSummary] {
+        guard isUnifiedInbox,
+              (activeFilter == .updates || activeFilter == .newsletters),
+              !isLoading,
+              searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return []
+        }
+        let targetCategory: MailCategory = activeFilter == .updates ? .updates : .newsletters
+        return messages.filter { !$0.isRead && $0.category == targetCategory }
     }
 }
 
@@ -611,6 +696,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
     public var unsubscribeUrl: String?
     public var unsubscribeMailto: String?
     public var unsubscribeOneClick: Bool
+    public var isVip: Bool
 
     public var hasUnsubscribeAction: Bool {
         unsubscribeUrl != nil || unsubscribeMailto != nil
@@ -636,6 +722,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         case unsubscribeUrl = "unsubscribe_url"
         case unsubscribeMailto = "unsubscribe_mailto"
         case unsubscribeOneClick = "unsubscribe_one_click"
+        case isVip = "is_vip"
     }
 
     public init(
@@ -663,7 +750,8 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         categorySource: String? = nil,
         unsubscribeUrl: String? = nil,
         unsubscribeMailto: String? = nil,
-        unsubscribeOneClick: Bool = false
+        unsubscribeOneClick: Bool = false,
+        isVip: Bool = false
     ) {
         self.id = id
         self.accountId = accountId
@@ -690,6 +778,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeUrl = unsubscribeUrl
         self.unsubscribeMailto = unsubscribeMailto
         self.unsubscribeOneClick = unsubscribeOneClick
+        self.isVip = isVip
     }
 
     public init(from decoder: Decoder) throws {
@@ -719,6 +808,7 @@ public struct MessageSummary: Codable, Sendable, Identifiable, Hashable {
         self.unsubscribeUrl = try c.decodeIfPresent(String.self, forKey: .unsubscribeUrl)
         self.unsubscribeMailto = try c.decodeIfPresent(String.self, forKey: .unsubscribeMailto)
         self.unsubscribeOneClick = try c.decodeIfPresent(Bool.self, forKey: .unsubscribeOneClick) ?? false
+        self.isVip = try c.decodeIfPresent(Bool.self, forKey: .isVip) ?? false
     }
 
     public var date: Date {
@@ -1324,6 +1414,9 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     public var tempMail: UInt64
     public var subscriptions: Int
     public var attachments: UInt64
+    public var inboxPrimary: Int
+    public var inboxVip: Int
+    public var inboxUpdates: Int
     public var inboxPromotions: Int
     public var inboxNewsletters: Int
 
@@ -1338,6 +1431,9 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         case followUp = "follow_up"
         case verificationCodes = "verification_codes"
         case tempMail = "temp_mail"
+        case inboxPrimary = "inbox_primary"
+        case inboxVip = "inbox_vip"
+        case inboxUpdates = "inbox_updates"
         case inboxPromotions = "inbox_promotions"
         case inboxNewsletters = "inbox_newsletters"
     }
@@ -1354,6 +1450,9 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         tempMail: UInt64,
         subscriptions: Int = 0,
         attachments: UInt64 = 0,
+        inboxPrimary: Int = 0,
+        inboxVip: Int = 0,
+        inboxUpdates: Int = 0,
         inboxPromotions: Int = 0,
         inboxNewsletters: Int = 0
     ) {
@@ -1368,6 +1467,9 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         self.tempMail = tempMail
         self.subscriptions = subscriptions
         self.attachments = attachments
+        self.inboxPrimary = inboxPrimary
+        self.inboxVip = inboxVip
+        self.inboxUpdates = inboxUpdates
         self.inboxPromotions = inboxPromotions
         self.inboxNewsletters = inboxNewsletters
     }
@@ -1385,6 +1487,9 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
         self.tempMail = try c.decode(UInt64.self, forKey: .tempMail)
         self.subscriptions = try c.decodeIfPresent(Int.self, forKey: .subscriptions) ?? 0
         self.attachments = try c.decodeIfPresent(UInt64.self, forKey: .attachments) ?? 0
+        self.inboxPrimary = try c.decodeIfPresent(Int.self, forKey: .inboxPrimary) ?? 0
+        self.inboxVip = try c.decodeIfPresent(Int.self, forKey: .inboxVip) ?? 0
+        self.inboxUpdates = try c.decodeIfPresent(Int.self, forKey: .inboxUpdates) ?? 0
         self.inboxPromotions = try c.decodeIfPresent(Int.self, forKey: .inboxPromotions) ?? 0
         self.inboxNewsletters = try c.decodeIfPresent(Int.self, forKey: .inboxNewsletters) ?? 0
     }
@@ -1392,7 +1497,8 @@ public struct SmartFolderCounts: Codable, Sendable, Equatable {
     public static let zero = SmartFolderCounts(
         unifiedInbox: 0, needsReply: 0, followUp: 0, snoozed: 0,
         verificationCodes: 0, starred: 0, scheduled: 0, drafts: 0, tempMail: 0,
-        subscriptions: 0, attachments: 0, inboxPromotions: 0, inboxNewsletters: 0
+        subscriptions: 0, attachments: 0, inboxPrimary: 0, inboxVip: 0, inboxUpdates: 0,
+        inboxPromotions: 0, inboxNewsletters: 0
     )
 }
 

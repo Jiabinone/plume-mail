@@ -445,3 +445,88 @@ import PlumeModels
     #expect(bill.formattedAmount == "$19.99")
     #expect(bill.status == .paid)
 }
+
+@Test func extractsFullWidthYenBillsAndZeroBalanceDueInChinese() {
+    let dueBillEntities = StructuredEntityExtractor.extract(
+        subject: "腾讯云电子账单通知",
+        senderName: "腾讯云计费中心",
+        senderAddress: "billing@tencentcloud.com",
+        textBody: """
+        尊敬的用户，您有一笔待支付账单：
+        账单编号：TC-2026-9901
+        应付金额：￥1,280.50
+        到期日：2026-12-31
+        """
+    )
+
+    #expect(dueBillEntities.count == 1)
+    guard case .bill(let dueBill) = dueBillEntities.first else {
+        Issue.record("Expected bill entity for full-width Yen due bill, got \(dueBillEntities)")
+        return
+    }
+    #expect(dueBill.formattedAmount == "¥1,280.50")
+    #expect(dueBill.copyableAmount == "¥1,280.50")
+    #expect(dueBill.currency == "CNY")
+    #expect(dueBill.invoiceNumber == "TC-2026-9901")
+    #expect(dueBill.status == .due)
+
+    let zeroBalanceEntities = StructuredEntityExtractor.extract(
+        subject: "阿里云账单已结清通知",
+        senderName: "阿里云计费中心",
+        senderAddress: "billing@aliyun.com",
+        textBody: """
+        账单编号：ALI-2026-9902
+        实付金额：￥199.00
+        应付金额：￥0.00
+        """
+    )
+
+    #expect(zeroBalanceEntities.count == 1)
+    guard case .bill(let zeroBill) = zeroBalanceEntities.first else {
+        Issue.record("Expected bill entity for full-width Yen zero balance, got \(zeroBalanceEntities)")
+        return
+    }
+    #expect(zeroBill.formattedAmount == "¥199.00")
+    #expect(zeroBill.copyableAmount == "¥199.00")
+    #expect(zeroBill.currency == "CNY")
+    #expect(zeroBill.status == .paid)
+
+    let standaloneZeroDue = StructuredEntityExtractor.extract(
+        subject: "月度账单明细",
+        senderName: "中国电信",
+        senderAddress: "bill@189.cn",
+        textBody: """
+        账单编号：CT-2026-9903
+        应付金额：￥0.00
+        """
+    )
+
+    #expect(standaloneZeroDue.count == 1)
+    guard case .bill(let standaloneZeroBill) = standaloneZeroDue.first else {
+        Issue.record("Expected bill entity for standalone zero due, got \(standaloneZeroDue)")
+        return
+    }
+    #expect(standaloneZeroBill.formattedAmount == "¥0.00")
+    #expect(standaloneZeroBill.currency == "CNY")
+    #expect(standaloneZeroBill.status == .paid)
+
+    // Non-zero fractional amount must still be classified as .due (0.50 must not match zero-balance regex)
+    let fractionalDue = StructuredEntityExtractor.extract(
+        subject: "月度账单明细",
+        senderName: "中国电信",
+        senderAddress: "bill@189.cn",
+        textBody: """
+        账单编号：CT-2026-9904
+        应付金额：￥0.50
+        """
+    )
+
+    #expect(fractionalDue.count == 1)
+    guard case .bill(let fractionalBill) = fractionalDue.first else {
+        Issue.record("Expected bill entity for fractional due, got \(fractionalDue)")
+        return
+    }
+    #expect(fractionalBill.formattedAmount == "¥0.50")
+    #expect(fractionalBill.currency == "CNY")
+    #expect(fractionalBill.status == .due)
+}

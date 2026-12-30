@@ -1272,6 +1272,8 @@
 "diagnostics.sync_health.title" = "Sync Health";
 "diagnostics.sync_health.refresh" = "Refresh";
 "diagnostics.sync_health.empty" = "No accounts configured yet";
+"diagnostics.loading" = "Loading diagnostics…";
+"diagnostics.error.load_failed" = "Failed to load diagnostics";
 "diagnostics.sync_health.state.healthy" = "Healthy";
 "diagnostics.sync_health.state.idle" = "IDLE";
 "diagnostics.sync_health.state.syncing" = "Syncing";

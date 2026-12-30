@@ -269,7 +269,7 @@ public enum StructuredEntityExtractor {
     )
 
     private static let symbolAmountRegex = try! NSRegularExpression(
-        pattern: #"(?i)([\$¥€£])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?:\s*(USD|CNY|RMB|EUR|GBP|HKD|JPY))?"#
+        pattern: #"(?i)([\$¥￥€£])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?:\s*(USD|CNY|RMB|EUR|GBP|HKD|JPY))?"#
     )
 
     private static let codeAmountRegex = try! NSRegularExpression(
@@ -297,7 +297,7 @@ public enum StructuredEntityExtractor {
     )
 
     private static let zeroBalanceDueRegex = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:amount\s+due|total\s+due|balance\s+due)\s*[:：]?\s*(?:[\$¥€£]|USD|CNY|RMB|EUR|GBP|HKD|JPY)?\s*0+(?:\.0{1,2})?\b"#
+        pattern: #"(?i)(?:\b(?:amount\s+due|total\s+due|balance\s+due)\b|应付金额|待付金额)\s*[:：]?\s*(?:[\$¥￥€£]|USD|CNY|RMB|EUR|GBP|HKD|JPY)?\s*0+(?:\.0{1,2})?(?:\s*元)?(?![0-9.])"#
     )
 
     private static let explicitPaidRegex = try! NSRegularExpression(
@@ -369,7 +369,8 @@ public enum StructuredEntityExtractor {
         if let m = symbolAmountRegex.firstMatch(in: text, range: range),
            let symRange = Range(m.range(at: 1), in: text),
            let numRange = Range(m.range(at: 2), in: text) {
-            let symbol = String(text[symRange])
+            let rawSymbol = String(text[symRange])
+            let symbol = rawSymbol == "￥" ? "¥" : rawSymbol
             let number = String(text[numRange])
             let code: String?
             if let codeRange = Range(m.range(at: 3), in: text) {
@@ -408,7 +409,8 @@ public enum StructuredEntityExtractor {
     }
 
     private static func detectBillStatus(in text: String) -> BillStatus {
-        let hasStrongUnpaid = hasMatch(strongUnpaidRegex, in: text)
+        let withoutZeroDue = replacingRegex(zeroBalanceDueRegex, in: text, with: " ")
+        let hasStrongUnpaid = hasMatch(strongUnpaidRegex, in: withoutZeroDue)
         let hasExplicitPaid = hasMatch(explicitPaidRegex, in: text)
 
         if hasExplicitPaid && !hasStrongUnpaid {
@@ -418,7 +420,6 @@ public enum StructuredEntityExtractor {
             return .due
         }
 
-        let withoutZeroDue = replacingRegex(zeroBalanceDueRegex, in: text, with: " ")
         if hasMatch(dueAmountOrDateRegex, in: withoutZeroDue) {
             return .due
         }
@@ -449,7 +450,7 @@ public enum StructuredEntityExtractor {
     private static func currencyCode(forSymbol symbol: String) -> String {
         switch symbol {
         case "$": return "USD"
-        case "¥": return "CNY"
+        case "¥", "￥": return "CNY"
         case "€": return "EUR"
         case "£": return "GBP"
         default: return "USD"

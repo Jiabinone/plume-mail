@@ -1693,6 +1693,22 @@ pub fn build_demo_sync_health(
     let items = accounts
         .iter()
         .map(|acct| {
+            if !acct.enabled {
+                return AccountSyncHealth {
+                    account_id: acct.id.clone(),
+                    display_name: acct.display_name.clone(),
+                    email: acct.email.address.clone(),
+                    protocol: acct.protocol,
+                    state: SyncHealthState::Disabled,
+                    idle_active: false,
+                    last_sync_ts: acct.last_sync_ts,
+                    consecutive_errors: 0,
+                    backoff_secs: None,
+                    next_retry_ts: None,
+                    last_error: acct.last_error.clone(),
+                };
+            }
+
             if let Some(live) = telemetry.get(&acct.id) {
                 return AccountSyncHealth {
                     account_id: acct.id.clone(),

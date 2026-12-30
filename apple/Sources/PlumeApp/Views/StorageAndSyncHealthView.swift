@@ -42,20 +42,37 @@ struct StorageAndSyncHealthView: View {
                 .disabled(store.isLoadingDiagnostics)
             }
         ) {
-            let entries = store.syncHealthReport?.accounts ?? []
-            if entries.isEmpty {
+            let syncState = DiagnosticsStateResolver.resolveSyncHealth(
+                report: store.syncHealthReport,
+                isLoading: store.isLoadingDiagnostics,
+                error: store.diagnosticsError
+            )
+            switch syncState {
+            case .loading:
                 HStack(spacing: 8) {
-                    if store.isLoadingDiagnostics {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(store.l("diagnostics.sync_health.empty"))
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(store.l("diagnostics.loading"))
                         .plumeFont(PlumeTypography.callout)
                         .foregroundStyle(palette.inkTertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
-            } else {
+            case .error(let err):
+                diagnosticsErrorRow(message: err ?? store.l("diagnostics.error.load_failed"))
+            case .empty:
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                    Text(store.l("diagnostics.sync_health.empty"))
+                        .plumeFont(PlumeTypography.callout)
+                        .foregroundStyle(palette.inkTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                    if let err = store.diagnosticsError {
+                        diagnosticsErrorRow(message: err)
+                    }
+                }
+            case .loaded:
+                let entries = store.syncHealthReport?.accounts ?? []
                 VStack(spacing: 0) {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, item in
                         if index > 0 {
@@ -63,9 +80,34 @@ struct StorageAndSyncHealthView: View {
                         }
                         syncHealthRow(for: item)
                     }
+                    if let err = store.diagnosticsError {
+                        SettingsRowDivider()
+                        diagnosticsErrorRow(message: err)
+                    }
                 }
             }
         }
+    }
+
+    private func diagnosticsErrorRow(message: String) -> some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.accentDanger)
+            Text(message)
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.accentDanger)
+                .lineLimit(2)
+            Spacer(minLength: PlumeMetrics.space2)
+            Button {
+                Task { await store.refreshDiagnostics() }
+            } label: {
+                Text(store.l("diagnostics.sync_health.retry"))
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+            .disabled(store.isLoadingDiagnostics)
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -278,14 +320,22 @@ struct StorageAndSyncHealthView: View {
                             }
                         }
                     }
-                } else {
+                } else if DiagnosticsStateResolver.resolveStorage(
+                    breakdown: breakdown,
+                    isLoading: store.isLoadingDiagnostics,
+                    error: store.diagnosticsError
+                ) == .loading {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text(store.l("diagnostics.storage.title"))
+                        Text(store.l("diagnostics.loading"))
                             .plumeFont(PlumeTypography.callout)
                             .foregroundStyle(palette.inkTertiary)
                     }
+                } else {
+                    diagnosticsErrorRow(
+                        message: store.diagnosticsError ?? store.l("diagnostics.error.load_failed")
+                    )
                 }
 
                 SettingsRowDivider()

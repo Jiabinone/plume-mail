@@ -124,6 +124,8 @@ import PlumeModels
         "diagnostics.sync_health.title",
         "diagnostics.sync_health.refresh",
         "diagnostics.sync_health.empty",
+        "diagnostics.loading",
+        "diagnostics.error.load_failed",
         "diagnostics.sync_health.state.healthy",
         "diagnostics.sync_health.state.idle",
         "diagnostics.sync_health.state.syncing",
@@ -242,4 +244,82 @@ import PlumeModels
     let narrowUsable = narrowTotal - Double(narrowWidths.count - 1) * gap
     let narrowSum = narrowWidths.reduce(0.0) { $0 + $1.width }
     #expect(narrowSum <= narrowUsable + 0.0001)
+}
+
+@Test func diagnosticsStateResolverDistinguishesLoadingErrorAndEmptyWithoutSpinning() {
+    // Loading with no data -> .loading
+    #expect(
+        DiagnosticsStateResolver.resolveSyncHealth(report: nil, isLoading: true, error: nil)
+            == .loading
+    )
+    #expect(
+        DiagnosticsStateResolver.resolveStorage(breakdown: nil, isLoading: true, error: nil)
+            == .loading
+    )
+
+    // Load finished with RPC error and nil data -> .error (must NOT spin or misreport empty)
+    #expect(
+        DiagnosticsStateResolver.resolveSyncHealth(report: nil, isLoading: false, error: "RPC timeout")
+            == .error("RPC timeout")
+    )
+    #expect(
+        DiagnosticsStateResolver.resolveStorage(breakdown: nil, isLoading: false, error: "RPC timeout")
+            == .error("RPC timeout")
+    )
+
+    // Load finished with nil data and no explicit error -> .error(nil) (never infinite spinner)
+    #expect(
+        DiagnosticsStateResolver.resolveSyncHealth(report: nil, isLoading: false, error: nil)
+            == .error(nil)
+    )
+    #expect(
+        DiagnosticsStateResolver.resolveStorage(breakdown: nil, isLoading: false, error: nil)
+            == .error(nil)
+    )
+
+    // Valid empty report -> .empty
+    let emptyReport = SyncHealthReport(generatedAtTs: 1_767_000_000, accounts: [])
+    #expect(
+        DiagnosticsStateResolver.resolveSyncHealth(report: emptyReport, isLoading: false, error: nil)
+            == .empty
+    )
+
+    // Valid populated report & storage -> .loaded
+    let account = AccountSyncHealth(
+        accountId: "gmail",
+        displayName: "Gmail",
+        email: "user@gmail.com",
+        protocolName: "imap_smtp",
+        state: .idle,
+        idleActive: true,
+        lastSyncTs: 1_767_000_000,
+        consecutiveErrors: 0,
+        backoffSecs: nil,
+        nextRetryTs: nil,
+        lastError: nil
+    )
+    let populatedReport = SyncHealthReport(generatedAtTs: 1_767_000_000, accounts: [account])
+    #expect(
+        DiagnosticsStateResolver.resolveSyncHealth(report: populatedReport, isLoading: false, error: nil)
+            == .loaded
+    )
+
+    let breakdown = StorageBreakdown(
+        dbBytes: 1024,
+        walBytes: 0,
+        totalDiskBytes: 1024,
+        messageCount: 1,
+        cachedBodyCount: 1,
+        cachedBodyBytes: 512,
+        cachedAttachmentCount: 0,
+        cachedAttachmentBytes: 0,
+        aiCacheCount: 0,
+        aiCacheBytes: 0,
+        metadataAndIndexBytes: 512,
+        accounts: []
+    )
+    #expect(
+        DiagnosticsStateResolver.resolveStorage(breakdown: breakdown, isLoading: false, error: nil)
+            == .loaded
+    )
 }

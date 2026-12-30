@@ -1272,6 +1272,8 @@
 "diagnostics.sync_health.title" = "同步健康诊断";
 "diagnostics.sync_health.refresh" = "刷新";
 "diagnostics.sync_health.empty" = "尚未配置邮件账户";
+"diagnostics.loading" = "正在加载诊断数据…";
+"diagnostics.error.load_failed" = "无法加载诊断数据";
 "diagnostics.sync_health.state.healthy" = "正常";
 "diagnostics.sync_health.state.idle" = "IDLE 推送";
 "diagnostics.sync_health.state.syncing" = "同步中";

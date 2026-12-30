@@ -152,6 +152,7 @@ final class AppStore {
     var syncHealthReport: SyncHealthReport?
     var storageBreakdown: StorageBreakdown?
     var isLoadingDiagnostics: Bool = false
+    var diagnosticsError: String? = nil
     var isPruningCache: Bool = false
     var isClearingAiCache: Bool = false
     var isVacuumingStorage: Bool = false
@@ -1683,15 +1684,22 @@ final class AppStore {
     func refreshDiagnostics() async {
         guard !isLoadingDiagnostics else { return }
         isLoadingDiagnostics = true
+        diagnosticsError = nil
         defer { isLoadingDiagnostics = false }
         async let healthTask = client.syncHealth()
         async let statsTask = client.storageStats()
-        if let health = try? await healthTask {
-            syncHealthReport = health
+        var errors: [String] = []
+        do {
+            syncHealthReport = try await healthTask
+        } catch {
+            errors.append(error.localizedDescription)
         }
-        if let stats = try? await statsTask {
-            storageBreakdown = stats
+        do {
+            storageBreakdown = try await statsTask
+        } catch {
+            errors.append(error.localizedDescription)
         }
+        diagnosticsError = errors.isEmpty ? nil : errors.joined(separator: " · ")
     }
 
     func retryAccountSync(_ accountId: String) async {

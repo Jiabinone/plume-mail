@@ -360,3 +360,41 @@ public enum PlumeStorageFormatter {
         return "\(msgText) · \(attText)"
     }
 }
+
+/// Pure presentation state for diagnostics cards so view state transitions are deterministic and unit-testable.
+public enum DiagnosticsPanelState: Equatable, Sendable {
+    case loading
+    case loaded
+    case empty
+    case error(String?)
+}
+
+public enum DiagnosticsStateResolver {
+    public static func resolveSyncHealth(
+        report: SyncHealthReport?,
+        isLoading: Bool,
+        error: String?
+    ) -> DiagnosticsPanelState {
+        if let report {
+            return report.accounts.isEmpty ? .empty : .loaded
+        }
+        if isLoading {
+            return .loading
+        }
+        return .error(error)
+    }
+
+    public static func resolveStorage(
+        breakdown: StorageBreakdown?,
+        isLoading: Bool,
+        error: String?
+    ) -> DiagnosticsPanelState {
+        if breakdown != nil {
+            return .loaded
+        }
+        if isLoading {
+            return .loading
+        }
+        return .error(error)
+    }
+}

@@ -112,13 +112,19 @@ async def run_cmd(
     label: str | None = None,
     cwd: Path = REPO_ROOT,
     timeout: int | None = None,
+    env_extra: dict[str, str] | None = None,
 ) -> tuple[int, str, str, float]:
     t0 = time.monotonic()
     if label:
         log(f"⏳ [{label}] 开始...")
+    env = None
+    if env_extra:
+        env = os.environ.copy()
+        env.update(env_extra)
     proc = await asyncio.create_subprocess_exec(
         *argv,
         cwd=str(cwd),
+        env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -148,6 +154,23 @@ async def run_cmd(
         else:
             log(f"❌ [{label}] 失败 (rc={rc}, {dt:.1f}s)")
     return (rc, out, err, dt)
+
+
+async def run_build_cmd(
+    argv: list[str],
+    label: str | None = None,
+    cwd: Path = REPO_ROOT,
+    timeout: int | None = None,
+) -> tuple[int, str, str, float]:
+    lock_script = REPO_ROOT / "scripts/with-build-lock.sh"
+    wrapped = ["bash", str(lock_script), *argv] if lock_script.exists() else argv
+    return await run_cmd(
+        wrapped,
+        label=label,
+        cwd=cwd,
+        timeout=timeout,
+        env_extra={"PLUME_BG_QOS": "1"},
+    )
 
 
 async def is_screen_locked() -> bool:
@@ -625,12 +648,14 @@ async def run_tdd_worker(
    - 严禁留假按钮、占位 stub 或无法编译的代码；
    - 涉及 UI 文案必须 EN / ZH-Hans 100% 键对齐，并提供 `--demo` 演示数据。
 5. **必要单元测试不可省**：必须编写覆盖核心路径与关键边界的单元测试。
-6. **分支内验证**：
+6. **分支内定向验证（严禁重跑全仓测试或打 App 包，避免多 worktree 冷编译争抢 CPU）**：
+   - 所有 `cargo` / `swift` 编译与测试命令**必须**通过 `PLUME_BG_QOS=1 bash scripts/with-build-lock.sh <cmd>` 执行（自动排队串行编译、后台 `taskpolicy -b` 调度、并启用 `sccache` 跨 worktree 缓存，不限核数）。
    - 先跑 `bash scripts/check-file-lines.sh`；
-   - 按实际改动运行增量门禁：
-     - 纯 Swift：`bash scripts/test-all.sh --swift-only`
-     - 纯 Rust：`bash scripts/test-all.sh --rust-only && cargo clippy --workspace --all-targets -- -D warnings`
-     - 双端改动：`bash scripts/test-all.sh && cargo clippy --workspace --all-targets -- -D warnings`
+   - 按实际改动运行**定向测试**：
+     - 纯 Swift：`PLUME_BG_QOS=1 bash scripts/with-build-lock.sh swift test --package-path apple --disable-xctest --disable-index-store --filter <本票新增或改动测试名>`
+     - 纯 Rust：`PLUME_BG_QOS=1 bash scripts/with-build-lock.sh cargo test -p <改动crate>` 与 `PLUME_BG_QOS=1 bash scripts/with-build-lock.sh cargo clippy -p <改动crate> --all-targets -- -D warnings`
+     - 双端改动：分别执行上述定向 Rust crate 测试/clippy 与定向 Swift `--filter` 测试。
+   - **禁止**在隔离工人分支内运行全量 `scripts/test-all.sh`、`scripts/build-macos-app.sh` 或 `peekaboo` 视觉截图（合入主仓后由主控在热缓存上统一跑增量全量门禁与批量 Zero-Hijack 视觉快检）。
 7. **提交并导出隔离 Bundle**：
    - `git add -A && git commit -m "feat({ticket['slug']}): {ticket['title']}"`
    - 确认 `git rev-list --count "$START_SHA..HEAD"` >= 1
@@ -691,7 +716,7 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
     logs_out: list[str] = []
     if has_swift and not has_rust:
         gate_desc = "swift-only"
-        rc, out, err, _ = await run_cmd(
+        rc, out, err, _ = await run_build_cmd(
             ["bash", "scripts/test-all.sh", "--swift-only"],
             label=f"{tag} 增量门禁 (swift-only)",
         )
@@ -700,14 +725,14 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
 
     if has_rust and not has_swift:
         gate_desc = "rust-only+clippy"
-        rc1, out1, err1, _ = await run_cmd(
+        rc1, out1, err1, _ = await run_build_cmd(
             ["bash", "scripts/test-all.sh", "--rust-only"],
             label=f"{tag} 增量门禁 (rust-only)",
         )
         logs_out.append(out1[-3000:] + "\n" + err1[-2000:])
         if rc1 != 0:
             return (False, gate_desc, "\n".join(logs_out))
-        rc2, out2, err2, _ = await run_cmd(
+        rc2, out2, err2, _ = await run_build_cmd(
             ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
             label=f"{tag} Clippy 检查",
         )
@@ -716,14 +741,14 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
 
     if has_rust and has_swift:
         gate_desc = "full+clippy"
-        rc1, out1, err1, _ = await run_cmd(
+        rc1, out1, err1, _ = await run_build_cmd(
             ["bash", "scripts/test-all.sh"],
             label=f"{tag} 全量增量门禁 (Rust+Swift)",
         )
         logs_out.append(out1[-3000:] + "\n" + err1[-2000:])
         if rc1 != 0:
             return (False, gate_desc, "\n".join(logs_out))
-        rc2, out2, err2, _ = await run_cmd(
+        rc2, out2, err2, _ = await run_build_cmd(
             ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
             label=f"{tag} Clippy 检查",
         )
@@ -822,7 +847,7 @@ async def run_batch_ui_qa(state: dict, batch_idx: int) -> str:
         await save_and_commit_ledger(state, f"docs(ledger): 锁屏延迟批量 UI QA (batch {batch_idx})")
         return f"已锁屏延迟 ({len(recent_ui)} 票入 UI_QA_DEFERRED)"
 
-    rc_b, _, err_b, dt_b = await run_cmd(
+    rc_b, _, err_b, dt_b = await run_build_cmd(
         ["bash", "scripts/build-macos-app.sh", "--fast", "--install"],
         label=f"批量 UI 快检 #{batch_idx} 构建 (--fast --install)",
     )
@@ -951,7 +976,7 @@ Zero-Hijack 视觉快检发现以下问题：
                 await run_cmd(
                     ["git", "commit", "-m", f"fix(ui): 批量视觉快检 #{batch_idx} 顺手修复"]
                 )
-                rc_rb, _, _, _ = await run_cmd(
+                rc_rb, _, _, _ = await run_build_cmd(
                     ["bash", "scripts/build-macos-app.sh", "--fast", "--install"],
                     label=f"UI Fix #{batch_idx} 重新构建",
                 )
@@ -1000,7 +1025,7 @@ Zero-Hijack 视觉快检发现以下问题：
                             f"[SEVERE UI #{batch_idx}] {sid} revert 冲突，需收官前向修复: {summary[:160]}"
                         )
             if reverted_ids:
-                await run_cmd(["bash", "scripts/test-all.sh"], label="单票回滚后验证")
+                await run_build_cmd(["bash", "scripts/test-all.sh"], label="单票回滚后验证")
                 summary = f"SEVERE 已单票回滚 {reverted_ids}: {summary}"
 
     state["ui_since_last_qa"] = 0
@@ -1321,7 +1346,7 @@ async def run_closing_phase(state: dict, stop_reason: str) -> None:
 
     if state.get("ui_qa_deferred") and not await is_screen_locked():
         log(f"🖼️ 开始补验 {len(state['ui_qa_deferred'])} 项延迟 UI QA（最多 3 轮视觉爬山）...")
-        rc_b, _, _, _ = await run_cmd(
+        rc_b, _, _, _ = await run_build_cmd(
             ["bash", "scripts/build-macos-app.sh", "--fast", "--install"],
             label="收官延迟 UI QA 预构建",
         )
@@ -1383,7 +1408,7 @@ async def run_closing_phase(state: dict, stop_reason: str) -> None:
                             await run_cmd(
                                 ["git", "commit", "-m", f"fix(ui): 收官延迟 UI QA 第 {r} 轮视觉修复"]
                             )
-                            await run_cmd(
+                            await run_build_cmd(
                                 ["bash", "scripts/build-macos-app.sh", "--fast", "--install"],
                                 label=f"收官 UI 修复第 {r} 轮重构建",
                             )
@@ -1486,10 +1511,10 @@ async def run_closing_phase(state: dict, stop_reason: str) -> None:
             log(f"⚠️ 收官修复第 {cycle} 轮异常: {e}")
 
         if await git_changed_files():
-            rc_t, _, _, _ = await run_cmd(
+            rc_t, _, _, _ = await run_build_cmd(
                 ["bash", "scripts/test-all.sh"], label=f"收官修复第 {cycle} 轮全量单测"
             )
-            rc_c, _, _, _ = await run_cmd(
+            rc_c, _, _, _ = await run_build_cmd(
                 ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
                 label=f"收官修复第 {cycle} 轮 Clippy",
             )
@@ -1620,20 +1645,20 @@ async def run_closing_phase(state: dict, stop_reason: str) -> None:
                 await run_cmd(["git", "add", "-A"])
                 await run_cmd(["git", "commit", "-m", "style: 统一全仓 Rust 代码格式"])
 
-        rc_t, out_t, err_t, _ = await run_cmd(
+        rc_t, out_t, err_t, _ = await run_build_cmd(
             ["bash", "scripts/test-all.sh"], label="Release 门禁: 全量 test-all.sh"
         )
         if rc_t != 0:
             return (False, f"test-all.sh failed:\n{out_t[-2000:]}\n{err_t[-1500:]}")
 
-        rc_c, out_c, err_c, _ = await run_cmd(
+        rc_c, out_c, err_c, _ = await run_build_cmd(
             ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
             label="Release 门禁: cargo clippy",
         )
         if rc_c != 0:
             return (False, f"clippy failed:\n{out_c[-1500:]}\n{err_c[-1500:]}")
 
-        rc_app, out_app, err_app, _ = await run_cmd(
+        rc_app, out_app, err_app, _ = await run_build_cmd(
             ["bash", "scripts/build-macos-app.sh", "--install"],
             label="Release 门禁: 正式 Release 构建签名安装",
         )

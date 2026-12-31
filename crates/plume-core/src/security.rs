@@ -1179,13 +1179,7 @@ pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("Domain cannot be empty".to_owned());
     }
-    if trimmed.contains("://")
-        || trimmed.contains('/')
-        || trimmed.contains('?')
-        || trimmed.contains('#')
-        || trimmed.contains('*')
-        || trimmed.contains(':')
-    {
+    if trimmed.contains("://") {
         return Err("Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned());
     }
 
@@ -1202,16 +1196,37 @@ pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
             return Err("Invalid email address".to_owned());
         }
     } else {
-        if trimmed.chars().any(char::is_whitespace) {
-            return Err("Domain cannot contain whitespace".to_owned());
-        }
         trimmed.to_owned()
     };
 
-    let clean = host_candidate
-        .trim()
-        .trim_matches('.')
-        .to_ascii_lowercase();
+    if host_candidate.chars().any(char::is_whitespace) {
+        return Err("Domain cannot contain whitespace".to_owned());
+    }
+    if host_candidate.contains('/')
+        || host_candidate.contains('?')
+        || host_candidate.contains('#')
+        || host_candidate.contains('*')
+        || host_candidate.contains(':')
+    {
+        return Err("Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned());
+    }
+
+    let stripped = host_candidate.trim().trim_matches('.');
+    if stripped.is_empty() {
+        return Err("Invalid domain length".to_owned());
+    }
+
+    let clean = if stripped.is_ascii() {
+        stripped.to_ascii_lowercase()
+    } else {
+        match url::Host::parse(stripped) {
+            Ok(url::Host::Domain(ascii_dom)) => ascii_dom.trim_matches('.').to_ascii_lowercase(),
+            Ok(url::Host::Ipv4(_)) | Ok(url::Host::Ipv6(_)) => {
+                return Err("IP addresses are not supported as domain policies".to_owned());
+            }
+            Err(_) => return Err("Domain contains unsupported characters".to_owned()),
+        }
+    };
     if clean.is_empty() || clean.len() > 253 {
         return Err("Invalid domain length".to_owned());
     }
@@ -2107,5 +2122,53 @@ mod tests {
             normalize_policy_domain("billing@shop.co.jp").unwrap(),
             "shop.co.jp"
         );
+    }
+
+    #[test]
+    fn normalize_policy_domain_handles_utf8_idn_and_rfc5322_display_names() {
+        // UTF-8 IDN domains and email addresses normalize to Punycode ASCII
+        assert_eq!(
+            normalize_policy_domain("bücher.de").unwrap(),
+            "xn--bcher-kva.de"
+        );
+        assert_eq!(
+            normalize_policy_domain("alerts@bücher.de").unwrap(),
+            "xn--bcher-kva.de"
+        );
+        assert_eq!(
+            normalize_policy_domain("测试.中国").unwrap(),
+            "xn--0zwm56d.xn--fiqs8s"
+        );
+        assert_eq!(
+            normalize_policy_domain("mail.bücher.de").unwrap(),
+            "mail.xn--bcher-kva.de"
+        );
+
+        // RFC 5322 display names containing ':', '/', '?', '#', '*' are allowed when host is clean
+        assert_eq!(
+            normalize_policy_domain("\"Support: Billing / APAC\" <billing@partner.example.com>")
+                .unwrap(),
+            "partner.example.com"
+        );
+        assert_eq!(
+            normalize_policy_domain("Alert #42 *Urgent* ? <notify@bücher.de>").unwrap(),
+            "xn--bcher-kva.de"
+        );
+
+        // URLs with schemes, paths, ports, or wildcards in the host are still rejected
+        for bad in [
+            "https://example.com",
+            "https://user@example.com/path",
+            "example.com/path",
+            "example.com:8443",
+            "*.example.com",
+            "user@example.com:8443",
+            "user@example.com/path",
+        ] {
+            assert!(
+                normalize_policy_domain(bad).is_err(),
+                "Expected invalid domain/URL '{bad}' to be rejected"
+            );
+        }
     }
 }

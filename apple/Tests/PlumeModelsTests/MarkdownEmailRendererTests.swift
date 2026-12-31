@@ -575,3 +575,52 @@ import Testing
     #expect(captured.enqueueHtmlBody == htmlBody)
     #expect(captured.canceledOutboxId == "outbox-md-undo-1")
 }
+
+@Test func markdownFormattingHelperKeepsCaretOnFormattedNonFinalLine() {
+    let text = "First line\nSecond line\nThird line"
+    // Caret on line 1 ("First line")
+    let res = MarkdownFormattingHelper.apply(.bulletList, to: text, selection: NSRange(location: 3, length: 0))
+    #expect(res.text == "- First line\nSecond line\nThird line")
+    // Caret must stay at end of "- First line" (index 12), NOT jump past '\n' onto line 2 (index 13)
+    #expect(res.selectedRange == NSRange(location: 12, length: 0))
+
+    let quoteRes = MarkdownFormattingHelper.apply(.quote, to: text, selection: NSRange(location: 14, length: 0))
+    #expect(quoteRes.text == "First line\n> Second line\nThird line")
+    #expect(quoteRes.selectedRange == NSRange(location: 24, length: 0))
+}
+
+@Test func renderInlineAvoidsQuadraticRescanOnRepeatedUnclosedTokens() {
+    // Pathological repeated unclosed links and bold/italic markers must finish almost instantaneously
+    let unclosedLinks = "prefix " + String(repeating: "[a](", count: 4_000)
+    let unclosedStars = "prefix " + String(repeating: "**", count: 4_000)
+    let unclosedSingle = "prefix " + String(repeating: "* ", count: 4_000)
+
+    let start = Date()
+    let html1 = MarkdownEmailRenderer.renderEmailHTML(markdown: unclosedLinks)
+    let html2 = MarkdownEmailRenderer.renderEmailHTML(markdown: unclosedStars)
+    let html3 = MarkdownEmailRenderer.renderEmailHTML(markdown: unclosedSingle)
+    let elapsed = Date().timeIntervalSince(start)
+
+    #expect(html1.contains("[a]("))
+    #expect(html2.contains("**"))
+    #expect(html3.contains("prefix"))
+    #expect(elapsed < 2.0, "renderInline took \(elapsed)s; expected linear-time execution")
+}
+
+@Test func composeL10nMatchesAppLanguageForZhHantAndZhHans() {
+    let mdKey = "compose.markdown.preview.title"
+    let prodKey = "compose.recovery.restore"
+
+    #expect(ComposeMarkdownL10n.string(mdKey, localeCode: "zh-Hans") == "实时邮件预览")
+    #expect(ComposeMarkdownL10n.string(mdKey, localeCode: "en") == "Live Email Preview")
+    // zh-Hant must fall back consistently with AppLanguage.from(code:)
+    let expectedMdHant = AppLanguage.from(code: "zh-Hant") == .zhHans
+        ? ComposeMarkdownL10n.zhHansTable[mdKey]
+        : ComposeMarkdownL10n.enTable[mdKey]
+    #expect(ComposeMarkdownL10n.string(mdKey, localeCode: "zh-Hant") == expectedMdHant)
+
+    let expectedProdHant = AppLanguage.from(code: "zh-Hant") == .zhHans
+        ? ComposeProductivityL10n.zhHansTable[prodKey]
+        : ComposeProductivityL10n.enTable[prodKey]
+    #expect(ComposeProductivityL10n.string(prodKey, localeCode: "zh-Hant") == expectedProdHant)
+}

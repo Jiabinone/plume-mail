@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 use crate::archive::hex_encode;
-use plume_core::{MailLabel, MailRule, ReplyTemplate, SavedSearch, SenderPreference};
+use plume_core::{
+    DomainTrustPolicy, MailLabel, MailRule, ReplyTemplate, SavedSearch, SenderPreference,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -15,6 +17,8 @@ pub struct BackupCategoryCounts {
     pub templates: usize,
     pub sender_preferences: usize,
     pub trusted_senders: usize,
+    #[serde(default)]
+    pub domain_policies: usize,
     pub total: usize,
 }
 
@@ -28,6 +32,7 @@ struct CanonicalBackupPayload<'a> {
     templates: &'a [ReplyTemplate],
     sender_preferences: &'a [SenderPreference],
     trusted_senders: &'a [String],
+    domain_policies: &'a [DomainTrustPolicy],
 }
 
 /// Versioned, SHA-256-verified non-credential productivity configuration bundle.
@@ -49,9 +54,12 @@ pub struct PlumeBackupBundle {
     pub sender_preferences: Vec<SenderPreference>,
     #[serde(default)]
     pub trusted_senders: Vec<String>,
+    #[serde(default)]
+    pub domain_policies: Vec<DomainTrustPolicy>,
 }
 
 impl PlumeBackupBundle {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         exported_at_ts: i64,
         rules: Vec<MailRule>,
@@ -60,6 +68,7 @@ impl PlumeBackupBundle {
         templates: Vec<ReplyTemplate>,
         sender_preferences: Vec<SenderPreference>,
         trusted_senders: Vec<String>,
+        domain_policies: Vec<DomainTrustPolicy>,
     ) -> Result<Self, String> {
         let mut bundle = Self {
             schema_version: BACKUP_SCHEMA_VERSION,
@@ -71,6 +80,7 @@ impl PlumeBackupBundle {
             templates,
             sender_preferences,
             trusted_senders,
+            domain_policies,
         };
         bundle.sha256 = bundle.compute_sha256()?;
         Ok(bundle)
@@ -86,6 +96,7 @@ impl PlumeBackupBundle {
             templates: &self.templates,
             sender_preferences: &self.sender_preferences,
             trusted_senders: &self.trusted_senders,
+            domain_policies: &self.domain_policies,
         };
         let bytes = serde_json::to_vec(&payload)
             .map_err(|e| format!("serialize canonical backup payload: {e}"))?;
@@ -116,6 +127,7 @@ impl PlumeBackupBundle {
         let templates = self.templates.len();
         let sender_preferences = self.sender_preferences.len();
         let trusted_senders = self.trusted_senders.len();
+        let domain_policies = self.domain_policies.len();
         BackupCategoryCounts {
             rules,
             saved_searches,
@@ -123,12 +135,14 @@ impl PlumeBackupBundle {
             templates,
             sender_preferences,
             trusted_senders,
+            domain_policies,
             total: rules
                 + saved_searches
                 + labels
                 + templates
                 + sender_preferences
-                + trusted_senders,
+                + trusted_senders
+                + domain_policies,
         }
     }
 }
@@ -162,13 +176,14 @@ pub fn print_backup_human(report: &BackupReport) {
         report.sha256
     );
     println!(
-        "  rules: {}, saved_searches: {}, labels: {}, templates: {}, sender_preferences: {}, trusted_senders: {}",
+        "  rules: {}, saved_searches: {}, labels: {}, templates: {}, sender_preferences: {}, trusted_senders: {}, domain_policies: {}",
         report.counts.rules,
         report.counts.saved_searches,
         report.counts.labels,
         report.counts.templates,
         report.counts.sender_preferences,
-        report.counts.trusted_senders
+        report.counts.trusted_senders,
+        report.counts.domain_policies
     );
 }
 
@@ -183,12 +198,13 @@ pub fn print_restore_human(report: &RestoreReport) {
         report.restored.total, report.input_path, report.schema_version, report.sha256
     );
     println!(
-        "  rules: {}, saved_searches: {}, labels: {}, templates: {}, sender_preferences: {}, trusted_senders: {}",
+        "  rules: {}, saved_searches: {}, labels: {}, templates: {}, sender_preferences: {}, trusted_senders: {}, domain_policies: {}",
         report.restored.rules,
         report.restored.saved_searches,
         report.restored.labels,
         report.restored.templates,
         report.restored.sender_preferences,
-        report.restored.trusted_senders
+        report.restored.trusted_senders,
+        report.restored.domain_policies
     );
 }

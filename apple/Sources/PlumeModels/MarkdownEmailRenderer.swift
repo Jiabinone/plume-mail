@@ -236,7 +236,8 @@ public enum MarkdownFormattingHelper {
             }
             let replacement = transformedLines.joined(separator: "\n")
             let updated = nsText.replacingCharacters(in: lineRange, with: replacement)
-            let newCursor = lineRange.location + (replacement as NSString).length
+            let replacementLen = (replacement as NSString).length
+            let newCursor = lineRange.location + (replacement.hasSuffix("\n") ? max(0, replacementLen - 1) : replacementLen)
             return MarkdownEditResult(
                 text: updated,
                 selectedRange: NSRange(location: newCursor, length: 0)
@@ -711,6 +712,10 @@ public enum MarkdownEmailRenderer: Sendable {
         }
         var result = ""
         var i = text.startIndex
+        var noMoreClosingParen = false
+        var noMoreDoubleAsterisk = false
+        var noMoreDoubleTilde = false
+        var noMoreSingleAsterisk = false
 
         while i < text.endIndex {
             let ch = text[i]
@@ -747,65 +752,80 @@ public enum MarkdownEmailRenderer: Sendable {
             }
 
             // 3. Link ([label](url)) with strict scheme & attribute validation
-            if allowLinks, ch == "[", let parsedLink = parseLink(in: text, from: i) {
-                if let safeHref = sanitizedLinkURL(parsedLink.rawURL) {
-                    let escapedHref = escapeHTMLAttribute(safeHref)
-                    let renderedLabel = renderInline(
-                        parsedLink.label,
-                        target: target,
-                        allowLinks: false,
-                        depth: depth + 1
-                    )
-                    switch target {
-                    case .emailInline:
-                        result.append("<a href=\"\(escapedHref)\" style=\"color:#3B5BDB;text-decoration:underline;\">\(renderedLabel)</a>")
-                    case .previewDocument:
-                        result.append("<a href=\"\(escapedHref)\">\(renderedLabel)</a>")
+            if allowLinks, !noMoreClosingParen, ch == "[" {
+                let linkAttempt = parseLink(in: text, from: i)
+                if linkAttempt.noClosingParenInRemainder {
+                    noMoreClosingParen = true
+                }
+                if let parsedLink = linkAttempt.parsed {
+                    if let safeHref = sanitizedLinkURL(parsedLink.rawURL) {
+                        let escapedHref = escapeHTMLAttribute(safeHref)
+                        let renderedLabel = renderInline(
+                            parsedLink.label,
+                            target: target,
+                            allowLinks: false,
+                            depth: depth + 1
+                        )
+                        switch target {
+                        case .emailInline:
+                            result.append("<a href=\"\(escapedHref)\" style=\"color:#3B5BDB;text-decoration:underline;\">\(renderedLabel)</a>")
+                        case .previewDocument:
+                            result.append("<a href=\"\(escapedHref)\">\(renderedLabel)</a>")
+                        }
+                        i = parsedLink.nextIndex
+                        continue
+                    } else {
+                        // Reject dangerous or invalid URL schemes: render strictly as escaped plain text
+                        let rawLiteral = String(text[i..<parsedLink.nextIndex])
+                        result.append(escapeHTMLText(rawLiteral))
+                        i = parsedLink.nextIndex
+                        continue
                     }
-                    i = parsedLink.nextIndex
-                    continue
-                } else {
-                    // Reject dangerous or invalid URL schemes: render strictly as escaped plain text
-                    let rawLiteral = String(text[i..<parsedLink.nextIndex])
-                    result.append(escapeHTMLText(rawLiteral))
-                    i = parsedLink.nextIndex
-                    continue
                 }
             }
 
             // 4. Bold (**...**)
-            if text[i...].hasPrefix("**") {
+            if !noMoreDoubleAsterisk, text[i...].hasPrefix("**") {
                 let afterOpen = text.index(i, offsetBy: 2)
-                if let closeRange = text.range(of: "**", range: afterOpen..<text.endIndex),
-                   closeRange.lowerBound > afterOpen {
-                    let inner = String(text[afterOpen..<closeRange.lowerBound])
-                    result.append("<strong>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</strong>")
-                    i = closeRange.upperBound
-                    continue
+                if let closeRange = text.range(of: "**", range: afterOpen..<text.endIndex) {
+                    if closeRange.lowerBound > afterOpen {
+                        let inner = String(text[afterOpen..<closeRange.lowerBound])
+                        result.append("<strong>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</strong>")
+                        i = closeRange.upperBound
+                        continue
+                    }
+                } else {
+                    noMoreDoubleAsterisk = true
                 }
             }
 
             // 5. Strikethrough (~~...~~)
-            if text[i...].hasPrefix("~~") {
+            if !noMoreDoubleTilde, text[i...].hasPrefix("~~") {
                 let afterOpen = text.index(i, offsetBy: 2)
-                if let closeRange = text.range(of: "~~", range: afterOpen..<text.endIndex),
-                   closeRange.lowerBound > afterOpen {
-                    let inner = String(text[afterOpen..<closeRange.lowerBound])
-                    result.append("<del>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</del>")
-                    i = closeRange.upperBound
-                    continue
+                if let closeRange = text.range(of: "~~", range: afterOpen..<text.endIndex) {
+                    if closeRange.lowerBound > afterOpen {
+                        let inner = String(text[afterOpen..<closeRange.lowerBound])
+                        result.append("<del>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</del>")
+                        i = closeRange.upperBound
+                        continue
+                    }
+                } else {
+                    noMoreDoubleTilde = true
                 }
             }
 
             // 6. Italic (*...*)
-            if ch == "*" {
+            if !noMoreSingleAsterisk, ch == "*" {
                 let afterOpen = text.index(after: i)
-                if let closeIdx = findClosingSingleAsterisk(in: text, from: afterOpen),
-                   closeIdx > afterOpen {
-                    let inner = String(text[afterOpen..<closeIdx])
-                    result.append("<em>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</em>")
-                    i = text.index(after: closeIdx)
-                    continue
+                if let closeIdx = findClosingSingleAsterisk(in: text, from: afterOpen) {
+                    if closeIdx > afterOpen {
+                        let inner = String(text[afterOpen..<closeIdx])
+                        result.append("<em>\(renderInline(inner, target: target, allowLinks: allowLinks, depth: depth + 1))</em>")
+                        i = text.index(after: closeIdx)
+                        continue
+                    }
+                } else {
+                    noMoreSingleAsterisk = true
                 }
             }
 
@@ -848,14 +868,14 @@ public enum MarkdownEmailRenderer: Sendable {
     private static func parseLink(
         in text: String,
         from start: String.Index
-    ) -> (label: String, rawURL: String, nextIndex: String.Index)? {
-        guard text[start] == "[" else { return nil }
+    ) -> (parsed: (label: String, rawURL: String, nextIndex: String.Index)?, noClosingParenInRemainder: Bool) {
+        guard text[start] == "[" else { return (nil, false) }
         var idx = text.index(after: start)
         var labelClose: String.Index? = nil
         while idx < text.endIndex {
             let ch = text[idx]
             if ch == "\n" || ch == "[" {
-                return nil
+                return (nil, false)
             }
             if ch == "]" {
                 labelClose = idx
@@ -863,30 +883,32 @@ public enum MarkdownEmailRenderer: Sendable {
             }
             idx = text.index(after: idx)
         }
-        guard let closeBracket = labelClose else { return nil }
+        guard let closeBracket = labelClose else { return (nil, false) }
         let afterBracket = text.index(after: closeBracket)
-        guard afterBracket < text.endIndex, text[afterBracket] == "(" else { return nil }
+        guard afterBracket < text.endIndex, text[afterBracket] == "(" else { return (nil, false) }
 
         var urlIdx = text.index(after: afterBracket)
         var parenDepth = 1
+        var sawClosingParen = false
         while urlIdx < text.endIndex {
             let ch = text[urlIdx]
             if ch == "\n" {
-                return nil
+                return (nil, false)
             }
             if ch == "(" {
                 parenDepth += 1
             } else if ch == ")" {
+                sawClosingParen = true
                 parenDepth -= 1
                 if parenDepth == 0 {
                     let label = String(text[text.index(after: start)..<closeBracket])
                     let rawURL = String(text[text.index(after: afterBracket)..<urlIdx])
-                    return (label: label, rawURL: rawURL, nextIndex: text.index(after: urlIdx))
+                    return ((label: label, rawURL: rawURL, nextIndex: text.index(after: urlIdx)), false)
                 }
             }
             urlIdx = text.index(after: urlIdx)
         }
-        return nil
+        return (nil, !sawClosingParen)
     }
 
     /// Strictly allows only `http://`, `https://`, and `mailto:` URLs without control characters,

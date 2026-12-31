@@ -530,3 +530,54 @@ import PlumeModels
     #expect(fractionalBill.currency == "CNY")
     #expect(fractionalBill.status == .due)
 }
+
+@Test func structuredEntityExtractorPreservesUnformattedFourPlusDigitCurrencyAmounts() {
+    let cases: [(subject: String, body: String, expectedAmount: String, expectedCurrency: String)] = [
+        (
+            "Invoice #INV-1000",
+            "Invoice No: INV-1000\nAmount due: $1000.00\nPayment due by Jan 15.",
+            "$1000.00",
+            "USD"
+        ),
+        (
+            "电子发票通知",
+            "发票号码：FP-2026-2500\n实付金额：¥2500\n付款成功。",
+            "¥2500",
+            "CNY"
+        ),
+        (
+            "Annual Cloud Receipt",
+            "Receipt #RC-12345\nTotal paid: $12345.67 USD\nThank you for your payment.",
+            "$12345.67 USD",
+            "USD"
+        ),
+        (
+            "Wire Invoice",
+            "Invoice ID: WIRE-9900\nAmount due: USD 4500.50",
+            "USD 4500.50",
+            "USD"
+        ),
+        (
+            "年度会员账单",
+            "账单号：VIP-2026-88\n应付金额：1888.50元",
+            "¥1888.50",
+            "CNY"
+        ),
+    ]
+
+    for c in cases {
+        let cards = StructuredEntityExtractor.extract(
+            subject: c.subject,
+            senderName: "Billing",
+            senderAddress: "billing@vendor.example",
+            textBody: c.body
+        )
+        #expect(cards.count == 1, "Expected 1 bill card for \(c.subject), got \(cards)")
+        guard case .bill(let bill) = cards.first else {
+            Issue.record("Expected .bill for \(c.subject)")
+            continue
+        }
+        #expect(bill.formattedAmount == c.expectedAmount, "Amount mismatch for \(c.subject): got \(bill.formattedAmount)")
+        #expect(bill.currency == c.expectedCurrency)
+    }
+}

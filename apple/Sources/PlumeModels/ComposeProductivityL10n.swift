@@ -48,7 +48,7 @@ public enum ComposeProductivityL10n: Sendable {
     ]
 
     public static func string(_ key: String, localeCode: String) -> String {
-        let isZh = localeCode.lowercased().hasPrefix("zh")
+        let isZh = AppLanguage.from(code: localeCode) == .zhHans
         if isZh, let zh = zhHansTable[key] {
             return zh
         }

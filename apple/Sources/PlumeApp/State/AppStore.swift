@@ -153,6 +153,7 @@ final class AppStore {
     var syncHealthReport: SyncHealthReport?
     var storageBreakdown: StorageBreakdown?
     var offlineQueue: OfflineQueueSnapshot = .empty
+    private var offlineQueueGeneration: Int = 0
     var isLoadingOfflineQueue: Bool = false
     var retryingOfflineMutationIds: Set<String> = []
     var isRetryingAllOfflineMutations: Bool = false
@@ -1130,6 +1131,10 @@ final class AppStore {
                 quickLookSession = nil
             }
             cachedAttachmentURLs.removeAll { $0.value.accountId == id }
+            triageUndoStack.removeAccount(id)
+            if let active = activeTriageUndoEntry {
+                activeTriageUndoEntry = active.filteringOutAccount(id)
+            }
             async let accts = client.listAccounts()
             async let flds = client.listFolders()
             accounts = (try? await accts) ?? accounts.filter { $0.id != id }
@@ -1508,6 +1513,12 @@ final class AppStore {
         cancelTransientTimerTasks()
         loadMessagesGeneration += 1
         loadMessageDetailGeneration += 1
+        offlineQueueGeneration += 1
+        offlineQueue = .empty
+        syncHealthReport = nil
+        storageBreakdown = nil
+        triageUndoStack.clear()
+        activeTriageUndoEntry = nil
     }
 
     func setAppearance(_ appearance: AppAppearance) {
@@ -1766,7 +1777,6 @@ final class AppStore {
                 newMessagesCount: 2
             )
         }
-        startEventLoop()
     }
 
     // MARK: - Sync Health & Local Storage Diagnostics Actions
@@ -1776,6 +1786,7 @@ final class AppStore {
         isLoadingDiagnostics = true
         diagnosticsError = nil
         defer { isLoadingDiagnostics = false }
+        let queueGeneration = offlineQueueGeneration
         async let healthTask = client.syncHealth()
         async let statsTask = client.storageStats()
         async let queueTask = client.offlineQueueList()
@@ -1791,8 +1802,11 @@ final class AppStore {
             errors.append(error.localizedDescription)
         }
         do {
-            offlineQueue = try await queueTask
-            offlineQueueError = nil
+            let loadedQueue = try await queueTask
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueue = loadedQueue
+                offlineQueueError = nil
+            }
         } catch {
             offlineQueueError = error.localizedDescription
         }
@@ -1806,8 +1820,12 @@ final class AppStore {
         isLoadingOfflineQueue = true
         offlineQueueError = nil
         defer { isLoadingOfflineQueue = false }
+        let queueGeneration = offlineQueueGeneration
         do {
-            offlineQueue = try await client.offlineQueueList()
+            let loadedQueue = try await client.offlineQueueList()
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueue = loadedQueue
+            }
         } catch {
             offlineQueueError = error.localizedDescription
         }
@@ -1820,7 +1838,9 @@ final class AppStore {
             retryingOfflineMutationIds.insert(id)
             defer { retryingOfflineMutationIds.remove(id) }
             do {
-                offlineQueue = try await client.offlineQueueRetryNow(mutationId: id)
+                let updated = try await client.offlineQueueRetryNow(mutationId: id)
+                offlineQueueGeneration += 1
+                offlineQueue = updated
             } catch {
                 offlineQueueError = error.localizedDescription
             }
@@ -1829,7 +1849,9 @@ final class AppStore {
             isRetryingAllOfflineMutations = true
             defer { isRetryingAllOfflineMutations = false }
             do {
-                offlineQueue = try await client.offlineQueueRetryNow(mutationId: nil)
+                let updated = try await client.offlineQueueRetryNow(mutationId: nil)
+                offlineQueueGeneration += 1
+                offlineQueue = updated
             } catch {
                 offlineQueueError = error.localizedDescription
             }
@@ -1842,7 +1864,9 @@ final class AppStore {
         offlineQueueError = nil
         defer { discardingOfflineMutationIds.remove(id) }
         do {
-            offlineQueue = try await client.offlineQueueDiscard(mutationId: id)
+            let updated = try await client.offlineQueueDiscard(mutationId: id)
+            offlineQueueGeneration += 1
+            offlineQueue = updated
         } catch {
             offlineQueueError = error.localizedDescription
         }
@@ -1985,6 +2009,7 @@ final class AppStore {
             async let labelList = client.listLabels()
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
+            let offlineQueueGen = offlineQueueGeneration
             async let offlineQ = client.offlineQueueList()
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
 
@@ -2001,7 +2026,8 @@ final class AppStore {
             if let loadedSenderPrefs = try? await senderPrefs {
                 replaceSenderPreferences(loadedSenderPrefs)
             }
-            if let loadedQueue = try? await offlineQ {
+            if let loadedQueue = try? await offlineQ,
+               offlineQueueGeneration == offlineQueueGen {
                 offlineQueue = loadedQueue
             }
             if let loadedRules = try? await rules {
@@ -2657,7 +2683,8 @@ final class AppStore {
         }
     }
 
-    func toggleStar(_ msg: MessageSummary) async {
+    @discardableResult
+    func toggleStar(_ msg: MessageSummary) async -> Bool {
         let newStarred = !msg.isStarred
         let snapshot = makeUndoSnapshot(for: msg)
         let viewingStarred: Bool = {
@@ -2703,6 +2730,7 @@ final class AppStore {
             }
             recordTriageUndo(kind: .setStarred(newStarred), snapshots: [snapshot])
             await refreshCounts()
+            return true
         } catch {
             if viewingStarred && !newStarred {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: shouldReduceMotion) {
@@ -2719,10 +2747,12 @@ final class AppStore {
                 replaceMessage(msg)
             }
             showError(error.localizedDescription)
+            return false
         }
     }
 
-    func toggleRead(_ msg: MessageSummary) async {
+    @discardableResult
+    func toggleRead(_ msg: MessageSummary) async -> Bool {
         await setMessagesRead([msg], isRead: !msg.isRead)
     }
 
@@ -2778,8 +2808,9 @@ final class AppStore {
         await refreshCounts()
     }
 
-    func setMessagesRead(_ targets: [MessageSummary], isRead: Bool) async {
-        guard !targets.isEmpty else { return }
+    @discardableResult
+    func setMessagesRead(_ targets: [MessageSummary], isRead: Bool) async -> Bool {
+        guard !targets.isEmpty else { return false }
         let snapshots = targets
         let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         let targetIds = Set(targets.map(\.id))
@@ -2797,16 +2828,20 @@ final class AppStore {
             recentUnreadMessages.removeAll { targetIds.contains($0.id) }
         }
 
+        let succeeded: Bool
         do {
             _ = try await client.batchSetFlags(messageIds: snapshots.map(\.id), read: isRead)
             recordTriageUndo(kind: .setRead(isRead), snapshots: undoSnapshots)
+            succeeded = true
         } catch {
             for orig in snapshots {
                 replaceMessage(orig)
             }
             showError(error.localizedDescription)
+            succeeded = false
         }
         await refreshCounts()
+        return succeeded
     }
 
     func toggleStar(_ targets: [MessageSummary]) async {
@@ -3052,24 +3087,30 @@ final class AppStore {
         Task { await refreshCounts() }
     }
 
-    func archiveMessage(_ msg: MessageSummary) async {
+    @discardableResult
+    func archiveMessage(_ msg: MessageSummary) async -> Bool {
         await archiveMessages([msg])
     }
 
-    func archiveMessages(_ targets: [MessageSummary]) async {
-        guard !targets.isEmpty else { return }
+    @discardableResult
+    func archiveMessages(_ targets: [MessageSummary]) async -> Bool {
+        guard !targets.isEmpty else { return false }
         let ids = Set(targets.map(\.id))
         let undoSnapshots = targets.map(makeUndoSnapshot(for:))
         let removed = optimisticallyRemove(ids: ids)
 
+        let succeeded: Bool
         do {
             _ = try await client.batchMoveMessages(messageIds: targets.map(\.id), toFolder: "Archive")
             recordTriageUndo(kind: .archive, snapshots: undoSnapshots)
+            succeeded = true
         } catch {
             rollbackRemoved(removed)
             showError(error.localizedDescription)
+            succeeded = false
         }
         await refreshCounts()
+        return succeeded
     }
 
     func setInboxTriageFilter(_ filter: InboxTriageFilter) async {
@@ -5406,6 +5447,7 @@ final class AppStore {
                 outboxItems.insert(item, at: 0)
             }
         case .offlineQueueUpdated(let snapshot):
+            offlineQueueGeneration += 1
             offlineQueue = snapshot
         case .tempMailReceived(let aliasId, let msg):
             if selectedTempAliasId == aliasId {

@@ -394,8 +394,8 @@ public enum PlumeStorageFormatter {
         let attKey = attachmentCount == 1
             ? "diagnostics.storage.attachment_count.one"
             : "diagnostics.storage.attachment_count.other"
-        let msgText = L10n.format(msgKey, localeCode: localeCode, Int(messageCount))
-        let attText = L10n.format(attKey, localeCode: localeCode, Int(attachmentCount))
+        let msgText = L10n.format(msgKey, localeCode: localeCode, Int(min(messageCount, UInt64(Int.max))))
+        let attText = L10n.format(attKey, localeCode: localeCode, Int(min(attachmentCount, UInt64(Int.max))))
         return "\(msgText) · \(attText)"
     }
 }

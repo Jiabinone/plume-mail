@@ -49,6 +49,7 @@ struct MenuBarView: View {
 
     private var sourceMessages: [MessageSummary] {
         if store.selection == .smart(.unifiedInbox),
+           !store.unreadOnly,
            store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            store.inboxTriageFilter == .all,
            !store.messages.isEmpty {
@@ -594,13 +595,15 @@ struct MenuBarView: View {
         if let idx = inboxSnapshot.firstIndex(where: { $0.id == msg.id }) {
             inboxSnapshot[idx].isRead = targetRead
         }
-        showFeedback(
-            MenuBarNotificationL10n.string(
-                targetRead ? "menubar.feedback.marked_read" : "menubar.feedback.marked_unread",
-                localeCode: localeCode
+        let ok = await store.toggleRead(msg)
+        if ok {
+            showFeedback(
+                MenuBarNotificationL10n.string(
+                    targetRead ? "menubar.feedback.marked_read" : "menubar.feedback.marked_unread",
+                    localeCode: localeCode
+                )
             )
-        )
-        await store.toggleRead(msg)
+        }
         await refreshInboxSnapshot()
     }
 
@@ -610,8 +613,10 @@ struct MenuBarView: View {
         defer { inFlightActionIds.remove(msg.id) }
 
         inboxSnapshot.removeAll { $0.id == msg.id }
-        showFeedback(MenuBarNotificationL10n.string("menubar.feedback.archived", localeCode: localeCode))
-        await store.archiveMessage(msg)
+        let ok = await store.archiveMessage(msg)
+        if ok {
+            showFeedback(MenuBarNotificationL10n.string("menubar.feedback.archived", localeCode: localeCode))
+        }
         await refreshInboxSnapshot()
     }
 
@@ -624,13 +629,15 @@ struct MenuBarView: View {
         if let idx = inboxSnapshot.firstIndex(where: { $0.id == msg.id }) {
             inboxSnapshot[idx].isStarred = targetStar
         }
-        showFeedback(
-            MenuBarNotificationL10n.string(
-                targetStar ? "menubar.feedback.starred" : "menubar.feedback.unstarred",
-                localeCode: localeCode
+        let ok = await store.toggleStar(msg)
+        if ok {
+            showFeedback(
+                MenuBarNotificationL10n.string(
+                    targetStar ? "menubar.feedback.starred" : "menubar.feedback.unstarred",
+                    localeCode: localeCode
+                )
             )
-        )
-        await store.toggleStar(msg)
+        }
         await refreshInboxSnapshot()
     }
 
@@ -644,14 +651,16 @@ struct MenuBarView: View {
         for idx in inboxSnapshot.indices where targetIds.contains(inboxSnapshot[idx].id) {
             inboxSnapshot[idx].isRead = true
         }
-        showFeedback(
-            MenuBarNotificationL10n.format(
-                "menubar.feedback.marked_all_read",
-                localeCode: localeCode,
-                Int64(targets.count)
+        let ok = await store.setMessagesRead(targets, isRead: true)
+        if ok {
+            showFeedback(
+                MenuBarNotificationL10n.format(
+                    "menubar.feedback.marked_all_read",
+                    localeCode: localeCode,
+                    Int64(targets.count)
+                )
             )
-        )
-        await store.setMessagesRead(targets, isRead: true)
+        }
         await refreshInboxSnapshot()
     }
 }

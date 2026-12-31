@@ -10,10 +10,10 @@ use plume_cli::{
     run_cli,
 };
 use plume_core::{
-    AccountId, EmailAddress, FolderPath, MailCategory, MailLabel, MailRule, MessageDetail,
-    MessageId, MessageSummary, MessageUid, ReplyTemplate, RuleAction, RuleActionKind,
-    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch,
-    SenderPreference, security::MessageSecurityReport,
+    AccountId, DomainTrustLevel, DomainTrustPolicy, EmailAddress, FolderPath, MailCategory,
+    MailLabel, MailRule, MessageDetail, MessageId, MessageSummary, MessageUid, ReplyTemplate,
+    RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
+    SavedSearch, SenderPreference, security::MessageSecurityReport,
 };
 
 fn sample_message(
@@ -326,6 +326,13 @@ fn backup_bundle_verifies_sha256_rejects_tamper_and_excludes_credentials() {
             updated_at_ts: 1767000000,
         }],
         vec!["trusted@example.com".to_owned()],
+        vec![DomainTrustPolicy {
+            domain: "stripe.com".to_owned(),
+            level: DomainTrustLevel::Trusted,
+            note: "Verified billing partner".to_owned(),
+            created_at_ts: 1767000000,
+            updated_at_ts: 1767000000,
+        }],
     )
     .unwrap();
 
@@ -470,6 +477,16 @@ async fn mock_rpc_backup_and_restore_dry_run_and_idempotent_apply() {
                     "privacy.list_trusted" => {
                         RpcResponse::ok(req.id, serde_json::json!(["trusted@example.com"]))
                     }
+                    "security.list_policies" => RpcResponse::ok(
+                        req.id,
+                        serde_json::json!([{
+                            "domain": "stripe.com",
+                            "level": "trusted",
+                            "note": "Verified billing",
+                            "created_at_ts": 1767000000,
+                            "updated_at_ts": 1767000000
+                        }]),
+                    ),
                     "rules.upsert" => RpcResponse::ok(req.id, req.params["rule"].clone()),
                     "saved_searches.upsert" => {
                         RpcResponse::ok(req.id, req.params["saved_search"].clone())
@@ -483,6 +500,16 @@ async fn mock_rpc_backup_and_restore_dry_run_and_idempotent_apply() {
                     "privacy.trust_sender" => {
                         RpcResponse::ok(req.id, serde_json::json!({ "trusted": true }))
                     }
+                    "security.upsert_policy" => RpcResponse::ok(
+                        req.id,
+                        serde_json::json!({
+                            "domain": req.params["domain"].clone(),
+                            "level": req.params["level"].clone(),
+                            "note": req.params["note"].clone(),
+                            "created_at_ts": 1767000000,
+                            "updated_at_ts": 1767000000
+                        }),
+                    ),
                     other => RpcResponse::err(req.id, -32601, format!("unexpected rpc {other}")),
                 };
                 let mut out = serde_json::to_string(&resp).unwrap();
@@ -511,7 +538,8 @@ async fn mock_rpc_backup_and_restore_dry_run_and_idempotent_apply() {
     let bundle: PlumeBackupBundle =
         serde_json::from_slice(&std::fs::read(&backup_path).unwrap()).unwrap();
     assert!(bundle.verify().is_ok());
-    assert_eq!(bundle.counts().total, 6);
+    assert_eq!(bundle.counts().domain_policies, 1);
+    assert_eq!(bundle.counts().total, 7);
 
     // 2. Run `restore --dry-run` -> must not emit any write RPCs
     recorded_methods.lock().await.clear();
@@ -543,6 +571,7 @@ async fn mock_rpc_backup_and_restore_dry_run_and_idempotent_apply() {
             "templates.upsert",
             "sender_prefs.upsert",
             "privacy.trust_sender",
+            "security.upsert_policy",
         ] {
             assert!(
                 calls.iter().any(|m| m == expected),

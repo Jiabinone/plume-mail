@@ -80,6 +80,7 @@ struct MessageDetailView: View {
             copiedOtpCode = nil
             manualLightPaperOverride = nil
             showSecurityDetails = false
+            showSecurityShieldPopover = false
             pendingSuspiciousLink = nil
             showSenderDossier = false
             showLabelPicker = false
@@ -2125,9 +2126,11 @@ struct MessageDetailView: View {
         defer { isUpdatingDomainPolicy = false }
         do {
             _ = try await store.client.upsertDomainTrustPolicy(domain: domain, level: level, note: nil)
-            await store.loadMessageDetail(id: detail.summary.id, allowRemote: detail.remoteAllowed)
+            if store.selectedMessageId == detail.summary.id {
+                await store.loadMessageDetail(id: detail.summary.id, allowRemote: detail.remoteAllowed)
+            }
         } catch {
-            store.showActionToast(error.localizedDescription)
+            store.showError(error.localizedDescription)
         }
     }
 
@@ -2136,9 +2139,11 @@ struct MessageDetailView: View {
         defer { isUpdatingDomainPolicy = false }
         do {
             _ = try await store.client.deleteDomainTrustPolicy(domain: domain)
-            await store.loadMessageDetail(id: detail.summary.id, allowRemote: detail.remoteAllowed)
+            if store.selectedMessageId == detail.summary.id {
+                await store.loadMessageDetail(id: detail.summary.id, allowRemote: detail.remoteAllowed)
+            }
         } catch {
-            store.showActionToast(error.localizedDescription)
+            store.showError(error.localizedDescription)
         }
     }
 

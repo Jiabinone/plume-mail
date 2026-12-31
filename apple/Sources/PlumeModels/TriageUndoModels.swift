@@ -101,6 +101,14 @@ public struct TriageUndoEntry: Identifiable, Sendable, Equatable {
         self.createdAt = createdAt
     }
 
+    /// Returns a copy with all snapshots belonging to `accountId` removed, or `nil` if none remain.
+    public func filteringOutAccount(_ accountId: String) -> TriageUndoEntry? {
+        let remaining = items.filter { $0.accountId != accountId }
+        guard !remaining.isEmpty else { return nil }
+        if remaining.count == items.count { return self }
+        return TriageUndoEntry(id: id, kind: kind, items: remaining, createdAt: createdAt)
+    }
+
     /// Localized human-readable summary for the floating Undo toast.
     public func localizedSummary(localeCode: String) -> String {
         let n = Int64(items.count)
@@ -179,6 +187,11 @@ public struct TriageUndoStack: Sendable, Equatable {
     public mutating func clear() {
         entries.removeAll()
     }
+
+    /// Prunes all snapshots belonging to `accountId`, dropping any entries that become empty.
+    public mutating func removeAccount(_ accountId: String) {
+        entries = entries.compactMap { $0.filteringOutAccount(accountId) }
+    }
 }
 
 // MARK: - Inbox Zero Daily Progress Store
@@ -190,6 +203,7 @@ public final class InboxZeroProgressStore: @unchecked Sendable {
 
     private let defaults: UserDefaults
     private let calendar: Calendar
+    private let lock = NSLock()
 
     public init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
@@ -204,19 +218,27 @@ public final class InboxZeroProgressStore: @unchecked Sendable {
         return String(format: "%04d-%02d-%02d", year, month, day)
     }
 
-    public func todayCount(for date: Date = Date()) -> Int {
-        let key = dayKey(for: date)
+    private func todayCountLocked(for key: String) -> Int {
         guard defaults.string(forKey: Self.dayKeyStorageKey) == key else {
             return 0
         }
         return max(0, defaults.integer(forKey: Self.countStorageKey))
     }
 
+    public func todayCount(for date: Date = Date()) -> Int {
+        let key = dayKey(for: date)
+        lock.lock()
+        defer { lock.unlock() }
+        return todayCountLocked(for: key)
+    }
+
     @discardableResult
     public func recordTriaged(count: Int, on date: Date = Date()) -> Int {
-        guard count > 0 else { return todayCount(for: date) }
         let key = dayKey(for: date)
-        let current = todayCount(for: date)
+        lock.lock()
+        defer { lock.unlock() }
+        let current = todayCountLocked(for: key)
+        guard count > 0 else { return current }
         let updated = current + count
         defaults.set(key, forKey: Self.dayKeyStorageKey)
         defaults.set(updated, forKey: Self.countStorageKey)
@@ -225,9 +247,11 @@ public final class InboxZeroProgressStore: @unchecked Sendable {
 
     @discardableResult
     public func revertTriaged(count: Int, on date: Date = Date()) -> Int {
-        guard count > 0 else { return todayCount(for: date) }
         let key = dayKey(for: date)
-        let current = todayCount(for: date)
+        lock.lock()
+        defer { lock.unlock() }
+        let current = todayCountLocked(for: key)
+        guard count > 0 else { return current }
         let updated = max(0, current - count)
         defaults.set(key, forKey: Self.dayKeyStorageKey)
         defaults.set(updated, forKey: Self.countStorageKey)
@@ -243,6 +267,7 @@ public final class CommandPaletteRecentsStore: @unchecked Sendable {
     private static let storageKey = "plume.commandPalette.recentIds"
 
     private let defaults: UserDefaults
+    private let lock = NSLock()
     public let maxCapacity: Int
 
     public init(defaults: UserDefaults = .standard, maxCapacity: Int = defaultMaxCapacity) {
@@ -250,14 +275,22 @@ public final class CommandPaletteRecentsStore: @unchecked Sendable {
         self.maxCapacity = max(1, maxCapacity)
     }
 
-    public func recentCommandIds() -> [String] {
+    private func recentCommandIdsLocked() -> [String] {
         defaults.stringArray(forKey: Self.storageKey) ?? []
+    }
+
+    public func recentCommandIds() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recentCommandIdsLocked()
     }
 
     public func recordUse(commandId: String) {
         let trimmed = commandId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        var ids = recentCommandIds().filter { $0 != trimmed }
+        lock.lock()
+        defer { lock.unlock() }
+        var ids = recentCommandIdsLocked().filter { $0 != trimmed }
         ids.insert(trimmed, at: 0)
         if ids.count > maxCapacity {
             ids = Array(ids.prefix(maxCapacity))
@@ -266,10 +299,14 @@ public final class CommandPaletteRecentsStore: @unchecked Sendable {
     }
 
     public func recencyRank(for commandId: String) -> Int? {
-        recentCommandIds().firstIndex(of: commandId)
+        lock.lock()
+        defer { lock.unlock() }
+        return recentCommandIdsLocked().firstIndex(of: commandId)
     }
 
     public func clear() {
+        lock.lock()
+        defer { lock.unlock() }
         defaults.removeObject(forKey: Self.storageKey)
     }
 }

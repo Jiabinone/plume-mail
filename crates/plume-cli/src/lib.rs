@@ -5,17 +5,17 @@ pub mod backup;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use plume_core::{
-    AccountId, AliasId, EmailAddress, FolderPath, MailLabel, MailRule, MessageDetail,
-    MessageFlagsUpdate, MessageId, MessageSummary, OutboxId, ReplyTemplate, SavedSearch,
-    SendRequest, SenderPreference, SmartFolder,
+    AccountId, AliasId, DomainTrustPolicy, EmailAddress, FolderPath, MailLabel, MailRule,
+    MessageDetail, MessageFlagsUpdate, MessageId, MessageSummary, OutboxId, ReplyTemplate,
+    SavedSearch, SendRequest, SenderPreference, SmartFolder,
 };
 use plume_protocol::{
     AccountIdParams, AiMessageParams, AttachmentDownloadParams, FollowUpSetParams,
     LabelUpsertParams, MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams,
     MessageSearchParams, MessagesListParams, OutboxCancelParams, OutboxListParams,
     ReplyTemplateUpsertParams, RpcRequest, RpcResponse, RuleUpsertParams, SavedSearchUpsertParams,
-    SenderPrefUpsertParams, SnoozeSetParams, TempAliasCreateParams, TempAliasIdParams,
-    TrustSenderParams,
+    SecurityUpsertPolicyParams, SenderPrefUpsertParams, SnoozeSetParams, TempAliasCreateParams,
+    TempAliasIdParams, TrustSenderParams,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -982,6 +982,11 @@ async fn run_backup(args: &CliArgs, output: &PathBuf) -> i32 {
         Ok(v) => v,
         Err((c, m)) => return emit_cli_error(args.json, c, &m),
     };
+    let domain_policies: Vec<DomainTrustPolicy> =
+        match fetch_vec(args, "security.list_policies").await {
+            Ok(v) => v,
+            Err((c, m)) => return emit_cli_error(args.json, c, &m),
+        };
 
     let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
     let bundle = match backup::PlumeBackupBundle::new(
@@ -992,6 +997,7 @@ async fn run_backup(args: &CliArgs, output: &PathBuf) -> i32 {
         templates,
         sender_preferences,
         trusted_senders,
+        domain_policies,
     ) {
         Ok(b) => b,
         Err(m) => return emit_cli_error(args.json, ExitCode::RemoteError as i32, &m),
@@ -1155,6 +1161,23 @@ async fn run_restore(args: &CliArgs, input: &PathBuf, dry_run: bool) -> i32 {
             .trusted_senders
             .into_iter()
             .map(|sender_address| TrustSenderParams { sender_address })
+            .collect(),
+    )
+    .await
+    {
+        return emit_cli_error(args.json, c, &m);
+    }
+    if let Err((c, m)) = apply_batch(
+        args,
+        "security.upsert_policy",
+        bundle
+            .domain_policies
+            .into_iter()
+            .map(|p| SecurityUpsertPolicyParams {
+                domain: p.domain,
+                level: p.level,
+                note: Some(p.note),
+            })
             .collect(),
     )
     .await

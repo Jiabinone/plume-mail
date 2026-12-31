@@ -2521,6 +2521,10 @@ struct ComposeWindowView: View {
             isSending = true
             sendError = nil
         }
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        localSnapshotTask?.cancel()
+        localSnapshotTask = nil
         let sentSessionId = store.composeState.sessionId
         let sentSessionKey = sentSessionId.uuidString
         let sentAccountId = store.composeState.accountId

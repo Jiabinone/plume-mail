@@ -125,9 +125,11 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
         let currentMarkdown = markdown
         let currentDark = isDark
         let coordinator = context.coordinator
-        coordinator.debounceTask = Task { @MainActor in
+        coordinator.debounceTask = Task { @MainActor [weak coordinator, weak webView] in
             try? await Task.sleep(nanoseconds: 90_000_000)
             guard !Task.isCancelled,
+                  let coordinator,
+                  let webView,
                   coordinator.lastMarkdown == currentMarkdown,
                   coordinator.lastIsDark == currentDark else {
                 return
@@ -135,6 +137,13 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
             let html = MarkdownEmailRenderer.renderPreviewHTML(markdown: currentMarkdown, isDark: currentDark)
             webView.loadHTMLString(html, baseURL: nil)
         }
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        coordinator.debounceTask?.cancel()
+        coordinator.debounceTask = nil
+        coordinator.loadGeneration += 1
+        nsView.navigationDelegate = nil
     }
 
     @MainActor

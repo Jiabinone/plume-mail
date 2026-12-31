@@ -1224,6 +1224,80 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             reply_to: None,
             raw_size: 2800,
         },
+        UpsertMessageInput {
+            id: MessageId::new("icloud:INBOX:302"),
+            account_id: AccountId::new("icloud"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(302),
+            message_id_header: Some("<apple-ship-302@orders.apple.com>".to_owned()),
+            thread_id: "thread-apple-ship-302".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Apple Studio Display 订单发货通知".to_owned(),
+            from_name: Some("Apple Store".to_owned()),
+            from_addr: "shipping_notification@orders.apple.com".to_owned(),
+            to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@icloud.com")],
+            cc: vec![],
+            date_ts: now - 3200,
+            snippet: "您的订单已由顺丰速运发出，运单号 SF1482903371625，预计明日送达。".to_owned(),
+            text_body: "尊敬的客户：\n\n您订购的 Apple Studio Display 已于今日发出。\n\n承运商：顺丰速运 (SF Express)\n运单号：SF1482903371625\n状态：运输中（预计明日 18:00 前送达）\n订单号：W928374615\n".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: true,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.icloud.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
+            raw_size: 1620,
+        },
+        UpsertMessageInput {
+            id: MessageId::new("icloud:INBOX:303"),
+            account_id: AccountId::new("icloud"),
+            folder_path: FolderPath::new("INBOX"),
+            uid: MessageUid(303),
+            message_id_header: Some("<ana-flight-303@ana.co.jp>".to_owned()),
+            thread_id: "thread-ana-flight-303".to_owned(),
+            in_reply_to: None,
+            references: vec![],
+            subject: "Flight Confirmation NH860 PVG → HND (Booking Ref: PL9K4M)".to_owned(),
+            from_name: Some("ANA Reservations".to_owned()),
+            from_addr: "reservations@ana.co.jp".to_owned(),
+            to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@icloud.com")],
+            cc: vec![],
+            date_ts: now - 2900,
+            snippet: "Your flight NH860 from Shanghai Pudong (PVG) to Tokyo Haneda (HND) is confirmed. Confirmation code: PL9K4M.".to_owned(),
+            text_body: "ANA Flight Itinerary Confirmation\n\nFlight: NH860\nRoute: PVG -> HND\nDeparture: 2027-01-12 09:45\nArrival: 2027-01-12 13:30\nBooking Reference: PL9K4M\nPassenger: JIABIN FENG\nHotel Check-in: Park Hyatt Tokyo, 2027-01-12 15:00\n".to_owned(),
+            html_body: None,
+            attachments: vec![],
+            is_read: false,
+            is_starred: false,
+            is_draft: false,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: true,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: Some(
+                "mx.icloud.com; spf=pass; dkim=pass; dmarc=pass".to_owned(),
+            ),
+            reply_to: None,
+            raw_size: 1740,
+        },
     ];
 
     for msg in demo_messages {
@@ -1362,8 +1436,8 @@ async fn seed_demo_security_policies_and_stats_if_empty(
                 now - 3600,
             ),
             (
-                "work:INBOX:205",
-                "work",
+                "gmail:INBOX:102",
+                "gmail",
                 2,
                 &["t.dripemail2.com"],
                 now - 2400,
@@ -1968,5 +2042,66 @@ mod tests {
             store.list_domain_policies(None).await.unwrap().len(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn demo_seed_referential_integrity_and_structured_entity_coverage() {
+        let store = Store::open_in_memory().expect("open in-memory store");
+        seed_demo_data(&store)
+            .await
+            .expect("seed full demo dataset");
+
+        // 1. Every offline queue item references an existing seeded message
+        let queue = store.list_offline_mutations().await.unwrap();
+        assert!(queue.total_count >= 2);
+        for item in &queue.items {
+            assert!(
+                store
+                    .get_message_summary(item.message_id.clone())
+                    .await
+                    .is_ok(),
+                "offline queue item {} references dangling message_id {}",
+                item.id,
+                item.message_id
+            );
+        }
+
+        // 2. Every seeded message_tracker_stats message_id exists in messages
+        for expected_stat_id in [
+            "gmail:INBOX:106",
+            "gmail:INBOX:107",
+            "gmail:INBOX:108",
+            "gmail:INBOX:109",
+            "gmail:INBOX:102",
+            "gmail:INBOX:110",
+            "work:INBOX:201",
+        ] {
+            assert!(
+                store
+                    .get_message_summary(MessageId::new(expected_stat_id))
+                    .await
+                    .is_ok(),
+                "tracker stats message_id {expected_stat_id} must exist in demo messages"
+            );
+        }
+
+        // 3. Bill (Stripe receipt), Parcel (Apple Studio Display / SF Express), and Travel (ANA NH860) exist
+        let bill = store
+            .get_message_detail(MessageId::new("gmail:INBOX:110"), false, false)
+            .await
+            .expect("bill demo message must exist");
+        assert!(bill.text_body.contains("$49.00"));
+
+        let parcel = store
+            .get_message_detail(MessageId::new("icloud:INBOX:302"), false, false)
+            .await
+            .expect("parcel demo message icloud:INBOX:302 must exist");
+        assert!(parcel.text_body.contains("SF1482903371625"));
+
+        let travel = store
+            .get_message_detail(MessageId::new("icloud:INBOX:303"), false, false)
+            .await
+            .expect("travel demo message icloud:INBOX:303 must exist");
+        assert!(travel.text_body.contains("NH860") && travel.text_body.contains("PL9K4M"));
     }
 }

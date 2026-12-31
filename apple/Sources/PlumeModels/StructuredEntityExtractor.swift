@@ -269,15 +269,15 @@ public enum StructuredEntityExtractor {
     )
 
     private static let symbolAmountRegex = try! NSRegularExpression(
-        pattern: #"(?i)([\$¥￥€£])\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?:\s*(USD|CNY|RMB|EUR|GBP|HKD|JPY))?"#
+        pattern: #"(?i)([\$¥￥€£])\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])(?:\s*(USD|CNY|RMB|EUR|GBP|HKD|JPY))?"#
     )
 
     private static let codeAmountRegex = try! NSRegularExpression(
-        pattern: #"(?i)\b(USD|CNY|RMB|EUR|GBP|HKD|JPY)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\b"#
+        pattern: #"(?i)\b(USD|CNY|RMB|EUR|GBP|HKD|JPY)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])\b"#
     )
 
     private static let zhYuanAmountRegex = try! NSRegularExpression(
-        pattern: #"([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*元"#
+        pattern: #"([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)(?![0-9])\s*元"#
     )
 
     private static let invoiceNumberRegex = try! NSRegularExpression(

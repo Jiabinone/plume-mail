@@ -573,6 +573,89 @@ struct AppStoreHygieneTests {
         #expect(!source.contains("withAnimation("))
         #expect(source.contains("PlumeMotion.perform("))
         #expect(source.contains("loadMessageDetailGeneration"))
+        #expect(source.contains("offlineQueueGeneration"))
         #expect(source.contains("syncDismissTask = Task { [weak self]"))
+    }
+
+    @Test @MainActor func offlineQueueGenerationDiscardsStaleListAndDisconnectClearsState() async throws {
+        let encoder = JSONEncoder()
+        let server = try ConcurrentRpcServer(label: "offline-q-gen") { method, _, reqId in
+            switch method {
+            case "offline_queue.list":
+                Thread.sleep(forTimeInterval: 0.20)
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"pending_count\":1,\"failed_count\":0,\"items\":[{\"id\":\"stale-mut\",\"account_id\":\"acct-1\",\"message_id\":\"acct-1:INBOX:1\",\"folder_path\":\"INBOX\",\"uid\":1,\"subject\":\"Stale\",\"kind\":\"set_flags\",\"payload\":{\"type\":\"set_flags\",\"read\":true,\"starred\":null},\"status\":\"pending\",\"attempts\":0,\"max_attempts\":5,\"next_retry_ts\":1767000100,\"last_error\":null,\"created_at_ts\":1767000000,\"updated_at_ts\":1767000000}]}}".utf8)
+            default:
+                return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        let staleRefresh = Task { @MainActor in
+            await store.refreshOfflineQueue()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+
+        // Newer event arrives while slow list RPC is in flight
+        store.handleEvent(.offlineQueueUpdated(.empty))
+        await staleRefresh.value
+
+        // Stale list response must be discarded
+        #expect(store.offlineQueue.totalCount == 0)
+
+        // Disconnect must clear diagnostics, offlineQueue, and triage undo state
+        let snap = TriageUndoItemSnapshot(
+            messageId: "m1",
+            accountId: "acct-1",
+            previousFolder: "INBOX",
+            wasRead: false,
+            wasStarred: false,
+            wasMuted: false
+        )
+        let entry = TriageUndoEntry(kind: .archive, items: [snap])
+        store.triageUndoStack.push(entry)
+        store.activeTriageUndoEntry = entry
+        store.offlineQueue = OfflineQueueSnapshot(items: [], pendingCount: 1, failedCount: 0, totalCount: 1)
+        store.disconnect()
+
+        #expect(store.offlineQueue == .empty)
+        #expect(store.syncHealthReport == nil)
+        #expect(store.storageBreakdown == nil)
+        #expect(store.triageUndoStack.isEmpty)
+        #expect(store.activeTriageUndoEntry == nil)
+    }
+
+    @Test @MainActor func deleteAccountPrunesTriageUndoEntriesForRemovedAccount() async throws {
+        let server = try ConcurrentRpcServer(label: "delete-acct-undo") { method, _, reqId in
+            switch method {
+            case "accounts.delete":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"deleted\":true}}".utf8)
+            case "accounts.list", "folders.list", "messages.list":
+                return Data("{\"id\":\"\(reqId)\",\"result\":[]}".utf8)
+            case "status":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"version\":\"0.1.0-test\",\"pid\":1,\"uptime_secs\":10,\"demo_mode\":false,\"socket_path\":null,\"http_listen\":null,\"account_count\":0,\"total_unread\":0,\"smart_counts\":{\"unified_inbox\":0,\"needs_reply\":0,\"follow_up\":0,\"snoozed\":0,\"verification_codes\":0,\"starred\":0,\"scheduled\":0,\"drafts\":0,\"temp_mail\":0,\"subscriptions\":0,\"attachments\":0,\"inbox_primary\":0,\"inbox_vip\":0,\"inbox_updates\":0,\"inbox_promotions\":0}}}".utf8)
+            default:
+                return Data("{\"id\":\"\(reqId)\",\"result\":{}}".utf8)
+            }
+        }
+        defer { server.stop() }
+
+        let store = await makeTestStore(socketPath: server.socketPath)
+        defer { store.disconnect() }
+
+        let removedSnap = TriageUndoItemSnapshot(messageId: "m-del", accountId: "acct-del", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false)
+        let keptSnap = TriageUndoItemSnapshot(messageId: "m-keep", accountId: "acct-keep", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false)
+
+        let removedOnly = TriageUndoEntry(kind: .archive, items: [removedSnap])
+        let mixed = TriageUndoEntry(kind: .archive, items: [removedSnap, keptSnap])
+        store.triageUndoStack.push(removedOnly)
+        store.triageUndoStack.push(mixed)
+        store.activeTriageUndoEntry = removedOnly
+
+        let ok = await store.deleteAccount(id: "acct-del")
+        #expect(ok == true)
+        #expect(store.triageUndoStack.count == 1)
+        #expect(store.triageUndoStack.peek?.items.map(\.accountId) == ["acct-keep"])
+        #expect(store.activeTriageUndoEntry == nil)
     }
 }

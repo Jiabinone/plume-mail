@@ -2748,7 +2748,20 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     Err(e) => map_store_err(&id, e),
                 }
             } else {
-                let items = match state
+                // Recover lease-expired 'retrying' items (> 5 min stale) before force-retrying.
+                let stale_cutoff = now.saturating_sub(300);
+                if let Err(err) = state
+                    .store
+                    .requeue_stale_retrying_mutations(Some(stale_cutoff), now)
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        "failed to requeue stale retrying mutations during retry_now"
+                    );
+                }
+
+                let mut items = match state
                     .store
                     .force_retry_offline_mutations(p.mutation_id, now)
                     .await
@@ -2757,60 +2770,21 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     Err(e) => return map_store_err(&id, e),
                 };
 
-                for item in items {
-                    let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
-                    let claimed = match state
-                        .store
-                        .mark_offline_mutation_retrying(item.id.clone(), step_now)
-                        .await
-                    {
-                        Ok(Some(claimed)) => claimed,
-                        Ok(None) => continue,
-                        Err(err) => {
-                            tracing::warn!(
-                                mutation_id = %item.id,
-                                error = %err,
-                                "failed to claim offline mutation during retry_now"
-                            );
-                            continue;
-                        }
-                    };
+                const RETRY_NOW_INLINE_LIMIT: usize = 20;
+                let overflow = if items.len() > RETRY_NOW_INLINE_LIMIT {
+                    items.split_off(RETRY_NOW_INLINE_LIMIT)
+                } else {
+                    Vec::new()
+                };
 
-                    let expected_ts = Some(claimed.updated_at_ts);
-                    match crate::scheduler::replay_offline_mutation(state, &claimed).await {
-                        Ok(()) => {
-                            if let Err(err) = state
-                                .store
-                                .complete_offline_mutation(claimed.id.clone(), expected_ts)
-                                .await
-                            {
-                                tracing::warn!(
-                                    mutation_id = %claimed.id,
-                                    error = %err,
-                                    "failed to complete offline mutation during retry_now"
-                                );
-                            }
-                        }
-                        Err(err) => {
-                            let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
-                            if let Err(store_err) = state
-                                .store
-                                .reschedule_offline_mutation(
-                                    claimed.id.clone(),
-                                    err,
-                                    fail_now,
-                                    expected_ts,
-                                )
-                                .await
-                            {
-                                tracing::warn!(
-                                    mutation_id = %claimed.id,
-                                    error = %store_err,
-                                    "failed to reschedule offline mutation during retry_now"
-                                );
-                            }
-                        }
-                    }
+                replay_offline_mutation_batch(state, items).await;
+
+                if !overflow.is_empty() {
+                    let bg_state = Arc::clone(state);
+                    tokio::spawn(async move {
+                        replay_offline_mutation_batch(&bg_state, overflow).await;
+                        emit_offline_queue_updated(&bg_state).await;
+                    });
                 }
 
                 match state.store.list_offline_mutations().await {
@@ -8380,6 +8354,67 @@ pub(crate) async fn emit_offline_queue_updated(state: &Arc<DaemonState>) {
     }
 }
 
+async fn replay_offline_mutation_batch(
+    state: &Arc<DaemonState>,
+    items: Vec<plume_core::OfflineMutationItem>,
+) {
+    for item in items {
+        let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claimed = match state
+            .store
+            .mark_offline_mutation_retrying(item.id.clone(), step_now)
+            .await
+        {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => continue,
+            Err(err) => {
+                tracing::warn!(
+                    mutation_id = %item.id,
+                    error = %err,
+                    "failed to claim offline mutation during retry_now"
+                );
+                continue;
+            }
+        };
+
+        let expected_ts = Some(claimed.updated_at_ts);
+        match crate::scheduler::replay_offline_mutation(state, &claimed).await {
+            Ok(()) => {
+                if let Err(err) = state
+                    .store
+                    .complete_offline_mutation(claimed.id.clone(), expected_ts)
+                    .await
+                {
+                    tracing::warn!(
+                        mutation_id = %claimed.id,
+                        error = %err,
+                        "failed to complete offline mutation during retry_now"
+                    );
+                }
+            }
+            Err(err) => {
+                let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
+                if let Err(store_err) = state
+                    .store
+                    .reschedule_offline_mutation(
+                        claimed.id.clone(),
+                        err,
+                        fail_now,
+                        expected_ts,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        mutation_id = %claimed.id,
+                        error = %store_err,
+                        "failed to reschedule offline mutation during retry_now"
+                    );
+                }
+            }
+        }
+    }
+}
+
 async fn enqueue_offline_mutation_and_notify(
     state: &Arc<DaemonState>,
     input: EnqueueOfflineMutationInput,
@@ -8612,6 +8647,178 @@ mod offline_queue_tests {
         )
         .await;
         assert!(null_resp.error.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn offline_move_followed_by_flags_and_labels_inherits_origin_folder_and_replays_first() {
+        let (state, dir) = build_state(false).await;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let acct = AccountId::new("work");
+        let msg_id = MessageId::new("work:INBOX:501");
+
+        // 1. Offline MoveMessage from INBOX -> Archive
+        let mv = state
+            .store
+            .enqueue_offline_mutation(
+                EnqueueOfflineMutationInput::new(
+                    acct.clone(),
+                    msg_id.clone(),
+                    FolderPath::new("INBOX"),
+                    MessageUid(501),
+                    "Moved then starred".to_owned(),
+                    OfflineMutationPayload::MoveMessage {
+                        to_folder: FolderPath::new("Archive"),
+                    },
+                    Some("offline".to_owned()),
+                ),
+                now - 60,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        // 2. Subsequent SetFlags & SetLabels arrive with the local destination folder "Archive"
+        let flg = state
+            .store
+            .enqueue_offline_mutation(
+                EnqueueOfflineMutationInput::new(
+                    acct.clone(),
+                    msg_id.clone(),
+                    FolderPath::new("Archive"),
+                    MessageUid(501),
+                    "Moved then starred".to_owned(),
+                    OfflineMutationPayload::SetFlags {
+                        read: Some(true),
+                        starred: Some(true),
+                    },
+                    Some("offline".to_owned()),
+                ),
+                now - 50,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        let lbl = state
+            .store
+            .enqueue_offline_mutation(
+                EnqueueOfflineMutationInput::new(
+                    acct.clone(),
+                    msg_id.clone(),
+                    FolderPath::new("Archive"),
+                    MessageUid(501),
+                    "Moved then starred".to_owned(),
+                    OfflineMutationPayload::SetLabels {
+                        message_id_header: Some("<501@example.com>".to_owned()),
+                        added: vec!["VIP".to_owned()],
+                        removed: vec![],
+                    },
+                    Some("offline".to_owned()),
+                ),
+                now - 40,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Both must inherit the pending MoveMessage's original remote folder "INBOX"
+        assert_eq!(flg.folder_path.as_str(), "INBOX");
+        assert_eq!(lbl.folder_path.as_str(), "INBOX");
+
+        // Due replay ordering must place SetFlags & SetLabels BEFORE MoveMessage
+        let due = state
+            .store
+            .list_due_offline_mutations(now + 1000, 20)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = due
+            .iter()
+            .filter(|i| i.message_id == msg_id)
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(ids, vec![flg.id.as_str(), lbl.id.as_str(), mv.id.as_str()]);
+
+        // Force-retry ordering must match
+        let forced = state
+            .store
+            .force_retry_offline_mutations(None, now)
+            .await
+            .unwrap();
+        let forced_ids: Vec<&str> = forced
+            .iter()
+            .filter(|i| i.message_id == msg_id)
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(
+            forced_ids,
+            vec![flg.id.as_str(), lbl.id.as_str(), mv.id.as_str()]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn offline_queue_retry_now_recovers_lease_expired_retrying_item() {
+        let (state, dir) = build_state(false).await;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+        let item = state
+            .store
+            .enqueue_offline_mutation(
+                EnqueueOfflineMutationInput::new(
+                    AccountId::new("work"),
+                    MessageId::new("work:INBOX:701"),
+                    FolderPath::new("INBOX"),
+                    MessageUid(701),
+                    "Stale retrying item".to_owned(),
+                    OfflineMutationPayload::SetFlags {
+                        read: Some(true),
+                        starred: None,
+                    },
+                    Some("prior error".to_owned()),
+                ),
+                now - 900,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Simulate a crashed replay that left the item stuck in 'retrying' 10 minutes ago
+        let claimed = state
+            .store
+            .mark_offline_mutation_retrying(item.id.clone(), now - 600)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.status, OfflineMutationStatus::Retrying);
+
+        // retry_now must requeue the lease-expired 'retrying' row and attempt replay
+        let resp = dispatch_rpc(
+            &state,
+            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": item.id })),
+        )
+        .await;
+        assert!(resp.error.is_none());
+
+        // Replay attempted and failed (account missing) -> rescheduled out of stuck 'retrying'
+        // with incremented attempts count.
+        let snapshot = state.store.list_offline_mutations().await.unwrap();
+        let recovered = snapshot
+            .items
+            .iter()
+            .find(|m| m.id == item.id)
+            .expect("item should still be tracked after failed replay");
+        assert_ne!(
+            recovered.status,
+            OfflineMutationStatus::Retrying,
+            "lease-expired retrying item must be recovered and replayed"
+        );
+        assert!(
+            recovered.attempts >= 1,
+            "recovered item should have recorded a new replay attempt"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

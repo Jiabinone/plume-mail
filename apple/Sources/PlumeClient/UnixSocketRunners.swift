@@ -338,7 +338,7 @@ final class UnixEventRunner: @unchecked Sendable {
                 }
             }
 
-            let sub = (#"{"id":"sub","method":"events.subscribe","params":{}}"# + "\n").data(using: .utf8)!
+            let sub = Data((#"{"id":"sub","method":"events.subscribe","params":{}}"# + "\n").utf8)
             guard (try? UnixSocketIO.writeAll(fd: fd, data: sub)) != nil else { return }
 
             var buffer = Data()

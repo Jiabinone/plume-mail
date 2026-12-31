@@ -394,6 +394,55 @@ private func makeIsolatedDefaults(prefix: String) -> (defaults: UserDefaults, su
     }
 }
 
+@Test func triageUndoStackRemoveAccountPrunesEntriesCleanly() {
+    var stack = TriageUndoStack()
+    let a1 = TriageUndoItemSnapshot(messageId: "m1", accountId: "acct-1", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false)
+    let a2 = TriageUndoItemSnapshot(messageId: "m2", accountId: "acct-2", previousFolder: "INBOX", wasRead: false, wasStarred: false, wasMuted: false)
+
+    stack.push(TriageUndoEntry(kind: .archive, items: [a1]))
+    stack.push(TriageUndoEntry(kind: .archive, items: [a1, a2]))
+    #expect(stack.count == 2)
+
+    stack.removeAccount("acct-1")
+    #expect(stack.count == 1)
+    #expect(stack.peek?.items.map(\.accountId) == ["acct-2"])
+
+    stack.removeAccount("acct-2")
+    #expect(stack.isEmpty)
+}
+
+@Test func progressAndRecentsStoresAreThreadSafeUnderConcurrentUpdates() async {
+    let (defaults, suiteName) = makeIsolatedDefaults(prefix: "plume.test.concurrent")
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let progress = InboxZeroProgressStore(defaults: defaults, calendar: calendar)
+    let recents = CommandPaletteRecentsStore(defaults: defaults, maxCapacity: 10)
+    let now = Date(timeIntervalSince1970: 1_767_200_000)
+
+    await withTaskGroup(of: Void.self) { group in
+        for i in 0..<40 {
+            group.addTask {
+                progress.recordTriaged(count: 1, on: now)
+                recents.recordUse(commandId: "cmd-\(i % 12)")
+            }
+        }
+    }
+
+    #expect(progress.todayCount(for: now) == 40)
+    #expect(recents.recentCommandIds().count <= 10)
+}
+
+@Test func storageBreakdownCountsClampHugeUInt64WithoutOverflow() {
+    let formatted = PlumeStorageFormatter.accountMeta(
+        messageCount: UInt64.max,
+        attachmentCount: UInt64.max,
+        localeCode: "en"
+    )
+    #expect(!formatted.isEmpty)
+}
+
 
 
 

@@ -34,6 +34,7 @@ struct PrivacyPolicyDashboardView: View {
     @State private var loadError: String? = nil
     @State private var isLoading: Bool = false
     @State private var isSubmitting: Bool = false
+    @State private var busyDomains: Set<String> = []
 
     private var filteredPolicies: [DomainTrustPolicy] {
         guard let target = selectedFilter.trustLevel else { return policies }
@@ -387,11 +388,13 @@ struct PrivacyPolicyDashboardView: View {
             .menuStyle(.borderlessButton)
             .tint(color(for: policy.level))
             .fixedSize()
+            .disabled(busyDomains.contains(policy.domain))
 
             Button(store.l("action.remove"), role: .destructive) {
                 Task { await deletePolicy(policy.domain) }
             }
             .buttonStyle(SettingsActionButtonStyle(variant: .destructive, compact: true))
+            .disabled(busyDomains.contains(policy.domain))
         }
     }
 
@@ -429,6 +432,7 @@ struct PrivacyPolicyDashboardView: View {
     }
 
     private func submitNewPolicy() async {
+        guard !isSubmitting else { return }
         guard let normalized = DomainTrustPolicyHelper.normalizeDomainInput(newDomain) else {
             validationError = store.l("privacy.dashboard.invalid_domain")
             return
@@ -451,7 +455,9 @@ struct PrivacyPolicyDashboardView: View {
     }
 
     private func updatePolicyLevel(_ policy: DomainTrustPolicy, to level: DomainTrustLevel) async {
-        guard policy.level != level else { return }
+        guard policy.level != level, !busyDomains.contains(policy.domain) else { return }
+        busyDomains.insert(policy.domain)
+        defer { busyDomains.remove(policy.domain) }
         do {
             _ = try await store.client.upsertDomainTrustPolicy(
                 domain: policy.domain,
@@ -465,6 +471,9 @@ struct PrivacyPolicyDashboardView: View {
     }
 
     private func deletePolicy(_ domain: String) async {
+        guard !busyDomains.contains(domain) else { return }
+        busyDomains.insert(domain)
+        defer { busyDomains.remove(domain) }
         do {
             _ = try await store.client.deleteDomainTrustPolicy(domain: domain)
             await reloadAll()

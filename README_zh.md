@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
   <h1>Plume Mail</h1>
   <p>
-    <strong>本地优先的超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· Split Inbox 2.0 六分栏 · VIP 与置顶 · 搜索 2.0 与保存视图 · 本地 FTS5 RAG 每日简报/问答 · 钓鱼安全盾 · 附件票据中心 · 离线双语翻译 · Docker 自托管 · AI Agent CLI</strong>
+    <strong>本地优先的超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· Split Inbox 2.0 · Markdown 写信与草稿恢复 · 离线同步队列与健康诊断 · 本地票据/物流/行程卡片 · 菜单栏快捷分拣 · 域名隐私中心 · FTS5 RAG 简报 · MBOX/EML 备份与 AI Agent CLI</strong>
   </p>
   <p>
     <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -189,7 +189,23 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 
 ## 快速开始
 
-### 1. 构建并运行 macOS 原生客户端（macOS 15+）
+### 1. 下载预编译发布包（macOS Apple Silicon / Linux x86_64）
+
+直接前往 [GitHub Releases](https://github.com/Jiabinone/plume-mail/releases/latest) 下载预编译安装包：
+
+- **`Plume-Mail-macos-arm64.zip`** — macOS 15+ 原生 SwiftUI 客户端（内置 Rust 引擎）
+- **`plume-cli-macos-arm64.tar.gz`** — macOS 独立 `plume` CLI 与 Daemon 二进制
+- **`plume-linux-x86_64.tar.gz`** — Linux 独立 Daemon 与 CLI 二进制
+- **`SHA256SUMS.txt`** — 全套发布包 SHA-256 校验文件
+
+将解压后的 `Plume Mail.app` 移入 `/Applications` 后（GitHub Actions 预编译包为临时签名，首次启动可执行以下命令解除隔离属性）：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Plume Mail.app"
+open "/Applications/Plume Mail.app"
+```
+
+### 2. 从源码构建并运行 macOS 原生客户端（macOS 15+）
 
 ```bash
 # 一键编译 Rust Release 引擎 + SwiftUI 客户端，打包 dist/Plume Mail.app 并自动安装到 /Applications/Plume Mail.app
@@ -206,13 +222,13 @@ PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 open "/Applications/Plume Mail.app"
 ```
 
-### 2. 独立运行 Daemon 与 CLI
+### 3. 独立运行 Daemon 与 CLI
 
 ```bash
 cargo run --release --bin plume -- daemon --mode both --listen 127.0.0.1:7878 --demo
 ```
 
-### 3. Docker 自托管（远程节点 + Mac 客户端远程直连）
+### 4. Docker 自托管（远程节点 + Mac 客户端远程直连）
 
 ```bash
 cp .env.example .env
@@ -228,7 +244,7 @@ docker compose up -d --build
 
 - [架构设计](docs/architecture.md) — 引擎分层、安全不变量与双阶段 Outbox 状态机
 - [邮箱服务商配置指南](docs/provider-setup.md) — 常见国内外邮箱的 IMAP/SMTP/JMAP/OAuth2 配置
-- [功能规格书（SDD Specs）](docs/specs/) — Split Inbox 2.0、搜索 2.0、钓鱼安全盾、附件中心、本地 FTS5 RAG 简报、保存视图、快捷模板等完整设计文档
+- [功能规格书（SDD Specs）](docs/specs/) — Split Inbox 2.0、搜索 2.0、钓鱼安全盾与域名隐私策略、Markdown 富文本写信、离线变更队列、存储与同步健康、菜单栏分拣、结构化实体卡片、MBOX/EML 备份、附件中心与本地 FTS5 RAG 简报等完整设计文档
 - [AI Agent Skill 文档](skills/plume/SKILL.md) — Agent 安全护栏、CLI 命令与 HTTP JSON-RPC 示例
 - [安全策略](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
 

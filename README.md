@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
   <h1>Plume Mail</h1>
   <p>
-    <strong>Local-first native macOS email client (SwiftUI + Rust daemon) with Split Inbox 2.0, VIP &amp; Pinned Mail, Search 2.0, Local FTS5 RAG Briefing, Phishing Shield, Attachments Hub, Offline Translation, Docker Self-Hosting &amp; AI Agent CLI.</strong>
+    <strong>Local-first native macOS email client (SwiftUI + Rust daemon) with Split Inbox 2.0, Markdown Rich Compose &amp; Draft Recovery, Offline Sync Queue, Local Entity Cards, Menu Bar Triage, Domain Privacy Center, FTS5 RAG Briefing, MBOX/EML Backup &amp; AI Agent CLI.</strong>
   </p>
   <p>
     <strong>English</strong> · <a href="README_zh.md">简体中文</a>
@@ -189,7 +189,23 @@ ln -sfn "$PWD/skills/plume" ~/.gemini/config/skills/plume
 
 ## Quick Start
 
-### 1. Build & Run the Native macOS App (macOS 15+)
+### 1. Download Prebuilt Release (macOS Apple Silicon & Linux x86_64)
+
+Download prebuilt binaries directly from [GitHub Releases](https://github.com/Jiabinone/plume-mail/releases/latest):
+
+- **`Plume-Mail-macos-arm64.zip`** — Native macOS 15+ SwiftUI App + bundled Rust daemon
+- **`plume-cli-macos-arm64.tar.gz`** — Standalone macOS `plume` CLI & daemon binary
+- **`plume-linux-x86_64.tar.gz`** — Standalone Linux daemon & CLI binary
+- **`SHA256SUMS.txt`** — Checksums for all release archives
+
+After unzipping `Plume Mail.app` into `/Applications` (first launch on ad-hoc signed CI builds):
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Plume Mail.app"
+open "/Applications/Plume Mail.app"
+```
+
+### 2. Build & Run from Source (macOS 15+)
 
 ```bash
 # Build Rust release engine + SwiftUI app, assemble dist/Plume Mail.app, and install to /Applications/Plume Mail.app
@@ -206,13 +222,13 @@ PLUME_DEMO=1 open "/Applications/Plume Mail.app"
 open "/Applications/Plume Mail.app"
 ```
 
-### 2. Standalone Daemon & CLI
+### 3. Standalone Daemon & CLI
 
 ```bash
 cargo run --release --bin plume -- daemon --mode both --listen 127.0.0.1:7878 --demo
 ```
 
-### 3. Self-Host with Docker + Connect from macOS
+### 4. Self-Host with Docker + Connect from macOS
 
 ```bash
 cp .env.example .env
@@ -228,7 +244,7 @@ Then open `Plume Mail.app` → **Settings → Connection**, switch to **Remote S
 
 - [Architecture Overview](docs/architecture.md) — Engine internals, security invariants, and two-phase outbox state machine.
 - [Email Provider Setup Guide](docs/provider-setup.md) — IMAP/SMTP/JMAP/OAuth2 setup for supported providers.
-- [Feature Specs](docs/specs/) — Detailed SDD specifications for Split Inbox 2.0, Search 2.0, Phishing Shield, Attachments Hub, FTS5 RAG Briefing, Saved Views, Templates, and more.
+- [Feature Specs](docs/specs/) — Detailed SDD specifications for Split Inbox 2.0, Search 2.0, Phishing Shield, Domain Trust Policy, Markdown Rich Compose, Offline Mutation Queue, Storage & Sync Health, Menu Bar Triage, Local Entity Cards, MBOX/EML Backup, Attachments Hub, FTS5 RAG Briefing, and more.
 - [AI Agent Skill Reference](skills/plume/SKILL.md) — Guardrails, CLI commands, and HTTP JSON-RPC examples.
 - [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
 

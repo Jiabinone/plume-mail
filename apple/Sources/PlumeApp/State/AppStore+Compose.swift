@@ -5,23 +5,52 @@ import PlumeModels
 import SwiftUI
 
 extension AppStore {
-    func signatureForAccount(id: String) -> String? {
+    func signatureForAccount(id: String, context: SignatureComposeContext = .newMessage) -> String? {
         let resolvedId = id.isEmpty ? (accounts.first?.id ?? "") : id
         guard !resolvedId.isEmpty else { return nil }
-        return ComposeSignatureHelper.normalize(
-            accounts.first(where: { $0.id == resolvedId })?.signature
+        let account = accounts.first(where: { $0.id == resolvedId })
+        let trimmedEmailName = account?.email.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let accountName = trimmedEmailName.isEmpty ? (account?.displayName ?? "") : trimmedEmailName
+        let accountEmail = account?.email.address ?? ""
+        let studioStore = SignatureStudioStore.shared
+        studioStore.syncDemoSession(
+            isDemo: isDemoMode || launchDemoMode,
+            accounts: accounts,
+            localeCode: effectiveLocaleCode
+        )
+        return studioStore.resolvedSignature(
+            accountId: resolvedId,
+            context: context,
+            accountFallback: account?.signature,
+            accountName: accountName,
+            accountEmail: accountEmail
         )
     }
 
+    var currentComposeSignatureContext: SignatureComposeContext {
+        if composeState.inReplyTo != nil {
+            return .reply
+        }
+        let trimmedSubject = composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmedSubject.hasPrefix("re:") {
+            return .reply
+        }
+        if trimmedSubject.hasPrefix("fwd:") || trimmedSubject.hasPrefix("fw:") {
+            return .forward
+        }
+        return .newMessage
+    }
+
     var activeComposeSignature: String? {
-        signatureForAccount(id: composeState.accountId)
+        signatureForAccount(id: composeState.accountId, context: currentComposeSignatureContext)
     }
 
     func switchComposeAccount(to newAccountId: String) {
         let oldAccountId = composeState.accountId
         guard oldAccountId != newAccountId else { return }
-        let oldSig = signatureForAccount(id: oldAccountId)
-        let newSig = signatureForAccount(id: newAccountId)
+        let context = currentComposeSignatureContext
+        let oldSig = signatureForAccount(id: oldAccountId, context: context)
+        let newSig = signatureForAccount(id: newAccountId, context: context)
         composeState.accountId = newAccountId
         composeState.body = ComposeSignatureHelper.swapSignature(
             in: composeState.body,
@@ -436,7 +465,7 @@ extension AppStore {
         )
         let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
             body: "\n\n\(quoteHeader)\n\(detail.textBody)",
-            signature: signatureForAccount(id: acctId)
+            signature: signatureForAccount(id: acctId, context: .reply)
         )
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalBody = trimmed.isEmpty ? bodyWithSignature : (body + bodyWithSignature)
@@ -625,7 +654,7 @@ extension AppStore {
         let acctId = preferredAccountId
         let initialBody = ComposeSignatureHelper.applyInitialSignature(
             body: "",
-            signature: signatureForAccount(id: acctId)
+            signature: signatureForAccount(id: acctId, context: .newMessage)
         )
         composeState = ComposeDraftState(
             accountId: acctId,
@@ -659,7 +688,7 @@ extension AppStore {
         )
         let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
             body: "\n\n\(quoteHeader)\n\(detail.textBody)",
-            signature: signatureForAccount(id: detail.summary.accountId)
+            signature: signatureForAccount(id: detail.summary.accountId, context: .reply)
         )
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,
@@ -697,7 +726,7 @@ extension AppStore {
         )
         let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
             body: "\n\n\(forwardHeader)\n\(detail.textBody)",
-            signature: signatureForAccount(id: detail.summary.accountId)
+            signature: signatureForAccount(id: detail.summary.accountId, context: .forward)
         )
         composeState = ComposeDraftState(
             accountId: detail.summary.accountId,

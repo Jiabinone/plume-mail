@@ -444,4 +444,42 @@ extension AppStore {
             showError(error.localizedDescription)
         }
     }
+
+    // MARK: - Trackers Hub (Packages, Trips & Bills)
+
+    func loadTrackerCandidateMessages(limit: Int = 120) async -> [MessageSummary] {
+        do {
+            return try await client.listMessages(
+                smartFolder: .unifiedInbox,
+                unreadOnly: false,
+                categoryFilter: nil,
+                limit: max(1, limit)
+            )
+        } catch {
+            return messages
+        }
+    }
+
+    func cachedTrackerBodies() -> [String: String] {
+        guard let detail = selectedDetail else { return [:] }
+        let body = detail.textBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return [:] }
+        return [detail.summary.id: body]
+    }
+
+    func openTrackerSourceMessage(id: String) async {
+        if id.hasPrefix("demo-tracker-") {
+            var existsLocally = messages.contains(where: { $0.id == id })
+            if !existsLocally {
+                existsLocally = (try? await client.readMessage(id: id, allowRemote: false)) != nil
+            }
+            if !existsLocally {
+                showActionToast(
+                    TrackersHubL10n.string("trackers.toast.sample_unavailable", localeCode: effectiveLocaleCode)
+                )
+                return
+            }
+        }
+        await openMessageById(id)
+    }
 }

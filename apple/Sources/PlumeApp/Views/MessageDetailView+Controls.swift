@@ -197,12 +197,14 @@ struct ExportToolbarMenuButton: View {
     let markdownTitle: String
     let markdownThreadTitle: String
     let emlTitle: String
+    var redactShareTitle: String? = nil
     let showThreadOption: Bool
     let onPrint: () -> Void
     let onExportPDF: () -> Void
     let onExportMarkdown: () -> Void
     let onExportMarkdownThread: () -> Void
     let onExportEML: () -> Void
+    var onRedactShare: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -234,6 +236,14 @@ struct ExportToolbarMenuButton: View {
 
             Button(action: onExportEML) {
                 Label(emlTitle, systemImage: "envelope.open")
+            }
+
+            if let redactShareTitle, let onRedactShare {
+                Divider()
+
+                Button(action: onRedactShare) {
+                    Label(redactShareTitle, systemImage: "checkmark.shield")
+                }
             }
         } label: {
             Image(systemName: "square.and.arrow.up")

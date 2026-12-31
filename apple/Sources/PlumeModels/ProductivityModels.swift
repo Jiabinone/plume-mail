@@ -123,6 +123,35 @@ public struct ReplyTemplate: Codable, Sendable, Equatable, Identifiable, Hashabl
 
 // MARK: - Sender Dossier Profile
 
+public struct SenderProfileColleague: Codable, Sendable, Equatable {
+    public var email: String
+    public var displayName: String?
+    public var messageCount: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case email
+        case displayName = "display_name"
+        case messageCount = "message_count"
+    }
+
+    public init(
+        email: String,
+        displayName: String? = nil,
+        messageCount: UInt64 = 1
+    ) {
+        self.email = email
+        self.displayName = displayName
+        self.messageCount = messageCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.email = try c.decode(String.self, forKey: .email)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        self.messageCount = try c.decodeIfPresent(UInt64.self, forKey: .messageCount) ?? 0
+    }
+}
+
 public struct SenderProfile: Codable, Sendable, Equatable {
     public var senderAddr: String
     public var senderName: String?
@@ -135,6 +164,7 @@ public struct SenderProfile: Codable, Sendable, Equatable {
     public var isTrustedRemote: Bool
     public var preference: SenderPreference?
     public var recentMessages: [MessageSummary]
+    public var colleagues: [SenderProfileColleague]
 
     enum CodingKeys: String, CodingKey {
         case senderAddr = "sender_addr"
@@ -148,6 +178,7 @@ public struct SenderProfile: Codable, Sendable, Equatable {
         case isTrustedRemote = "is_trusted_remote"
         case preference
         case recentMessages = "recent_messages"
+        case colleagues
     }
 
     public init(
@@ -161,7 +192,8 @@ public struct SenderProfile: Codable, Sendable, Equatable {
         isVip: Bool = false,
         isTrustedRemote: Bool = false,
         preference: SenderPreference? = nil,
-        recentMessages: [MessageSummary] = []
+        recentMessages: [MessageSummary] = [],
+        colleagues: [SenderProfileColleague] = []
     ) {
         self.senderAddr = senderAddr
         self.senderName = senderName
@@ -174,6 +206,7 @@ public struct SenderProfile: Codable, Sendable, Equatable {
         self.isTrustedRemote = isTrustedRemote
         self.preference = preference
         self.recentMessages = recentMessages
+        self.colleagues = colleagues
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +222,7 @@ public struct SenderProfile: Codable, Sendable, Equatable {
         self.isTrustedRemote = try c.decodeIfPresent(Bool.self, forKey: .isTrustedRemote) ?? false
         self.preference = try c.decodeIfPresent(SenderPreference.self, forKey: .preference)
         self.recentMessages = try c.decodeIfPresent([MessageSummary].self, forKey: .recentMessages) ?? []
+        self.colleagues = try c.decodeIfPresent([SenderProfileColleague].self, forKey: .colleagues) ?? []
     }
 }
 

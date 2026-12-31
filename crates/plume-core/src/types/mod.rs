@@ -1,10 +1,12 @@
 mod account;
 mod ai;
 mod message;
+mod storage_hogs;
 
 pub use account::*;
 pub use ai::*;
 pub use message::*;
+pub use storage_hogs::*;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

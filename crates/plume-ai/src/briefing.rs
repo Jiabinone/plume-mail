@@ -164,6 +164,10 @@ impl AiClient {
                             summary,
                             urgency: parse_briefing_urgency(item.urgency.as_deref()),
                             date_ts: 0,
+                            is_read: false,
+                            is_starred: false,
+                            is_snoozed: false,
+                            is_archived: false,
                         })
                     })
                     .collect();

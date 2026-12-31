@@ -11,56 +11,133 @@ struct TempMailAliasListView: View {
     @State private var note: String = ""
     @State private var ttlMinutes: Int = 60
     @State private var isCreating: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var lifecycleFilter: TempAliasFilter = .all
+    @State private var autoCopyOnCreate: Bool = true
+    @State private var preferencesStore: TempMailHubPreferencesStore? = nil
+    @State private var copiedCreatedAddress: String? = nil
+    @State private var copiedCreatedTask: Task<Void, Never>? = nil
+    @State private var isPurgingExpired: Bool = false
     @FocusState private var noteFieldFocused: Bool
 
+    private let demoState = TempMailDemoShowcaseState.shared
+
+    private var isDemo: Bool {
+        store.isDemoMode || store.launchDemoMode
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            creationHeader
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let nowTs = Int64(context.date.timeIntervalSince1970)
+            let allAliases = demoState.mergedAliases(
+                realAliases: store.tempAliases,
+                isDemo: isDemo,
+                nowTs: nowTs
+            )
+            let counts = TempMailHubOrganizer.counts(for: allAliases, nowTs: nowTs)
+            let filteredAliases = TempMailHubOrganizer.filter(
+                allAliases,
+                query: searchQuery,
+                filter: lifecycleFilter,
+                nowTs: nowTs
+            )
 
-            Rectangle()
-                .fill(palette.borderSubtle)
-                .frame(height: 1)
+            VStack(spacing: 0) {
+                creationHeader
 
-            if store.tempAliases.isEmpty {
-                TempMailEmptyState(
-                    icon: "envelope.badge.shield.half.filled",
-                    title: store.l("tempmail.empty_detail.title"),
-                    subtitle: store.l("tempmail.empty_detail.description")
-                )
-            } else {
-                List(selection: $store.selectedTempAliasId) {
-                    ForEach(store.tempAliases) { alias in
-                        TempAliasRowView(
-                            alias: alias,
-                            isSelected: store.selectedTempAliasId == alias.id,
-                            store: store
-                        )
-                        .tag(alias.id)
-                        .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(palette.canvasList)
-                        .contextMenu {
-                            Button(store.l("tempmail.copy_address")) {
-                                store.copyTempAlias(alias.address)
-                            }
-                            Button(store.l("tempmail.delete_alias"), role: .destructive) {
-                                Task { await store.deleteTempAlias(alias.id) }
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
+                if allAliases.isEmpty {
+                    TempMailEmptyState(
+                        icon: "envelope.badge.shield.half.filled",
+                        title: store.l("tempmail.empty_detail.title"),
+                        subtitle: store.l("tempmail.empty_detail.description")
+                    )
+                } else {
+                    TempMailSearchAndFilterBar(
+                        query: $searchQuery,
+                        activeFilter: $lifecycleFilter,
+                        counts: counts,
+                        localeCode: store.effectiveLocaleCode,
+                        isPurgingExpired: isPurgingExpired
+                    ) {
+                        Task { await purgeExpiredAliases(in: allAliases, nowTs: nowTs) }
+                    }
+
+                    Rectangle()
+                        .fill(palette.borderSubtle)
+                        .frame(height: 1)
+
+                    if filteredAliases.isEmpty {
+                        TempMailEmptyState(
+                            icon: "line.3.horizontal.decrease.circle",
+                            title: TempMailHubL10n.string(
+                                "tempmail.hub.empty_filtered.title",
+                                localeCode: store.effectiveLocaleCode
+                            ),
+                            subtitle: TempMailHubL10n.string(
+                                "tempmail.hub.empty_filtered.subtitle",
+                                localeCode: store.effectiveLocaleCode
+                            ),
+                            actionTitle: TempMailHubL10n.string(
+                                "tempmail.hub.empty_filtered.reset",
+                                localeCode: store.effectiveLocaleCode
+                            )
+                        ) {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                searchQuery = ""
+                                lifecycleFilter = .all
                             }
                         }
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(palette.canvasList)
-                .onChange(of: store.selectedTempAliasId) { _, newId in
-                    if let newId {
-                        Task { await store.selectTempAlias(newId) }
+                    } else {
+                        List(selection: $store.selectedTempAliasId) {
+                            ForEach(filteredAliases) { alias in
+                                TempAliasRowView(
+                                    alias: alias,
+                                    isSelected: store.selectedTempAliasId == alias.id,
+                                    nowTs: nowTs,
+                                    store: store
+                                )
+                                .tag(alias.id)
+                                .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(palette.canvasList)
+                                .contextMenu {
+                                    Button(store.l("tempmail.copy_address")) {
+                                        store.copyTempAlias(alias.address)
+                                    }
+                                    Button(store.l("tempmail.delete_alias"), role: .destructive) {
+                                        Task {
+                                            await demoState.deleteAlias(
+                                                alias.id,
+                                                store: store,
+                                                isDemo: isDemo,
+                                                nowTs: nowTs
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .background(palette.canvasList)
+                        .onChange(of: store.selectedTempAliasId) { _, newId in
+                            if let newId {
+                                Task { await store.selectTempAlias(newId) }
+                            }
+                        }
                     }
                 }
             }
         }
         .background(palette.canvasList)
         .navigationTitle(SmartFolder.tempMail.localizedTitle(localeCode: store.effectiveLocaleCode))
+        .onAppear { syncPreferencesStore() }
+        .onChange(of: isDemo) { _, _ in syncPreferencesStore() }
+        .onDisappear { copiedCreatedTask?.cancel() }
     }
 
     private var creationHeader: some View {
@@ -130,18 +207,17 @@ struct TempMailAliasListView: View {
                         .strokeBorder(palette.borderSubtle, lineWidth: 1)
                 )
 
-                Spacer()
+                TempMailAutoCopyToggle(
+                    isEnabled: $autoCopyOnCreate,
+                    localeCode: store.effectiveLocaleCode
+                ) { nextValue in
+                    preferencesStore?.autoCopyOnCreate = nextValue
+                }
+
+                Spacer(minLength: 4)
 
                 Button {
-                    guard !isCreating else { return }
-                    isCreating = true
-                    Task {
-                        let ok = await store.createTempAlias(note: note, ttlMinutes: ttlMinutes)
-                        isCreating = false
-                        if ok {
-                            note = ""
-                        }
-                    }
+                    Task { await createAlias() }
                 } label: {
                     HStack(spacing: 5) {
                         if isCreating {
@@ -171,6 +247,14 @@ struct TempMailAliasListView: View {
                 .disabled(isCreating)
                 .opacity(isCreating ? 0.72 : 1)
             }
+
+            if let copiedCreatedAddress {
+                TempMailCopiedConfirmationPill(
+                    address: copiedCreatedAddress,
+                    localeCode: store.effectiveLocaleCode
+                )
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
         }
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
@@ -183,11 +267,120 @@ struct TempMailAliasListView: View {
         default: store.l("tempmail.ttl_1h")
         }
     }
+
+    private func syncPreferencesStore() {
+        let pref = TempMailHubPreferencesStore(demoMode: isDemo)
+        preferencesStore = pref
+        autoCopyOnCreate = pref.autoCopyOnCreate
+    }
+
+    private func createAlias() async {
+        guard !isCreating else { return }
+        isCreating = true
+        defer { isCreating = false }
+
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ttlSecs = UInt64(max(1, ttlMinutes)) * 60
+        do {
+            let alias = try await store.client.createTempAlias(
+                note: trimmedNote.isEmpty ? nil : trimmedNote,
+                ttlSecs: ttlSecs
+            )
+            store.tempAliases.insert(alias, at: 0)
+            store.selectedTempAliasId = alias.id
+            store.tempMessages = []
+            note = ""
+            if lifecycleFilter == .expired || lifecycleFilter == .expiringSoon {
+                lifecycleFilter = .all
+            }
+            if !searchQuery.isEmpty,
+               TempMailHubOrganizer.filter([alias], query: searchQuery, filter: .all).isEmpty {
+                searchQuery = ""
+            }
+            if autoCopyOnCreate {
+                store.copyTempAlias(alias.address)
+                triggerCopiedCreatedAddress(alias.address)
+            }
+            await store.refreshCounts()
+        } catch {
+            store.showError(error.localizedDescription)
+        }
+    }
+
+    private func triggerCopiedCreatedAddress(_ address: String) {
+        copiedCreatedTask?.cancel()
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            copiedCreatedAddress = address
+        }
+        copiedCreatedTask = Task {
+            try? await Task.sleep(for: .milliseconds(2200))
+            guard !Task.isCancelled else { return }
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                copiedCreatedAddress = nil
+            }
+        }
+    }
+
+    private func purgeExpiredAliases(in aliases: [TempAlias], nowTs: Int64) async {
+        let expired = TempMailHubOrganizer.expiredAliases(in: aliases, nowTs: nowTs)
+        guard !expired.isEmpty, !isPurgingExpired else { return }
+        isPurgingExpired = true
+        defer { isPurgingExpired = false }
+
+        var purgedIds: Set<String> = []
+        for alias in expired {
+            if demoState.isSyntheticDemoAlias(alias.id) {
+                demoState.dismissedDemoAliasIds.insert(alias.id)
+                purgedIds.insert(alias.id)
+            } else {
+                do {
+                    try await store.client.deleteTempAlias(id: alias.id)
+                    store.tempAliases.removeAll { $0.id == alias.id }
+                    purgedIds.insert(alias.id)
+                } catch {
+                    store.showError(error.localizedDescription)
+                }
+            }
+        }
+
+        guard !purgedIds.isEmpty else { return }
+
+        if let currentId = store.selectedTempAliasId, purgedIds.contains(currentId) {
+            let remaining = demoState.mergedAliases(
+                realAliases: store.tempAliases,
+                isDemo: isDemo,
+                nowTs: nowTs
+            )
+            store.selectedTempAliasId = remaining.first?.id
+            if let nextId = store.selectedTempAliasId {
+                await store.selectTempAlias(nextId)
+            } else {
+                store.tempMessages = []
+            }
+        }
+
+        if lifecycleFilter == .expired {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                lifecycleFilter = .all
+            }
+        }
+
+        let toast = purgedIds.count == 1
+            ? TempMailHubL10n.string("tempmail.hub.purge_expired.toast_one", localeCode: store.effectiveLocaleCode)
+            : TempMailHubL10n.format(
+                "tempmail.hub.purge_expired.toast",
+                localeCode: store.effectiveLocaleCode,
+                Int64(purgedIds.count)
+            )
+        store.showActionToast(toast)
+        await store.refreshCounts()
+    }
 }
 
 private struct TempAliasRowView: View {
     let alias: TempAlias
     let isSelected: Bool
+    let nowTs: Int64
     let store: AppStore
 
     @Environment(\.plumePalette) private var palette
@@ -229,7 +422,11 @@ private struct TempAliasRowView: View {
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
                 }
-                TempAliasExpiryBadge(expiresAtTs: alias.expiresAtTs, store: store)
+                TempMailLiveExpiryBadge(
+                    expiresAtTs: alias.expiresAtTs,
+                    nowTs: nowTs,
+                    localeCode: store.effectiveLocaleCode
+                )
                 Spacer(minLength: 4)
                 Text(store.lf("tempmail.msg_count", Int64(alias.messageCount)))
                     .plumeFont(PlumeTypography.timestamp)
@@ -279,52 +476,84 @@ struct TempMailMessagesDetailView: View {
     @State private var copiedAddress: Bool = false
     @State private var copyAddressTask: Task<Void, Never>? = nil
 
-    private var selectedAlias: TempAlias? {
-        guard let id = store.selectedTempAliasId else { return nil }
-        return store.tempAliases.first(where: { $0.id == id })
+    private let demoState = TempMailDemoShowcaseState.shared
+
+    private var isDemo: Bool {
+        store.isDemoMode || store.launchDemoMode
     }
 
     var body: some View {
-        Group {
-            if let alias = selectedAlias {
-                VStack(spacing: 0) {
-                    aliasHeader(alias)
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let nowTs = Int64(context.date.timeIntervalSince1970)
+            let merged = demoState.mergedAliases(
+                realAliases: store.tempAliases,
+                isDemo: isDemo,
+                nowTs: nowTs
+            )
+            let selectedAlias = store.selectedTempAliasId.flatMap { id in
+                merged.first(where: { $0.id == id })
+            }
 
-                    Rectangle()
-                        .fill(palette.borderSubtle)
-                        .frame(height: 1)
+            Group {
+                if let alias = selectedAlias {
+                    let messages = demoState.resolvedMessages(
+                        realMessages: store.tempMessages,
+                        for: alias,
+                        isDemo: isDemo,
+                        nowTs: nowTs
+                    )
+                    let latestOtpMessage = TempMailHubOrganizer.latestOtpMessage(in: messages)
+                    let latestOtpCode = latestOtpMessage.flatMap(TempMailHubOrganizer.normalizedOtpCode(for:))
 
-                    if store.tempMessages.isEmpty {
-                        TempMailEmptyState(
-                            icon: "tray",
-                            title: store.l("tempmail.no_messages"),
-                            subtitle: alias.address
-                        )
-                    } else {
-                        ScrollView {
-                            LazyVStack(spacing: PlumeMetrics.space3) {
-                                ForEach(store.tempMessages) { msg in
-                                    TempMessageCard(msg: msg, store: store)
+                    VStack(spacing: 0) {
+                        aliasHeader(alias, nowTs: nowTs)
+
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
+
+                        if messages.isEmpty {
+                            TempMailEmptyState(
+                                icon: "tray",
+                                title: store.l("tempmail.no_messages"),
+                                subtitle: alias.address
+                            )
+                        } else {
+                            ScrollView {
+                                LazyVStack(spacing: PlumeMetrics.space3) {
+                                    if let latestOtpMessage, let latestOtpCode {
+                                        TempMailLatestOtpBanner(
+                                            message: latestOtpMessage,
+                                            code: latestOtpCode,
+                                            localeCode: store.effectiveLocaleCode
+                                        ) { code in
+                                            store.copyOtp(code)
+                                        }
+                                    }
+
+                                    ForEach(messages) { msg in
+                                        TempMessageCard(msg: msg, store: store)
+                                    }
                                 }
+                                .padding(PlumeMetrics.space5)
                             }
-                            .padding(PlumeMetrics.space5)
+                            .background(palette.canvasDetail)
                         }
-                        .background(palette.canvasDetail)
                     }
+                } else {
+                    TempMailEmptyState(
+                        icon: "envelope.badge.shield.half.filled",
+                        title: store.l("tempmail.empty_detail.title"),
+                        subtitle: store.l("tempmail.empty_detail.description")
+                    )
                 }
-            } else {
-                TempMailEmptyState(
-                    icon: "envelope.badge.shield.half.filled",
-                    title: store.l("tempmail.empty_detail.title"),
-                    subtitle: store.l("tempmail.empty_detail.description")
-                )
             }
         }
         .background(palette.canvasDetail)
         .onDisappear { copyAddressTask?.cancel() }
     }
 
-    private func aliasHeader(_ alias: TempAlias) -> some View {
+    private func aliasHeader(_ alias: TempAlias, nowTs: Int64) -> some View {
         HStack(spacing: PlumeMetrics.space3) {
             ZStack {
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
@@ -353,7 +582,11 @@ struct TempMailMessagesDetailView: View {
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkSecondary)
                     }
-                    TempAliasExpiryBadge(expiresAtTs: alias.expiresAtTs, store: store)
+                    TempMailLiveExpiryBadge(
+                        expiresAtTs: alias.expiresAtTs,
+                        nowTs: nowTs,
+                        localeCode: store.effectiveLocaleCode
+                    )
                 }
             }
 
@@ -403,7 +636,14 @@ struct TempMailMessagesDetailView: View {
                 helpText: store.l("tempmail.delete_alias"),
                 accessibilityLabelText: store.l("tempmail.delete_alias")
             ) {
-                Task { await store.deleteTempAlias(alias.id) }
+                Task {
+                    await demoState.deleteAlias(
+                        alias.id,
+                        store: store,
+                        isDemo: isDemo,
+                        nowTs: nowTs
+                    )
+                }
             }
         }
         .padding(.horizontal, PlumeMetrics.space5)
@@ -422,6 +662,7 @@ private struct TempMessageCard: View {
     @State private var otpResetTask: Task<Void, Never>? = nil
 
     var body: some View {
+        let normalizedOtp = TempMailHubOrganizer.normalizedOtpCode(for: msg)
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
             padding: EdgeInsets(
@@ -431,7 +672,7 @@ private struct TempMessageCard: View {
                 trailing: PlumeMetrics.space4
             ),
             elevation: .card,
-            accentBarColor: msg.otpCode != nil ? palette.accentOtp : nil
+            accentBarColor: normalizedOtp != nil ? palette.accentOtp : nil
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                 HStack(alignment: .top, spacing: PlumeMetrics.space2) {
@@ -440,7 +681,7 @@ private struct TempMessageCard: View {
                         .foregroundStyle(palette.inkPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if let otp = msg.otpCode {
+                    if let otp = normalizedOtp {
                         Button {
                             store.copyOtp(otp)
                             otpResetTask?.cancel()
@@ -496,99 +737,5 @@ private struct TempMessageCard: View {
             }
         }
         .onDisappear { otpResetTask?.cancel() }
-    }
-}
-
-private struct TempMailEmptyState: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-
-    @Environment(\.plumePalette) private var palette
-
-    var body: some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            ZStack {
-                Circle()
-                    .fill(palette.accentAiSoft)
-                    .frame(width: 56, height: 56)
-                Circle()
-                    .strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.30 : 0.18), lineWidth: 1)
-                    .frame(width: 56, height: 56)
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(palette.accentAi)
-            }
-
-            VStack(spacing: 4) {
-                Text(title)
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Text(subtitle)
-                    .plumeFont(PlumeTypography.callout)
-                    .foregroundStyle(palette.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 280)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(PlumeMetrics.space6)
-    }
-}
-
-private struct TempAliasExpiryBadge: View {
-    let expiresAtTs: Int64
-    let store: AppStore
-
-    @Environment(\.plumePalette) private var palette
-
-    var body: some View {
-        let state = TempAliasExpiryState.evaluate(expiresAtTs: expiresAtTs)
-        let label: String
-        let tint: Color
-        let bg: Color
-        let iconName: String
-
-        switch state {
-        case .expired:
-            label = store.l("tempmail.expired")
-            tint = palette.accentDanger
-            bg = palette.accentDangerSoft
-            iconName = "clock.badge.exclamationmark"
-        case .expiringSoon(let remaining):
-            label = store.lf("tempmail.expires_in", formattedRemainingDuration(remaining))
-            tint = palette.accentWarning
-            bg = palette.accentWarningSoft
-            iconName = "clock"
-        case .active(let remaining):
-            label = store.lf("tempmail.expires_in", formattedRemainingDuration(remaining))
-            tint = palette.inkSecondary
-            bg = palette.surfaceSubtle
-            iconName = "clock"
-        }
-
-        return HStack(spacing: 3) {
-            Image(systemName: iconName)
-                .font(.system(size: 9, weight: .semibold))
-            Text(label)
-                .plumeFont(PlumeTypography.timestamp)
-                .fontWeight(.medium)
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(bg))
-    }
-
-    private func formattedRemainingDuration(_ seconds: Int64) -> String {
-        let clamped = max(60, seconds)
-        let formatter = DateComponentsFormatter()
-        var cal = Calendar.current
-        cal.locale = store.effectiveLocale
-        formatter.calendar = cal
-        formatter.unitsStyle = .abbreviated
-        formatter.allowedUnits = clamped >= 3600 ? [.day, .hour, .minute] : [.minute]
-        formatter.maximumUnitCount = clamped >= 3600 ? 2 : 1
-        return formatter.string(from: TimeInterval(clamped)) ?? "\(clamped / 60)m"
     }
 }

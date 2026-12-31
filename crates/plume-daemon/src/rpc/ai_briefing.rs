@@ -151,6 +151,10 @@ fn build_demo_daily_briefing(
                 summary,
                 urgency: BriefingUrgency::High,
                 date_ts: c.date_ts,
+                is_read: c.is_read,
+                is_starred: c.is_starred,
+                is_snoozed: c.snooze_until_ts.is_some(),
+                is_archived: false,
             });
         } else if c.follow_up_at_ts.is_some() || c.snooze_until_ts.is_some() {
             let summary = if c.snooze_until_ts.is_some() {
@@ -171,6 +175,10 @@ fn build_demo_daily_briefing(
                 summary,
                 urgency: BriefingUrgency::Normal,
                 date_ts: c.date_ts,
+                is_read: c.is_read,
+                is_starred: c.is_starred,
+                is_snoozed: c.snooze_until_ts.is_some(),
+                is_archived: false,
             });
         } else if is_bill_or_delivery_candidate(c) {
             let summary = if !c.attachment_names.is_empty() {
@@ -201,6 +209,10 @@ fn build_demo_daily_briefing(
                 summary,
                 urgency: BriefingUrgency::Normal,
                 date_ts: c.date_ts,
+                is_read: c.is_read,
+                is_starred: c.is_starred,
+                is_snoozed: c.snooze_until_ts.is_some(),
+                is_archived: false,
             });
         } else if (!c.is_read || c.is_starred)
             && highlight_items.len() < 4
@@ -219,6 +231,10 @@ fn build_demo_daily_briefing(
                 summary: short_snippet,
                 urgency,
                 date_ts: c.date_ts,
+                is_read: c.is_read,
+                is_starred: c.is_starred,
+                is_snoozed: c.snooze_until_ts.is_some(),
+                is_archived: false,
             });
         }
     }
@@ -342,7 +358,8 @@ pub(super) async fn handle_ai_daily_briefing(
             && let Ok(Some(cached_json)) = state.store.get_ai_cache(cache_key.clone()).await
             && let Ok(cached) = serde_json::from_str::<AiDailyBriefingResult>(&cached_json)
         {
-            return RpcResponse::ok(id, serde_json::to_value(cached).unwrap_or(Value::Null));
+            let hydrated = sanitize_briefing_result(cached, &candidates);
+            return RpcResponse::ok(id, serde_json::to_value(hydrated).unwrap_or(Value::Null));
         }
 
         let api_key = settings
@@ -520,9 +537,29 @@ pub(super) async fn handle_ai_ask_inbox(
         return RpcResponse::err(id, ERR_INVALID_PARAMS, AI_NOT_CONFIGURED_MSG);
     }
 
+    let since_ts = p.window_hours.map(|hours| {
+        let clamped = i64::from(hours.clamp(1, 8760));
+        time::OffsetDateTime::now_utc()
+            .unix_timestamp()
+            .saturating_sub(clamped * 3600)
+    });
+    let sender = p
+        .sender
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let filter = plume_store::RagRetrievalFilter {
+        account_id: p.account_id,
+        since_ts,
+        sender,
+        vip_only: p.vip_only.unwrap_or(false),
+        has_attachment: p.has_attachment.unwrap_or(false),
+    };
+
     let candidates = match state
         .store
-        .retrieve_inbox_rag_context(question.to_owned(), p.account_id, 10)
+        .retrieve_inbox_rag_context_filtered(question.to_owned(), filter, 10)
         .await
     {
         Ok(c) => c,

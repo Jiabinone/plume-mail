@@ -3,12 +3,14 @@ mod insights;
 mod params;
 mod results;
 mod retention;
+mod storage_hogs;
 
 pub use events::*;
 pub use insights::*;
 pub use params::*;
 pub use results::*;
 pub use retention::*;
+pub use storage_hogs::*;
 
 use plume_core::SmartFolderCounts;
 use serde::{Deserialize, Serialize};
@@ -103,11 +105,15 @@ pub use plume_core::{
     BriefingSectionKind as ProtoBriefingSectionKind, BriefingUrgency,
     BriefingUrgency as ProtoBriefingUrgency, DomainTrustLevel as ProtoDomainTrustLevel,
     DomainTrustPolicy as ProtoDomainTrustPolicy, DraftRequest as ProtoDraftRequest,
-    EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, InboxCitation,
-    InboxCitation as ProtoInboxCitation, IndexedAttachmentItem,
-    IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
-    MailLabel as ProtoMailLabel, MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
-    OfflineMutationItem, OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus,
+    DuplicateCleanupResult, DuplicateCleanupResult as ProtoDuplicateCleanupResult,
+    DuplicateCopyInfo, DuplicateCopyInfo as ProtoDuplicateCopyInfo, DuplicateMessageGroup,
+    DuplicateMessageGroup as ProtoDuplicateMessageGroup, DuplicateScanReport,
+    DuplicateScanReport as ProtoDuplicateScanReport, EmailAddress as ProtoEmailAddress,
+    FolderInfo as ProtoFolderInfo, InboxCitation, InboxCitation as ProtoInboxCitation,
+    IndexedAttachmentItem, IndexedAttachmentItem as ProtoIndexedAttachmentItem,
+    MailCategory as ProtoMailCategory, MailLabel as ProtoMailLabel, MailRule as ProtoMailRule,
+    MessageDetail as ProtoMessageDetail, OfflineMutationItem, OfflineMutationKind,
+    OfflineMutationPayload, OfflineMutationStatus,
     OfflineQueueSnapshot as ProtoOfflineQueueSnapshot,
     PrivacyShieldStats as ProtoPrivacyShieldStats, ProviderPreset as ProtoProviderPreset,
     RagEmailCandidate, RagEmailCandidate as ProtoRagEmailCandidate,
@@ -120,8 +126,13 @@ pub use plume_core::{
     ScreenerCandidate as ProtoScreenerCandidate, ScreenerDecision,
     ScreenerDecision as ProtoScreenerDecision, ScreenerDecisionRecord,
     ScreenerDecisionRecord as ProtoScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary,
-    ScreenerSummary as ProtoScreenerSummary, SendRequest as ProtoSendRequest, SenderProfile,
-    SenderProfile as ProtoSenderProfile, StructuredSearchQuery,
+    ScreenerSummary as ProtoScreenerSummary, SecurityAuditFinding,
+    SecurityAuditFinding as ProtoSecurityAuditFinding, SecurityAuditGrade,
+    SecurityAuditGrade as ProtoSecurityAuditGrade, SecurityAuditReport,
+    SecurityAuditReport as ProtoSecurityAuditReport, SecurityAuditSeverity,
+    SecurityAuditSeverity as ProtoSecurityAuditSeverity, SecurityAuditSummary,
+    SecurityAuditSummary as ProtoSecurityAuditSummary, SendRequest as ProtoSendRequest,
+    SenderProfile, SenderProfile as ProtoSenderProfile, StructuredSearchQuery,
     StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
     TrackerHostStat as ProtoTrackerHostStat,

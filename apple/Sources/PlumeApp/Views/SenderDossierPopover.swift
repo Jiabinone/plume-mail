@@ -17,6 +17,13 @@ struct SenderDossierPopover: View {
     @State private var isLoading: Bool = true
     @State private var copiedEmail: Bool = false
     @State private var hoveredRecentId: String? = nil
+    @State private var persistedNote: String = ""
+    @State private var knownContacts: [ContactSuggestion] = []
+    @State private var notesStore: SenderNotesStore? = nil
+
+    private var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode
+    }
 
     private var normalizedAddr: String {
         senderAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -42,7 +49,38 @@ struct SenderDossierPopover: View {
         })
     }
 
+    private var relationshipInsights: SenderRelationshipInsights {
+        var combinedMessages = store.messages
+        if let recent = profile?.recentMessages {
+            let existingIds = Set(combinedMessages.map(\.id))
+            combinedMessages.append(contentsOf: recent.filter { !existingIds.contains($0.id) })
+        }
+        return SenderRelationshipEngine.analyze(
+            senderAddr: senderAddr,
+            profile: profile,
+            knownContacts: knownContacts,
+            loadedMessages: combinedMessages
+        )
+    }
+
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            popoverContent
+            ScrollView(.vertical, showsIndicators: true) {
+                popoverContent
+            }
+            .frame(height: 560)
+        }
+        .frame(width: 360)
+        .background(palette.surfaceCard)
+        .presentationBackground(palette.surfaceCard)
+        .task(id: normalizedAddr) {
+            loadLocalIntel()
+            await loadProfile()
+        }
+    }
+
+    private var popoverContent: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
             headerSection
 
@@ -54,14 +92,34 @@ struct SenderDossierPopover: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
+            SenderDossierIntelSectionView(
+                senderAddr: senderAddr,
+                displayName: displayName,
+                isVip: isVip,
+                profile: profile,
+                insights: relationshipInsights,
+                persistedNote: persistedNote,
+                localeCode: store.effectiveLocaleCode,
+                onFilterDomain: { domain in
+                    onDismiss()
+                    store.filterMessagesBySender("@\(domain)")
+                },
+                onSelectColleague: { colleagueEmail in
+                    onDismiss()
+                    store.filterMessagesBySender(colleagueEmail)
+                },
+                onSaveNote: { newNote in
+                    savePrivateNote(newNote)
+                }
+            )
+
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+
             recentMessagesSection
         }
         .padding(PlumeMetrics.space4)
-        .frame(width: 344)
-        .background(palette.surfaceCard)
-        .task(id: normalizedAddr) {
-            await loadProfile()
-        }
     }
 
     // MARK: - Header
@@ -359,6 +417,35 @@ struct SenderDossierPopover: View {
     }
 
     // MARK: - Actions
+
+    private func loadLocalIntel() {
+        let demo = isDemoActive
+        let contactStore = ContactAutocompleteStore(
+            storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: demo)
+        )
+        _ = contactStore.seedDemoContactsIfEmpty(isDemoMode: demo)
+        knownContacts = contactStore.allContacts()
+
+        let activeNotesStore = notesStore ?? SenderNotesStore(
+            storageURL: SenderNotesStore.defaultStorageURL(isDemoMode: demo)
+        )
+        _ = activeNotesStore.seedDemoNotesIfEmpty(
+            isDemoMode: demo,
+            localeCode: store.effectiveLocaleCode
+        )
+        notesStore = activeNotesStore
+        persistedNote = activeNotesStore.note(for: senderAddr)
+    }
+
+    private func savePrivateNote(_ text: String) {
+        let demo = isDemoActive
+        let activeNotesStore = notesStore ?? SenderNotesStore(
+            storageURL: SenderNotesStore.defaultStorageURL(isDemoMode: demo)
+        )
+        activeNotesStore.saveNote(text, for: senderAddr)
+        notesStore = activeNotesStore
+        persistedNote = activeNotesStore.note(for: senderAddr)
+    }
 
     private func loadProfile() async {
         isLoading = true

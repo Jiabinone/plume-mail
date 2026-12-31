@@ -45,7 +45,60 @@ const VISIBLE_RAG_MESSAGE_WHERE: &str = "\
           ) \
     )";
 
-fn deduped_visible_rag_messages_cte(account_clause: &str) -> String {
+/// Scoped filter predicates pushed into SQLite queries for local RAG retrieval.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RagRetrievalFilter {
+    pub account_id: Option<AccountId>,
+    pub since_ts: Option<i64>,
+    pub sender: Option<String>,
+    pub vip_only: bool,
+    pub has_attachment: bool,
+}
+
+fn append_rag_filter_clauses(
+    filter: &RagRetrievalFilter,
+    bind_vals: &mut Vec<rusqlite::types::Value>,
+) -> String {
+    let mut clauses = Vec::new();
+    if let Some(aid) = &filter.account_id {
+        bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
+        clauses.push(format!("AND m.account_id = ?{}", bind_vals.len()));
+    }
+    if let Some(since_ts) = filter.since_ts {
+        bind_vals.push(rusqlite::types::Value::Integer(since_ts));
+        clauses.push(format!("AND m.date_ts >= ?{}", bind_vals.len()));
+    }
+    if let Some(sender) = filter
+        .sender
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let pat = format!("%{}%", escape_like(&sender.to_ascii_lowercase()));
+        bind_vals.push(rusqlite::types::Value::Text(pat));
+        let idx = bind_vals.len();
+        clauses.push(format!(
+            "AND (lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' \
+             OR lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\')"
+        ));
+    }
+    if filter.vip_only {
+        clauses.push(
+            "AND EXISTS ( \
+                SELECT 1 FROM sender_preferences sp \
+                WHERE lower(trim(sp.sender_addr)) = lower(trim(m.from_addr)) \
+                  AND sp.is_vip = 1 \
+             )"
+            .to_owned(),
+        );
+    }
+    if filter.has_attachment {
+        clauses.push("AND m.has_attachments = 1".to_owned());
+    }
+    clauses.join(" ")
+}
+
+fn deduped_visible_rag_messages_cte(filter_clause: &str) -> String {
     format!(
         "WITH deduped AS ( \
             SELECT \
@@ -65,7 +118,7 @@ fn deduped_visible_rag_messages_cte(account_clause: &str) -> String {
             LEFT JOIN message_bodies b \
               ON b.account_id = m.account_id \
              AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id) \
-            WHERE {VISIBLE_RAG_MESSAGE_WHERE} {account_clause} \
+            WHERE {VISIBLE_RAG_MESSAGE_WHERE} {filter_clause} \
         )"
     )
 }
@@ -254,48 +307,32 @@ fn has_billing_signal(cand: &RagEmailCandidate) -> bool {
 fn collect_fts_hits_for_keywords(
     conn: &mut Connection,
     keywords: &[String],
-    account_id: Option<&AccountId>,
+    filter: &RagRetrievalFilter,
 ) -> StoreResult<std::collections::HashMap<String, i32>> {
     let mut hits: std::collections::HashMap<String, i32> = std::collections::HashMap::new();
-    let sql = if account_id.is_some() {
-        format!(
-            "SELECT f.message_id \
-             FROM messages_fts f \
-             JOIN messages m ON m.id = f.message_id \
-             WHERE messages_fts MATCH ?1 \
-               AND m.account_id = ?2 \
-               AND {VISIBLE_RAG_MESSAGE_WHERE} \
-             LIMIT 80"
-        )
-    } else {
-        format!(
-            "SELECT f.message_id \
-             FROM messages_fts f \
-             JOIN messages m ON m.id = f.message_id \
-             WHERE messages_fts MATCH ?1 \
-               AND {VISIBLE_RAG_MESSAGE_WHERE} \
-             LIMIT 80"
-        )
-    };
+    let mut bind_vals = vec![rusqlite::types::Value::Text(String::new())];
+    let filter_clause = append_rag_filter_clauses(filter, &mut bind_vals);
+    let sql = format!(
+        "SELECT f.message_id \
+         FROM messages_fts f \
+         JOIN messages m ON m.id = f.message_id \
+         WHERE messages_fts MATCH ?1 \
+           AND {VISIBLE_RAG_MESSAGE_WHERE} \
+           {filter_clause} \
+         LIMIT 80"
+    );
     let mut stmt = conn.prepare(&sql)?;
     for kw in keywords {
         if kw.chars().count() < 3 {
             continue;
         }
-        let fts_term = format!("\"{}\"", kw.replace('"', "\"\""));
-        if let Some(aid) = account_id {
-            let rows =
-                stmt.query_map(params![fts_term, aid.as_str()], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                let mid = r?;
-                *hits.entry(mid).or_insert(0) += 1;
-            }
-        } else {
-            let rows = stmt.query_map(params![fts_term], |r| r.get::<_, String>(0))?;
-            for r in rows {
-                let mid = r?;
-                *hits.entry(mid).or_insert(0) += 1;
-            }
+        bind_vals[0] = rusqlite::types::Value::Text(format!("\"{}\"", kw.replace('"', "\"\"")));
+        let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals.iter()), |r| {
+            r.get::<_, String>(0)
+        })?;
+        for r in rows {
+            let mid = r?;
+            *hits.entry(mid).or_insert(0) += 1;
         }
     }
     Ok(hits)
@@ -421,14 +458,30 @@ fn score_keywords_for_candidate(
 /// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram matching,
 /// escaped short-term `LIKE` across message fields and attachment filenames, and intent boosts.
 ///
-/// When specific entity/topic keywords are present, intent boosts are applied ONLY to candidates
-/// that matched at least one entity keyword (`entity_kw_score > 0`), preventing unrelated
-/// attachment/billing/reply emails from polluting entity queries. Falls back to pure intent
-/// matching only when zero entity-matched candidates exist.
+/// Thin compatibility wrapper delegating to [`retrieve_inbox_rag_context_filtered`].
 pub fn retrieve_inbox_rag_context(
     conn: &mut Connection,
     question: &str,
     account_id: Option<&AccountId>,
+    limit: usize,
+) -> StoreResult<Vec<RagEmailCandidate>> {
+    let filter = RagRetrievalFilter {
+        account_id: account_id.cloned(),
+        ..Default::default()
+    };
+    retrieve_inbox_rag_context_filtered(conn, question, &filter, limit)
+}
+
+/// Retrieves and ranks local email candidates for Ask My Inbox constrained by [`RagRetrievalFilter`].
+///
+/// When specific entity/topic keywords are present, intent boosts are applied ONLY to candidates
+/// that matched at least one entity keyword (`entity_kw_score > 0`), preventing unrelated
+/// attachment/billing/reply emails from polluting entity queries. Falls back to pure intent
+/// matching only when zero entity-matched candidates exist.
+pub fn retrieve_inbox_rag_context_filtered(
+    conn: &mut Connection,
+    question: &str,
+    filter: &RagRetrievalFilter,
     limit: usize,
 ) -> StoreResult<Vec<RagEmailCandidate>> {
     let effective_limit = limit.clamp(1, 20);
@@ -486,21 +539,16 @@ pub fn retrieve_inbox_rag_context(
         boost
     };
 
-    // Step 1: Collect FTS5 trigram hits pre-filtered to visible non-trash/non-draft messages.
-    let entity_fts_hits = collect_fts_hits_for_keywords(conn, &entity_keywords, account_id)?;
-    let generic_fts_hits = collect_fts_hits_for_keywords(conn, &generic_keywords, account_id)?;
+    // Step 1: Collect FTS5 trigram hits pre-filtered to visible, scoped messages.
+    let entity_fts_hits = collect_fts_hits_for_keywords(conn, &entity_keywords, filter)?;
+    let generic_fts_hits = collect_fts_hits_for_keywords(conn, &generic_keywords, filter)?;
 
     let mut scored: Vec<(i32, RagEmailCandidate)> = Vec::new();
 
     // Step 2A: If specific entity/topic keywords exist, query and score entity matches first.
     if !entity_keywords.is_empty() {
         let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
-        let account_clause = if let Some(aid) = account_id {
-            bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
-            format!("AND m.account_id = ?{}", bind_vals.len())
-        } else {
-            String::new()
-        };
+        let filter_clause = append_rag_filter_clauses(filter, &mut bind_vals);
         let mut entity_or_clauses: Vec<String> = Vec::new();
         append_keyword_or_clauses(
             &entity_fts_hits,
@@ -508,7 +556,7 @@ pub fn retrieve_inbox_rag_context(
             &mut bind_vals,
             &mut entity_or_clauses,
         );
-        let pool = query_rag_candidate_pool(conn, &account_clause, &entity_or_clauses, bind_vals)?;
+        let pool = query_rag_candidate_pool(conn, &filter_clause, &entity_or_clauses, bind_vals)?;
         for cand in pool {
             let fields = LoweredRagFields::from_candidate(&cand);
             let entity_kw_score =
@@ -530,12 +578,7 @@ pub fn retrieve_inbox_rag_context(
     // query using generic intent keywords and structured SQL intent predicates.
     if scored.is_empty() {
         let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
-        let account_clause = if let Some(aid) = account_id {
-            bind_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
-            format!("AND m.account_id = ?{}", bind_vals.len())
-        } else {
-            String::new()
-        };
+        let filter_clause = append_rag_filter_clauses(filter, &mut bind_vals);
         let mut match_or_clauses: Vec<String> = Vec::new();
         append_keyword_or_clauses(
             &generic_fts_hits,
@@ -593,7 +636,7 @@ pub fn retrieve_inbox_rag_context(
             );
         }
 
-        let pool = query_rag_candidate_pool(conn, &account_clause, &match_or_clauses, bind_vals)?;
+        let pool = query_rag_candidate_pool(conn, &filter_clause, &match_or_clauses, bind_vals)?;
         for cand in pool {
             let fields = LoweredRagFields::from_candidate(&cand);
             let score =
@@ -619,15 +662,10 @@ pub fn retrieve_inbox_rag_context(
             .collect());
     }
 
-    // Fallback: return top min(limit, 8) recent visible non-trash/non-draft messages.
+    // Fallback: return top min(limit, 8) recent visible scoped messages.
     let fallback_limit = effective_limit.min(8) as i64;
     let mut fb_vals: Vec<rusqlite::types::Value> = Vec::new();
-    let fb_account_clause = if let Some(aid) = account_id {
-        fb_vals.push(rusqlite::types::Value::Text(aid.0.clone()));
-        format!("AND m.account_id = ?{}", fb_vals.len())
-    } else {
-        String::new()
-    };
+    let fb_filter_clause = append_rag_filter_clauses(filter, &mut fb_vals);
     fb_vals.push(rusqlite::types::Value::Integer(fallback_limit));
     let limit_idx = fb_vals.len();
 
@@ -640,7 +678,7 @@ pub fn retrieve_inbox_rag_context(
          WHERE rn = 1
          ORDER BY date_ts DESC, id ASC
          LIMIT ?{limit_idx}",
-        deduped_visible_rag_messages_cte(&fb_account_clause)
+        deduped_visible_rag_messages_cte(&fb_filter_clause)
     );
     let mut stmt = conn.prepare(&fb_sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(fb_vals), map_rag_candidate)?;

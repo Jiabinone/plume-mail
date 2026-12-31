@@ -1,3 +1,4 @@
+import AppKit
 import PlumeModels
 import SwiftUI
 
@@ -8,6 +9,12 @@ struct InboxBriefingSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState var askFieldFocused: Bool
+
+    @State private var handledOutcomes: [String: DailyBriefingTriageAction] = [:]
+    @State private var inFlightIds: Set<String> = []
+    @State private var hideHandled: Bool = false
+    @State private var copiedMarkdown: Bool = false
+    @State private var copyFeedbackTask: Task<Void, Never>? = nil
 
     private let windowOptions: [(hours: Int, key: String)] = [
         (24, "briefing.window.24h"),
@@ -72,6 +79,12 @@ struct InboxBriefingSheet: View {
                     Task { await store.loadDailyBriefing(forceRefresh: false) }
                 }
             }
+        }
+        .onAppear {
+            hydrateHandledOutcomes(from: store.dailyBriefing)
+        }
+        .onChange(of: store.dailyBriefing) { _, newBriefing in
+            hydrateHandledOutcomes(from: newBriefing)
         }
     }
 
@@ -370,12 +383,40 @@ struct InboxBriefingSheet: View {
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if !briefing.sections.allSatisfy(\.items.isEmpty) {
+                    Rectangle()
+                        .fill(palette.borderSubtle)
+                        .frame(height: 1)
+
+                    DailyBriefingHeroProgressBar(
+                        progress: DailyBriefingActionEngine.progress(
+                            for: briefing,
+                            handledIds: Set(handledOutcomes.keys)
+                        ),
+                        localeCode: store.effectiveLocaleCode,
+                        hideHandled: $hideHandled,
+                        copiedMarkdown: copiedMarkdown,
+                        onCopyMarkdown: {
+                            copyMarkdownBriefing(briefing)
+                        }
+                    )
+                }
             }
         }
     }
 
     private func briefingSectionCard(_ section: BriefingSection) -> some View {
         let accent = accentColor(for: section)
+        let handledIds = Set(handledOutcomes.keys)
+        let visibleItems = DailyBriefingActionEngine.visibleItems(
+            in: section,
+            handledIds: handledIds,
+            hideHandled: hideHandled
+        )
+        let sectionIds = Set(section.items.map(\.messageId))
+        let isSectionInFlight = !inFlightIds.isDisjoint(with: sectionIds)
+
         return PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
             padding: EdgeInsets(
@@ -405,80 +446,93 @@ struct InboxBriefingSheet: View {
                         .overlay(
                             Capsule().strokeBorder(accent.opacity(palette.isDark ? 0.42 : 0.28), lineWidth: 1)
                         )
-                    Spacer(minLength: 0)
+                    Spacer(minLength: PlumeMetrics.space2)
+
+                    DailyBriefingSectionBatchBar(
+                        section: section,
+                        handledIds: handledIds,
+                        isBatchInFlight: isSectionInFlight,
+                        localeCode: store.effectiveLocaleCode,
+                        onBatchAction: { batchAction in
+                            Task {
+                                await performSectionBatch(batchAction, in: section)
+                            }
+                        }
+                    )
                 }
 
-                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                    ForEach(section.items) { item in
-                        briefingItemRow(item)
+                if !visibleItems.isEmpty {
+                    VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                        ForEach(visibleItems) { item in
+                            DailyBriefingActionRowView(
+                                item: item,
+                                outcome: handledOutcomes[item.messageId],
+                                isInFlight: inFlightIds.contains(item.messageId),
+                                localeCode: store.effectiveLocaleCode,
+                                effectiveLocale: store.effectiveLocale,
+                                noSubjectLabel: store.l("common.no_subject"),
+                                urgentLabel: store.l("briefing.urgency.high"),
+                                onTriageAction: { action in
+                                    Task {
+                                        await performBriefingAction(action, on: item)
+                                    }
+                                },
+                                onOpenEmail: {
+                                    store.openCitedMessage(id: item.messageId)
+                                    dismiss()
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    private func briefingItemRow(_ item: BriefingItem) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
-                Text(item.senderName)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
+    // MARK: - Catch-Up Actions & Markdown Export
 
-                Text("·")
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
-
-                Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-
-                if item.urgency == .high {
-                    Text(store.l("briefing.urgency.high"))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(palette.accentDangerSoft))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                palette.accentDanger.opacity(palette.isDark ? 0.55 : 0.45),
-                                lineWidth: 1
-                            )
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                Spacer(minLength: PlumeMetrics.space2)
-
-                if item.dateTs > 0 {
-                    Text(
-                        item.date.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                        )
-                    )
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-
-                openSourceButton(messageId: item.messageId)
-            }
-
-            Text(item.summary)
-                .plumeFont(PlumeTypography.callout)
-                .foregroundStyle(palette.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private func hydrateHandledOutcomes(from briefing: AiDailyBriefingResult?) {
+        guard let briefing else { return }
+        let merged = DailyBriefingActionEngine.hydratedOutcomes(
+            for: briefing,
+            existing: handledOutcomes
+        )
+        if merged != handledOutcomes {
+            handledOutcomes = merged
         }
-        .padding(.horizontal, PlumeMetrics.space3)
-        .padding(.vertical, PlumeMetrics.space2 + 2)
-        .background(
-            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                .fill(palette.surfaceSubtle)
+    }
+
+    private func copyMarkdownBriefing(_ briefing: AiDailyBriefingResult) {
+        DailyBriefingDeckDispatch.copyMarkdown(
+            briefing: briefing,
+            windowHours: store.briefingWindowHours,
+            handledIds: Set(handledOutcomes.keys),
+            localeCode: store.effectiveLocaleCode,
+            reduceMotion: reduceMotion,
+            copiedMarkdown: $copiedMarkdown,
+            copyFeedbackTask: $copyFeedbackTask
+        )
+    }
+
+    private func performBriefingAction(_ action: DailyBriefingTriageAction, on item: BriefingItem) async {
+        await DailyBriefingDeckDispatch.performItemAction(
+            action,
+            item: item,
+            store: store,
+            reduceMotion: reduceMotion,
+            handledOutcomes: $handledOutcomes,
+            inFlightIds: $inFlightIds
+        )
+    }
+
+    private func performSectionBatch(_ batchAction: DailyBriefingSectionBatchAction, in section: BriefingSection) async {
+        await DailyBriefingDeckDispatch.performSectionBatch(
+            batchAction,
+            section: section,
+            store: store,
+            reduceMotion: reduceMotion,
+            handledOutcomes: $handledOutcomes,
+            inFlightIds: $inFlightIds
         )
     }
 

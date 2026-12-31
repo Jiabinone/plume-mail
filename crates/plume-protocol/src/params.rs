@@ -369,6 +369,18 @@ pub struct AiAskInboxParams {
     /// Optional BCP-47 locale hint (e.g. `"zh-Hans"`, `"en"`) for the synthesized answer.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Optional lookback window in hours (clamped to `1..=8760` by the daemon).
+    #[serde(default)]
+    pub window_hours: Option<u32>,
+    /// Optional sender name or email address filter (case-insensitive substring).
+    #[serde(default)]
+    pub sender: Option<String>,
+    /// When true, restrict retrieval to VIP senders (`sender_preferences.is_vip = 1`).
+    #[serde(default)]
+    pub vip_only: Option<bool>,
+    /// When true, restrict retrieval to messages that have non-inline/flagged attachments.
+    #[serde(default)]
+    pub has_attachment: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -480,6 +492,20 @@ pub struct SecurityPrivacyStatsParams {
     pub top_limit: Option<usize>,
 }
 
+/// Parameters for the `security.audit_inbox` RPC method.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecurityAuditInboxParams {
+    /// Optional account scope filter; scans all accounts when `None`.
+    #[serde(default)]
+    pub account_id: Option<String>,
+    /// Maximum number of recent non-draft inbox messages to scan (`1..=500`, default `200`).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Maximum number of prioritized findings to return (`1..=100`, default `30`).
+    #[serde(default)]
+    pub max_findings: Option<usize>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenerListParams {
     #[serde(default = "default_limit")]
@@ -497,6 +523,21 @@ pub struct ScreenerDecideParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenerResetParams {
     pub sender_address: String,
+}
+
+/// Parameters for the `storage.scan_duplicates` RPC method.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageScanDuplicatesParams {
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Parameters for the `storage.cleanup_duplicates` RPC method.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageCleanupDuplicatesParams {
+    pub message_ids: Vec<MessageId>,
 }
 
 fn default_limit() -> usize {

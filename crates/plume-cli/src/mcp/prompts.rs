@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 const ERR_INVALID_PARAMS: i32 = -32602;
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 50;
+const DEFAULT_SENDER_WINDOW_HOURS: usize = 168;
+const MAX_SENDER_WINDOW_HOURS: usize = 720;
 
 /// Return MCP `prompts/list` metadata for all built-in email copilot workflows.
 pub fn list_prompts() -> Vec<Value> {
@@ -76,6 +78,75 @@ pub fn list_prompts() -> Vec<Value> {
                 }
             ]
         }),
+        json!({
+            "name": "receipts_expense_digest",
+            "description": "Aggregate PDF receipts and invoices via plume_expense_summary and produce an expense report grouped by vendor and currency.",
+            "arguments": [
+                {
+                    "name": "account",
+                    "description": "Optional account ID to scope the expense digest.",
+                    "required": false
+                },
+                {
+                    "name": "language",
+                    "description": "Output language: \"en\" or \"zh\" (optional, defaults to \"en\").",
+                    "required": false
+                },
+                {
+                    "name": "limit",
+                    "description": "Maximum receipts to inspect (optional integer, 1..=50, default 20).",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "security_privacy_review",
+            "description": "Run a guided security and privacy review using plume_security_audit and plume_privacy_stats with prioritized remediation options.",
+            "arguments": [
+                {
+                    "name": "account",
+                    "description": "Optional account ID to scope the security audit.",
+                    "required": false
+                },
+                {
+                    "name": "language",
+                    "description": "Output language: \"en\" or \"zh\" (optional, defaults to \"en\").",
+                    "required": false
+                },
+                {
+                    "name": "limit",
+                    "description": "Maximum recent messages to scan in the audit (optional integer, 1..=50, default 20).",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "sender_briefing",
+            "description": "Combine sender correspondence profile and recent RAG context into a concise executive dossier before replying.",
+            "arguments": [
+                {
+                    "name": "sender",
+                    "description": "Sender email address or name to profile.",
+                    "required": true
+                },
+                {
+                    "name": "window_hours",
+                    "description": "Optional lookback window in hours for recent context (1..=720, default 168).",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "automation_maintenance_audit",
+            "description": "Audit active mail automation rules, dry-run retention sweep policies, and inspect or remediate stuck offline queue mutations.",
+            "arguments": [
+                {
+                    "name": "language",
+                    "description": "Output language: \"en\" or \"zh\" (optional, defaults to \"en\").",
+                    "required": false
+                }
+            ]
+        }),
     ]
 }
 
@@ -86,6 +157,10 @@ pub fn get_prompt(name: &str, args: &Value) -> Result<Value, (i32, String)> {
         "inbox_zero_triage" => render_inbox_zero_triage(args),
         "draft_reply" => render_draft_reply(args),
         "extract_action_items" => render_extract_action_items(args),
+        "receipts_expense_digest" => render_receipts_expense_digest(args),
+        "security_privacy_review" => render_security_privacy_review(args),
+        "sender_briefing" => render_sender_briefing(args),
+        "automation_maintenance_audit" => render_automation_maintenance_audit(args),
         _ => Err((ERR_INVALID_PARAMS, format!("unknown prompt '{name}'"))),
     }
 }
@@ -108,12 +183,19 @@ fn opt_str<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, (i32, Stri
     }
 }
 
-fn opt_clamped_limit(args: &Value, key: &str, default_val: usize) -> Result<usize, (i32, String)> {
+fn opt_clamped_usize(
+    args: &Value,
+    key: &str,
+    default_val: usize,
+    min_val: usize,
+    max_val: usize,
+) -> Result<usize, (i32, String)> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(default_val),
         Some(Value::Number(n)) => n
             .as_u64()
-            .map(|v| (v as usize).clamp(1, MAX_LIMIT))
+            .filter(|&v| v > 0)
+            .map(|v| (v as usize).clamp(min_val, max_val))
             .ok_or_else(|| {
                 (
                     ERR_INVALID_PARAMS,
@@ -127,8 +209,10 @@ fn opt_clamped_limit(args: &Value, key: &str, default_val: usize) -> Result<usiz
             }
             trimmed
                 .parse::<u64>()
-                .map(|v| (v as usize).clamp(1, MAX_LIMIT))
-                .map_err(|_| {
+                .ok()
+                .filter(|&v| v > 0)
+                .map(|v| (v as usize).clamp(min_val, max_val))
+                .ok_or_else(|| {
                     (
                         ERR_INVALID_PARAMS,
                         format!("prompt argument '{key}' must be a positive integer"),
@@ -140,6 +224,10 @@ fn opt_clamped_limit(args: &Value, key: &str, default_val: usize) -> Result<usiz
             format!("prompt argument '{key}' must be an integer"),
         )),
     }
+}
+
+fn opt_clamped_limit(args: &Value, key: &str, default_val: usize) -> Result<usize, (i32, String)> {
+    opt_clamped_usize(args, key, default_val, 1, MAX_LIMIT)
 }
 
 fn prompt_result(description: &str, text: String) -> Value {
@@ -157,14 +245,18 @@ fn prompt_result(description: &str, text: String) -> Value {
     })
 }
 
-fn render_morning_briefing(args: &Value) -> Result<Value, (i32, String)> {
-    let language = opt_str(args, "language")?.unwrap_or("en");
-    let limit = opt_clamped_limit(args, "limit", DEFAULT_LIMIT)?;
-    let lang_hint = if language.to_ascii_lowercase().starts_with("zh") {
+fn language_hint(language: &str) -> &'static str {
+    if language.to_ascii_lowercase().starts_with("zh") {
         "Respond in Simplified Chinese (zh-Hans)."
     } else {
         "Respond in English (en)."
-    };
+    }
+}
+
+fn render_morning_briefing(args: &Value) -> Result<Value, (i32, String)> {
+    let language = opt_str(args, "language")?.unwrap_or("en");
+    let limit = opt_clamped_limit(args, "limit", DEFAULT_LIMIT)?;
+    let lang_hint = language_hint(language);
 
     let text = format!(
         "Prepare my Plume Mail morning briefing ({lang_hint} Inspect up to {limit} messages per view).\n\n\
@@ -267,6 +359,110 @@ fn render_extract_action_items(args: &Value) -> Result<Value, (i32, String)> {
 
     Ok(prompt_result(
         "Extract structured action items, owners, and deadlines from email threads.",
+        text,
+    ))
+}
+
+fn render_receipts_expense_digest(args: &Value) -> Result<Value, (i32, String)> {
+    let account = opt_str(args, "account")?;
+    let language = opt_str(args, "language")?.unwrap_or("en");
+    let limit = opt_clamped_limit(args, "limit", DEFAULT_LIMIT)?;
+    let lang_hint = language_hint(language);
+    let scope_note = match account {
+        Some(acct) => format!("Scope exclusively to account `{acct}`."),
+        None => "Cover all connected accounts.".to_owned(),
+    };
+    let acct_arg = account
+        .map(|a| format!(", `account_id: \"{a}\"`"))
+        .unwrap_or_default();
+
+    let text = format!(
+        "Prepare a receipt and invoice expense digest ({lang_hint} Inspect up to {limit} receipts). {scope_note}\n\n\
+        Workflow:\n\
+        1. Call `plume_expense_summary` with `limit: {limit}`{acct_arg} to obtain deterministic currency totals (`by_currency`) and vendor groupings (`by_vendor`).\n\
+        2. Cross-check `plume_list_attachments` with `category: \"pdf_invoice\"`, `limit: {limit}`{acct_arg} and call `plume_read_message` on any receipt lacking a detected amount when line-item totals are needed.\n\
+        3. Present a clean expense report grouped by vendor and currency, separating confirmed totals from items without a parsed amount. Never fabricate numbers or modify emails."
+    );
+
+    Ok(prompt_result(
+        "Guided receipt and invoice expense digest grouped by vendor and currency.",
+        text,
+    ))
+}
+
+fn render_security_privacy_review(args: &Value) -> Result<Value, (i32, String)> {
+    let account = opt_str(args, "account")?;
+    let language = opt_str(args, "language")?.unwrap_or("en");
+    let limit = opt_clamped_limit(args, "limit", DEFAULT_LIMIT)?;
+    let lang_hint = language_hint(language);
+    let scope_note = match account {
+        Some(acct) => format!("Scope audit findings to account `{acct}`."),
+        None => "Audit across all connected accounts.".to_owned(),
+    };
+    let acct_arg = account
+        .map(|a| format!(", `account_id: \"{a}\"`"))
+        .unwrap_or_default();
+
+    let text = format!(
+        "Conduct a Plume Mail security and privacy review ({lang_hint} Scan up to {limit} recent messages). {scope_note}\n\n\
+        Workflow:\n\
+        1. Call `plume_security_audit` with `limit: {limit}`{acct_arg} to review phishing signals, spoofing alerts, and SPF/DKIM/DMARC findings.\n\
+        2. Call `plume_privacy_stats` to inspect tracker-blocking telemetry and current sender domain trust policies.\n\
+        3. For high-risk messages needing verification, inspect metadata via `plume_read_message` (remote images remain blocked).\n\
+        4. Present prioritized findings (Critical/High/Medium/Low) alongside safe remediation options (`plume_set_domain_policy`, `plume_move_message`, or `plume_create_tempmail` for untrusted signups). Do not alter policies or move messages without explicit user confirmation."
+    );
+
+    Ok(prompt_result(
+        "Guided security and privacy audit with prioritized findings and safe remediation options.",
+        text,
+    ))
+}
+
+fn render_sender_briefing(args: &Value) -> Result<Value, (i32, String)> {
+    let sender = opt_str(args, "sender")?.ok_or_else(|| {
+        (
+            ERR_INVALID_PARAMS,
+            "missing or empty required prompt argument 'sender'".to_owned(),
+        )
+    })?;
+    let window_hours = opt_clamped_usize(
+        args,
+        "window_hours",
+        DEFAULT_SENDER_WINDOW_HOURS,
+        1,
+        MAX_SENDER_WINDOW_HOURS,
+    )?;
+
+    let text = format!(
+        "Prepare an executive sender dossier for `{sender}` (lookback window: {window_hours} hours) before drafting a reply.\n\n\
+        Workflow:\n\
+        1. Call `plume_sender_profile` with `sender_addr: \"{sender}\"` to inspect VIP/trust status, unread count, attachment volume, and recent correspondence.\n\
+        2. Call `plume_ask_inbox` with `sender: \"{sender}\"`, `window_hours: {window_hours}`, and a synthesis question covering open questions, pending commitments, and recent decisions.\n\
+        3. For any active thread needing full context, call `plume_read_thread`.\n\
+        4. Present a concise briefing covering: Relationship & VIP Status, Recent Activity & Open Threads, Commitments / Risks, and Recommended Reply Angle. Do not modify flags or send email unless explicitly asked."
+    );
+
+    Ok(prompt_result(
+        "Executive sender dossier combining sender profile and recent inbox RAG context.",
+        text,
+    ))
+}
+
+fn render_automation_maintenance_audit(args: &Value) -> Result<Value, (i32, String)> {
+    let language = opt_str(args, "language")?.unwrap_or("en");
+    let lang_hint = language_hint(language);
+
+    let text = format!(
+        "Conduct a Plume Mail automation, retention, and offline sync queue maintenance audit ({lang_hint}).\n\n\
+        Workflow:\n\
+        1. Call `plume_list_rules` to inspect configured Smart Mail Rules (enabled vs. disabled, priority order, and hit counts).\n\
+        2. Call `plume_list_retention_policies` and dry-run each active policy via `plume_preview_retention_policy` (`sample_limit: 10`) before proposing any cleanup sweep.\n\
+        3. Call `plume_list_offline_queue` to inspect pending, retrying, and failed offline mutations along with attempt counts and last errors.\n\
+        4. Present a concise audit report and safe remediation plan. Only execute `--allow-triage` actions (`plume_run_rule`, `plume_run_retention_policy`, `plume_retry_offline_queue`, or `plume_discard_offline_mutation`) after explicit user confirmation."
+    );
+
+    Ok(prompt_result(
+        "Guided audit of automation rules, dry-run retention policies, and offline queue remediation.",
         text,
     ))
 }

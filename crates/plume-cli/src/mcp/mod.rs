@@ -1,8 +1,23 @@
+pub mod automation_ops;
 pub mod config;
+pub mod governance;
+pub mod inbox_ops;
+pub mod outbox_receipts_ops;
 pub mod prompts;
+pub mod security_ops;
 pub mod tools;
 pub mod workflows;
 
+#[cfg(test)]
+mod automation_ops_tests;
+#[cfg(test)]
+mod governance_tests;
+#[cfg(test)]
+mod inbox_ops_tests;
+#[cfg(test)]
+mod outbox_receipts_ops_tests;
+#[cfg(test)]
+mod security_ops_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -25,7 +40,13 @@ const ERR_PARSE: i32 = -32700;
 const ERR_METHOD_NOT_FOUND: i32 = -32601;
 const ERR_INVALID_PARAMS: i32 = -32602;
 
-struct CliRpcBackend<'a>(&'a CliArgs);
+pub struct CliRpcBackend<'a>(pub &'a CliArgs);
+
+impl<'a> CliRpcBackend<'a> {
+    pub fn new(args: &'a CliArgs) -> Self {
+        Self(args)
+    }
+}
 
 impl RpcBackend for CliRpcBackend<'_> {
     fn call<'a>(

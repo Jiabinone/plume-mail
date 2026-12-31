@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import PlumeClient
 import PlumeModels
 import SwiftUI
@@ -24,6 +27,9 @@ struct PrivacyPolicyDashboardView: View {
         }
     }
 
+    @State private var auditReport: SecurityAuditReport? = nil
+    @State private var auditError: String? = nil
+    @State private var isAuditing: Bool = false
     @State private var stats: PrivacyShieldStats = .empty
     @State private var policies: [DomainTrustPolicy] = []
     @State private var selectedFilter: PolicyFilter = .all
@@ -43,6 +49,23 @@ struct PrivacyPolicyDashboardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+            SecurityAuditCardView(
+                store: store,
+                report: auditReport,
+                isLoading: isLoading || isAuditing,
+                errorMessage: auditError,
+                busyDomains: busyDomains,
+                onRescan: {
+                    Task { await rescanAudit() }
+                },
+                onApplyDomainPolicy: { domain, level in
+                    Task { await applyAuditRemediation(domain: domain, level: level) }
+                },
+                onOpenMessage: { messageId in
+                    store.openMessageInInbox(id: messageId)
+                    bringMainMailboxWindowForward()
+                }
+            )
             privacyShieldOverviewCard
             domainPoliciesCard
         }
@@ -416,9 +439,29 @@ struct PrivacyPolicyDashboardView: View {
         }
     }
 
+    private func bringMainMailboxWindowForward() {
+        #if canImport(AppKit)
+        guard !NSApp.windows.isEmpty else { return }
+        if let mainWindow = NSApp.windows.first(where: { window in
+            let rawId = window.identifier?.rawValue ?? ""
+            return rawId == "main" || rawId.hasPrefix("main-")
+        }) {
+            mainWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        if let fallback = NSApp.windows.first(where: { window in
+            let rawId = window.identifier?.rawValue ?? ""
+            return window.isVisible && !rawId.contains("settings") && window !== NSApp.keyWindow
+        }) {
+            fallback.makeKeyAndOrderFront(nil)
+        }
+        #endif
+    }
+
     private func reloadAll() async {
         isLoading = true
         defer { isLoading = false }
+        async let auditTask: Void = rescanAudit()
         do {
             async let fetchedStats = store.client.privacyShieldStats(topLimit: 4)
             async let fetchedPolicies = store.client.listDomainTrustPolicies(level: nil)
@@ -428,6 +471,40 @@ struct PrivacyPolicyDashboardView: View {
             loadError = nil
         } catch {
             loadError = error.localizedDescription
+        }
+        await auditTask
+    }
+
+    private func rescanAudit() async {
+        guard !isAuditing else { return }
+        isAuditing = true
+        defer { isAuditing = false }
+        do {
+            auditReport = try await store.client.auditInboxSecurity(
+                accountId: nil,
+                limit: 200,
+                maxFindings: 30
+            )
+            auditError = nil
+        } catch {
+            auditError = error.localizedDescription
+        }
+    }
+
+    private func applyAuditRemediation(domain: String, level: DomainTrustLevel) async {
+        guard !busyDomains.contains(domain) else { return }
+        busyDomains.insert(domain)
+        defer { busyDomains.remove(domain) }
+        do {
+            _ = try await store.client.upsertDomainTrustPolicy(
+                domain: domain,
+                level: level,
+                note: nil
+            )
+            auditError = nil
+            await reloadAll()
+        } catch {
+            auditError = error.localizedDescription
         }
     }
 

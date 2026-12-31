@@ -2,6 +2,113 @@ import PlumeModels
 import SwiftUI
 
 extension SidebarView {
+    // MARK: - Filter & Rollup Helpers
+
+    var filterResult: SidebarFilterResult {
+        SidebarFilterEngine.filter(
+            query: sidebarFilterQuery,
+            focusFolders: focusFolders,
+            toolFolders: toolFolders,
+            mailboxFolders: mailboxFolders,
+            savedSearches: store.savedSearches,
+            labels: store.labels,
+            accounts: store.accounts,
+            folders: store.folders
+        )
+    }
+
+    var accountRollupItems: [AccountUnreadRollupItem] {
+        SidebarFilterEngine.buildAccountRollup(accounts: store.accounts, folders: store.folders)
+    }
+
+    var selectedAccountInboxTarget: (accountId: String?, path: String?) {
+        if case .folder(let accountId, let path, _) = store.selection {
+            return (accountId, path)
+        }
+        return (nil, nil)
+    }
+
+    @ViewBuilder
+    func sidebarSectionsContent(currentFilter: SidebarFilterResult) -> some View {
+        let isFiltering = currentFilter.isFiltering
+
+        // Section 1: Focus (flat custom clickable header, zero AppKit Section disclosure triangles)
+        if !isFiltering || !currentFilter.focusFolders.isEmpty {
+            focusSectionHeader
+            if focusExpanded || isFiltering {
+                ForEach(currentFilter.focusFolders) { sf in
+                    smartFolderRow(sf)
+                }
+            }
+        }
+
+        // Section 1.5: Saved Smart Views
+        if !currentFilter.savedSearches.isEmpty {
+            collapsibleSectionHeader(
+                key: "saved_views",
+                title: store.l("sidebar.section.saved_views"),
+                isExpanded: $savedViewsExpanded
+            )
+            if savedViewsExpanded || isFiltering {
+                ForEach(currentFilter.savedSearches) { saved in
+                    savedViewRow(saved)
+                }
+            }
+        }
+
+        // Section 1.75: Custom Color Labels
+        if !isFiltering || !currentFilter.labels.isEmpty {
+            labelsSectionHeader
+            if labelsExpanded || isFiltering {
+                ForEach(currentFilter.labels) { label in
+                    labelRow(label)
+                }
+            }
+        }
+
+        // Section 2: Smart Tools
+        if !isFiltering || !currentFilter.toolFolders.isEmpty {
+            collapsibleSectionHeader(
+                key: "tools",
+                title: store.l("sidebar.section.tools"),
+                isExpanded: $toolsExpanded
+            )
+            if toolsExpanded || isFiltering {
+                ForEach(currentFilter.toolFolders) { sf in
+                    smartFolderRow(sf)
+                }
+            }
+        }
+
+        // Section 3: Mailboxes
+        if !isFiltering || !currentFilter.mailboxFolders.isEmpty {
+            collapsibleSectionHeader(
+                key: "mailboxes",
+                title: store.l("sidebar.section.mailboxes"),
+                isExpanded: $mailboxesExpanded
+            )
+            if mailboxesExpanded || isFiltering {
+                ForEach(currentFilter.mailboxFolders) { sf in
+                    smartFolderRow(sf)
+                }
+            }
+        }
+
+        // Section 4: Accounts (with independent Sync All and Add Account buttons)
+        if !isFiltering || !currentFilter.accountMatches.isEmpty {
+            accountsSectionHeader
+            if accountsExpanded || isFiltering {
+                ForEach(currentFilter.accountMatches) { match in
+                    accountSection(
+                        for: match.account,
+                        visibleFolders: isFiltering ? match.matchedFolders : nil,
+                        forceExpandForFilter: isFiltering && match.shouldAutoExpand
+                    )
+                }
+            }
+        }
+    }
+
     // MARK: - Smart Folder Rows
 
     var hasActiveSavedView: Bool {
@@ -143,30 +250,24 @@ extension SidebarView {
             hoveredSelection = hovering ? selection : (hoveredSelection == selection ? nil : hoveredSelection)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+        if sf == .tempMail {
+            TrackersHubSidebarRow(store: store)
+        }
     }
 
     // MARK: - Account Rows & Subfolders
 
     @ViewBuilder
-    func accountSection(for acct: AccountInfo) -> some View {
-        let isExpanded = expandedAccountIds.contains(acct.id)
+    func accountSection(
+        for acct: AccountInfo,
+        visibleFolders: [FolderInfo]? = nil,
+        forceExpandForFilter: Bool = false
+    ) -> some View {
+        let isExpanded = forceExpandForFilter || expandedAccountIds.contains(acct.id)
         let isHovered = hoveredAccountId == acct.id
-        let acctFolders = store.folders
-            .filter { f in
-                guard f.accountId == acct.id else { return false }
-                let lowerPath = f.path.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if f.specialUse == .custom && (lowerPath == "[gmail]" || lowerPath == "[google mail]") {
-                    return false
-                }
-                return true
-            }
-            .sorted { lhs, rhs in
-                let lo = folderSortOrder(lhs.specialUse)
-                let ro = folderSortOrder(rhs.specialUse)
-                if lo != ro { return lo < ro }
-                return cleanedFolderDisplayName(lhs.displayName)
-                    .localizedCaseInsensitiveCompare(cleanedFolderDisplayName(rhs.displayName)) == .orderedAscending
-            }
+        let acctFolders = visibleFolders
+            ?? SidebarFilterEngine.sortedAccountFolders(for: acct.id, from: store.folders)
 
         Button {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -514,5 +615,56 @@ private struct SavedViewSidebarRow: View {
             return palette.surfaceSelectionBorder.opacity(0.55)
         }()
         return shape.strokeBorder(stroke, lineWidth: 1)
+    }
+}
+
+private struct TrackersHubSidebarRow: View {
+    @Bindable var store: AppStore
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered: Bool = false
+    @State private var showTrackersHub: Bool = false
+
+    private var localeCode: String {
+        store.effectiveLocaleCode
+    }
+
+    var body: some View {
+        Button {
+            showTrackersHub = true
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: "shippingbox")
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 20)
+
+                Text(TrackersHubL10n.string("trackers.sidebar.title", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: PlumeMetrics.space1)
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+                    .fill(isHovered ? palette.surfaceHover : .clear)
+            )
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .help(TrackersHubL10n.string("trackers.sidebar.help", localeCode: localeCode))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .sheet(isPresented: $showTrackersHub) {
+            TrackersHubSheetView(store: store)
+        }
     }
 }

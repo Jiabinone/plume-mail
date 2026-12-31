@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
   <h1>Plume Mail</h1>
   <p>
-    <strong>本地优先的超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· Split Inbox 2.0 · <code>G</code> 双键和弦 · Spotlight 索引 · 本地效能洞察 · 邮件待办 + Apple 提醒事项 · 原生朗读 TTS · MCP 2.0（<code>plume mcp</code>）与 AI Agent CLI</strong>
+    <strong>本地优先的超轻量原生 macOS 邮件客户端（SwiftUI + Rust 常驻引擎）· Split Inbox 2.0 · 极速清零冲刺 · 订阅阅读流 · 首次筛选 2.0 · 作用域本地 RAG · 隐私脱敏工坊 · MCP 3.4（<code>plume mcp</code>）与 AI Agent CLI</strong>
   </p>
   <p>
     <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -96,39 +96,42 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 ## 核心特性
 
 ### 智能收件箱、分拣与效率工作流
+- **侧边栏快速过滤条与多账户未读聚合**：侧边栏内置中英双语即时过滤条，覆盖智能视图、已保存视图、自定义标签与各账号文件夹（检索时自动临时展开折叠项），并配有多账户未读聚合胶囊条（自动遵循专注模式隐藏规则）。
 - **Split Inbox 2.0 六分栏 & VIP 发件人**：统一收件箱内置自适应六分栏（**主要 / VIP / 通知 / 订阅 / 推广 / 全部**），支持 `⌃1`–`⌃6` 瞬切、零 Token 本地确定性分拣、按发件人记忆归类、按需 AI 深度分类以及按分栏一键批量操作（*归档全部推广*、*通知/订阅全部已读*）。
-- **首次发件人筛选器（Sender Screener）**：HEY 风格陌生发件人准入守门员，统一收件箱顶部提供紧凑筛选横幅，弹窗内区分「待筛选 / 已审核」标签，支持一键重置及 `Y` / `F` / `N` 键盘快筛（*放行到收件箱 / 归入订阅流 / 拦截*）。
-- **专注模式、免打扰时段与 VIP/OTP 紧急放行**：工具栏一键开启专注模式或配置定时免打扰时段，期间将常规桌面通知暂存至待查看队列，同时允许 VIP 发件人与验证码（OTP）紧急放行。
+- **首次发件人筛选器 2.0（Sender Screener）**：HEY 风格陌生发件人准入守门员，统一收件箱顶部提供紧凑筛选横幅，支持按域名分组批量筛选、智能意图标签、「待筛选 / 已审核」队列、一键重置以及 `Y` / `F` / `N` 键盘或批量分拣（*放行到收件箱 / 归入订阅流 / 拦截*）。
+- **极速收件箱清零冲刺模式（Inbox Zero Speed-Triage Deck）**：键盘优先的逐卡冲刺清理模式，支持瞬时归档、回复、稍后提醒与实时清零进度追踪。
+- **待回复 SLA、跟进、稍后、已发送与草稿就绪度分诊条**：五大核心视图内置专属分诊条——**待回复**提供 SLA 紧迫度分桶与批量清理；**跟进提醒**支持逾期/今日/待办筛选、紧迫度排序、自动聚焦最紧急逾期项、一键礼貌催办（温和/直接/轻提醒三种语气预填写信）与 `+2天`/`+1周` 顺延；**稍后提醒**提供唤醒时间轴分桶与一键提前唤醒/改期；**已发送**自动追踪已回复/待回复/逾期状态，支持 `追踪 +3天` 与一键催办；**草稿箱**提供就绪度分诊条与批量陈旧草稿清理。
+- **专注模式、免打扰时段与暂存通知分级收口**：工具栏一键开启专注模式或配置定时免打扰时段，期间将常规桌面通知暂存至**专注模式分级收口队列（Focus Catch-Up Triage）**供批量分拣，同时允许 VIP 发件人与验证码（OTP）紧急放行。
 - **自动过期与收件箱保留策略（Auto-Sweep）**：在 **设置 → 规则** 中按分类/时效配置自动归档或清理策略（如过期验证码、旧推广/订阅/通知），支持只读预览命中清单以及星标/置顶/VIP 防误删护栏。
 - **中英双语自然语言智能稍后提醒（`h`）**：按 `h` 呼出自然语言稍后提醒浮层，支持中英文口语表达（如 *「下周一上午9点」*、*「2小时后」*、*「tomorrow morning」*、*「next Monday 9am」*），实时预览精确唤醒时间并支持自定义预设时段。
 - **`plume://` 深度链接、`mailto:` 协议处理与富文本引用复制（`⇧⌘C`）**：原生注册 `plume://`（邮件/搜索/视图/写信）与 RFC 6068 `mailto:` 协议，详情页顶栏一键复制深度链接、Markdown 链接或任务清单引用。
-- **邮件置顶与可展开会话时间线**：重要邮件一键置顶至「今天」上方独立分组；详情页支持展开/折叠纵向会话时间轴与上下步进切换，跨列表查看同会话不丢上下文。
-- **发件人速览卡片（Sender Dossier）**：点击详情页发件人头像或姓名即可弹出速览卡片，查看往来总数/未读/附件统计与最近 5 封往来，并一站完成 VIP 切换、信任远程图片、筛选全部往来与创建自动规则。
-- **搜索 2.0、搜索历史与已保存智能视图**：基于 SQLite FTS5 `trigram` 毫秒级中英文及全 Unicode 大小写折叠检索，支持 `from:`、`to:`、`label:`、`has:attachment`、`is:unread`、`is:starred`、`is:vip`、`is:pinned`、`is:muted`、`category:`、`after:`、`before:`、`account:` 等可编辑胶囊、最近搜索历史浮层与 7 枚快捷操作符胶囊、AI 自然语言转结构化筛选，以及可随时编辑的侧边栏「已保存视图」。
+- **邮件置顶、会话时间轴 2.0、参与者雷达与多选批处理工作台**：重要邮件一键置顶至「今天」上方独立分组；**会话时间轴 2.0** 支持按未读/附件/参与者筛选、线程内检索、复制 Markdown 纪要，并配备**会话参与者雷达**（外部域名预警条与可交互参与者浮层）；多选邮件时自动唤起**批处理工作台**，提供按发件人细分与收窄胶囊、批量分拣/稍后提醒/打标以及 Markdown 摘要导出。
+- **发件人速览卡片 2.0（全邮箱同域同事与私密备注）**：点击发件人头像或姓名即可查看往来节奏层级、未读/附件占比、全邮箱跨文件夹聚合的同域 `@domain` 同事图谱（一键按域名或同事筛选）、本地私密联系人备注、一键复制 Markdown 简报，以及 VIP/信任/自动规则切换。
+- **搜索 2.0、可视化智能视图构建器与搜索历史**：基于 SQLite FTS5 `trigram` 毫秒级中英文检索，支持 `from:`、`to:`、`label:`、`has:attachment`、`is:unread`、`is:starred`、`is:vip`、`is:pinned`、`is:muted`、`category:`、`after:`、`before:`、`account:` 等可编辑胶囊、搜索历史、AI 自然语言解析，以及**可视化智能视图构建器**（6 套精选模板、布尔/时间窗快捷开关与实时本地命中预估）。
 - **macOS 原生 Spotlight（`⌘Space`）集成**：内置 CoreSpotlight 索引与 **设置 → 通用** 隐私开关，可直接在系统聚焦搜索（`⌘Space`）中定位并跳转打开邮件。
 - **自定义彩色标签与 IMAP/Gmail 双向同步**：支持 10 色 Atelier 标签体系、侧边栏标签计数、批量打标与 `label:` 筛选，并通过 RFC 3501 IMAP 关键字（`$plume_*`）与 Gmail 自定义标签实现跨设备双向同步。
-- **日程 `.ics` 邀请卡片与 RSVP 回复**：纯本地 Rust RFC 5545 解析器在详情页渲染日程卡片，支持时区换算、防钓鱼会议链接校验、一键**添加到日历** / **导出 `.ics`**，以及附带标准 `METHOD:REPLY` `.ics` 附件的接受/暂定/谢绝回复。
-- **内联快速回复条、智能短回复胶囊与 Markdown 富文本写信**：详情页底部内嵌快速回复条，新增 0ms 中英双语意图感知**智能短回复胶囊**（一键展开并填入，自动过滤验证码/通知/推广邮件）、回复/回复全部切换、`/shortcut` 模板变量展开（`{{sender_name}}`、`{{subject}}`、`{{date}}`、`{{my_name}}`）与 `⌘↩` 撤销发送队列；独立写信窗提供 **Markdown 富文本模式**（格式化工具栏与沙盒实时 HTML 预览）、键盘优先**常用联系人自动补全**、**防崩溃离线草稿恢复**（含远端冲突检测）、附件上传、密送、按账号签名与定时发送。
+- **日程 `.ics` 邀请卡片、冲突雷达与提议会议时段**：纯本地 Rust RFC 5545 解析器在详情页渲染日程卡片，支持时区换算、**日历邀请冲突雷达**与迷你时间轴及一键冲突改期、防钓鱼会议链接校验、一键**添加到日历** / **导出 `.ics`**、附带标准 `METHOD:REPLY` `.ics` 附件的接受/暂定/谢绝回复，并在写信窗内置双时区**「提议会议时段」**选择器。
+- **内联快速回复条、写信工作室与多签名默认策略**：详情页底部内嵌快速回复条，配备 0ms 中英双语意图感知**智能短回复胶囊**、回复/回复全部切换与 `⌘↩` 撤销发送队列；独立写信窗集成 **`/` 斜杠短语即时补全**（`↑`/`↓`、`Return`/`Tab`、`Esc`）与交互式 `{{变量}}` 填充器、**Markdown 富文本模式**（格式化工具栏与沙盒实时预览）、**可读性与篇幅实时教练**（多端阅读时长估算）、**附件体积预算与安全条**（容量仪表、敏感后缀预警与快速管理）、**发件身份自动匹配与外部域防误发横幅**、**多签名工作室**（独立配置「新邮件 vs 回复/转发」默认签名）、**常用联系人自动补全**、**防崩溃离线草稿恢复**、密送与定时发送。
 - **邮件待办清单与原生 Apple 提醒事项桥接**：详情页 0ms 确定性提取中英文待办与截止日期提示，支持导出含 `plume://` 深度链接的 Markdown 任务清单，并通过 EventKit 一键同步至 **Apple 提醒事项**。
-- **`G` 双键极速跳转、`⌘K` 实时命令面板与自定义滑动分拣**：Gmail/Superhuman 风格 `G` + 按键双键和弦（覆盖 13 个视图与设置）并配底部浮动键帽 HUD；`⌘K` 命令面板支持 `>` / `#` / `@` 前缀作用域筛选、即时 FTS5 邮件直达、标签/视图跳转与 MRU 最近命令；内置 25 步整理撤销栈（`⌘Z`）；在 **设置 → 通用** 中可自定义触控板左右滑动主/次动作与全滑防误触开关。
-- **本地收件箱效能洞察面板**：单次 SQLite 聚合统计（7 天 / 30 天 / 90 天），呈现 4 项核心 KPI、每日收发趋势图、分类占比条、24 小时本地到达热力条，以及可点击下钻（`from:<sender>`）的高频发件人排行。
-- **联系人与 VIP 通讯录中心（vCard / CSV 导入导出）**：在 **设置 → 账户** 中内置通讯录管理弹窗，支持行内新增/编辑/VIP/置顶、一键写信与筛选往来，以及 RFC 6350 `.vcf` / RFC 4180 `.csv` 导入导出。
+- **`G` 双键极速跳转、`⌘K` 自然语言智能命令面板与自定义滑动分拣**：Gmail/Superhuman 风格 `G` + 按键双键和弦（覆盖 13 个视图与设置）并配底部浮动键帽 HUD；`⌘K` 命令面板支持 `>` / `#` / `@` 前缀筛选、即时 FTS5 邮件直达、MRU 最近命令与**自然语言参数化动作**（直接输入 `稍后 明早9点`、`跟进 3d`、`标签 财务`、`移动 归档` 或 `写信 alice@` 即刻执行）；内置 25 步整理撤销栈（`⌘Z`）；支持自定义触控板左右滑动动作与全滑防误触。
+- **本地收件箱效能洞察 2.0（健康分评级与报告导出）**：单次 SQLite 聚合统计（7 天 / 30 天 / 90 天），新增 **A–F 收件箱健康分评级卡**、可执行治理建议、高噪发件人快捷筛选/VIP 胶囊、4 项核心 KPI、每日趋势图、分类占比条、24 小时到达热力条以及一键 Markdown / JSON 报告导出。
+- **通讯录 2.0 与 VIP 目录（vCard / CSV 导入导出）**：在 **设置 → 账户** 中内置通讯录管理弹窗，支持**高频未收录发件人发现**、同域批量 VIP 提权、行内新增/编辑/VIP/置顶、一键写信与筛选往来，以及 RFC 6350 `.vcf` / RFC 4180 `.csv` 导入导出。
 - **菜单栏快捷分拣与交互式系统通知**：状态栏弹窗支持 *未读 / VIP / 待回复* 分栏筛选、行内悬停快捷操作（已读/归档/星标）与全部已读；macOS 通知中心支持交互式动作，后台直接完成分拣不抢占前台焦点。
-- **本地结构化实体卡片**：零 Token 本地确定性提取器，在详情页自动呈现**账单/发票、快递物流、航班与高铁行程**摘要卡片，支持一键复制与折叠隐藏。
-- **离线变更队列、本地存储管理与同步健康诊断**：网络异常时的远端变更（已读/星标/移动/删除/标签）自动进入 SQLite 离线队列并按指数退避重放，侧边栏实时展示待同步状态；**设置 → 连接** 集成单账号同步健康诊断、队列重试/丢弃、保留元数据的附件与 AI 缓存清理以及 SQLite `VACUUM`。
+- **跨收件箱物流、行程与账单聚合中心 + 本地实体卡片**：零 Token 本地确定性提取器，在详情页呈现摘要卡片的同时，新增跨收件箱**物流、行程与账单聚合中心（Packages, Trips & Bills Hub）**统一追踪快递、航班/高铁与账单，支持一键复制与快速定位。
+- **离线变更队列、空间大户分析器与本地重复邮件去重器**：网络异常时的远端变更自动进入 SQLite 离线队列并按指数退避重放；**设置 → 连接** 集成单账号同步健康诊断、**本地存储空间大户分析器**（保留元数据的选择性缓存释放）、**末份保护本地重复邮件扫描与安全去重器**，以及 SQLite `VACUUM`。
 - **会话静音（`⇧⌘M`）**：静音冗长群发讨论串后自动清除待回复状态，后续新回复自动标为已读并抑制桌面通知，随时可通过 `is:muted` 检索恢复。
 - **原生打印（`⌘P`）、多格式导出与阅读偏好**：支持原生打印及导出浅色纸面 PDF（全程阻断未授权远程追踪）、带 YAML 元数据的 Markdown 与标准 RFC 5322 `.eml`；设置页支持阅读字号缩放（`85%`–`140%`）、标准/宽幅列宽与自动标为已读延迟。
-- **智能邮件规则引擎、精选模板库与 JSON 导入/导出**：支持多条件/多动作自动化规则、执行前预览命中列表、命中统计、自然语言 AI 生成规则、6 套开箱即用的非破坏性精选模板，以及带去重与预览的版本化 JSON 导入/导出。
-- **订阅管理中心与批量清理工作台**：聚合订阅与推广发件人，支持搜索、噪音频次排序、阅读健康度微条、多选批量归档 / 静默批量 RFC 8058 退订、一键创建自动归档规则与 AI 订阅速览。
-- **跨账号附件与票据中心 + 附件安全防护**：自动索引全部账号附件并按 *PDF 票据*、*图片*、*文档*、*压缩包* 分类，内置原生 `QLPreviewView` QuickLook 预览弹窗；并集成离线附件安全风险体检、警示/高危徽章与高危打开二次确认防护。
-- **验证码助手、稍后提醒与跟进提醒**：高精度中英文 OTP 提取（列表/详情/状态栏一键复制或自动复制）、到期唤醒 Snooze 与待回复 Follow-up 追踪。
+- **智能邮件规则引擎、冲突审计器与实时沙盒模拟器**：支持多条件/多动作自动化规则、**规则冲突审计器**、**实时沙盒模拟器**、执行前预览命中列表、命中统计、自然语言 AI 生成规则、6 套开箱即用的非破坏性精选模板，以及带去重与预览的版本化 JSON 导入/导出。
+- **订阅管理中心与沉浸式订阅阅读流（Feed Reader）**：在**管理模式**（噪音频次排序、阅读健康度微条、多选批量归档 / 静默 RFC 8058 退订、一键自动归档规则与 AI 订阅速览）与 HEY 风格**订阅阅读流**（单栏沉浸长文阅读、左侧源筛选、防追踪内联富文本渲染、按需展开全文与一键清零已读）之间无缝切换。
+- **跨账号附件与票据中心 + 票据报销台账**：自动索引全部账号附件并按 *PDF 票据*、*图片*、*文档*、*压缩包* 分类，内置原生 `QLPreviewView` QuickLook 预览与附件安全防护，并新增支持全量分页加载的纯本地**票据报销台账**（自动提取商户/日期/多币种金额/分类、行内编辑、Markdown 报销表复制、RFC 4180 CSV 导出与标准化命名报销包文件夹导出）。
+- **验证码实时倒计时指挥台（OTP Vault）与 TempMail Hub 2.0**：高精度中英文 OTP 提取，配备 **OTP Vault** 最新有效码 Hero 卡片、复制后自动归档、过期批量清理与状态栏快捷访问；**TempMail Hub 2.0** 新增最新验证码 Hero 横幅、生命周期筛选、生成即复制与过期清理。
 
 ### 本地 AI、阅读体验与安全防护
-- **本地 FTS5 RAG 每日简报 & 向收件箱提问**：零外部向量库，直接基于本地 FTS5 召回生成每日收件箱摘要与带可点击引用的自然语言问答，点击引用直达原邮件。
-- **流式 AI 与离线双语对照翻译**：兼容 OpenAI API 与本地 CLI AI 后端，支持流式摘要、待办提取、回复起草与写信润色；原生接入 macOS 离线翻译框架，支持原文 / 译文 / 双语对照及按发件人自动翻译记忆。
+- **每日简报 2.0（晨间清零行动台）& 向收件箱提问 2.0（作用域本地 RAG）**：每日简报支持后端状态水合与旗标同步、晨间清零进度持久化、分栏批量处理（自动保护高紧急项）与含 `plume://` 深度链接的 Markdown 导出；**向收件箱提问 2.0** 支持 `1..=8760` 小时时间窗、VIP、附件与发件人联系人自动补全筛选、可交互作用域芯片一键重跑，零外部向量库。
+- **流式 AI、一键服务商预设与离线双语对照翻译**：兼容 OpenAI API 与本地 CLI AI 后端，**设置 → AI** 内置一键服务商预设（**Ollama、LM Studio、DeepSeek、OpenAI、OpenRouter 等**）与**本地隐私端点徽章**，支持流式摘要、待办提取、回复起草与写信润色；原生接入 macOS 离线翻译框架，支持原文 / 译文 / 双语对照及按发件人自动翻译记忆。
 - **长邮件智能大纲、阅读时长与原生朗读助手（TTS）**：零依赖中英混合阅读时长估算与交互式章节大纲浮层，支持保持 `allowsContentJavaScript=false` 的平滑锚点跳转与高亮；并内置纯 Apple `AVFoundation` **原生朗读播放器**，自动剔除引用块/签名并切换中英文语音。
 - **HTML 深色阅读器 2.0**：深色模式下对深蓝/藏青商业字体做保色提亮、自动中和浅色渐变与柔色卡片，并对含背景图/白底卡片的商业 HTML 邮件自动切换暖白纸面（支持按发件人覆盖记忆）。
-- **钓鱼安全盾、域名信任策略与隐私控制中心**：解析 SPF/DKIM/DMARC 认证结果、识别显示名仿冒、`Reply-To` 跨域名异常、Punycode 国际化域名仿冒与显示网址不一致链接（点击前二次确认拦截）；支持在安全盾浮层一键设置域名策略（*信任 / 可疑 / 拦截*），在 **设置 → 隐私** 查看追踪器拦截统计并统一管理策略，配合 `ammonia` HTML 清洗与 `WKContentRuleList` 双层屏蔽远程追踪像素。
+- **钓鱼安全盾、隐私脱敏工坊、隐私安全审计中心与外链审计抽屉**：解析 SPF/DKIM/DMARC 认证结果、显示名仿冒、`Reply-To` 跨域名异常与 Punycode 仿冒；新增本地**隐私脱敏导出与安全转发（PII Redaction Studio）**（敏感信息识别、打码预览与安全转发/复制）、详情页**外链安全审计与一键净化抽屉**（风险分级、剥离追踪参数、纯净链接复制与 Markdown 汇总）；**设置 → 隐私** 集成批量**安全体检卡（A–F 评级）**、一键定位风险邮件、域名信任策略治理（*信任 / 可疑 / 拦截*）及 Markdown 审计报告导出，配合 `ammonia` HTML 清洗与 `WKContentRuleList` 双层屏蔽追踪像素。
 
 ### 超轻量 Rust 引擎、多协议与国内外邮箱预设
 - 全工作区 13 个 crate 严格 **`#![forbid(unsafe_code)]`**，纯 `rustls` TLS + 内嵌 SQLite WAL & FTS5（零 CGO、零 OpenSSL），凭据由 AES-256-GCM Vault（`0600`）加密隔离。
@@ -141,7 +144,7 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `⌘K` | 打开实时命令面板（`>` 指令、`#` 标签/视图、`@` 邮件/发件人、MRU 最近命令） |
+| `⌘K` | 打开实时命令面板（`>` 指令、`#` 标签/视图、`@` 邮件/发件人、MRU 及自然语言动作如 `稍后 明早9点`、`跟进 3d`、`标签`、`移动`、`写信`） |
 | `g` 接 `i`/`r`/`f`/`z`/`o`/`s`/`c`/`d`/`t`/`a`/`u`/`m`/`,` | 双键极速跳转和弦与底部键帽 HUD（收件箱/待回复/跟进/稍后/验证码/星标/定时/草稿/已发/附件/订阅/临时邮箱/设置） |
 | `?` / `⌘/` | 打开/关闭快捷键速查浮层（0ms 零延迟） |
 | `⌃1` – `⌃6` | 切换统一收件箱六分栏（主要 / VIP / 通知 / 订阅 / 推广 / 全部） |
@@ -155,6 +158,7 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 | `⇧⌘C` | 复制邮件引用 / `plume://` 深度链接 |
 | `t` / `s` / `h` | 切换翻译模式 / AI 总结 / 中英自然语言智能稍后提醒 |
 | `Y` / `F` / `N` *（筛选器内）* | 首次发件人筛选：放行到收件箱 / 归入订阅流 / 拦截 |
+| `/` 接 `↑`/`↓` / `↩`/`Tab` / `Esc` *（写信窗内）* | 斜杠短语即时补全、上下选择、插入模板（自动展开 `{{变量}}` 填充器）或收起 |
 
 ---
 
@@ -163,24 +167,36 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 Plume 让 AI Agent（Claude Desktop、Cursor、Antigravity、Windsurf、Zed、Claude Code、Codex 等）安全检索、分拣、提码与代发邮件，同时**绝不接触邮箱密码或 OAuth 凭据**：
 
 - **零凭据暴露**：密码与 Token 全部加密隔离在 `plume-daemon` Vault 中，Agent 仅通过本机 `Unix Domain Socket (0600)` 或 Bearer 鉴权 HTTP JSON-RPC 交互。
-- **原生 MCP 服务 2.0（`plume mcp`）**：内置 JSON-RPC 2.0 stdio MCP 服务与分级安全权限——**默认只读**（提供 `plume_read_thread`、`plume_list_labels`、`plume_list_attachments`、`plume_daily_briefing` 等工具；`plume://status`、`plume://inbox/recent`、`plume://otps/recent`、`plume://labels`、`plume://briefing/daily` 资源；以及 4 个原生参数化 Prompts：`morning_briefing`、`inbox_zero_triage`、`draft_reply`、`extract_action_items`），按需开启 `--allow-triage`（新增 `plume_apply_label`、只存不发的 `plume_save_draft` 与标星/移动/稍后提醒）与 `--allow-send`（强制 `idempotency_key` 与 `undo_secs >= 5`）。可通过 `--print-config` 导出配置或在 **设置 → AI** 一键复制接入。
-- **幂等发信、全栈诊断与安全批量分拣**：`plume send` 强制 `--idempotency-key` 并支持 `--undo-secs`；`plume doctor [--strict]` 执行 8 项环境/Vault 权限/守护进程/同步与 SQLite 健康诊断；`plume batch` 支持 `--dry-run` 预览与删除 `--yes` 防护。
+- **原生 MCP 服务 3.4（`plume mcp`）**：内置 JSON-RPC 2.0 stdio MCP 服务与分级安全权限——**默认只读**（提供 `plume_ask_inbox` 作用域本地 RAG 问答、`plume_read_thread`、`plume_sender_profile`、`plume_list_labels`、`plume_list_attachments`、`plume_daily_briefing`、`plume_list_screener_pending`、`plume_list_subscriptions`、`plume_sync_health`、`plume_inbox_insights`、`plume_security_audit`、`plume_privacy_stats`、`plume_list_tempmail`、`plume_read_tempmail_messages`、`plume_list_outbox`、`plume_list_rules`、`plume_list_saved_searches`、`plume_storage_stats`、`plume_list_retention_policies`、`plume_preview_retention_policy`、`plume_list_offline_queue`、`plume_expense_summary` 等工具；`plume://status`、`plume://inbox/recent`、`plume://otps/recent`、`plume://labels`、`plume://briefing/daily`、`plume://screener/pending`、`plume://subscriptions`、`plume://sync/health`、`plume://security/audit`、`plume://security/policies`、`plume://tempmail/aliases`、`plume://outbox`、`plume://outbox/scheduled`、`plume://attachments/receipts`、`plume://rules`、`plume://storage/stats`、`plume://automation/rules`、`plume://automation/retention` 等资源；以及 8 个原生参数化 Prompts：`morning_briefing`、`inbox_zero_triage`、`draft_reply`、`extract_action_items`、`receipts_expense_digest`、`security_privacy_review`、`sender_briefing`、`automation_maintenance_audit`），按需开启 `--allow-triage`（新增 `plume_apply_label`、`plume_save_draft`、`plume_decide_screener`、`plume_archive_subscription`、`plume_set_domain_policy`、`plume_set_sender_vip`、`plume_mute_thread`、`plume_create_tempmail`、`plume_cancel_outbox`、`plume_run_rule`、`plume_run_retention_policy`、`plume_retry_offline_queue`、`plume_discard_offline_mutation` 与标星/移动/稍后提醒）与 `--allow-send`（强制 `idempotency_key` 与 `undo_secs >= 5`）。可通过 `--print-config` 导出配置或在 **设置 → AI** 一键复制接入。
+- **幂等发信、全栈诊断与安全批量分拣**：`plume send` 强制 `--idempotency-key` 并支持 `--undo-secs`；`plume doctor [--strict]` 执行 8 项环境/Vault 权限/守护进程/同步与 SQLite 健康诊断；`plume audit [--fail-on-high]` 接入守护进程批量安全审计 RPC 输出 A–F 报告；`plume attachments` 支持附件检索、批量安全下载与票据报销导出；`plume batch` 支持 `--dry-run` 预览与删除 `--yes` 防护。
 
 ```bash
-# 启动原生 MCP 2.0 stdio 服务（默认只读；按需开启 --allow-triage / --allow-send）
+# 启动原生 MCP 3.4 stdio 服务（默认只读；按需开启 --allow-triage / --allow-send）
 plume mcp
 plume mcp --allow-triage --print-config claude   # 同时支持 cursor、generic
 
-# 全栈健康诊断、引擎状态与本地收件箱效能洞察
+# 全栈健康诊断、同步健康、本地安全审计与收件箱效能洞察
 plume doctor --strict
-plume --json status
+plume --json health
 plume --json insights --days 30
+plume audit --format markdown --fail-on-high
+plume security set newsletter.example.com --level trusted
 
-# 查看收件箱、会话脉络、执行搜索 2.0 结构化检索或提取验证码
+# 基于作用域本地 FTS5 RAG 向收件箱提问
+plume --json ask "汇总本周 Alice 发来的发票" --window-hours 168 --from alice --has-attachment
+
+# 查看收件箱、会话脉络、执行搜索 2.0 结构化检索或提取/复制/等待验证码
 plume --json list --smart unified_inbox --limit 20
 plume --json thread <message_id>
 plume --json search "is:vip has:attachment 发票"
-plume --json otp
+plume otp --service github --raw --copy --wait --timeout 60
+
+# 首次发件人筛选、订阅治理与联系人/VIP 档案查询
+plume --json screener pending
+plume --json screener decide news@example.com --decision feed
+plume --json subscriptions list
+plume --json contacts list --vip
+plume --json contacts dossier alice@example.com
 
 # 管理草稿、标签、规则、自然语言稍后/跟进提醒与安全批量分拣
 plume --json drafts save --account work --to bob@example.com --subject "进度同步" --body "草稿内容..."
@@ -199,9 +215,15 @@ plume --json cancel-send <outbox_id>
 plume watch --event new_message,otp_detected --from github --once --timeout-secs 60
 plume watch --event otp_detected --exec 'jq -r .code | pbcopy'
 
-# 批量导出标准 MBOX 或 EML（含 manifest.json）并离线校验归档
+# 检索附件、批量安全下载与导出票据报销台账
+plume --json attachments list --category pdf_invoice --from stripe --limit 20
+plume attachments download <message_id> --all --out ./downloads
+plume attachments receipts --days 30 --format csv --output ./expenses.csv
+
+# 批量导出标准 MBOX、EML（含 manifest.json）或知识库沉淀 Markdown 笔记
 plume --json export --format mbox --smart unified_inbox --output ./inbox.mbox
 plume --json export --format eml --query "has:attachment 发票" --output-dir ./invoices
+plume --json export --format markdown --smart unified_inbox --group-threads --strip-quotes --output-dir ./notes
 plume --json archive inspect ./inbox.mbox
 
 # 零凭据暴露的配置备份与 SHA-256 校验恢复

@@ -208,6 +208,29 @@ public struct StorageBreakdown: Codable, Sendable, Equatable {
         self.accounts = accounts
     }
 
+    /// Sum of all categorized storage segments (`bodies + attachments + aiCache + metadata`),
+    /// saturating on overflow.
+    public var segmentTotalBytes: UInt64 {
+        let raw: [UInt64] = [
+            cachedBodyBytes,
+            cachedAttachmentBytes,
+            aiCacheBytes,
+            metadataAndIndexBytes,
+        ]
+        return raw.reduce(UInt64(0)) { acc, next in
+            let (sum, overflow) = acc.addingReportingOverflow(next)
+            return overflow ? UInt64.max : sum
+        }
+    }
+
+    /// Effective total bytes to display alongside the segmented bar.
+    /// Falls back to `segmentTotalBytes` when `totalDiskBytes` is smaller (for example,
+    /// in-memory demo databases where on-disk SQLite file size is 0 while cached bodies
+    /// or AI cache entries are non-empty).
+    public var effectiveTotalBytes: UInt64 {
+        max(totalDiskBytes, segmentTotalBytes)
+    }
+
     /// Computes normalized segments (sum of fractions == 1.0 when non-empty) for the segmented bar.
     public var segments: [StorageSegment] {
         let raw: [(StorageSegmentKind, UInt64)] = [

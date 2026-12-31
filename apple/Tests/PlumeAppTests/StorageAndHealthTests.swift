@@ -249,6 +249,60 @@ import PlumeClient
     #expect(narrowSum <= narrowUsable + 0.0001)
 }
 
+@Test func storageBreakdownEffectiveTotalBytesFallsBackToSegmentSumWhenDiskTotalIsZero() {
+    let inMemoryDemo = StorageBreakdown(
+        dbBytes: 0,
+        walBytes: 0,
+        totalDiskBytes: 0,
+        messageCount: 12,
+        cachedBodyCount: 12,
+        cachedBodyBytes: 42_000,
+        cachedAttachmentCount: 0,
+        cachedAttachmentBytes: 0,
+        aiCacheCount: 4,
+        aiCacheBytes: 3_600,
+        metadataAndIndexBytes: 0,
+        accounts: []
+    )
+    #expect(inMemoryDemo.segmentTotalBytes == 45_600)
+    #expect(inMemoryDemo.effectiveTotalBytes == 45_600)
+
+    let onDisk = StorageBreakdown(
+        dbBytes: 120_000,
+        walBytes: 8_000,
+        totalDiskBytes: 130_000,
+        messageCount: 12,
+        cachedBodyCount: 12,
+        cachedBodyBytes: 42_000,
+        cachedAttachmentCount: 1,
+        cachedAttachmentBytes: 2_000,
+        aiCacheCount: 4,
+        aiCacheBytes: 3_600,
+        metadataAndIndexBytes: 82_400,
+        accounts: []
+    )
+    #expect(onDisk.segmentTotalBytes == 130_000)
+    #expect(onDisk.effectiveTotalBytes == 130_000)
+
+    let empty = StorageBreakdown(
+        dbBytes: 0,
+        walBytes: 0,
+        totalDiskBytes: 0,
+        messageCount: 0,
+        cachedBodyCount: 0,
+        cachedBodyBytes: 0,
+        cachedAttachmentCount: 0,
+        cachedAttachmentBytes: 0,
+        aiCacheCount: 0,
+        aiCacheBytes: 0,
+        metadataAndIndexBytes: 0,
+        accounts: []
+    )
+    #expect(empty.segmentTotalBytes == 0)
+    #expect(empty.effectiveTotalBytes == 0)
+    #expect(empty.barWidths(totalWidth: 200).isEmpty)
+}
+
 @Test func diagnosticsStateResolverDistinguishesLoadingErrorAndEmptyWithoutSpinning() {
     // Loading with no data -> .loading
     #expect(

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MessageListView: View {
     @Bindable var store: AppStore
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openWindow) var openWindow
     @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -19,6 +19,20 @@ struct MessageListView: View {
     @State var isSavingView: Bool = false
     @State var showBulkLabelPopover: Bool = false
     @State var showInsightsSheet: Bool = false
+    @State var followUpFilter: FollowUpRadarFilter = .all
+    @State var followUpSort: FollowUpRadarSort = .mostUrgent
+    @State var snoozedFilter: SnoozedQueueFilter = .all
+    @State var snoozedSort: SnoozedQueueSort = .soonestWake
+    @State var sentFilter: SentReplyRadarFilter = .all
+    @State var sentSort: SentReplyRadarSort = .oldestUnanswered
+    @State var sentThreadCounts: [String: Int] = [:]
+    @State var otpFilter: OtpVaultFilter = .all
+    @State var otpSort: OtpVaultSort = .activeFirst
+    @State var needsReplyFilter: NeedsReplySlaBucket = .all
+    @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
+    @State var draftsFilter: DraftsTriageFilter = .all
+    @State var draftsSort: DraftsTriageSort = .newestEdited
+    @State var isCleaningStaleDrafts: Bool = false
 
     var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -27,8 +41,96 @@ struct MessageListView: View {
         return store.selectedMessageIds.count > 1
     }
 
+    var isFollowUpView: Bool {
+        store.selection == .smart(.followUp)
+    }
+
+    var isSnoozedView: Bool {
+        store.selection == .smart(.snoozed)
+    }
+
+    var isSentView: Bool {
+        store.selection == .smart(.sent)
+    }
+
+    var isOtpView: Bool {
+        store.selection == .smart(.verificationCodes)
+    }
+
+    var isNeedsReplyView: Bool {
+        store.selection == .smart(.needsReply)
+    }
+
+    var isDraftsView: Bool {
+        store.selection == .smart(.drafts)
+    }
+
+    var vipAddressSet: Set<String> {
+        var vips = Set(
+            store.senderPreferences
+                .filter { $0.isVip == true }
+                .map { SenderPreference.normalizedAddress($0.senderAddr) }
+                .filter { !$0.isEmpty }
+        )
+        for msg in store.messages where msg.isVip {
+            let norm = SenderPreference.normalizedAddress(msg.from.address)
+            if !norm.isEmpty {
+                vips.insert(norm)
+            }
+        }
+        return vips
+    }
+
+    var displayedMessages: [MessageSummary] {
+        if isNeedsReplyView {
+            return NeedsReplySlaEngine.filterAndSort(
+                store.messages,
+                vipAddresses: vipAddressSet,
+                filter: needsReplyFilter,
+                sort: needsReplySort
+            )
+        }
+        if isFollowUpView {
+            return FollowUpRadarEngine.filterAndSort(
+                store.messages,
+                filter: followUpFilter,
+                sort: followUpSort
+            )
+        }
+        if isSnoozedView {
+            return SnoozedQueueEngine.filterAndSort(
+                store.messages,
+                filter: snoozedFilter,
+                sort: snoozedSort
+            )
+        }
+        if isSentView {
+            return SentReplyRadarEngine.filterAndSort(
+                store.messages,
+                filter: sentFilter,
+                sort: sentSort,
+                threadCounts: sentThreadCounts
+            )
+        }
+        if isOtpView {
+            return OtpVaultEngine.filterAndSort(
+                store.messages,
+                filter: otpFilter,
+                sort: otpSort
+            )
+        }
+        if isDraftsView {
+            return DraftsTriageEngine.filterAndSort(
+                store.messages,
+                filter: draftsFilter,
+                sort: draftsSort
+            )
+        }
+        return store.messages
+    }
+
     var dateSections: [MessageDateSection<MessageSummary>] {
-        MessageDateGroup.groupMessages(store.messages)
+        MessageDateGroup.groupMessages(displayedMessages)
     }
 
     var body: some View {
@@ -48,6 +150,36 @@ struct MessageListView: View {
 
             if case .smart(.unifiedInbox) = store.selection, store.screenerPendingCount > 0 {
                 screenerBannerPill
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isFollowUpView && !store.messages.isEmpty {
+                followUpRadarBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isSnoozedView && !store.messages.isEmpty {
+                snoozedQueueBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isSentView && !store.messages.isEmpty {
+                sentReplyRadarBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isOtpView && !store.messages.isEmpty {
+                otpVaultCommandBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isNeedsReplyView && !store.messages.isEmpty {
+                needsReplySlaBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
+            if isDraftsView && !store.messages.isEmpty {
+                draftsTriageBar
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
@@ -111,6 +243,24 @@ struct MessageListView: View {
         .onChange(of: store.selection) { _, newSelection in
             if case .smart(.unifiedInbox) = newSelection, store.isConnected {
                 Task { await store.loadScreenerPending() }
+            }
+            if case .smart(.followUp) = newSelection {
+                followUpFilter = .all
+            }
+            if case .smart(.snoozed) = newSelection {
+                snoozedFilter = .all
+            }
+            if case .smart(.sent) = newSelection {
+                sentFilter = .all
+            }
+            if case .smart(.verificationCodes) = newSelection {
+                otpFilter = .all
+            }
+            if case .smart(.needsReply) = newSelection {
+                needsReplyFilter = .all
+            }
+            if case .smart(.drafts) = newSelection {
+                draftsFilter = .all
             }
         }
         .animation(
@@ -202,7 +352,7 @@ struct MessageListView: View {
             ProgressView()
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if store.messages.isEmpty {
+        } else if displayedMessages.isEmpty {
             contextualEmptyStateView
         } else {
             messageList
@@ -245,21 +395,83 @@ struct MessageListView: View {
         } else {
             switch store.selection {
             case .smart(.snoozed):
-                PlumeListEmptyState(
-                    systemImage: "clock",
-                    title: store.l("snoozed.empty.title"),
-                    subtitle: store.l("snoozed.empty.description"),
-                    actionTitle: nil,
-                    action: nil
-                )
+                if !store.messages.isEmpty && snoozedFilter != .all {
+                    let filterTitle = snoozedFilter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                    PlumeListEmptyState(
+                        systemImage: snoozedFilter.systemImage,
+                        title: SnoozedQueueL10n.format("snoozed.queue.filtered_empty.title", localeCode: store.effectiveLocaleCode, filterTitle),
+                        subtitle: SnoozedQueueL10n.string("snoozed.queue.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
+                        actionTitle: SnoozedQueueL10n.string("snoozed.queue.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
+                        action: { snoozedFilter = .all }
+                    )
+                } else {
+                    PlumeListEmptyState(
+                        systemImage: "clock",
+                        title: store.l("snoozed.empty.title"),
+                        subtitle: store.l("snoozed.empty.description"),
+                        actionTitle: nil,
+                        action: nil
+                    )
+                }
             case .smart(.followUp):
-                PlumeListEmptyState(
-                    systemImage: "bell.badge",
-                    title: store.l("followup.empty.title"),
-                    subtitle: store.l("followup.empty.description"),
-                    actionTitle: nil,
-                    action: nil
-                )
+                if !store.messages.isEmpty && followUpFilter != .all {
+                    let filterTitle = followUpFilter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                    PlumeListEmptyState(
+                        systemImage: followUpFilter.systemImage,
+                        title: FollowUpRadarL10n.format("followup.radar.filtered_empty.title", localeCode: store.effectiveLocaleCode, filterTitle),
+                        subtitle: FollowUpRadarL10n.string("followup.radar.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
+                        actionTitle: FollowUpRadarL10n.string("followup.radar.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
+                        action: { followUpFilter = .all }
+                    )
+                } else {
+                    PlumeListEmptyState(
+                        systemImage: "bell.badge",
+                        title: store.l("followup.empty.title"),
+                        subtitle: store.l("followup.empty.description"),
+                        actionTitle: nil,
+                        action: nil
+                    )
+                }
+            case .smart(.sent):
+                if !store.messages.isEmpty && sentFilter != .all {
+                    let filterTitle = sentFilter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                    PlumeListEmptyState(
+                        systemImage: sentFilter.systemImage,
+                        title: SentReplyRadarL10n.format("sent.radar.filtered_empty.title", localeCode: store.effectiveLocaleCode, filterTitle),
+                        subtitle: SentReplyRadarL10n.string("sent.radar.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
+                        actionTitle: SentReplyRadarL10n.string("sent.radar.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
+                        action: { sentFilter = .all }
+                    )
+                } else {
+                    PlumeListEmptyState(
+                        systemImage: "paperplane",
+                        title: store.l("list.empty.title"),
+                        subtitle: store.l("list.empty.description"),
+                        actionTitle: nil,
+                        action: nil
+                    )
+                }
+            case .smart(.needsReply):
+                if !store.messages.isEmpty && needsReplyFilter != .all {
+                    let filterTitle = needsReplyFilter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                    PlumeListEmptyState(
+                        systemImage: needsReplyFilter.systemImage,
+                        title: NeedsReplySlaL10n.format("needs_reply.sla.filtered_empty.title", localeCode: store.effectiveLocaleCode, filterTitle),
+                        subtitle: NeedsReplySlaL10n.string("needs_reply.sla.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
+                        actionTitle: NeedsReplySlaL10n.string("needs_reply.sla.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
+                        action: { needsReplyFilter = .all }
+                    )
+                } else {
+                    PlumeListEmptyState(
+                        systemImage: "tray",
+                        title: store.l("list.empty.title"),
+                        subtitle: store.l("list.empty.description"),
+                        actionTitle: nil,
+                        action: nil
+                    )
+                }
+            case .smart(.verificationCodes):
+                otpVaultEmptyStateView()
             case .smart(.unifiedInbox) where store.inboxTriageFilter != .all:
                 let filter = store.inboxTriageFilter
                 let filterTitle = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
@@ -275,6 +487,15 @@ struct MessageListView: View {
                     action: {
                         Task { await store.setInboxTriageFilter(.all) }
                     }
+                )
+            case .smart(.drafts) where !store.messages.isEmpty && draftsFilter != .all:
+                let filterTitle = draftsFilter.localizedTitle(localeCode: store.effectiveLocaleCode)
+                PlumeListEmptyState(
+                    systemImage: draftsFilter.systemImage,
+                    title: DraftsTriageL10n.format("drafts.triage.filtered_empty.title", localeCode: store.effectiveLocaleCode, filterTitle),
+                    subtitle: DraftsTriageL10n.string("drafts.triage.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
+                    actionTitle: DraftsTriageL10n.string("drafts.triage.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
+                    action: { draftsFilter = .all }
                 )
             case .label:
                 PlumeListEmptyState(
@@ -409,7 +630,7 @@ struct MessageListView: View {
         if case .smart(.scheduled) = store.selection {
             return store.outboxItems.count
         }
-        return store.messages.count
+        return displayedMessages.count
     }
 
     private var headerTitle: String {
@@ -463,7 +684,7 @@ struct MessageListView: View {
 
 // MARK: - Bespoke Plume Atelier Empty State
 
-private struct PlumeListEmptyState: View {
+struct PlumeListEmptyState: View {
     let systemImage: String
     let title: String
     let subtitle: String?

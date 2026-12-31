@@ -226,16 +226,34 @@ extension PlumeAPIClient {
     public func aiAskInbox(
         question: String,
         accountId: String? = nil,
-        locale: String? = nil
+        locale: String? = nil,
+        windowHours: Int? = nil,
+        sender: String? = nil,
+        vipOnly: Bool? = nil,
+        hasAttachment: Bool? = nil
     ) async throws -> AiAskInboxResult {
         struct P: Encodable, Sendable {
             let question: String
             let account_id: String?
             let locale: String?
+            let window_hours: Int?
+            let sender: String?
+            let vip_only: Bool?
+            let has_attachment: Bool?
         }
+        let trimmedSender = sender?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSender = (trimmedSender?.isEmpty == false) ? trimmedSender : nil
         return try await call(
             method: "ai.ask_inbox",
-            params: P(question: question, account_id: accountId, locale: locale)
+            params: P(
+                question: question,
+                account_id: accountId,
+                locale: locale,
+                window_hours: windowHours,
+                sender: normalizedSender,
+                vip_only: vipOnly,
+                has_attachment: hasAttachment
+            )
         )
     }
 }

@@ -1,7 +1,11 @@
 pub mod ops;
 pub mod schema;
+mod store_duplicates;
 mod store_insights;
 mod store_productivity;
+mod store_storage_hogs;
+
+pub use ops::RagRetrievalFilter;
 
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AttachmentCategory, AttachmentMeta,
@@ -9,7 +13,8 @@ use plume_core::{
     MessageId, MessageSummary, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
     OfflineMutationStatus, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate,
     RetentionPolicy, RetentionPreview, RetentionRunResult, ScreenerCandidate, ScreenerDecision,
-    ScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary, SendRequest, SmartFolder,
+    ScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary, SecurityAuditReport,
+    SendRequest, SmartFolder,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -341,6 +346,21 @@ impl Store {
     }
 
     /// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram,
+    /// escaped short-term `LIKE`, attachment filename matching, and intent boosts,
+    /// constrained by `filter`.
+    pub async fn retrieve_inbox_rag_context_filtered(
+        &self,
+        question: String,
+        filter: RagRetrievalFilter,
+        limit: usize,
+    ) -> StoreResult<Vec<RagEmailCandidate>> {
+        self.exec(move |conn| {
+            ops::retrieve_inbox_rag_context_filtered(conn, &question, &filter, limit)
+        })
+        .await
+    }
+
+    /// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram,
     /// escaped short-term `LIKE`, attachment filename matching, and intent boosts.
     pub async fn retrieve_inbox_rag_context(
         &self,
@@ -348,10 +368,12 @@ impl Store {
         account_id: Option<AccountId>,
         limit: usize,
     ) -> StoreResult<Vec<RagEmailCandidate>> {
-        self.exec(move |conn| {
-            ops::retrieve_inbox_rag_context(conn, &question, account_id.as_ref(), limit)
-        })
-        .await
+        let filter = RagRetrievalFilter {
+            account_id,
+            ..Default::default()
+        };
+        self.retrieve_inbox_rag_context_filtered(question, filter, limit)
+            .await
     }
 
     pub async fn set_message_flags(
@@ -676,5 +698,18 @@ impl Store {
     ) -> StoreResult<Vec<RetentionRunResult>> {
         self.exec(move |conn| ops::execute_due_retention_policies(conn, now_ts, min_interval_secs))
             .await
+    }
+
+    pub async fn audit_inbox_security(
+        &self,
+        account_id: Option<String>,
+        limit: Option<usize>,
+        max_findings: Option<usize>,
+        now_ts: i64,
+    ) -> StoreResult<SecurityAuditReport> {
+        self.exec(move |conn| {
+            ops::audit_inbox_security(conn, account_id.as_deref(), limit, max_findings, now_ts)
+        })
+        .await
     }
 }

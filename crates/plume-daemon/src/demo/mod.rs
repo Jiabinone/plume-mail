@@ -1,7 +1,10 @@
 mod attachments;
+mod clock;
+mod drafts;
 mod fixtures;
 mod messages;
 mod messages_extra;
+mod messages_sent;
 
 #[cfg(test)]
 mod tests;
@@ -9,6 +12,7 @@ mod tests;
 pub use attachments::{demo_attachment_bytes, seed_demo_attachment_cache};
 
 use crate::AccountSyncHealthTelemetry;
+use drafts::build_demo_draft_messages;
 use fixtures::{
     seed_demo_ai_cache_if_empty, seed_demo_labels_if_empty, seed_demo_offline_queue_if_empty,
     seed_demo_reply_templates_if_empty, seed_demo_retention_policies_if_empty,
@@ -17,6 +21,7 @@ use fixtures::{
 };
 use messages::build_primary_demo_messages;
 use messages_extra::build_secondary_demo_messages;
+use messages_sent::build_sent_demo_messages;
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
     EmailAddress, FolderInfo, FolderPath, MessageFlagsUpdate, MessageId, SendRequest, SpecialUse,
@@ -152,6 +157,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
 
     let mut demo_messages = build_primary_demo_messages(now);
     demo_messages.extend(build_secondary_demo_messages(now));
+    demo_messages.extend(build_sent_demo_messages(now));
+    demo_messages.extend(build_demo_draft_messages(now));
 
     for msg in demo_messages {
         store.upsert_message(msg).await?;

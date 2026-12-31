@@ -56,10 +56,7 @@ extension AppStore {
                 displayName: displayName,
                 decision: decision
             )
-            screenerSummary = result.summary
-            screenerCandidates.removeAll { $0.senderAddress == result.record.senderAddress }
-            screenerDecisions.removeAll { $0.senderAddress == result.record.senderAddress }
-            screenerDecisions.insert(result.record, at: 0)
+            applyScreenerDecisionResult(result)
 
             let label = result.record.resolvedDisplayName
             let feedbackKey: String = switch decision {
@@ -74,6 +71,89 @@ extension AppStore {
             }
         } catch {
             screenerError = error.localizedDescription
+        }
+    }
+
+    func applyScreenerBatchDecision(
+        candidates: [ScreenerCandidate],
+        decision: ScreenerDecision,
+        scopeLabel: String
+    ) async {
+        guard isConnected else { return }
+
+        var seen: Set<String> = []
+        let targets = candidates.filter { candidate in
+            let addr = candidate.senderAddress
+            guard !addr.isEmpty,
+                  !busyScreenerSenders.contains(addr),
+                  seen.insert(addr).inserted
+            else {
+                return false
+            }
+            return true
+        }
+        guard !targets.isEmpty else { return }
+
+        let targetAddresses = targets.map(\.senderAddress)
+        busyScreenerSenders.formUnion(targetAddresses)
+        screenerError = nil
+        defer { busyScreenerSenders.subtract(targetAddresses) }
+
+        var succeededCount = 0
+        var failedCount = 0
+        var totalAffectedMessages: UInt64 = 0
+        var firstErrorMessage: String? = nil
+
+        for candidate in targets {
+            do {
+                let result = try await client.decideScreener(
+                    senderAddress: candidate.senderAddress,
+                    displayName: candidate.resolvedDisplayName,
+                    decision: decision
+                )
+                applyScreenerDecisionResult(result)
+                succeededCount += 1
+                totalAffectedMessages &+= result.affectedMessages
+            } catch {
+                failedCount += 1
+                if firstErrorMessage == nil {
+                    firstErrorMessage = error.localizedDescription
+                }
+            }
+        }
+
+        let resolvedScope = scopeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayScope = resolvedScope.isEmpty ? "Screener" : resolvedScope
+
+        if failedCount > 0 {
+            if succeededCount > 0 {
+                screenerFeedback = nil
+                screenerError = ScreenerBatchL10n.format(
+                    "screener2.batch.feedback.partial",
+                    localeCode: effectiveLocaleCode,
+                    Int64(succeededCount),
+                    Int64(failedCount),
+                    displayScope
+                )
+            } else {
+                screenerError = firstErrorMessage
+            }
+        } else if succeededCount > 0 {
+            let feedbackKey: String = switch decision {
+            case .approvedPrimary: "screener2.batch.feedback.primary"
+            case .approvedFeed: "screener2.batch.feedback.feed"
+            case .screenedOut: "screener2.batch.feedback.screened_out"
+            }
+            screenerFeedback = ScreenerBatchL10n.format(
+                feedbackKey,
+                localeCode: effectiveLocaleCode,
+                Int64(succeededCount),
+                displayScope
+            )
+        }
+
+        if totalAffectedMessages > 0 {
+            await loadMessages()
         }
     }
 
@@ -96,5 +176,12 @@ extension AppStore {
         } catch {
             screenerError = error.localizedDescription
         }
+    }
+
+    private func applyScreenerDecisionResult(_ result: ScreenerDecideResult) {
+        screenerSummary = result.summary
+        screenerCandidates.removeAll { $0.senderAddress == result.record.senderAddress }
+        screenerDecisions.removeAll { $0.senderAddress == result.record.senderAddress }
+        screenerDecisions.insert(result.record, at: 0)
     }
 }

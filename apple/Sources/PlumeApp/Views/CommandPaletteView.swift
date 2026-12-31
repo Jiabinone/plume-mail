@@ -14,12 +14,14 @@ struct CommandPaletteView: View {
     @State var isSearchingMessages: Bool = false
     @State var liveSearchTask: Task<Void, Never>? = nil
     @State var recentCommandIds: [String] = []
+    @State var smartActionContacts: [ContactCandidate] = []
     @State private var selectedIndex: Int = 0
     @State private var hoveredId: String? = nil
     @State private var shouldScrollToSelection: Bool = false
     @FocusState private var searchFocused: Bool
 
     enum PaletteGroup {
+        case smartAction
         case recent
         case selection
         case action
@@ -201,6 +203,7 @@ struct CommandPaletteView: View {
         .frame(width: 520)
         .onAppear {
             loadRecentCommandIds()
+            loadSmartActionContacts()
             shouldScrollToSelection = false
             selectedIndex = 0
             searchFocused = true
@@ -253,6 +256,7 @@ struct CommandPaletteView: View {
     ) -> [PaletteSectionEntry] {
         let indexed = Array(items.enumerated())
         let groupSpecs: [(group: PaletteGroup, id: String, title: String)] = [
+            (.smartAction, "smartAction", CommandPaletteSmartActionL10n.string("palette.section.smart_actions", localeCode: localeCode)),
             (.recent, "recent", CommandPaletteJumpL10n.string("palette.section.recent", localeCode: localeCode)),
             (.selection, "selection", selectionSectionTitle),
             (.action, "action", store.l("palette.section.actions")),

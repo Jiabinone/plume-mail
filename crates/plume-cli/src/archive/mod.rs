@@ -2,12 +2,20 @@
 
 mod export;
 mod inspect;
+mod markdown;
+mod markdown_html;
+#[cfg(test)]
+mod markdown_tests;
 
 pub use export::{
     export_eml_dir, export_mbox_file, sanitize_filename_component, sanitize_header_value,
     synthesize_eml, write_mbox,
 };
 pub use inspect::inspect_archive;
+pub use markdown::{
+    MarkdownExportOptions, export_markdown_dir, export_markdown_file, render_message_markdown,
+    render_thread_markdown,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

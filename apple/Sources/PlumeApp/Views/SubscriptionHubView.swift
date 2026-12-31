@@ -14,6 +14,10 @@ struct SubscriptionHubListView: View {
     @State private var selectedBulkSenders: Set<String> = []
     @State private var showBulkUnsubscribeConfirm: Bool = false
 
+    private var feedController: SubscriptionFeedController {
+        SubscriptionFeedController.shared(for: store)
+    }
+
     private var isBulkProcessing: Bool {
         store.isUnsubscribingSender == "__bulk__"
     }
@@ -58,7 +62,9 @@ struct SubscriptionHubListView: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
-            if store.isLoadingSubscriptions && store.subscriptions.isEmpty {
+            if feedController.mode == .feed {
+                SubscriptionFeedSidebarPanel(store: store, controller: feedController)
+            } else if store.isLoadingSubscriptions && store.subscriptions.isEmpty {
                 VStack(spacing: PlumeMetrics.space3) {
                     ProgressView()
                         .controlSize(.regular)
@@ -138,7 +144,7 @@ struct SubscriptionHubListView: View {
                 .background(palette.canvasList)
             }
 
-            if isMultiSelectMode {
+            if feedController.mode == .manage && isMultiSelectMode {
                 SubscriptionBulkActionBar(
                     stats: bulkStats,
                     inactiveSelectableCount: inactiveSelectableInFiltered.count,
@@ -312,28 +318,52 @@ struct SubscriptionHubListView: View {
                 .disabled(store.isLoadingSubscriptionDigest)
             }
 
-            HStack(spacing: PlumeMetrics.space1 + 2) {
-                ForEach(SubscriptionFilter.allCases) { filter in
-                    filterPill(filter)
-                }
-                Spacer(minLength: 0)
-            }
-
-            SubscriptionHubSearchAndSortToolbar(
-                searchQuery: $searchQuery,
-                sortOption: $sortOption,
-                isMultiSelectMode: $isMultiSelectMode,
-                localeCode: store.effectiveLocaleCode,
-                isDisabled: store.subscriptions.isEmpty || isBulkProcessing,
-                onToggleMultiSelect: {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        isMultiSelectMode.toggle()
-                        if !isMultiSelectMode {
-                            selectedBulkSenders.removeAll()
-                        }
+            SubscriptionHubModeSwitcher(
+                store: store,
+                controller: feedController,
+                onWillEnterFeed: {
+                    if isMultiSelectMode {
+                        isMultiSelectMode = false
+                        selectedBulkSenders.removeAll()
                     }
                 }
             )
+
+            if feedController.mode == .manage {
+                HStack(spacing: PlumeMetrics.space1 + 2) {
+                    ForEach(SubscriptionFilter.allCases) { filter in
+                        filterPill(filter)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                SubscriptionHubSearchAndSortToolbar(
+                    searchQuery: $searchQuery,
+                    sortOption: $sortOption,
+                    isMultiSelectMode: $isMultiSelectMode,
+                    localeCode: store.effectiveLocaleCode,
+                    isDisabled: store.subscriptions.isEmpty || isBulkProcessing,
+                    onToggleMultiSelect: {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            isMultiSelectMode.toggle()
+                            if !isMultiSelectMode {
+                                selectedBulkSenders.removeAll()
+                            }
+                        }
+                    }
+                )
+            } else {
+                Text(
+                    SubscriptionFeedL10n.formatted(
+                        "subs_feed.sidebar.active_banner",
+                        localeCode: store.effectiveLocaleCode,
+                        Int64(feedController.senderOptions.count)
+                    )
+                )
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkTertiary)
+                .lineLimit(1)
+            }
         }
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))

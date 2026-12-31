@@ -72,6 +72,7 @@ struct ContactsDirectorySheetView: View {
 
     @State private var contactStore: ContactAutocompleteStore
     @State private var contactsRevision: Int = 0
+    @State private var activeMode: ContactsSheetMode = .directory
     @State private var searchQuery: String = ""
     @State private var selectedFilter: ContactsDirectoryFilter = .all
     @State private var selectedSort: ContactsDirectorySort = .frequency
@@ -110,17 +111,53 @@ struct ContactsDirectorySheetView: View {
         ContactsDirectoryBuilder.filterAndSort(allRecords, filter: selectedFilter, sort: selectedSort, query: searchQuery)
     }
 
+    private var discoverCandidates: [FrequentSenderCandidate] {
+        _ = contactsRevision
+        let existing = Set(contactStore.allContacts().map { ContactsDirectoryBuilder.normalizeEmail($0.email) })
+        return ContactsDiscoveryEngine.discoverCandidates(
+            from: store.messages,
+            existingEmails: existing,
+            vipEmails: vipEmailSet,
+            isDemoMode: isDemoActive
+        )
+    }
+
+    private var domainGroups: [ContactDomainGroup] {
+        ContactsDiscoveryEngine.groupByDomain(entries: allRecords)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(palette.borderSubtle)
-            controlsBar
-            if showComposerBar {
-                Divider().overlay(palette.borderSubtle)
-                inlineEditorBar
-            }
+            ContactsModeSegmentedBar(
+                activeMode: $activeMode,
+                discoverCount: discoverCandidates.count,
+                localeCode: localeCode
+            )
             Divider().overlay(palette.borderSubtle)
-            listBody
+            if activeMode == .directory {
+                controlsBar
+                if showComposerBar {
+                    Divider().overlay(palette.borderSubtle)
+                    inlineEditorBar
+                }
+                Divider().overlay(palette.borderSubtle)
+                listBody
+            } else {
+                ContactsDiscoverySectionView(
+                    mode: activeMode,
+                    store: store,
+                    contactStore: contactStore,
+                    candidates: discoverCandidates,
+                    domainGroups: domainGroups,
+                    onContactsChanged: { contactsRevision += 1 },
+                    onFeedback: { msg, isErr in
+                        feedbackMessage = msg
+                        feedbackIsError = isErr
+                    }
+                )
+            }
             if let feedbackMessage {
                 Divider().overlay(palette.borderSubtle)
                 feedbackBar(message: feedbackMessage, isError: feedbackIsError)

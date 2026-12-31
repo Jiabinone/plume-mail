@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -618,6 +619,38 @@ WORKER_SCHEMA = {
 }
 
 
+def resolve_worker_bundle_path(
+    tid: str,
+    expected: Path,
+    worker_cid: str | None,
+    started_wall_ts: float,
+) -> Path:
+    if expected.exists() and expected.stat().st_size > 0:
+        return expected
+    brain_root = Path.home() / ".gemini" / "antigravity" / "brain"
+    candidate: Path | None = None
+    if worker_cid:
+        direct = brain_root / str(worker_cid) / "scratch" / "bundles" / f"{tid}.bundle"
+        if direct.exists() and direct.stat().st_size > 0:
+            candidate = direct
+    if candidate is None and brain_root.exists():
+        matches = [
+            p
+            for p in brain_root.glob(f"*/scratch/bundles/{tid}.bundle")
+            if p.is_file()
+            and p.stat().st_size > 0
+            and p.stat().st_mtime >= started_wall_ts - 5.0
+        ]
+        if matches:
+            matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            candidate = matches[0]
+    if candidate is not None:
+        expected.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(candidate, expected)
+        log(f"🩹 单票 `{tid}` 检测到子代理 bundle 路径偏移，已自动回退回收: {candidate} -> {expected}")
+    return expected
+
+
 async def run_tdd_worker(
     ticket: dict,
     git_lock: asyncio.Lock,
@@ -660,14 +693,16 @@ async def run_tdd_worker(
    - `git add -A && git commit -m "feat({ticket['slug']}): {ticket['title']}"`
    - 确认 `git rev-list --count "$START_SHA..HEAD"` >= 1
    - `mkdir -p "{BUNDLES_DIR}" && git bundle create "{bundle_path}" "$START_SHA..HEAD" && git bundle verify "{bundle_path}"`
+   - ⚠️ 必须逐字使用上面的绝对路径 "{bundle_path}"，严禁将路径中的 conversation-id 替换为当前子代理自身的 ID！
 8. 若发现非阻断性的深层优化、边缘加固或排版细节，记入 `deferred_notes` 返回即可，不要过度发散。
 9. 完成后通过 `finish` 返回 JSON（包含 `status`, `commit_sha`, `summary`, `touched_files`, `touches_ui`, `deferred_notes`）。
 """
 
     t0 = time.monotonic()
+    wall_t0 = time.time()
 
-    async def _exec():
-        return await agent(
+    for attempt in (1, 2):
+        worker = agent(
             prompt,
             schema=WORKER_SCHEMA,
             role=f"TDD {tid}",
@@ -676,13 +711,26 @@ async def run_tdd_worker(
             model=model_tier,
         )
 
-    for attempt in (1, 2):
+        async def _exec():
+            return await worker
+
         async with git_lock:
             last_spawn_at[0] = time.monotonic()
         try:
             res = await with_budget(_exec, max_seconds=TICKET_TIMEOUT_SECS)
             dt = time.monotonic() - t0
-            return {"ok": True, "result": res, "duration_s": dt, "bundle_path": bundle_path}
+            resolved_bundle = resolve_worker_bundle_path(
+                tid,
+                bundle_path,
+                getattr(worker, "conversation_id", None),
+                wall_t0,
+            )
+            return {
+                "ok": True,
+                "result": res,
+                "duration_s": dt,
+                "bundle_path": resolved_bundle,
+            }
         except BudgetExceeded as e:
             dt = time.monotonic() - t0
             return {

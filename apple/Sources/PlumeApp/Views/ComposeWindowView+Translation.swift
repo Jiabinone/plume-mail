@@ -6,7 +6,7 @@ import Translation
 extension ComposeWindowView {
     // MARK: - Translate Menu
 
-    var translateMenu: some View {
+    func translateMenu(compact: Bool = false) -> some View {
         let isTranslateActive = isTranslating || previewResult != nil
         let isSubtleIdle = !isTranslateActive && !hasTranslatableContent
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
@@ -81,15 +81,17 @@ extension ComposeWindowView {
 
             Toggle(store.l("compose.translate.menu.include_subject"), isOn: $includeSubject)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: compact ? 3.5 : 5) {
                 Image(systemName: "translate")
                     .font(.system(size: 12, weight: .medium))
-                Text(store.l("compose.translate.button"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+                if !compact {
+                    Text(store.l("compose.translate.button"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: compact ? 8 : 8.5, weight: .semibold))
                     .foregroundStyle(isTranslateActive ? palette.accentPrimary.opacity(0.85) : palette.inkTertiary)
             }
             .foregroundStyle(
@@ -97,7 +99,7 @@ extension ComposeWindowView {
                     ? palette.accentPrimary
                     : (isSubtleIdle ? palette.inkSecondary : palette.inkPrimary)
             )
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, compact ? 7 : 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isTranslateActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
@@ -118,6 +120,7 @@ extension ComposeWindowView {
         .focusEffectDisabled()
         .fixedSize()
         .help(store.l("compose.translate.button_help"))
+        .accessibilityLabel(store.l("compose.translate.button"))
     }
 
     // MARK: - Translation Preview Panel

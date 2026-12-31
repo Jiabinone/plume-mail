@@ -277,6 +277,9 @@ extension AppStore {
                 }
             } else if let sel = selectedMessageId, validIds.contains(sel) {
                 selectedMessageIds = [sel]
+            } else if targetSelection == .smart(.followUp),
+                      let preferred = FollowUpRadarEngine.preferredInitialSelection(in: messages) {
+                selectSingleMessage(preferred.id)
             } else {
                 selectSingleMessage(messages.first?.id)
             }

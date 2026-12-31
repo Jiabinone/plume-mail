@@ -13,6 +13,7 @@ struct MainSplitView: View {
     @State private var focusController = FocusModeController.shared
     @State private var snoozeController = SmartSnoozeController.shared
     @State private var goToChordController = GoToChordController()
+    @State private var showTriageSprintSheet: Bool = false
 
     var body: some View {
         ZStack {
@@ -97,7 +98,7 @@ struct MainSplitView: View {
                     }
                 }
             }
-            .disabled(store.showCommandPalette || store.showShortcutsSheet || snoozeController.isPresented)
+            .disabled(store.showCommandPalette || store.showShortcutsSheet || snoozeController.isPresented || showTriageSprintSheet)
 
             if goToChordController.isArmed {
                 VStack {
@@ -180,6 +181,15 @@ struct MainSplitView: View {
             }
         ) {
             InboxBriefingSheet(store: store)
+        }
+        .sheet(isPresented: $showTriageSprintSheet) {
+            TriageSprintSheetView(store: store)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .plumeOpenTriageSprint)) { _ in
+            store.showCommandPalette = false
+            store.showShortcutsSheet = false
+            snoozeController.dismiss()
+            showTriageSprintSheet = true
         }
         .task {
             store.onRestoreComposeWindow = {
@@ -308,6 +318,8 @@ struct MainSplitView: View {
             let isEscape = event.modifierFlags.intersection(disallowed).isEmpty && event.keyCode == 53
             let isCmdZ = event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
                 && event.charactersIgnoringModifiers?.lowercased() == "z"
+            let isTriageSprintShortcut = event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift]
+                && event.charactersIgnoringModifiers?.lowercased() == "i"
             let keyChar = event.modifierFlags.intersection(disallowed).isEmpty
                 ? event.charactersIgnoringModifiers?.lowercased()
                 : nil
@@ -315,7 +327,7 @@ struct MainSplitView: View {
             let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
             let isArmed = chordController.isArmed
             let isGoToTrigger = keyChar == "g"
-            guard isArmed || isGoToTrigger || isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ else {
+            guard isArmed || isGoToTrigger || isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ || isTriageSprintShortcut else {
                 return event
             }
             if SmartSnoozeController.shared.isPresented {
@@ -354,6 +366,11 @@ struct MainSplitView: View {
                 PlumeMotion.perform(PlumeMotion.keyboard) {
                     appStore.showShortcutsSheet.toggle()
                 }
+                return nil
+            }
+            if isTriageSprintShortcut && !appStore.showShortcutsSheet {
+                chordController.cancel()
+                NotificationCenter.default.post(name: .plumeOpenTriageSprint, object: nil)
                 return nil
             }
             if !appStore.showShortcutsSheet, isArmed || isGoToTrigger {
@@ -466,6 +483,7 @@ struct MainSplitView: View {
         .popover(isPresented: $showFocusPopover, arrowEdge: .bottom) {
             FocusModePopoverView(
                 controller: focusController,
+                store: store,
                 localeCode: localeCode
             ) { messageId in
                 showFocusPopover = false

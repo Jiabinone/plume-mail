@@ -314,6 +314,7 @@ struct FocusQuietScheduleControls: View {
 /// Quiet Hours & break-through settings, and a clickable held-notifications digest.
 struct FocusModePopoverView: View {
     @Bindable var controller: FocusModeController
+    @Bindable var store: AppStore
     let localeCode: String
     let onOpenMessage: (String) -> Void
 
@@ -435,65 +436,12 @@ struct FocusModePopoverView: View {
     }
 
     private var heldDigestSection: some View {
-        let heldItems = Array(controller.heldNotifications.reversed())
-        return VStack(alignment: .leading, spacing: PlumeMetrics.space1 + 2) {
-            HStack {
-                Text(lf("focus.held.section", Int64(heldItems.count)))
-                    .plumeFont(PlumeTypography.sectionHeader)
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer(minLength: PlumeMetrics.space2)
-                if !heldItems.isEmpty {
-                    Button(l("focus.held.clear_all")) {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            controller.clearHeldNotifications()
-                        }
-                    }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.accentPrimary)
-                }
-            }
-
-            if heldItems.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(l("focus.held.empty"))
-                        .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkSecondary)
-                    Text(l("focus.held.empty_hint"))
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, PlumeMetrics.space3)
-                .padding(.vertical, PlumeMetrics.space2 + 2)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                        .fill(palette.isDark ? palette.surfaceSubtle : palette.surfaceCard)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                        .strokeBorder(palette.isDark ? palette.borderSubtle : palette.borderStrong, lineWidth: 1)
-                )
-            } else {
-                ScrollView {
-                    VStack(spacing: PlumeMetrics.space1) {
-                        ForEach(heldItems) { record in
-                            HeldNotificationRowButton(
-                                record: record,
-                                localeCode: localeCode,
-                                helpText: l("focus.held.open_help")
-                            ) {
-                                controller.removeHeldNotification(id: record.id)
-                                onOpenMessage(record.id)
-                            }
-                        }
-                    }
-                }
-                .frame(maxHeight: 152)
-            }
-        }
+        FocusHeldTriageSectionView(
+            controller: controller,
+            store: store,
+            localeCode: localeCode,
+            onOpenMessage: onOpenMessage
+        )
     }
 }
 
@@ -545,65 +493,5 @@ private struct FocusPresetPillButton: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .onHover { isHovered = $0 }
-    }
-}
-
-private struct HeldNotificationRowButton: View {
-    let record: HeldNotificationRecord
-    let localeCode: String
-    let helpText: String
-    let action: () -> Void
-
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered: Bool = false
-
-    var body: some View {
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        Button(action: action) {
-            HStack(alignment: .center, spacing: PlumeMetrics.space2) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: PlumeMetrics.space1) {
-                        Text(record.senderName)
-                            .plumeFont(PlumeTypography.rowSenderUnread)
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: PlumeMetrics.space1)
-                        Text(relativeTimeString(for: record.receivedAt, localeCode: localeCode))
-                            .plumeFont(PlumeTypography.timestamp)
-                            .foregroundStyle(palette.inkTertiary)
-                    }
-                    Text(record.subject.isEmpty ? L10n.string("common.no_subject", localeCode: localeCode) : record.subject)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                }
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.inkTertiary)
-            }
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 7)
-            .background(
-                shape.fill(
-                    isHovered
-                        ? palette.surfaceHover
-                        : (palette.isDark ? palette.surfaceSubtle : palette.surfaceCard)
-                )
-            )
-            .overlay(
-                shape.strokeBorder(
-                    palette.isDark ? palette.borderSubtle : palette.borderStrong,
-                    lineWidth: 1
-                )
-            )
-            .contentShape(shape)
-            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .focusEffectDisabled()
-        .onHover { isHovered = $0 }
-        .help(helpText)
     }
 }

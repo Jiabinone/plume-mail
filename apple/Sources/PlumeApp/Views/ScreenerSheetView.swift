@@ -7,7 +7,43 @@ struct ScreenerSheetView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var viewMode: ScreenerViewMode = .groupedByDomain
+    @State private var activeFilter: ScreenerPendingFilter = .all
+    @State private var pendingSearchQuery: String = ""
+    @State private var reviewedSearchQuery: String = ""
+    @State private var collapsedGroupIds: Set<String> = []
+    @FocusState private var isSearchFocused: Bool
+
     private var localeCode: String { store.effectiveLocaleCode }
+
+    private var filteredPendingCandidates: [ScreenerCandidate] {
+        ScreenerBatchEngine.filter(
+            candidates: store.screenerCandidates,
+            filter: activeFilter,
+            searchQuery: pendingSearchQuery
+        )
+    }
+
+    private var domainGroups: [ScreenerDomainGroup] {
+        ScreenerBatchEngine.groupByDomain(candidates: filteredPendingCandidates)
+    }
+
+    private var bulkFeedTargets: [ScreenerCandidate] {
+        ScreenerBatchEngine.bulkFeedCandidates(from: filteredPendingCandidates)
+    }
+
+    private var topVisibleCandidate: ScreenerCandidate? {
+        switch viewMode {
+        case .groupedByDomain:
+            return domainGroups.first?.candidates.first
+        case .flat:
+            return filteredPendingCandidates.first
+        }
+    }
+
+    private var filteredReviewedDecisions: [ScreenerDecisionRecord] {
+        ScreenerBatchEngine.filterDecisions(store.screenerDecisions, searchQuery: reviewedSearchQuery)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,13 +72,17 @@ struct ScreenerSheetView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.canvasDetail)
 
-            if store.screenerActiveTab == .pending && !store.screenerCandidates.isEmpty {
+            if store.screenerActiveTab == .pending && topVisibleCandidate != nil {
                 shortcutFooterBar
             }
         }
-        .frame(width: 680, height: 560)
+        .frame(width: 740, height: 580)
         .background(palette.canvasDetail)
-        .background(keyboardShortcutTriggers)
+        .background {
+            if !isSearchFocused {
+                keyboardShortcutTriggers
+            }
+        }
         .task {
             await store.loadScreenerPending()
             await store.loadScreenerDecisions()
@@ -202,182 +242,102 @@ struct ScreenerSheetView: View {
                 subtitle: ScreenerL10n.string("screener.empty.pending.subtitle", localeCode: localeCode)
             )
         } else {
-            ScrollView {
-                LazyVStack(spacing: PlumeMetrics.space3) {
-                    ForEach(Array(store.screenerCandidates.enumerated()), id: \.element.id) { index, candidate in
-                        candidateCard(candidate, isTopCandidate: index == 0)
-                    }
-                }
-                .padding(PlumeMetrics.space4)
-            }
-        }
-    }
-
-    private func candidateCard(_ candidate: ScreenerCandidate, isTopCandidate: Bool) -> some View {
-        let isBusy = store.busyScreenerSenders.contains(candidate.senderAddress)
-        let msgCountLabel = candidate.messageCount == 1
-            ? ScreenerL10n.string("screener.candidate.msg_one", localeCode: localeCode)
-            : ScreenerL10n.format("screener.candidate.msg_many", localeCode: localeCode, Int64(candidate.messageCount))
-        let subjectText = candidate.latestSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? ScreenerL10n.string("screener.candidate.no_subject", localeCode: localeCode)
-            : candidate.latestSubject
-
-        return VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-            HStack(alignment: .top, spacing: PlumeMetrics.space3) {
-                avatarCircle(initials: candidate.avatarInitials)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: PlumeMetrics.space2) {
-                        Text(candidate.resolvedDisplayName)
-                            .plumeFont(PlumeTypography.cardTitle)
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
-
-                        if !candidate.domain.isEmpty {
-                            Text(candidate.domain)
-                                .plumeFont(PlumeTypography.badgeCount)
-                                .foregroundStyle(palette.inkSecondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(palette.canvasList))
-                                .overlay(Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1))
+            VStack(spacing: 0) {
+                ScreenerPendingToolbarView(
+                    searchQuery: $pendingSearchQuery,
+                    viewMode: $viewMode,
+                    activeFilter: $activeFilter,
+                    isSearchFocused: $isSearchFocused,
+                    bulkFeedCount: bulkFeedTargets.count,
+                    isBulkBusy: !store.busyScreenerSenders.isEmpty,
+                    localeCode: localeCode,
+                    onFeedAllBulk: {
+                        let targets = bulkFeedTargets
+                        let scope = ScreenerBatchL10n.string("screener2.bulk_feed.scope", localeCode: localeCode)
+                        Task {
+                            await store.applyScreenerBatchDecision(
+                                candidates: targets,
+                                decision: .approvedFeed,
+                                scopeLabel: scope
+                            )
                         }
-
-                        Spacer()
-
-                        Text(msgCountLabel)
-                            .plumeFont(PlumeTypography.badgeCount)
-                            .foregroundStyle(palette.accentPrimary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(palette.accentPrimarySoft))
                     }
+                )
 
-                    Text(candidate.senderAddress)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
+                if filteredPendingCandidates.isEmpty {
+                    filteredEmptyState {
+                        activeFilter = .all
+                        pendingSearchQuery = ""
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: PlumeMetrics.space3) {
+                            switch viewMode {
+                            case .groupedByDomain:
+                                ForEach(domainGroups) { group in
+                                    ScreenerDomainGroupCard(
+                                        group: group,
+                                        isExpanded: !collapsedGroupIds.contains(group.id),
+                                        topCandidateId: topVisibleCandidate?.id,
+                                        busySenders: store.busyScreenerSenders,
+                                        localeCode: localeCode,
+                                        onToggleExpand: {
+                                            withAnimation(
+                                                PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)
+                                            ) {
+                                                if collapsedGroupIds.contains(group.id) {
+                                                    collapsedGroupIds.remove(group.id)
+                                                } else {
+                                                    collapsedGroupIds.insert(group.id)
+                                                }
+                                            }
+                                        },
+                                        onBatchDecision: { decision in
+                                            Task {
+                                                await store.applyScreenerBatchDecision(
+                                                    candidates: group.candidates,
+                                                    decision: decision,
+                                                    scopeLabel: "@\(group.domain)"
+                                                )
+                                            }
+                                        },
+                                        onCandidateDecision: { candidate, decision in
+                                            Task {
+                                                await store.applyScreenerDecision(
+                                                    senderAddress: candidate.senderAddress,
+                                                    displayName: candidate.resolvedDisplayName,
+                                                    decision: decision
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            case .flat:
+                                ForEach(filteredPendingCandidates) { candidate in
+                                    ScreenerCandidateCardView(
+                                        candidate: candidate,
+                                        isTopCandidate: candidate.id == topVisibleCandidate?.id,
+                                        isBusy: store.busyScreenerSenders.contains(candidate.senderAddress),
+                                        showDomainPill: true,
+                                        localeCode: localeCode,
+                                        onDecision: { decision in
+                                            Task {
+                                                await store.applyScreenerDecision(
+                                                    senderAddress: candidate.senderAddress,
+                                                    displayName: candidate.resolvedDisplayName,
+                                                    decision: decision
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        .padding(PlumeMetrics.space4)
+                    }
                 }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(subjectText)
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-
-                if !candidate.latestSnippet.isEmpty {
-                    Text(candidate.latestSnippet)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .fill(palette.canvasList.opacity(0.75))
-            )
-
-            HStack(spacing: PlumeMetrics.space2) {
-                decisionButton(
-                    candidate: candidate,
-                    decision: .approvedPrimary,
-                    foreground: palette.accentPrimary,
-                    background: palette.accentPrimarySoft,
-                    border: palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24),
-                    showShortcut: isTopCandidate,
-                    isBusy: isBusy
-                )
-                decisionButton(
-                    candidate: candidate,
-                    decision: .approvedFeed,
-                    foreground: palette.inkPrimary,
-                    background: palette.canvasList,
-                    border: palette.borderSubtle,
-                    showShortcut: isTopCandidate,
-                    isBusy: isBusy
-                )
-                decisionButton(
-                    candidate: candidate,
-                    decision: .screenedOut,
-                    foreground: palette.accentDanger,
-                    background: palette.accentDangerSoft,
-                    border: palette.accentDanger.opacity(palette.isDark ? 0.38 : 0.25),
-                    showShortcut: isTopCandidate,
-                    isBusy: isBusy
-                )
-                Spacer()
             }
         }
-        .padding(PlumeMetrics.space3 + 2)
-        .background(
-            PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                .fill(palette.surfaceCard)
-        )
-        .overlay(
-            PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                .strokeBorder(
-                    isTopCandidate
-                        ? palette.accentPrimary.opacity(palette.isDark ? 0.42 : 0.28)
-                        : palette.borderSubtle,
-                    lineWidth: 1
-                )
-        )
-    }
-
-    private func decisionButton(
-        candidate: ScreenerCandidate,
-        decision: ScreenerDecision,
-        foreground: Color,
-        background: Color,
-        border: Color,
-        showShortcut: Bool,
-        isBusy: Bool
-    ) -> some View {
-        Button {
-            Task {
-                await store.applyScreenerDecision(
-                    senderAddress: candidate.senderAddress,
-                    displayName: candidate.resolvedDisplayName,
-                    decision: decision
-                )
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: decision.systemImage)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(decision.localizedActionLabel(localeCode: localeCode))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                if showShortcut {
-                    Text(decision.shortcutKey)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(foreground.opacity(0.14))
-                        )
-                }
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .fill(background)
-            )
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .strokeBorder(border, lineWidth: 1)
-            )
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .disabled(isBusy)
     }
 
     // MARK: - Reviewed Tab
@@ -391,13 +351,35 @@ struct ScreenerSheetView: View {
                 subtitle: ScreenerL10n.string("screener.empty.reviewed.subtitle", localeCode: localeCode)
             )
         } else {
-            ScrollView {
-                LazyVStack(spacing: PlumeMetrics.space2) {
-                    ForEach(store.screenerDecisions) { record in
-                        reviewedRow(record)
+            VStack(spacing: 0) {
+                ScreenerSearchField(
+                    query: $reviewedSearchQuery,
+                    isFocused: $isSearchFocused,
+                    localeCode: localeCode
+                )
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.vertical, PlumeMetrics.space2 + 2)
+                .background(palette.canvasList.opacity(0.45))
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(palette.borderSubtle)
+                        .frame(height: 1)
+                }
+
+                if filteredReviewedDecisions.isEmpty {
+                    filteredEmptyState {
+                        reviewedSearchQuery = ""
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: PlumeMetrics.space2) {
+                            ForEach(filteredReviewedDecisions) { record in
+                                reviewedRow(record)
+                            }
+                        }
+                        .padding(PlumeMetrics.space4)
                     }
                 }
-                .padding(PlumeMetrics.space4)
             }
         }
     }
@@ -516,6 +498,34 @@ struct ScreenerSheetView: View {
         .padding(PlumeMetrics.space6)
     }
 
+    private func filteredEmptyState(onReset: @escaping () -> Void) -> some View {
+        VStack(spacing: PlumeMetrics.space3) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(palette.inkTertiary)
+            Text(ScreenerBatchL10n.string("screener2.empty_filter.title", localeCode: localeCode))
+                .plumeFont(PlumeTypography.cardTitle)
+                .foregroundStyle(palette.inkPrimary)
+            Text(ScreenerBatchL10n.string("screener2.empty_filter.subtitle", localeCode: localeCode))
+                .plumeFont(PlumeTypography.callout)
+                .foregroundStyle(palette.inkSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            Button(action: onReset) {
+                Text(ScreenerBatchL10n.string("screener2.empty_filter.reset", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(palette.accentPrimarySoft))
+            }
+            .buttonStyle(PlumePressButtonStyle())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(PlumeMetrics.space6)
+    }
+
     private var shortcutFooterBar: some View {
         HStack {
             Image(systemName: "keyboard")
@@ -560,7 +570,7 @@ struct ScreenerSheetView: View {
 
     private func triggerTopDecision(_ decision: ScreenerDecision) {
         guard store.screenerActiveTab == .pending,
-              let top = store.screenerCandidates.first
+              let top = topVisibleCandidate
         else { return }
         Task {
             await store.applyScreenerDecision(

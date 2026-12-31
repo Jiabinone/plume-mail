@@ -1,3 +1,23 @@
+use super::automation_ops::{
+    automation_ops_resources, automation_ops_tool_tier, automation_ops_tools,
+    call_automation_ops_tool, read_automation_ops_resource,
+};
+use super::governance::{
+    call_governance_tool, governance_resources, governance_tool_tier, governance_tools,
+    read_governance_resource,
+};
+use super::inbox_ops::{
+    call_inbox_ops_tool, inbox_ops_resources, inbox_ops_tool_tier, inbox_ops_tools,
+    read_inbox_ops_resource,
+};
+use super::outbox_receipts_ops::{
+    call_outbox_receipts_tool, outbox_receipts_resources, outbox_receipts_tool_tier,
+    outbox_receipts_tools, read_outbox_receipts_resource,
+};
+use super::security_ops::{
+    call_security_ops_tool, read_security_ops_resource, security_ops_resources,
+    security_ops_tool_tier, security_ops_tools,
+};
 use super::workflows::{
     call_workflow_tool, read_workflow_resource, workflow_resources, workflow_tool_tier,
     workflow_tools,
@@ -62,7 +82,12 @@ pub fn tool_tier(name: &str) -> Option<ToolTier> {
         | "plume_snooze_message"
         | "plume_followup_message" => Some(ToolTier::Triage),
         "plume_send_message" => Some(ToolTier::Send),
-        _ => workflow_tool_tier(name),
+        _ => workflow_tool_tier(name)
+            .or_else(|| inbox_ops_tool_tier(name))
+            .or_else(|| security_ops_tool_tier(name))
+            .or_else(|| outbox_receipts_tool_tier(name))
+            .or_else(|| governance_tool_tier(name))
+            .or_else(|| automation_ops_tool_tier(name)),
     }
 }
 
@@ -266,6 +291,11 @@ pub fn list_tools(config: &McpServerConfig) -> Vec<Value> {
     }
 
     tools.extend(workflow_tools(config));
+    tools.extend(inbox_ops_tools(config));
+    tools.extend(security_ops_tools(config));
+    tools.extend(outbox_receipts_tools(config));
+    tools.extend(governance_tools(config));
+    tools.extend(automation_ops_tools(config));
     tools
 }
 
@@ -291,6 +321,11 @@ pub fn list_resources() -> Vec<Value> {
         }),
     ];
     resources.extend(workflow_resources());
+    resources.extend(inbox_ops_resources());
+    resources.extend(security_ops_resources());
+    resources.extend(outbox_receipts_resources());
+    resources.extend(governance_resources());
+    resources.extend(automation_ops_resources());
     resources
 }
 
@@ -579,7 +614,22 @@ async fn dispatch_tool<B: RpcBackend>(
         "plume_send_message" => dispatch_send_message(args, backend).await,
         _ => match call_workflow_tool(name, args, config, backend).await {
             Some(res) => res,
-            None => Err(format!("unknown tool '{name}'")),
+            None => match call_inbox_ops_tool(name, args, backend).await {
+                Some(res) => res,
+                None => match call_security_ops_tool(name, args, config, backend).await {
+                    Some(res) => res,
+                    None => match call_outbox_receipts_tool(name, args, backend).await {
+                        Some(res) => res,
+                        None => match call_governance_tool(name, args, backend).await {
+                            Some(res) => res,
+                            None => match call_automation_ops_tool(name, args, backend).await {
+                                Some(res) => res,
+                                None => Err(format!("unknown tool '{name}'")),
+                            },
+                        },
+                    },
+                },
+            },
         },
     }
 }
@@ -693,7 +743,24 @@ pub async fn read_resource<B: RpcBackend>(uri: &str, backend: &B) -> Result<Valu
             .map_err(|e| (-32603, e))?,
         _ => match read_workflow_resource(uri, backend).await {
             Some(res) => res?,
-            None => return Err((-32602, format!("unknown resource URI '{uri}'"))),
+            None => match read_inbox_ops_resource(uri, backend).await {
+                Some(res) => res?,
+                None => match read_security_ops_resource(uri, backend).await {
+                    Some(res) => res?,
+                    None => match read_outbox_receipts_resource(uri, backend).await {
+                        Some(res) => res?,
+                        None => match read_governance_resource(uri, backend).await {
+                            Some(res) => res?,
+                            None => match read_automation_ops_resource(uri, backend).await {
+                                Some(res) => res?,
+                                None => {
+                                    return Err((-32602, format!("unknown resource URI '{uri}'")));
+                                }
+                            },
+                        },
+                    },
+                },
+            },
         },
     };
 

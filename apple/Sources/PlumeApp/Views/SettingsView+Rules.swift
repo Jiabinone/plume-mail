@@ -139,6 +139,9 @@ struct RulesSettingsTab: View {
                     }
                 }
 
+                // Conflict Auditor & Live Dry-Run Simulator
+                RulesAuditorAndSimulatorView(store: store)
+
                 // Auto-Expiry & Inbox Retention Policies Card
                 RetentionPoliciesView(store: store)
             }

@@ -11,6 +11,8 @@ struct StorageAndSyncHealthView: View {
             syncHealthCard
             OfflineQueueSectionView(store: store)
             storageCard
+            StorageSpaceHogsCardView(store: store)
+            DuplicateCleanerCardView(store: store)
         }
         .task {
             await store.refreshDiagnostics()
@@ -268,7 +270,7 @@ struct StorageAndSyncHealthView: View {
     private var storageCard: some View {
         let breakdown = store.storageBreakdown
         let totalText = breakdown.map {
-            PlumeByteFormatter.format($0.totalDiskBytes, localeCode: store.effectiveLocaleCode)
+            PlumeByteFormatter.format($0.effectiveTotalBytes, localeCode: store.effectiveLocaleCode)
         } ?? "—"
 
         return SettingsSectionCard(

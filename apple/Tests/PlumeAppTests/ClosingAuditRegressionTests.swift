@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import PlumeModels
@@ -249,5 +250,74 @@ struct ClosingAuditRegressionTests {
 
         let store = EmailActionTaskStore(storageURL: demoURL)
         #expect(store.storageURL == demoURL)
+    }
+
+    @Test func sentOldestUnansweredUsesUrgencyFlatListWhileNewestSentUsesDateGrouping() {
+        #expect(MessageListView.shouldUseUrgencyFlatList(
+            isFollowUpView: false,
+            followUpSort: .mostUrgent,
+            isSnoozedView: false,
+            snoozedSort: .soonestWake,
+            isSentView: true,
+            sentSort: .oldestUnanswered
+        ) == true)
+
+        #expect(MessageListView.shouldUseUrgencyFlatList(
+            isFollowUpView: false,
+            followUpSort: .mostUrgent,
+            isSnoozedView: false,
+            snoozedSort: .soonestWake,
+            isSentView: true,
+            sentSort: .newestSent
+        ) == false)
+
+        #expect(MessageListView.shouldUseUrgencyFlatList(
+            isFollowUpView: true,
+            followUpSort: .mostUrgent,
+            isSnoozedView: false,
+            snoozedSort: .soonestWake,
+            isSentView: false,
+            sentSort: .oldestUnanswered
+        ) == true)
+
+        #expect(MessageListView.shouldUseUrgencyFlatList(
+            isFollowUpView: false,
+            followUpSort: .mostUrgent,
+            isSnoozedView: true,
+            snoozedSort: .soonestWake,
+            isSentView: false,
+            sentSort: .oldestUnanswered
+        ) == true)
+    }
+
+    @Test @MainActor func composeSlashKeyMonitorRequiresEditableBodyTextViewAndRejectsFieldEditors() {
+        let bodyText = "Hi Alice,\n\n/thanks"
+
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(nil, bodyText: bodyText) == false)
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(NSView(), bodyText: bodyText) == false)
+
+        let fieldEditor = NSTextView()
+        fieldEditor.isEditable = true
+        fieldEditor.isFieldEditor = true
+        fieldEditor.string = bodyText
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(fieldEditor, bodyText: bodyText) == false)
+
+        let readOnlyEditor = NSTextView()
+        readOnlyEditor.isEditable = false
+        readOnlyEditor.isFieldEditor = false
+        readOnlyEditor.string = bodyText
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(readOnlyEditor, bodyText: bodyText) == false)
+
+        let otherTextView = NSTextView()
+        otherTextView.isEditable = true
+        otherTextView.isFieldEditor = false
+        otherTextView.string = "Subject line"
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(otherTextView, bodyText: bodyText) == false)
+
+        let bodyEditor = NSTextView()
+        bodyEditor.isEditable = true
+        bodyEditor.isFieldEditor = false
+        bodyEditor.string = bodyText
+        #expect(ComposeSlashSnippetBarView.isBodyEditorResponder(bodyEditor, bodyText: bodyText) == true)
     }
 }

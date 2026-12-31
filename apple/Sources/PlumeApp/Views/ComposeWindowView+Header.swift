@@ -13,6 +13,24 @@ extension ComposeWindowView {
                 }
             }
 
+            ComposeIdentityBannerView(
+                currentAccountId: store.composeState.accountId,
+                to: store.composeState.to,
+                cc: store.composeState.cc,
+                bcc: store.composeState.bcc,
+                accounts: store.accounts,
+                localeCode: store.effectiveLocaleCode,
+                isDemoMode: store.isDemoMode,
+                onSwitchAccount: { newAccountId in
+                    store.switchComposeAccount(to: newAccountId)
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                },
+                onApplyDemoMismatch: {
+                    applyDemoIdentityMismatchSample()
+                }
+            )
+
             hairlineDivider
 
             headerRow(label: store.l("compose.to"), topAlignLabel: true) {
@@ -127,6 +145,19 @@ extension ComposeWindowView {
 
     private var selectedComposeAccount: AccountInfo? {
         store.accounts.first(where: { $0.id == store.composeState.accountId }) ?? store.accounts.first
+    }
+
+    private func applyDemoIdentityMismatchSample() {
+        let trimmedTo = store.composeState.to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedTo.isEmpty || trimmedTo == "alex.chen@acme-partner.com" else { return }
+        if store.accounts.contains(where: { $0.id == "gmail" }),
+           store.composeState.accountId != "gmail" {
+            store.switchComposeAccount(to: "gmail")
+        }
+        let isZh = store.effectiveLocaleCode.hasPrefix("zh")
+        store.composeState.to = isZh
+            ? "林知遥 <zhiyao.lin@studio.example.com>, alex.chen@acme-partner.com"
+            : "Lin Zhiyao <zhiyao.lin@studio.example.com>, alex.chen@acme-partner.com"
     }
 
     private static func accountMenuDotImage(for color: AccountColor) -> NSImage {

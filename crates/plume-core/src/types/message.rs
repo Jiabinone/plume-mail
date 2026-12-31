@@ -330,6 +330,14 @@ pub struct ReplyTemplate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SenderColleague {
+    pub email: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    pub message_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SenderProfile {
     pub sender_addr: String,
     #[serde(default)]
@@ -347,6 +355,8 @@ pub struct SenderProfile {
     pub preference: Option<SenderPreference>,
     #[serde(default)]
     pub recent_messages: Vec<MessageSummary>,
+    #[serde(default)]
+    pub colleagues: Vec<SenderColleague>,
 }
 
 fn default_saved_search_icon() -> String {

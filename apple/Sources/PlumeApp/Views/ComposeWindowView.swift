@@ -29,6 +29,9 @@ struct ComposeWindowView: View {
     @State var formatMode: ComposeFormatMode = .plain
     @State var previewLayout: ComposePreviewLayout = .split
     @State var hasAppliedDemoMarkdownSample: Bool = false
+    @State var expandSnippetVariablesToken: Int = 0
+    @State var hasAppliedDemoSlashSample: Bool = false
+    @State var clarityAutoBreakSnapshot: (before: String, after: String)? = nil
 
     // Contact Autocomplete & Local Draft Recovery state
     @State var contactStore: ContactAutocompleteStore
@@ -181,18 +184,27 @@ struct ComposeWindowView: View {
         !isSending && hasValidRecipient && !hasUploadingAttachments && !hasFailedAttachments
     }
 
-    var pendingSlashExpansion: (token: String, template: ReplyTemplate)? {
-        guard let tokenMatch = ReplyTemplateRenderer.trailingSlashToken(in: store.composeState.body) else {
-            return nil
-        }
-        guard let expansion = ReplyTemplateRenderer.expandTrailingSlash(
-            in: store.composeState.body,
-            templates: store.replyTemplates,
-            context: store.composeTemplateContext()
-        ) else {
-            return nil
-        }
-        return (token: tokenMatch.token, template: expansion.matchedTemplate)
+    var activeSignatureBlock: String {
+        ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        ).trailingSignatureBlock
+    }
+
+    private var clarityReport: ComposeClarityReport {
+        ComposeClarityEngine.analyze(
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+    }
+
+    var effectiveSnippetTemplates: [ReplyTemplate] {
+        ComposeSnippetEngine.effectiveTemplates(
+            base: store.replyTemplates,
+            isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
+            localeCode: store.effectiveLocaleCode
+        )
     }
 
     var privacyAccentColor: Color {
@@ -241,6 +253,8 @@ struct ComposeWindowView: View {
                 previewLayout: $previewLayout,
                 localeCode: store.effectiveLocaleCode,
                 showDemoSampleButton: store.isDemoMode,
+                clarityReport: clarityReport,
+                canUndoAutoBreak: clarityAutoBreakSnapshot?.after == store.composeState.body,
                 onModeChanged: { newMode in
                     if ComposeFormatPreferenceStore.shouldPersistModeChange(isDemoMode: store.isDemoMode) {
                         formatPreferenceStore.saveDefaultMode(newMode)
@@ -254,6 +268,20 @@ struct ComposeWindowView: View {
                 },
                 onInsertDemoSample: {
                     insertDemoMarkdownSample()
+                },
+                onAutoBreakParagraphs: {
+                    let before = store.composeState.body
+                    let broken = ComposeClarityEngine.breakDenseParagraphs(in: before, signature: store.activeComposeSignature)
+                    guard broken != before else { return }
+                    clarityAutoBreakSnapshot = (before: before, after: broken)
+                    store.composeState.body = broken
+                    draftSaved = false; scheduleDraftAutosave()
+                },
+                onUndoAutoBreak: {
+                    guard let snapshot = clarityAutoBreakSnapshot, snapshot.after == store.composeState.body else { return }
+                    store.composeState.body = snapshot.before
+                    clarityAutoBreakSnapshot = nil
+                    draftSaved = false; scheduleDraftAutosave()
                 }
             )
 
@@ -356,23 +384,30 @@ struct ComposeWindowView: View {
         }
 
         // Compact Attachment Pill Strip
-        if !store.composeState.attachments.isEmpty {
+        if !store.composeState.attachments.isEmpty || shouldShowDemoAttachmentBudgetBar {
             attachmentStrip
                 .padding(.horizontal, PlumeMetrics.space4)
                 .padding(.bottom, PlumeMetrics.space2)
                 .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
         }
 
-        // Trailing `/shortcut` Quick Template Expansion Pill
-        if let slashMatch = pendingSlashExpansion {
-            slashExpansionBar(
-                token: slashMatch.token,
-                template: slashMatch.template
-            )
-            .padding(.horizontal, PlumeMetrics.space4)
-            .padding(.bottom, PlumeMetrics.space2)
-            .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
-        }
+        // Inline `/` Slash-Command Snippets, Interactive Variable Studio & Unresolved Placeholder Guard
+        ComposeSlashSnippetBarView(
+            bodyText: $store.composeState.body,
+            sessionId: store.composeState.sessionId,
+            templates: effectiveSnippetTemplates,
+            templateContext: store.composeTemplateContext(),
+            signatureBlock: activeSignatureBlock,
+            localeCode: store.effectiveLocaleCode,
+            externalExpandVariablesToken: $expandSnippetVariablesToken,
+            onRecordTemplateUse: { templateId in
+                store.recordReplyTemplateUsageInBackground(templateId)
+            },
+            onBodyCommitted: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            }
+        )
     }
 
     private func applyComposeLifecycle<Content: View>(_ content: Content) -> some View {
@@ -380,6 +415,7 @@ struct ComposeWindowView: View {
             .onAppear {
                 targetLanguage = defaultTargetLanguage
                 applyLaunchMarkdownDemoIfNeeded()
+                applyLaunchSlashDemoIfNeeded()
                 activeComposeSessionKey = store.composeState.sessionId.uuidString
                 captureCurrentDraftSnapshotMirror()
                 if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -400,6 +436,7 @@ struct ComposeWindowView: View {
                     syncContactAutocompleteIndex()
                     refreshDraftRecoveryStatus()
                     applyLaunchMarkdownDemoIfNeeded()
+                    applyLaunchSlashDemoIfNeeded()
                 }
             }
             .onChange(of: store.composeState.body) { _, _ in
@@ -422,6 +459,7 @@ struct ComposeWindowView: View {
                 sendError = nil
                 isSending = false
                 showTemplatesPopover = false
+                clarityAutoBreakSnapshot = nil
                 showBccField = !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 resetTranslationStateForNewSession()
                 store.clearComposePolishState()
@@ -529,5 +567,43 @@ struct ComposeWindowView: View {
             .translationTask(translationConfiguration) { session in
                 await handleSystemTranslation(session)
             }
+    }
+
+    private func applyLaunchSlashDemoIfNeeded() {
+        let isDemoLaunch = store.isDemoMode || CommandLine.arguments.contains("--demo")
+        guard isDemoLaunch,
+              !hasAppliedDemoSlashSample,
+              let mode = ProcessInfo.processInfo.environment["PLUME_DEMO_SLASH_SNIPPETS"],
+              !mode.isEmpty else {
+            return
+        }
+        hasAppliedDemoSlashSample = true
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        if mode == "slash" || mode == "1" {
+            let prefix = split.editableBody.trimmingCharacters(in: .whitespacesAndNewlines)
+            let updatedEditable = prefix.isEmpty ? "/in" : prefix + "\n\n/in"
+            store.composeState.body = ComposeSignatureHelper.rejoin(
+                editableBody: updatedEditable,
+                trailingSignatureBlock: split.trailingSignatureBlock
+            )
+        } else if (mode == "variables" || mode == "guard"),
+                  let sampleTemplate = ComposeSnippetEngine.demoTemplates(
+                      localeCode: store.effectiveLocaleCode
+                  ).first {
+            let rendered = ReplyTemplateRenderer.render(
+                body: sampleTemplate.body,
+                context: store.composeTemplateContext()
+            )
+            store.composeState.body = ComposeSignatureHelper.rejoin(
+                editableBody: rendered,
+                trailingSignatureBlock: split.trailingSignatureBlock
+            )
+            if mode == "variables" {
+                expandSnippetVariablesToken += 1
+            }
+        }
     }
 }

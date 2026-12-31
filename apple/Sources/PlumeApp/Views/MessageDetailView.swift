@@ -42,8 +42,10 @@ struct MessageDetailView: View {
     @State var structuredCardsEnabled: Bool = StructuredEntityPreferences.isEnabled()
     @State var structuredCardsCollapsed: Bool = StructuredEntityPreferences.isCollapsed()
     @State var cachedStructuredEntities: (messageId: String, entities: [StructuredEntity])? = nil
+    @State var showParticipantsPopover: Bool = false
     @State var showReaderOutlinePopover: Bool = false
     @State var outlineScrollTarget: (anchorId: String, nonce: Int)? = nil
+    @State var showLinkInspectorPopover: Bool = false
     @State var readAloudService = EmailReadAloudService()
     @State var actionTasksStore: EmailActionTaskStore? = nil
     @State var cachedActionTasks: CachedActionTasksState? = nil
@@ -92,8 +94,10 @@ struct MessageDetailView: View {
             pendingSuspiciousLink = nil
             showSenderDossier = false
             showLabelPicker = false
+            showParticipantsPopover = false
             showReaderOutlinePopover = false
             outlineScrollTarget = nil
+            showLinkInspectorPopover = false
             readAloudService.stop()
             refreshStructuredEntities(for: store.selectedDetail)
             refreshActionTasks(for: store.selectedDetail)
@@ -328,6 +332,8 @@ struct MessageDetailView: View {
 
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
+
+            threadParticipantsStrip(detail)
 
             readerOutlineStrip(
                 detail,

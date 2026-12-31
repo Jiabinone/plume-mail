@@ -98,12 +98,24 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(ro_names.len(), 11);
+    assert_eq!(ro_names.len(), 29);
     assert!(ro_names.contains(&"plume_status"));
     assert!(ro_names.contains(&"plume_list_accounts"));
     assert!(ro_names.contains(&"plume_read_message"));
     assert!(ro_names.contains(&"plume_list_otps"));
+    assert!(ro_names.contains(&"plume_sender_profile"));
+    assert!(ro_names.contains(&"plume_list_outbox"));
+    assert!(ro_names.contains(&"plume_list_rules"));
+    assert!(ro_names.contains(&"plume_list_saved_searches"));
+    assert!(ro_names.contains(&"plume_storage_stats"));
+    assert!(ro_names.contains(&"plume_ask_inbox"));
+    assert!(ro_names.contains(&"plume_list_screener_pending"));
+    assert!(ro_names.contains(&"plume_list_subscriptions"));
+    assert!(ro_names.contains(&"plume_sync_health"));
+    assert!(ro_names.contains(&"plume_inbox_insights"));
     assert!(!ro_names.contains(&"plume_flag_message"));
+    assert!(!ro_names.contains(&"plume_decide_screener"));
+    assert!(!ro_names.contains(&"plume_archive_subscription"));
     assert!(!ro_names.contains(&"plume_send_message"));
 
     // Tier 1 (+ triage)
@@ -125,11 +137,16 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(triage_names.len(), 17);
+    assert_eq!(triage_names.len(), 46);
     assert!(triage_names.contains(&"plume_flag_message"));
     assert!(triage_names.contains(&"plume_move_message"));
     assert!(triage_names.contains(&"plume_snooze_message"));
     assert!(triage_names.contains(&"plume_followup_message"));
+    assert!(triage_names.contains(&"plume_set_sender_vip"));
+    assert!(triage_names.contains(&"plume_mute_thread"));
+    assert!(triage_names.contains(&"plume_cancel_outbox"));
+    assert!(triage_names.contains(&"plume_decide_screener"));
+    assert!(triage_names.contains(&"plume_archive_subscription"));
     assert!(!triage_names.contains(&"plume_send_message"));
 
     // Tier 2 (+ send)
@@ -151,8 +168,15 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(full_names.len(), 18);
+    assert_eq!(full_names.len(), 47);
+    let unique_full: std::collections::HashSet<&str> = full_names.iter().copied().collect();
+    assert_eq!(
+        unique_full.len(),
+        full_names.len(),
+        "duplicate tool names in tools/list"
+    );
     assert!(full_names.contains(&"plume_send_message"));
+    assert!(full_names.contains(&"plume_cancel_outbox"));
 }
 
 #[tokio::test]
@@ -442,7 +466,21 @@ async fn resources_list_and_read_work_and_reject_unknown_uri() {
             "plume://inbox/recent",
             "plume://otps/recent",
             "plume://labels",
-            "plume://briefing/daily"
+            "plume://briefing/daily",
+            "plume://screener/pending",
+            "plume://subscriptions",
+            "plume://sync/health",
+            "plume://security/audit",
+            "plume://security/policies",
+            "plume://tempmail/aliases",
+            "plume://outbox/scheduled",
+            "plume://attachments/receipts",
+            "plume://outbox",
+            "plume://rules",
+            "plume://storage/stats",
+            "plume://automation/rules",
+            "plume://automation/retention",
+            "plume://sync/offline-queue"
         ]
     );
 
@@ -546,5 +584,174 @@ fn print_config_generates_valid_mcp_servers_json() {
             "--max-body-chars",
             "4000"
         ])
+    );
+}
+
+#[tokio::test]
+async fn mcp_inbox_ops_permission_gating_and_dispatch() {
+    let backend = MockRpcBackend::default();
+    let ro_cfg = McpServerConfig::default();
+
+    for (id, tool, args) in [
+        (
+            100,
+            "plume_decide_screener",
+            json!({ "sender_addr": "new@example.com", "decision": "inbox" }),
+        ),
+        (
+            101,
+            "plume_archive_subscription",
+            json!({ "sender_addr": "digest@example.com" }),
+        ),
+    ] {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        });
+        let resp = handle_line(&req.to_string(), &ro_cfg, &backend)
+            .await
+            .unwrap();
+        assert_eq!(resp["result"]["isError"], true);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("--allow-triage"), "unexpected error: {text}");
+    }
+    assert!(
+        backend.recorded_calls().is_empty(),
+        "denied inbox-ops triage calls must never reach daemon backend"
+    );
+
+    let triage_cfg = McpServerConfig {
+        allow_triage: true,
+        allow_send: false,
+        max_body_chars: DEFAULT_MAX_BODY_CHARS,
+    };
+
+    let decide_req = json!({
+        "jsonrpc": "2.0",
+        "id": 102,
+        "method": "tools/call",
+        "params": {
+            "name": "plume_decide_screener",
+            "arguments": {
+                "sender_addr": "new@example.com",
+                "display_name": "New Sender",
+                "decision": "feed"
+            }
+        }
+    });
+    let decide_resp = handle_line(&decide_req.to_string(), &triage_cfg, &backend)
+        .await
+        .unwrap();
+    assert_eq!(decide_resp["result"]["isError"], false);
+
+    let arch_req = json!({
+        "jsonrpc": "2.0",
+        "id": 103,
+        "method": "tools/call",
+        "params": {
+            "name": "plume_archive_subscription",
+            "arguments": { "sender_addr": "digest@example.com" }
+        }
+    });
+    let arch_resp = handle_line(&arch_req.to_string(), &triage_cfg, &backend)
+        .await
+        .unwrap();
+    assert_eq!(arch_resp["result"]["isError"], false);
+
+    let calls = backend.recorded_calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0],
+        (
+            "screener.decide".to_owned(),
+            json!({
+                "sender_address": "new@example.com",
+                "display_name": "New Sender",
+                "decision": "approved_feed"
+            })
+        )
+    );
+    assert_eq!(
+        calls[1],
+        (
+            "subscriptions.archive_sender".to_owned(),
+            json!({ "sender_addr": "digest@example.com" })
+        )
+    );
+}
+
+#[tokio::test]
+async fn mcp_inbox_ops_resources_read_dispatch() {
+    let backend = MockRpcBackend::default()
+        .with_response(
+            "screener.list_pending",
+            json!({
+                "candidates": [{ "sender_address": "first@example.com" }],
+                "summary": { "pending_count": 1 }
+            }),
+        )
+        .with_response(
+            "subscriptions.list",
+            json!([{ "sender_addr": "news@example.com", "total_count": 4 }]),
+        )
+        .with_response(
+            "sync.health",
+            json!({ "accounts": [{ "account_id": "work", "state": "healthy" }] }),
+        )
+        .with_response(
+            "offline_queue.list",
+            json!({ "pending_count": 2, "failed_count": 0, "total_count": 2, "items": [] }),
+        );
+    let cfg = McpServerConfig::default();
+
+    for (id, uri) in [
+        (110, "plume://screener/pending"),
+        (111, "plume://subscriptions"),
+        (112, "plume://sync/health"),
+    ] {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "resources/read",
+            "params": { "uri": uri }
+        });
+        let resp = handle_line(&req.to_string(), &cfg, &backend).await.unwrap();
+        assert!(
+            resp.get("error").is_none(),
+            "unexpected error for {uri}: {resp}"
+        );
+        let content = &resp["result"]["contents"][0];
+        assert_eq!(content["uri"], uri);
+        assert_eq!(content["mimeType"], "application/json");
+        let parsed: Value = serde_json::from_str(content["text"].as_str().unwrap()).unwrap();
+        match uri {
+            "plume://screener/pending" => {
+                assert_eq!(
+                    parsed["candidates"][0]["sender_address"],
+                    "first@example.com"
+                );
+            }
+            "plume://subscriptions" => {
+                assert_eq!(parsed[0]["sender_addr"], "news@example.com");
+            }
+            "plume://sync/health" => {
+                assert_eq!(parsed["sync_health"]["accounts"][0]["account_id"], "work");
+                assert_eq!(parsed["offline_queue"]["pending_count"], 2);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    let calls = backend.recorded_calls();
+    assert_eq!(
+        calls,
+        vec![
+            ("screener.list_pending".to_owned(), json!({ "limit": 50 })),
+            ("subscriptions.list".to_owned(), json!({})),
+            ("sync.health".to_owned(), json!({})),
+            ("offline_queue.list".to_owned(), json!({})),
+        ]
     );
 }

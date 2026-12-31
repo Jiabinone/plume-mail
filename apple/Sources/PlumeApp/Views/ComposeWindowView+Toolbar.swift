@@ -9,138 +9,155 @@ extension ComposeWindowView {
         PlumeFloatingBar(
             shape: .rounded(PlumeMetrics.radiusMd),
             borderColor: palette.isDark ? nil : palette.borderSubtle,
-            horizontalPadding: 9,
+            horizontalPadding: 10,
             verticalPadding: PlumeMetrics.space2
         ) {
-            HStack(spacing: 5) {
-                HStack(spacing: 6) {
-                    Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
-                        .toggleStyle(.checkbox)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.84) : palette.inkSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if followUpEnabled {
-                        Picker("", selection: $followUpDays) {
-                            ForEach([1, 3, 5, 7], id: \.self) { days in
-                                Text(store.lf("compose.followup_days", Int64(days))).tag(days)
-                            }
-                        }
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 60)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
-
-                Spacer(minLength: 6)
-
-                if store.isStreamingDraft {
-                    HStack(spacing: 6) {
-                        if reduceMotion {
-                            Circle()
-                                .fill(palette.accentAi)
-                                .frame(width: 6, height: 6)
-                        } else {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.75)
-                                .frame(width: 12, height: 12)
-                        }
-                        Text(store.l("ai.stream.drafting"))
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.accentAi)
-                            .lineLimit(1)
-                        Button {
-                            store.cancelActiveDraftStream()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "stop.fill")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                Text(store.l("ai.stream.stop"))
-                                    .plumeFont(PlumeTypography.timestamp)
-                                    .fontWeight(.medium)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(palette.accentAi)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
-                                    .fill(palette.accentAi.opacity(palette.isDark ? 0.22 : 0.14))
-                            )
-                        }
-                        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-                        .keyboardShortcut(.cancelAction)
-                        .help(store.l("ai.stream.stop_help"))
-                        .accessibilityLabel(store.l("ai.stream.stop_help"))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-                            .fill(palette.accentAiSoft)
-                    )
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-                            .strokeBorder(palette.accentAi.opacity(0.28), lineWidth: 1)
-                    )
-                    .transition(.opacity)
-                }
-
-                if isSending {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(store.l("compose.sending"))
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                    .transition(.opacity)
-                }
-
-                attachButton
-
-                templatesButton
-
-                polishMenu
-
-                translateMenu
-
-                if showSchedulePicker {
-                    DatePicker("", selection: $scheduleDate, in: Date()...)
-                        .labelsHidden()
-                        .controlSize(.small)
-
-                    Button {
-                        Task {
-                            await performSend(sendAt: scheduleDate)
-                        }
-                    } label: {
-                        Text(store.l("compose.confirm_schedule"))
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.medium)
-                            .foregroundStyle(palette.accentPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .fill(palette.accentPrimarySoft)
-                            )
-                            .overlay(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .strokeBorder(palette.accentPrimary.opacity(0.28), lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .disabled(!canSendNow)
-                    .opacity(canSendNow ? 1 : 0.45)
-                }
-
-                scheduleMenu
-
-                sendPrimaryButton
+            ViewThatFits(in: .horizontal) {
+                footerToolbarRow(tier: .regular)
+                footerToolbarRow(tier: .compactSecondary)
+                footerToolbarRow(tier: .compactAllSecondary)
             }
+        }
+    }
+
+    private func footerToolbarRow(tier: ComposeFooterDensityTier) -> some View {
+        HStack(spacing: CGFloat(tier.itemSpacing)) {
+            HStack(spacing: 6) {
+                Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
+                    .toggleStyle(.checkbox)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.84) : palette.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if followUpEnabled {
+                    Picker("", selection: $followUpDays) {
+                        ForEach([1, 3, 5, 7], id: \.self) { days in
+                            Text(store.lf("compose.followup_days", Int64(days))).tag(days)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 60)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: CGFloat(tier.spacerMinLength))
+
+            if store.isStreamingDraft {
+                HStack(spacing: 6) {
+                    if reduceMotion {
+                        Circle()
+                            .fill(palette.accentAi)
+                            .frame(width: 6, height: 6)
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                            .frame(width: 12, height: 12)
+                    }
+                    Text(store.l("ai.stream.drafting"))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.accentAi)
+                        .lineLimit(1)
+                    Button {
+                        store.cancelActiveDraftStream()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(store.l("ai.stream.stop"))
+                                .plumeFont(PlumeTypography.timestamp)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(palette.accentAi)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                                .fill(palette.accentAi.opacity(palette.isDark ? 0.22 : 0.14))
+                        )
+                    }
+                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                    .keyboardShortcut(.cancelAction)
+                    .help(store.l("ai.stream.stop_help"))
+                    .accessibilityLabel(store.l("ai.stream.stop_help"))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                        .fill(palette.accentAiSoft)
+                )
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+                        .strokeBorder(palette.accentAi.opacity(0.28), lineWidth: 1)
+                )
+                .transition(.opacity)
+            }
+
+            if isSending {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(store.l("compose.sending"))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .transition(.opacity)
+            }
+
+            attachButton
+
+            templatesButton(compact: !tier.showsTemplatesLabel)
+
+            ComposeMeetingTimesButton(
+                store: store,
+                isMarkdown: formatMode == .markdown,
+                onInserted: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                }
+            )
+
+            polishMenu(compact: !tier.showsPolishLabel)
+
+            translateMenu(compact: !tier.showsTranslateLabel)
+
+            if showSchedulePicker {
+                DatePicker("", selection: $scheduleDate, in: Date()...)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                Button {
+                    Task {
+                        await performSend(sendAt: scheduleDate)
+                    }
+                } label: {
+                    Text(store.l("compose.confirm_schedule"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(palette.accentPrimarySoft)
+                        )
+                        .overlay(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .strokeBorder(palette.accentPrimary.opacity(0.28), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .disabled(!canSendNow)
+                .opacity(canSendNow ? 1 : 0.45)
+            }
+
+            scheduleMenu(compact: !tier.showsScheduleLabel)
+
+            sendPrimaryButton
         }
     }
 
@@ -188,7 +205,7 @@ extension ComposeWindowView {
         .accessibilityLabel(store.l("compose.attach.button_help"))
     }
 
-    private var templatesButton: some View {
+    private func templatesButton(compact: Bool) -> some View {
         let isActive = showTemplatesPopover
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
         return Button {
@@ -197,13 +214,15 @@ extension ComposeWindowView {
             HStack(spacing: 5) {
                 Image(systemName: "text.insert")
                     .font(.system(size: 12, weight: .medium))
-                Text(store.l("compose.templates.button"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+                if !compact {
+                    Text(store.l("compose.templates.button"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                }
             }
             .foregroundStyle(isActive ? palette.accentPrimary : palette.inkPrimary)
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, compact ? 8 : 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
@@ -238,133 +257,30 @@ extension ComposeWindowView {
         }
     }
 
-    func slashExpansionBar(
-        token: String,
-        template: ReplyTemplate
-    ) -> some View {
-        let pillShape = Capsule()
-        return HStack(spacing: PlumeMetrics.space2) {
-            Button {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                    if store.expandTrailingSlashInCompose() {
-                        draftSaved = false
-                        scheduleDraftAutosave()
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "text.insert")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimary)
-
-                    Text(store.lf("compose.templates.expand_slash", token, template.title))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.accentPrimary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(pillShape.fill(palette.accentPrimarySoft))
-                .overlay(
-                    pillShape.strokeBorder(
-                        palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.28),
-                        lineWidth: 1
-                    )
-                )
-                .contentShape(pillShape)
-            }
-            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-            .focusEffectDisabled()
-
-            Spacer()
-        }
+    var shouldShowDemoAttachmentBudgetBar: Bool {
+        ComposeAttachmentBudgetBarView.isDemoBudgetPreviewEnabled(
+            isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo")
+        )
     }
 
     var attachmentStrip: some View {
-        let attachments = store.composeState.attachments
-        let totalSize = ComposeAttachmentLimits.totalBytes(of: attachments)
-        return HStack(spacing: PlumeMetrics.space2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: PlumeMetrics.space2) {
-                    ForEach(attachments) { att in
-                        attachmentPill(att)
+        ComposeAttachmentBudgetBarView(
+            attachments: store.composeState.attachments,
+            localeCode: store.effectiveLocaleCode,
+            isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
+            onRemove: { id in
+                Task {
+                    await store.removeComposeAttachment(id: id)
+                }
+            },
+            onClearFailed: { ids in
+                Task {
+                    for id in ids {
+                        await store.removeComposeAttachment(id: id)
                     }
                 }
-                .padding(.vertical, 1)
             }
-
-            if attachments.count > 1 {
-                Text(store.lf(
-                    "compose.attach.total_size",
-                    Int64(attachments.count),
-                    ComposeAttachment.formattedByteSize(totalSize)
-                ))
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .fixedSize()
-            }
-        }
-    }
-
-    private func attachmentPill(_ att: ComposeAttachment) -> some View {
-        let hasError = att.error != nil
-        let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-        return HStack(spacing: 6) {
-            if att.isUploading {
-                ProgressView()
-                    .controlSize(.mini)
-                    .scaleEffect(0.72)
-                    .frame(width: 12, height: 12)
-            } else {
-                Image(systemName: hasError ? "exclamationmark.triangle.fill" : att.sfSymbolName)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(hasError ? palette.accentDanger : palette.accentPrimary)
-            }
-
-            Text(att.filename)
-                .plumeFont(PlumeTypography.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(hasError ? palette.accentDanger : palette.inkPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 160, alignment: .leading)
-
-            Text(att.formattedSize)
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(hasError ? palette.accentDanger.opacity(0.85) : palette.inkTertiary)
-                .fixedSize()
-
-            Button {
-                Task {
-                    await store.removeComposeAttachment(id: att.id)
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(hasError ? palette.accentDanger : palette.inkTertiary)
-                    .frame(width: 15, height: 15)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
-            .help(store.lf("compose.attach.remove_help", att.filename))
-            .accessibilityLabel(store.lf("compose.attach.remove_help", att.filename))
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
-        .background(
-            pillShape.fill(hasError ? palette.accentDangerSoft : palette.surfaceCard)
         )
-        .overlay(
-            pillShape.strokeBorder(
-                hasError
-                    ? palette.accentDanger.opacity(palette.isDark ? 0.45 : 0.34)
-                    : palette.borderSubtle,
-                lineWidth: 1
-            )
-        )
-        .help(att.error ?? "\(att.filename) (\(att.formattedSize))")
     }
 
     var dropTargetOverlay: some View {
@@ -452,7 +368,7 @@ extension ComposeWindowView {
         .disabled(isDisabled)
     }
 
-    private var scheduleMenu: some View {
+    private func scheduleMenu(compact: Bool = false) -> some View {
         let isDisabled = !canSendNow
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
         return Menu {
@@ -474,15 +390,17 @@ extension ComposeWindowView {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: compact ? 3.5 : 5) {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 12, weight: .medium))
-                Text(store.l("compose.schedule"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+                if !compact {
+                    Text(store.l("compose.schedule"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: compact ? 8 : 8.5, weight: .semibold))
                     .foregroundStyle(isDisabled ? palette.inkSecondary : palette.inkTertiary)
             }
             .foregroundStyle(
@@ -490,7 +408,7 @@ extension ComposeWindowView {
                     ? palette.accentPrimary
                     : (isDisabled ? (palette.isDark ? Color.white : palette.inkPrimary) : palette.inkPrimary)
             )
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, compact ? 7 : 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(
@@ -515,5 +433,7 @@ extension ComposeWindowView {
         .focusEffectDisabled()
         .fixedSize()
         .disabled(isDisabled)
+        .help(store.l("compose.schedule"))
+        .accessibilityLabel(store.l("compose.schedule"))
     }
 }

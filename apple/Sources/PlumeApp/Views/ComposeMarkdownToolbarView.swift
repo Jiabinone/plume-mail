@@ -6,9 +6,13 @@ struct ComposeMarkdownToolbarView: View {
     @Binding var previewLayout: ComposePreviewLayout
     let localeCode: String
     var showDemoSampleButton: Bool = false
+    var clarityReport: ComposeClarityReport? = nil
+    var canUndoAutoBreak: Bool = false
     let onModeChanged: (ComposeFormatMode) -> Void
     let onFormattingAction: (MarkdownFormattingAction) -> Void
     var onInsertDemoSample: (() -> Void)? = nil
+    var onAutoBreakParagraphs: (() -> Void)? = nil
+    var onUndoAutoBreak: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -38,13 +42,24 @@ struct ComposeMarkdownToolbarView: View {
 
                 Spacer(minLength: 4)
 
-                if showDemoSampleButton, let onInsertDemoSample {
-                    demoSampleButton(action: onInsertDemoSample)
-                }
+                if let clarityReport {
+                    ViewThatFits(in: .horizontal) {
+                        markdownTrailingControls(clarityReport: clarityReport, compactClarity: false)
+                        markdownTrailingControls(clarityReport: clarityReport, compactClarity: true)
+                    }
+                } else {
+                    if showDemoSampleButton, let onInsertDemoSample {
+                        demoSampleButton(action: onInsertDemoSample)
+                    }
 
-                layoutSegmentedControl
+                    layoutSegmentedControl
+                }
             } else {
                 Spacer(minLength: 4)
+
+                if let clarityReport {
+                    clarityPill(report: clarityReport, compact: false)
+                }
             }
         }
         .padding(.horizontal, PlumeMetrics.space5)
@@ -169,6 +184,32 @@ struct ComposeMarkdownToolbarView: View {
         .background(containerShape.fill(palette.surfaceSubtle))
         .overlay(containerShape.strokeBorder(palette.borderSubtle, lineWidth: 1))
         .help(ComposeMarkdownL10n.string("compose.markdown.layout.help", localeCode: localeCode))
+    }
+
+    private func markdownTrailingControls(
+        clarityReport: ComposeClarityReport,
+        compactClarity: Bool
+    ) -> some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            if showDemoSampleButton, let onInsertDemoSample {
+                demoSampleButton(action: onInsertDemoSample)
+            }
+
+            layoutSegmentedControl
+
+            clarityPill(report: clarityReport, compact: compactClarity)
+        }
+    }
+
+    private func clarityPill(report: ComposeClarityReport, compact: Bool) -> some View {
+        ComposeClarityPillButton(
+            report: report,
+            localeCode: localeCode,
+            compact: compact,
+            canUndoAutoBreak: canUndoAutoBreak,
+            onAutoBreakParagraphs: onAutoBreakParagraphs,
+            onUndoAutoBreak: onUndoAutoBreak
+        )
     }
 
     private func demoSampleButton(action: @escaping () -> Void) -> some View {

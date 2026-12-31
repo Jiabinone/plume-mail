@@ -343,6 +343,8 @@ async fn cli_export_rejects_conflicting_flags_and_expands_query_window_for_post_
             query: None,
             unread: false,
             limit: None,
+            group_threads: false,
+            strip_quotes: false,
         },
         // both --output and --output-dir set
         CliCommand::Export {
@@ -355,6 +357,8 @@ async fn cli_export_rejects_conflicting_flags_and_expands_query_window_for_post_
             query: None,
             unread: false,
             limit: None,
+            group_threads: false,
+            strip_quotes: false,
         },
         // both --query and --smart set
         CliCommand::Export {
@@ -367,6 +371,8 @@ async fn cli_export_rejects_conflicting_flags_and_expands_query_window_for_post_
             query: Some("invoice".to_owned()),
             unread: false,
             limit: None,
+            group_threads: false,
+            strip_quotes: false,
         },
         // blank --query
         CliCommand::Export {
@@ -379,6 +385,8 @@ async fn cli_export_rejects_conflicting_flags_and_expands_query_window_for_post_
             query: Some("   ".to_owned()),
             unread: false,
             limit: None,
+            group_threads: false,
+            strip_quotes: false,
         },
     ];
 
@@ -492,6 +500,8 @@ async fn cli_export_rejects_conflicting_flags_and_expands_query_window_for_post_
             query: Some("Invoice".to_owned()),
             unread: true,
             limit: Some(1),
+            group_threads: false,
+            strip_quotes: false,
         },
     })
     .await;

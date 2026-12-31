@@ -23,6 +23,12 @@ private struct SecurityPrivacyStatsParams: Encodable, Sendable {
     let top_limit: Int?
 }
 
+private struct SecurityAuditInboxParams: Encodable, Sendable {
+    let account_id: String?
+    let limit: Int?
+    let max_findings: Int?
+}
+
 extension PlumeAPIClient {
     public func listDomainTrustPolicies(level: DomainTrustLevel? = nil) async throws -> [DomainTrustPolicy] {
         try await call(
@@ -55,6 +61,21 @@ extension PlumeAPIClient {
         try await call(
             method: "security.privacy_stats",
             params: SecurityPrivacyStatsParams(top_limit: topLimit)
+        )
+    }
+
+    public func auditInboxSecurity(
+        accountId: String? = nil,
+        limit: Int? = nil,
+        maxFindings: Int? = nil
+    ) async throws -> SecurityAuditReport {
+        try await call(
+            method: "security.audit_inbox",
+            params: SecurityAuditInboxParams(
+                account_id: accountId,
+                limit: limit,
+                max_findings: maxFindings
+            )
         )
     }
 }

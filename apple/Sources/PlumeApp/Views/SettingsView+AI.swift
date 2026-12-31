@@ -201,6 +201,13 @@ struct AiSettingsTab: View {
                         SettingsRowDivider()
 
                         if store.settings.ai.backend == .api {
+                            AiProviderPresetPickerView(
+                                baseUrl: $store.settings.ai.baseUrl, apiProtocol: $store.settings.ai.apiProtocol,
+                                model: $store.settings.ai.model, hasStoredApiKey: store.settings.ai.apiKeyVaultId != nil,
+                                apiKeyInput: apiKeyInput, localeCode: store.effectiveLocaleCode, onMutate: { markDirty() }
+                            )
+                            SettingsRowDivider()
+
                             SettingsControlRow(label: store.l("settings.ai.protocol_label")) {
                                 Picker("", selection: protocolBinding) {
                                     ForEach(OpenAiProtocol.allCases) { proto in
@@ -621,6 +628,9 @@ struct AiSettingsTab: View {
         }
         .task {
             await detectLocalClis()
+        }
+        .task(id: store.settings.ai.enabled) {
+            _ = AiProviderPresetEngine.applyDemoPresetIfDefault(&store.settings.ai, isDemo: store.isDemoMode || store.launchDemoMode, hasUnsavedChanges: hasUnsavedChanges)
         }
     }
 

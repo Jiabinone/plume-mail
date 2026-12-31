@@ -11,104 +11,68 @@ struct SidebarView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State var expandedAccountIds: Set<String> = []
-    @State private var focusExpanded: Bool = true
-    @State private var savedViewsExpanded: Bool = true
-    @State private var labelsExpanded: Bool = true
-    @State private var toolsExpanded: Bool = true
-    @State private var mailboxesExpanded: Bool = true
-    @State private var accountsExpanded: Bool = true
-    @State private var hoveredSectionKey: String? = nil
+    @State var focusExpanded: Bool = true
+    @State var savedViewsExpanded: Bool = true
+    @State var labelsExpanded: Bool = true
+    @State var toolsExpanded: Bool = true
+    @State var mailboxesExpanded: Bool = true
+    @State var accountsExpanded: Bool = true
+    @State var hoveredSectionKey: String? = nil
     @State var hoveredSelection: SidebarSelection? = nil
     @State var hoveredSavedViewId: String? = nil
     @State var hoveredLabelId: String? = nil
     @State var hoveredAccountId: String? = nil
     @State private var showLabelPopover: Bool = false
     @State private var hoveringSyncAll: Bool = false
+    @State private var hoveringSprintLaunch: Bool = false
     @State var pendingDeleteAccount: AccountInfo? = nil
     @State var isDeletingAccount: Bool = false
+    @State var sidebarFilterQuery: String = ""
 
-    private let focusFolders: [SmartFolder] = [
+    let focusFolders: [SmartFolder] = [
         .unifiedInbox, .needsReply, .followUp, .snoozed, .starred
     ]
 
-    private let toolFolders: [SmartFolder] = [
+    let toolFolders: [SmartFolder] = [
         .verificationCodes, .subscriptions, .attachments, .tempMail
     ]
 
-    private let mailboxFolders: [SmartFolder] = [
+    let mailboxFolders: [SmartFolder] = [
         .drafts, .scheduled, .sent, .archive, .trash
     ]
 
     var body: some View {
+        let currentFilter = filterResult
+        let isFiltering = currentFilter.isFiltering
         VStack(spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 2) {
-                    // Section 1: Focus (flat custom clickable header, zero AppKit Section disclosure triangles)
-                    collapsibleSectionHeader(
-                        key: "focus",
-                        title: store.l("sidebar.section.focus"),
-                        isExpanded: $focusExpanded,
-                        topPadding: 0
+                    SidebarQuickFilterBarView(
+                        query: $sidebarFilterQuery,
+                        matchCount: currentFilter.totalMatchCount,
+                        localeCode: store.effectiveLocaleCode
                     )
-                    if focusExpanded {
-                        ForEach(focusFolders) { sf in
-                            smartFolderRow(sf)
-                        }
-                    }
+                    .padding(.bottom, 4)
 
-                    // Section 1.5: Saved Smart Views
-                    if !store.savedSearches.isEmpty {
-                        collapsibleSectionHeader(
-                            key: "saved_views",
-                            title: store.l("sidebar.section.saved_views"),
-                            isExpanded: $savedViewsExpanded
+                    if store.accounts.count >= 2 && !isFiltering {
+                        let target = selectedAccountInboxTarget
+                        SidebarAccountRollupStripView(
+                            items: accountRollupItems,
+                            selectedAccountId: target.accountId,
+                            selectedFolderPath: target.path,
+                            hideUnreadBadges: FocusModeController.shared.shouldHideUnreadBadges,
+                            localeCode: store.effectiveLocaleCode,
+                            onSelectAccount: selectAccountInbox
                         )
-                        if savedViewsExpanded {
-                            ForEach(store.savedSearches) { saved in
-                                savedViewRow(saved)
-                            }
-                        }
+                        .padding(.bottom, 4)
                     }
 
-                    // Section 1.75: Custom Color Labels
-                    labelsSectionHeader
-                    if labelsExpanded {
-                        ForEach(store.labels) { label in
-                            labelRow(label)
+                    if isFiltering && currentFilter.isEmpty {
+                        SidebarFilterEmptyStateView(localeCode: store.effectiveLocaleCode) {
+                            sidebarFilterQuery = ""
                         }
-                    }
-
-                    // Section 2: Smart Tools
-                    collapsibleSectionHeader(
-                        key: "tools",
-                        title: store.l("sidebar.section.tools"),
-                        isExpanded: $toolsExpanded
-                    )
-                    if toolsExpanded {
-                        ForEach(toolFolders) { sf in
-                            smartFolderRow(sf)
-                        }
-                    }
-
-                    // Section 3: Mailboxes
-                    collapsibleSectionHeader(
-                        key: "mailboxes",
-                        title: store.l("sidebar.section.mailboxes"),
-                        isExpanded: $mailboxesExpanded
-                    )
-                    if mailboxesExpanded {
-                        ForEach(mailboxFolders) { sf in
-                            smartFolderRow(sf)
-                        }
-                    }
-
-                    // Section 4: Accounts (with independent Sync All and Add Account buttons)
-                    accountsSectionHeader
-
-                    if accountsExpanded {
-                        ForEach(store.accounts) { acct in
-                            accountSection(for: acct)
-                        }
+                    } else {
+                        sidebarSectionsContent(currentFilter: currentFilter)
                     }
                 }
                 .padding(.horizontal, PlumeMetrics.space2)
@@ -174,7 +138,7 @@ struct SidebarView: View {
     // MARK: - Section Headers
 
     @ViewBuilder
-    private func collapsibleSectionHeader(
+    func collapsibleSectionHeader(
         key: String,
         title: String,
         isExpanded: Binding<Bool>,
@@ -212,7 +176,56 @@ struct SidebarView: View {
         .accessibilityLabel(title)
     }
 
-    private var labelsSectionHeader: some View {
+    var focusSectionHeader: some View {
+        let localeCode = store.effectiveLocaleCode
+        let sprintLabel = TriageSprintL10n.string("sprint.sidebar_button", localeCode: localeCode)
+        return HStack(spacing: 2) {
+            collapsibleSectionHeader(
+                key: "focus",
+                title: store.l("sidebar.section.focus"),
+                isExpanded: $focusExpanded,
+                topPadding: 0
+            )
+
+            Button {
+                NotificationCenter.default.post(name: .plumeOpenTriageSprint, object: nil)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(sprintLabel)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(hoveringSprintLaunch ? palette.accentPrimary : palette.inkSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(hoveringSprintLaunch ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            hoveringSprintLaunch
+                                ? palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24)
+                                : palette.borderSubtle,
+                            lineWidth: 1
+                        )
+                )
+                .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: hoveringSprintLaunch)
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .onHover { hoveringSprintLaunch = $0 }
+            .help(TriageSprintL10n.string("sprint.sidebar_button_help", localeCode: localeCode))
+            .accessibilityLabel(TriageSprintL10n.string("sprint.command.title", localeCode: localeCode))
+            .padding(.trailing, 2)
+        }
+        .padding(.top, PlumeMetrics.space1)
+        .padding(.bottom, 2)
+    }
+
+    var labelsSectionHeader: some View {
         HStack(spacing: 2) {
             collapsibleSectionHeader(
                 key: "labels",
@@ -245,7 +258,7 @@ struct SidebarView: View {
         .padding(.bottom, 2)
     }
 
-    private var accountsSectionHeader: some View {
+    var accountsSectionHeader: some View {
         let hovering = hoveredSectionKey == "accounts"
         return HStack(spacing: 2) {
             Button {
@@ -403,6 +416,26 @@ struct SidebarView: View {
 
     // MARK: - Helpers
 
+    private func selectAccountInbox(_ item: AccountUnreadRollupItem) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            expandedAccountIds.insert(item.accountId)
+        }
+        let acctFolders = SidebarFilterEngine.sortedAccountFolders(for: item.accountId, from: store.folders)
+        let matchedInbox = acctFolders.first(where: { $0.path == item.inboxFolderPath })
+            ?? acctFolders.first(where: { $0.specialUse == .inbox })
+            ?? acctFolders.first
+        let targetPath = matchedInbox?.path ?? item.inboxFolderPath ?? "INBOX"
+        let folderLabel: String
+        if let matchedInbox {
+            let cleanedName = cleanedFolderDisplayName(matchedInbox.displayName)
+            folderLabel = matchedInbox.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? cleanedName
+        } else {
+            folderLabel = SpecialUse.inbox.localizedTitle(localeCode: store.effectiveLocaleCode) ?? "Inbox"
+        }
+        store.activeSavedSearchId = nil
+        store.selectSidebar(.folder(accountId: item.accountId, path: targetPath, displayName: folderLabel))
+    }
+
     func badgeStyle(for sf: SmartFolder) -> SidebarBadge.Style {
         switch sf {
         case .verificationCodes:
@@ -484,14 +517,7 @@ struct SidebarView: View {
     }
 
     func cleanedFolderDisplayName(_ name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["[Gmail]/", "[gmail]/", "[Google Mail]/", "[google mail]/"] {
-            if trimmed.hasPrefix(prefix) {
-                let rest = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !rest.isEmpty { return rest }
-            }
-        }
-        return trimmed
+        SidebarFilterEngine.cleanedFolderDisplayName(name)
     }
 
     func folderIcon(_ folder: FolderInfo) -> String {

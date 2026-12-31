@@ -64,6 +64,9 @@ extension MessageDetailView {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
         }
+        .messageRedactionSheetHost(store: store) {
+            openWindow(id: "compose")
+        }
     }
 
     @ViewBuilder
@@ -376,6 +379,9 @@ extension MessageDetailView {
             markdownTitle: store.l("export.markdown"),
             markdownThreadTitle: store.l("export.markdown_thread"),
             emlTitle: store.l("export.eml"),
+            redactShareTitle: isDraftDetail(detail)
+                ? nil
+                : MessageRedactionL10n.string("redaction.menu.title", localeCode: store.effectiveLocaleCode),
             showThreadOption: store.threadMessages.count > 1,
             onPrint: {
                 let labelNames = detail.summary.labels.map(\.name)
@@ -429,7 +435,10 @@ extension MessageDetailView {
                 runExport {
                     try await MessageExportService.exportEML(detail: detail)
                 }
-            }
+            },
+            onRedactShare: isDraftDetail(detail)
+                ? nil
+                : { openRedactionStudio(for: detail) }
         )
     }
 

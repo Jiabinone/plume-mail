@@ -1,0 +1,446 @@
+import PlumeModels
+import SwiftUI
+
+/// Atelier Follow-Up Radar triage bar shown at the top of `--view follow_up`.
+/// Provides urgency filter pills with live counts, urgency-first sort toggle,
+/// and one-click polite nudge, `+2d` / `+1w` extend, and resolve actions.
+struct FollowUpRadarBarView: View {
+    let summary: FollowUpRadarSummary
+    @Binding var filter: FollowUpRadarFilter
+    @Binding var sort: FollowUpRadarSort
+    let selectedMessage: MessageSummary?
+    let localeCode: String
+    let onNudge: (MessageSummary, FollowUpNudgeTone) -> Void
+    let onExtendDays: (MessageSummary, Int) -> Void
+    let onDone: (MessageSummary) -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var filterNamespace
+    @State private var hoveredFilter: FollowUpRadarFilter? = nil
+
+    var body: some View {
+        let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+
+        VStack(alignment: .leading, spacing: 7) {
+            filterSegmentedBar
+            actionAndSortRow
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .background(cardShape.fill(palette.surfaceCard))
+        .overlay(
+            cardShape.strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+        .padding(.horizontal, PlumeMetrics.space2)
+        .padding(.top, PlumeMetrics.space2)
+        .padding(.bottom, 2)
+    }
+
+    // MARK: - Urgency Filter Segmented Pills
+
+    private var filterSegmentedBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                ForEach(FollowUpRadarFilter.allCases) { item in
+                    filterPillButton(for: item, expandToFill: true)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(FollowUpRadarFilter.allCases) { item in
+                        filterPillButton(for: item, expandToFill: false)
+                    }
+                }
+            }
+        }
+        .padding(2.5)
+        .background(Capsule().fill(palette.surfaceSubtle))
+        .overlay(
+            Capsule().strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+        .animation(
+            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+            value: filter
+        )
+    }
+
+    private func filterPillButton(for item: FollowUpRadarFilter, expandToFill: Bool) -> some View {
+        let isActive = filter == item
+        let isHovered = hoveredFilter == item
+        let count = summary.count(for: item)
+        let tint = filterAccent(for: item, count: count)
+
+        return Button {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                filter = item
+            }
+        } label: {
+            HStack(spacing: 2.5) {
+                Text(item.localizedTitle(localeCode: localeCode))
+                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(
+                        isActive
+                            ? palette.inkPrimary
+                            : (isHovered ? palette.inkPrimary : palette.inkSecondary)
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                if count > 0 || item == .all {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(isActive || (item == .overdue && count > 0) ? tint : palette.inkTertiary)
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 0.5)
+                        .background {
+                            if isActive || (item == .overdue && count > 0) {
+                                Capsule().fill(tint.opacity(palette.isDark ? 0.18 : 0.12))
+                            }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 2)
+            .frame(maxWidth: expandToFill ? .infinity : nil, minHeight: 22)
+            .background {
+                if isActive {
+                    let activePill = Capsule()
+                        .fill(palette.surfaceCardElevated)
+                        .overlay(
+                            Capsule().fill(tint.opacity(palette.isDark ? 0.10 : 0.06))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                tint.opacity(palette.isDark ? 0.34 : 0.22),
+                                lineWidth: 0.75
+                            )
+                        )
+                    if expandToFill {
+                        activePill.matchedGeometryEffect(id: "followUpFilterPill", in: filterNamespace)
+                    } else {
+                        activePill
+                    }
+                } else if isHovered {
+                    Capsule().fill(palette.surfaceHover)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .onHover { hovering in
+            hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
+        }
+        .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+    }
+
+    // MARK: - Selected Actions & Sort Toggle Row
+
+    @ViewBuilder
+    private var actionAndSortRow: some View {
+        if let msg = selectedMessage, let followUpTs = msg.followUpAtTs {
+            let urgency = FollowUpRadarEngine.classify(followUpAtTs: followUpTs)
+            let urgencyColor = urgencyAccent(for: urgency)
+            let urgencySoft = urgencySoftFill(for: urgency)
+            let urgencyText = FollowUpRadarEngine.relativeUrgencyLabel(
+                followUpAtTs: followUpTs,
+                localeCode: localeCode
+            )
+
+            HStack(spacing: 5) {
+                HStack(spacing: 3.5) {
+                    Circle()
+                        .fill(urgencyColor)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(urgencyText)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .foregroundStyle(urgencyColor)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(urgencySoft))
+
+                Spacer(minLength: 2)
+
+                nudgeSplitPill(for: msg)
+
+                compactActionPill(
+                    title: FollowUpRadarL10n.string("followup.radar.action.extend_2d", localeCode: localeCode),
+                    help: FollowUpRadarL10n.string("followup.radar.action.extend_2d_full", localeCode: localeCode),
+                    foreground: palette.inkPrimary,
+                    background: palette.surfaceSubtle,
+                    border: palette.borderSubtle
+                ) {
+                    onExtendDays(msg, 2)
+                }
+
+                compactActionPill(
+                    title: FollowUpRadarL10n.string("followup.radar.action.extend_1w", localeCode: localeCode),
+                    help: FollowUpRadarL10n.string("followup.radar.action.extend_1w_full", localeCode: localeCode),
+                    foreground: palette.inkPrimary,
+                    background: palette.surfaceSubtle,
+                    border: palette.borderSubtle
+                ) {
+                    onExtendDays(msg, 7)
+                }
+
+                compactActionPill(
+                    title: FollowUpRadarL10n.string("followup.radar.action.done", localeCode: localeCode),
+                    help: FollowUpRadarL10n.string("followup.radar.action.done_help", localeCode: localeCode),
+                    foreground: palette.accentSuccess,
+                    background: palette.accentSuccessSoft,
+                    border: palette.accentSuccess.opacity(palette.isDark ? 0.34 : 0.24)
+                ) {
+                    onDone(msg)
+                }
+
+                sortToggleButton(compact: true)
+            }
+        } else {
+            HStack(spacing: 6) {
+                PlumeKeycapBadge(
+                    text: FollowUpRadarL10n.string("followup.radar.shortcut.nav_badge", localeCode: localeCode)
+                )
+                .help(FollowUpRadarL10n.string("followup.radar.shortcut.nav_help", localeCode: localeCode))
+
+                Text(FollowUpRadarL10n.string("followup.radar.select_hint", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                sortToggleButton(compact: false)
+            }
+        }
+    }
+
+    private func nudgeSplitPill(for msg: MessageSummary) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                onNudge(msg, .gentle)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(FollowUpRadarL10n.string("followup.radar.action.nudge", localeCode: localeCode))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(palette.accentPrimary)
+                .padding(.leading, 7.5)
+                .padding(.trailing, 5)
+                .padding(.vertical, 3.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .help(FollowUpRadarL10n.string("followup.radar.action.nudge_help", localeCode: localeCode))
+
+            Rectangle()
+                .fill(palette.accentPrimary.opacity(palette.isDark ? 0.32 : 0.22))
+                .frame(width: 1, height: 12)
+
+            Menu {
+                ForEach(FollowUpNudgeTone.allCases) { tone in
+                    Button(tone.localizedTitle(localeCode: localeCode)) {
+                        onNudge(msg, tone)
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .focusEffectDisabled()
+            .fixedSize()
+        }
+        .background(Capsule().fill(palette.accentPrimarySoft))
+        .overlay(
+            Capsule().strokeBorder(
+                palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24),
+                lineWidth: 1
+            )
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func compactActionPill(
+        title: String,
+        help: String,
+        foreground: Color,
+        background: Color,
+        border: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(foreground)
+                .lineLimit(1)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3.5)
+                .background(Capsule().fill(background))
+                .overlay(Capsule().strokeBorder(border, lineWidth: 1))
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func sortToggleButton(compact: Bool) -> some View {
+        let isUrgent = sort == .mostUrgent
+        let title = sort.localizedTitle(localeCode: localeCode)
+        return Button {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                sort = isUrgent ? .newest : .mostUrgent
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                if !compact {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(isUrgent ? palette.accentPrimary : palette.inkSecondary)
+            .padding(.horizontal, compact ? 6.5 : 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(isUrgent ? palette.accentPrimarySoft : palette.surfaceSubtle))
+            .overlay(
+                Capsule().strokeBorder(
+                    isUrgent ? palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.22) : palette.borderSubtle,
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help("\(FollowUpRadarL10n.string("followup.radar.sort.tooltip", localeCode: localeCode)): \(title)")
+        .accessibilityLabel("\(FollowUpRadarL10n.string("followup.radar.sort.tooltip", localeCode: localeCode)): \(title)")
+    }
+
+    private func filterAccent(for filter: FollowUpRadarFilter, count: Int) -> Color {
+        switch filter {
+        case .all: palette.inkPrimary
+        case .overdue: count > 0 ? palette.accentDanger : palette.inkSecondary
+        case .dueToday: palette.accentWarning
+        case .upcoming: palette.accentPrimary
+        }
+    }
+
+    private func urgencyAccent(for urgency: FollowUpUrgency) -> Color {
+        switch urgency {
+        case .overdue: palette.accentDanger
+        case .dueToday: palette.accentWarning
+        case .upcoming: palette.accentPrimary
+        }
+    }
+
+    private func urgencySoftFill(for urgency: FollowUpUrgency) -> Color {
+        switch urgency {
+        case .overdue: palette.accentDangerSoft
+        case .dueToday: palette.accentWarningSoft
+        case .upcoming: palette.accentPrimarySoft
+        }
+    }
+}
+
+// MARK: - MessageListView Follow-Up Radar Wiring
+
+extension MessageListView {
+    var followUpRadarBar: some View {
+        FollowUpRadarBarView(
+            summary: FollowUpRadarEngine.summarize(store.messages),
+            filter: $followUpFilter,
+            sort: $followUpSort,
+            selectedMessage: store.selectedMessages.first(where: { $0.followUpAtTs != nil }),
+            localeCode: store.effectiveLocaleCode,
+            onNudge: { msg, tone in
+                nudgeFollowUp(msg, tone: tone)
+            },
+            onExtendDays: { msg, days in
+                extendFollowUp(msg, addDays: days)
+            },
+            onDone: { msg in
+                Task { await store.dismissFollowUp(msg) }
+            }
+        )
+        .task(id: followUpAutoSelectKey) {
+            ensurePreferredFollowUpSelectionIfNeeded()
+        }
+    }
+
+    private var followUpAutoSelectKey: String {
+        let ids = store.messages.map(\.id).joined(separator: ",")
+        return "\(isFollowUpView):\(followUpFilter.rawValue):\(ids)"
+    }
+
+    private func ensurePreferredFollowUpSelectionIfNeeded() {
+        guard isFollowUpView, !store.messages.isEmpty, store.selectedMessageIds.isEmpty else { return }
+        let pool = displayedMessages.isEmpty ? store.messages : displayedMessages
+        guard let preferred = FollowUpRadarEngine.preferredInitialSelection(in: pool) else { return }
+        store.selectSingleMessage(preferred.id)
+    }
+
+    func nudgeFollowUp(_ msg: MessageSummary, tone: FollowUpNudgeTone) {
+        store.cancelActiveDraftStream()
+        let ownAddresses = Set(
+            store.accounts.map { $0.email.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let draft = FollowUpRadarEngine.buildNudgeDraft(
+            for: msg,
+            tone: tone,
+            localeCode: store.effectiveLocaleCode,
+            ownAddresses: ownAddresses
+        )
+        let accountId = store.accounts.contains(where: { $0.id == msg.accountId })
+            ? msg.accountId
+            : store.preferredAccountId
+        let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
+            body: draft.body,
+            signature: store.signatureForAccount(id: accountId)
+        )
+        store.composeState = ComposeDraftState(
+            accountId: accountId,
+            to: draft.recipientAddress,
+            cc: "",
+            bcc: "",
+            subject: draft.subject,
+            body: bodyWithSignature,
+            inReplyTo: draft.inReplyTo,
+            references: draft.inReplyTo.map { [$0] } ?? []
+        )
+        store.lastComposeError = nil
+        openWindow(id: "compose")
+    }
+
+    func extendFollowUp(_ msg: MessageSummary, addDays: Int) {
+        let nextTs = FollowUpRadarEngine.extendedFollowUpTimestamp(addDays: addDays)
+        let targetDate = Date(timeIntervalSince1970: TimeInterval(nextTs))
+        Task { await store.setFollowUp(msg, until: targetDate) }
+    }
+}

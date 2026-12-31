@@ -4,271 +4,80 @@ import SwiftUI
 // MARK: - Message List, Context Menus & Bulk-Action Bar
 
 extension MessageListView {
+    nonisolated static func shouldUseUrgencyFlatList(
+        isFollowUpView: Bool,
+        followUpSort: FollowUpRadarSort,
+        isSnoozedView: Bool,
+        snoozedSort: SnoozedQueueSort,
+        isSentView: Bool,
+        sentSort: SentReplyRadarSort,
+        isNeedsReplyView: Bool = false,
+        needsReplySort: NeedsReplySlaSort = .longestWaiting,
+        isDraftsView: Bool = false,
+        draftsSort: DraftsTriageSort = .newestEdited
+    ) -> Bool {
+        (isFollowUpView && followUpSort == .mostUrgent)
+            || (isSnoozedView && snoozedSort == .soonestWake)
+            || (isSentView && sentSort == .oldestUnanswered)
+            || (isNeedsReplyView && needsReplySort == .longestWaiting)
+            || (isDraftsView && draftsSort != .newestEdited)
+    }
+
     var messageList: some View {
         let sections = dateSections
         let density = store.effectiveListDensity
         let bulkMode = isBulkSelecting
+        let useUrgencyFlatList = Self.shouldUseUrgencyFlatList(
+            isFollowUpView: isFollowUpView,
+            followUpSort: followUpSort,
+            isSnoozedView: isSnoozedView,
+            snoozedSort: snoozedSort,
+            isSentView: isSentView,
+            sentSort: sentSort,
+            isNeedsReplyView: isNeedsReplyView,
+            needsReplySort: needsReplySort,
+            isDraftsView: isDraftsView,
+            draftsSort: draftsSort
+        )
+        let flatItems = displayedMessages
 
         return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
             List(selection: $store.selectedMessageIds) {
-            ForEach(sections) { section in
-                PlumeDateDivider(
-                    group: section.group,
-                    localeCode: store.effectiveLocaleCode,
-                    count: section.items.count
-                )
-                .selectionDisabled(true)
-                .listRowSeparator(.hidden)
-                .listRowBackground(palette.canvasList)
-                .listRowInsets(EdgeInsets(
-                    top: section.group == sections.first?.group ? 6 : 12,
-                    leading: PlumeMetrics.space3,
-                    bottom: 2,
-                    trailing: PlumeMetrics.space3
-                ))
-
-                ForEach(section.items) { msg in
-                    let isSelected = store.selectedMessageIds.contains(msg.id)
-                    let isLastInSection = section.items.last?.id == msg.id
-                    let msgInTrash = store.isMessageInTrash(msg)
-                    let msgInTrashOrArchive = msgInTrash || store.isMessageInArchive(msg)
-                    let contextTargets: [MessageSummary] =
-                        (isSelected && store.selectedMessageIds.count > 1)
-                        ? store.selectedMessages
-                        : [msg]
-                    let contextAllInTrash = contextTargets.allSatisfy { store.isMessageInTrash($0) }
-                    let contextAllInTrashOrArchive = contextTargets.allSatisfy {
-                        store.isMessageInTrash($0) || store.isMessageInArchive($0)
-                    }
-                    let contextShouldMarkRead = contextTargets.contains { !$0.isRead }
-                    let trailingActions = swipeActions(for: .trailing, message: msg, config: swipeConfig)
-                    let leadingActions = swipeActions(for: .leading, message: msg, config: swipeConfig)
-
-                    MessageRowView(
-                        message: msg,
-                        isSelected: isSelected,
-                        isBulkSelecting: bulkMode,
-                        isLastInSection: isLastInSection,
+            if useUrgencyFlatList {
+                ForEach(flatItems) { msg in
+                    messageRowView(
+                        for: msg,
+                        isLastInSection: flatItems.last?.id == msg.id,
                         density: density,
-                        accountColor: accountColor(for: msg.accountId),
-                        showAccountBar: store.isMultiAccountUnifiedView,
-                        isInTrashOrArchive: msgInTrashOrArchive,
-                        isInTrash: msgInTrash,
-                        localeCode: store.effectiveLocaleCode,
-                        onCopyOtp: { code in store.copyOtp(code) },
-                        onArchiveOrRestore: {
-                            Task {
-                                if msgInTrashOrArchive {
-                                    await store.moveToInbox(msg)
-                                } else {
-                                    await store.archiveMessage(msg)
-                                }
-                            }
-                        },
-                        onDelete: {
-                            Task { await store.deleteMessage(msg) }
-                        },
-                        onToggleStar: {
-                            Task { await store.toggleStar(msg) }
-                        },
-                        onToggleRead: {
-                            Task { await store.toggleRead(msg) }
-                        }
+                        bulkMode: bulkMode,
+                        swipeConfig: swipeConfig
                     )
-                    .tag(msg.id)
+                }
+            } else {
+                ForEach(sections) { section in
+                    PlumeDateDivider(
+                        group: section.group,
+                        localeCode: store.effectiveLocaleCode,
+                        count: section.items.count
+                    )
+                    .selectionDisabled(true)
                     .listRowSeparator(.hidden)
                     .listRowBackground(palette.canvasList)
-                    .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                    .swipeActions(edge: .trailing, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
-                        ForEach(trailingActions) { action in
-                            swipeActionButton(
-                                action,
-                                message: msg,
-                                isInTrash: msgInTrash,
-                                isInTrashOrArchive: msgInTrashOrArchive
-                            )
-                        }
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
-                        ForEach(leadingActions) { action in
-                            swipeActionButton(
-                                action,
-                                message: msg,
-                                isInTrash: msgInTrash,
-                                isInTrashOrArchive: msgInTrashOrArchive
-                            )
-                        }
-                    }
-                    .contextMenu {
-                        if contextTargets.count == 1 {
-                            if msg.isDraft {
-                                Button {
-                                    Task { await editDraft(for: msg) }
-                                } label: {
-                                    Label(store.l("action.edit_draft"), systemImage: "square.and.pencil")
-                                }
-                                Divider()
-                            } else {
-                                Button {
-                                    Task { await forwardMessage(for: msg) }
-                                } label: {
-                                    Label(store.l("action.forward"), systemImage: "arrowshape.turn.up.right")
-                                }
-                                Divider()
-                            }
-                        }
-                        Button {
-                            Task { await store.setMessagesRead(contextTargets, isRead: contextShouldMarkRead) }
-                        } label: {
-                            Label(
-                                store.l(contextShouldMarkRead ? "action.mark_read" : "action.mark_unread"),
-                                systemImage: "envelope"
-                            )
-                        }
-                        Button {
-                            Task { await store.toggleStar(contextTargets) }
-                        } label: {
-                            Label(
-                                store.l(contextTargets.allSatisfy(\.isStarred) ? "action.remove_star" : "action.star"),
-                                systemImage: "star"
-                            )
-                        }
-                        let allPinned = contextTargets.allSatisfy(\.isPinned)
-                        Button {
-                            Task { await store.togglePin(contextTargets) }
-                        } label: {
-                            Label(
-                                store.l(allPinned ? "action.unpin" : "action.pin"),
-                                systemImage: allPinned ? "pin.slash" : "pin"
-                            )
-                        }
-                        let allNeedsReply = contextTargets.allSatisfy(\.needsReply)
-                        Button {
-                            Task { await store.setMessagesNeedsReply(contextTargets, needsReply: !allNeedsReply) }
-                        } label: {
-                            Label(
-                                store.l(allNeedsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"),
-                                systemImage: allNeedsReply ? "checkmark.circle" : "arrowshape.turn.up.left.circle"
-                            )
-                        }
-                        if contextTargets.count == 1 {
-                            Button {
-                                Task { await store.toggleThreadMute(for: msg) }
-                            } label: {
-                                Label(
-                                    store.l(msg.isMuted ? "action.unmute_thread" : "action.mute_thread"),
-                                    systemImage: msg.isMuted ? "bell" : "bell.slash"
-                                )
-                            }
-                            let isVip = msg.isVip || store.isSenderVip(address: msg.from.address)
-                            Button {
-                                Task {
-                                    await store.toggleSenderVip(
-                                        senderAddr: msg.from.address,
-                                        displayName: msg.from.displayLabel
-                                    )
-                                }
-                            } label: {
-                                Label(
-                                    store.l(isVip ? "vip.action.remove" : "vip.action.add"),
-                                    systemImage: isVip ? "crown.fill" : "crown"
-                                )
-                            }
-                            if !store.labels.isEmpty {
-                                Menu {
-                                    ForEach(store.labels) { label in
-                                        let hasLabel = msg.labels.contains(where: { $0.id == label.id })
-                                        Button {
-                                            Task {
-                                                await store.toggleMessageLabel(messageId: msg.id, labelId: label.id)
-                                            }
-                                        } label: {
-                                            if hasLabel {
-                                                Label(label.name, systemImage: "checkmark")
-                                            } else {
-                                                Text(label.name)
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    Label(store.l("labels.context_menu"), systemImage: "tag")
-                                }
-                            }
-                            if !msg.isDraft {
-                                Menu {
-                                    ForEach(MailCategory.allCases) { category in
-                                        Button {
-                                            Task {
-                                                await store.setMessageCategory(
-                                                    messageId: msg.id,
-                                                    category: category,
-                                                    applyToSender: true
-                                                )
-                                            }
-                                        } label: {
-                                            if msg.category == category {
-                                                Label(
-                                                    category.localizedTitle(localeCode: store.effectiveLocaleCode),
-                                                    systemImage: "checkmark"
-                                                )
-                                            } else {
-                                                Text(category.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    Label(store.l("triage.context.move_to"), systemImage: "tray.2")
-                                }
-                            }
-                            if msg.snoozeUntilTs != nil {
-                                Button {
-                                    Task { await store.unsnoozeMessage(msg) }
-                                } label: {
-                                    Label(store.l("action.unsnooze"), systemImage: "bell.slash")
-                                }
-                            }
-                            Menu {
-                                Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
-                                Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
-                                Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, until: tomorrowNineAm()) } }
-                                Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
-                            } label: {
-                                Label(store.l("action.snooze"), systemImage: "clock")
-                            }
-                            if !msg.isDraft {
-                                Menu {
-                                    Button(store.l("followup.1d")) { Task { await store.setFollowUp(msg, days: 1) } }
-                                    Button(store.l("followup.3d")) { Task { await store.setFollowUp(msg, days: 3) } }
-                                    Button(store.l("followup.7d")) { Task { await store.setFollowUp(msg, days: 7) } }
-                                    if msg.followUpAtTs != nil {
-                                        Divider()
-                                        Button(store.l("action.cancel_follow_up")) {
-                                            Task { await store.dismissFollowUp(msg) }
-                                        }
-                                    }
-                                } label: {
-                                    Label(store.l("action.follow_up"), systemImage: "bell.badge")
-                                }
-                            }
-                        }
-                        Divider()
-                        if contextAllInTrashOrArchive {
-                            Button { Task { await store.moveMessagesToInbox(contextTargets) } } label: {
-                                Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
-                            }
-                        } else {
-                            Button { Task { await store.archiveMessages(contextTargets) } } label: {
-                                Label(store.l("action.archive"), systemImage: "archivebox")
-                            }
-                        }
-                        Button(role: .destructive) {
-                            Task { await store.deleteMessages(contextTargets) }
-                        } label: {
-                            Label(
-                                store.l(contextAllInTrash ? "action.delete_permanently" : "action.delete"),
-                                systemImage: "trash"
-                            )
-                        }
+                    .listRowInsets(EdgeInsets(
+                        top: section.group == sections.first?.group ? 6 : 12,
+                        leading: PlumeMetrics.space3,
+                        bottom: 2,
+                        trailing: PlumeMetrics.space3
+                    ))
+
+                    ForEach(section.items) { msg in
+                        messageRowView(
+                            for: msg,
+                            isLastInSection: section.items.last?.id == msg.id,
+                            density: density,
+                            bulkMode: bulkMode,
+                            swipeConfig: swipeConfig
+                        )
                     }
                 }
             }
@@ -293,6 +102,307 @@ extension MessageListView {
         .onChange(of: store.selectedMessageIds) { _, newIds in
             store.syncSelectionFromMultiSelect(newIds)
         }
+        }
+    }
+
+    @ViewBuilder
+    private func messageRowView(
+        for msg: MessageSummary,
+        isLastInSection: Bool,
+        density: ListDensity,
+        bulkMode: Bool,
+        swipeConfig: SwipeTriageConfiguration
+    ) -> some View {
+        let isSelected = store.selectedMessageIds.contains(msg.id)
+        let msgInTrash = store.isMessageInTrash(msg)
+        let msgInTrashOrArchive = msgInTrash || store.isMessageInArchive(msg)
+        let contextTargets: [MessageSummary] =
+            (isSelected && store.selectedMessageIds.count > 1)
+            ? store.selectedMessages
+            : [msg]
+        let contextAllInTrash = contextTargets.allSatisfy { store.isMessageInTrash($0) }
+        let contextAllInTrashOrArchive = contextTargets.allSatisfy {
+            store.isMessageInTrash($0) || store.isMessageInArchive($0)
+        }
+        let contextShouldMarkRead = contextTargets.contains { !$0.isRead }
+        let trailingActions = swipeActions(for: .trailing, message: msg, config: swipeConfig)
+        let leadingActions = swipeActions(for: .leading, message: msg, config: swipeConfig)
+
+        MessageRowView(
+            message: msg,
+            isSelected: isSelected,
+            isBulkSelecting: bulkMode,
+            isLastInSection: isLastInSection,
+            density: density,
+            accountColor: accountColor(for: msg.accountId),
+            showAccountBar: store.isMultiAccountUnifiedView,
+            isInTrashOrArchive: msgInTrashOrArchive,
+            isInTrash: msgInTrash,
+            localeCode: store.effectiveLocaleCode,
+            onCopyOtp: { code in store.copyOtp(code) },
+            onArchiveOrRestore: {
+                Task {
+                    if msgInTrashOrArchive {
+                        await store.moveToInbox(msg)
+                    } else {
+                        await store.archiveMessage(msg)
+                    }
+                }
+            },
+            onDelete: {
+                Task { await store.deleteMessage(msg) }
+            },
+            onToggleStar: {
+                Task { await store.toggleStar(msg) }
+            },
+            onToggleRead: {
+                Task { await store.toggleRead(msg) }
+            }
+        )
+        .tag(msg.id)
+        .listRowSeparator(.hidden)
+        .listRowBackground(palette.canvasList)
+        .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
+        .swipeActions(edge: .trailing, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
+            ForEach(trailingActions) { action in
+                swipeActionButton(
+                    action,
+                    message: msg,
+                    isInTrash: msgInTrash,
+                    isInTrashOrArchive: msgInTrashOrArchive
+                )
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
+            ForEach(leadingActions) { action in
+                swipeActionButton(
+                    action,
+                    message: msg,
+                    isInTrash: msgInTrash,
+                    isInTrashOrArchive: msgInTrashOrArchive
+                )
+            }
+        }
+        .contextMenu {
+            if contextTargets.count == 1 {
+                if msg.isDraft {
+                    Button {
+                        Task { await editDraft(for: msg) }
+                    } label: {
+                        Label(store.l("action.edit_draft"), systemImage: "square.and.pencil")
+                    }
+                    Divider()
+                } else {
+                    Button {
+                        Task { await forwardMessage(for: msg) }
+                    } label: {
+                        Label(store.l("action.forward"), systemImage: "arrowshape.turn.up.right")
+                    }
+                    Divider()
+                }
+            }
+            Button {
+                Task { await store.setMessagesRead(contextTargets, isRead: contextShouldMarkRead) }
+            } label: {
+                Label(
+                    store.l(contextShouldMarkRead ? "action.mark_read" : "action.mark_unread"),
+                    systemImage: "envelope"
+                )
+            }
+            Button {
+                Task { await store.toggleStar(contextTargets) }
+            } label: {
+                Label(
+                    store.l(contextTargets.allSatisfy(\.isStarred) ? "action.remove_star" : "action.star"),
+                    systemImage: "star"
+                )
+            }
+            let allPinned = contextTargets.allSatisfy(\.isPinned)
+            Button {
+                Task { await store.togglePin(contextTargets) }
+            } label: {
+                Label(
+                    store.l(allPinned ? "action.unpin" : "action.pin"),
+                    systemImage: allPinned ? "pin.slash" : "pin"
+                )
+            }
+            let allNeedsReply = contextTargets.allSatisfy(\.needsReply)
+            Button {
+                Task { await store.setMessagesNeedsReply(contextTargets, needsReply: !allNeedsReply) }
+            } label: {
+                Label(
+                    allNeedsReply
+                        ? NeedsReplySlaL10n.string("needs_reply.sla.action.no_reply_needed", localeCode: store.effectiveLocaleCode)
+                        : store.l("action.mark_needs_reply"),
+                    systemImage: allNeedsReply ? "checkmark.circle" : "arrowshape.turn.up.left.circle"
+                )
+            }
+            if contextTargets.count == 1 {
+                Button {
+                    Task { await store.toggleThreadMute(for: msg) }
+                } label: {
+                    Label(
+                        store.l(msg.isMuted ? "action.unmute_thread" : "action.mute_thread"),
+                        systemImage: msg.isMuted ? "bell" : "bell.slash"
+                    )
+                }
+                let isVip = msg.isVip || store.isSenderVip(address: msg.from.address)
+                Button {
+                    Task {
+                        await store.toggleSenderVip(
+                            senderAddr: msg.from.address,
+                            displayName: msg.from.displayLabel
+                        )
+                    }
+                } label: {
+                    Label(
+                        store.l(isVip ? "vip.action.remove" : "vip.action.add"),
+                        systemImage: isVip ? "crown.fill" : "crown"
+                    )
+                }
+                if !store.labels.isEmpty {
+                    Menu {
+                        ForEach(store.labels) { label in
+                            let hasLabel = msg.labels.contains(where: { $0.id == label.id })
+                            Button {
+                                Task {
+                                    await store.toggleMessageLabel(messageId: msg.id, labelId: label.id)
+                                }
+                            } label: {
+                                if hasLabel {
+                                    Label(label.name, systemImage: "checkmark")
+                                } else {
+                                    Text(label.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(store.l("labels.context_menu"), systemImage: "tag")
+                    }
+                }
+                if !msg.isDraft {
+                    Menu {
+                        ForEach(MailCategory.allCases) { category in
+                            Button {
+                                Task {
+                                    await store.setMessageCategory(
+                                        messageId: msg.id,
+                                        category: category,
+                                        applyToSender: true
+                                    )
+                                }
+                            } label: {
+                                if msg.category == category {
+                                    Label(
+                                        category.localizedTitle(localeCode: store.effectiveLocaleCode),
+                                        systemImage: "checkmark"
+                                    )
+                                } else {
+                                    Text(category.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(store.l("triage.context.move_to"), systemImage: "tray.2")
+                    }
+                }
+                if msg.snoozeUntilTs != nil {
+                    Button {
+                        Task { await store.unsnoozeMessage(msg) }
+                    } label: {
+                        Label(
+                            SnoozedQueueL10n.string("snoozed.queue.action.wake_now", localeCode: store.effectiveLocaleCode),
+                            systemImage: "bell.slash"
+                        )
+                    }
+                    Button {
+                        pushSnooze(msg, days: 1)
+                    } label: {
+                        Label(
+                            SnoozedQueueL10n.string("snoozed.queue.action.push_1d_full", localeCode: store.effectiveLocaleCode),
+                            systemImage: "clock.arrow.2.circlepath"
+                        )
+                    }
+                    Button {
+                        pushSnooze(msg, days: 7)
+                    } label: {
+                        Label(
+                            SnoozedQueueL10n.string("snoozed.queue.action.push_1w_full", localeCode: store.effectiveLocaleCode),
+                            systemImage: "calendar.badge.plus"
+                        )
+                    }
+                    Button {
+                        SmartSnoozeController.shared.open(for: [msg])
+                    } label: {
+                        Label(
+                            SnoozedQueueL10n.string("snoozed.queue.action.reschedule", localeCode: store.effectiveLocaleCode),
+                            systemImage: "calendar.badge.clock"
+                        )
+                    }
+                }
+                Menu {
+                    Button(store.l("snooze.1h")) { Task { await store.snoozeMessage(msg, hours: 1) } }
+                    Button(store.l("snooze.4h")) { Task { await store.snoozeMessage(msg, hours: 4) } }
+                    Button(store.l("snooze.tomorrow")) { Task { await store.snoozeMessage(msg, until: tomorrowNineAm()) } }
+                    Button(store.l("snooze.next_week")) { Task { await store.snoozeMessage(msg, hours: 168) } }
+                } label: {
+                    Label(store.l("action.snooze"), systemImage: "clock")
+                }
+                if !msg.isDraft {
+                    if msg.followUpAtTs != nil {
+                        Menu {
+                            ForEach(FollowUpNudgeTone.allCases) { tone in
+                                Button(tone.localizedTitle(localeCode: store.effectiveLocaleCode)) {
+                                    nudgeFollowUp(msg, tone: tone)
+                                }
+                            }
+                        } label: {
+                            Label(
+                                FollowUpRadarL10n.string("followup.radar.action.nudge", localeCode: store.effectiveLocaleCode),
+                                systemImage: "paperplane"
+                            )
+                        }
+                    }
+                    Menu {
+                        Button(store.l("followup.1d")) { Task { await store.setFollowUp(msg, days: 1) } }
+                        Button(store.l("followup.3d")) { Task { await store.setFollowUp(msg, days: 3) } }
+                        Button(store.l("followup.7d")) { Task { await store.setFollowUp(msg, days: 7) } }
+                        if msg.followUpAtTs != nil {
+                            Divider()
+                            Button(FollowUpRadarL10n.string("followup.radar.action.extend_2d_full", localeCode: store.effectiveLocaleCode)) {
+                                extendFollowUp(msg, addDays: 2)
+                            }
+                            Button(FollowUpRadarL10n.string("followup.radar.action.extend_1w_full", localeCode: store.effectiveLocaleCode)) {
+                                extendFollowUp(msg, addDays: 7)
+                            }
+                            Divider()
+                            Button(store.l("action.cancel_follow_up")) {
+                                Task { await store.dismissFollowUp(msg) }
+                            }
+                        }
+                    } label: {
+                        Label(store.l("action.follow_up"), systemImage: "bell.badge")
+                    }
+                }
+            }
+            Divider()
+            if contextAllInTrashOrArchive {
+                Button { Task { await store.moveMessagesToInbox(contextTargets) } } label: {
+                    Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
+                }
+            } else {
+                Button { Task { await store.archiveMessages(contextTargets) } } label: {
+                    Label(store.l("action.archive"), systemImage: "archivebox")
+                }
+            }
+            Button(role: .destructive) {
+                Task { await store.deleteMessages(contextTargets) }
+            } label: {
+                Label(
+                    store.l(contextAllInTrash ? "action.delete_permanently" : "action.delete"),
+                    systemImage: "trash"
+                )
+            }
         }
     }
 
@@ -402,6 +512,26 @@ extension MessageListView {
         case .none:
             EmptyView()
         }
+    }
+
+    // MARK: - Needs Reply SLA Bar Wiring
+
+    var needsReplySlaBar: some View {
+        NeedsReplySlaBarView(
+            summary: NeedsReplySlaEngine.summarize(store.messages, vipAddresses: vipAddressSet),
+            filter: $needsReplyFilter,
+            sort: $needsReplySort,
+            selectedMessage: store.selectedMessages.first(where: \.needsReply),
+            localeCode: store.effectiveLocaleCode,
+            onDismissSelected: { msg in
+                Task { await store.setMessagesNeedsReply([msg], needsReply: false) }
+            },
+            onClearStale: {
+                let stale = NeedsReplySlaEngine.staleMessages(store.messages)
+                guard !stale.isEmpty else { return }
+                Task { await store.setMessagesNeedsReply(stale, needsReply: false) }
+            }
+        )
     }
 
     // MARK: - Floating Multi-Select Bulk-Action Bar

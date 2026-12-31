@@ -2,6 +2,7 @@ pub mod attachments;
 pub mod briefing;
 pub mod calendar;
 pub mod diagnostics;
+pub mod duplicates;
 pub mod error;
 pub mod insights;
 pub mod labels;
@@ -37,6 +38,10 @@ pub use calendar::*;
 pub use diagnostics::{
     AccountStorageSummary, AccountSyncHealth, CachePruneRequest, CachePruneResult,
     StorageBreakdown, SyncHealthReport, SyncHealthState, VacuumResult,
+};
+pub use duplicates::{
+    DuplicateCleanupResult, DuplicateCopyInfo, DuplicateMessageGroup, DuplicateScanReport,
+    folder_keep_priority, normalize_dedup_key,
 };
 pub use error::{CoreError, Result};
 pub use insights::{
@@ -80,8 +85,10 @@ pub use search::{
 pub use secret::{SecretValue, Vault};
 pub use security::{
     AuthCheckStatus, DomainTrustLevel, DomainTrustPolicy, EmailAuthResults, MessageSecurityReport,
-    MismatchedLink, PrivacyShieldStats, SecurityAnalysisInput, SecurityRiskLevel, SecuritySignal,
-    SecuritySignalKind, TrackerHostStat, analyze_message_security, apply_domain_trust_policy,
+    MismatchedLink, PrivacyShieldStats, SecurityAnalysisInput, SecurityAuditFinding,
+    SecurityAuditGrade, SecurityAuditReport, SecurityAuditSeverity, SecurityAuditSummary,
+    SecurityRiskLevel, SecuritySignal, SecuritySignalKind, TrackerHostStat,
+    analyze_message_security, apply_domain_trust_policy, compute_audit_score_and_grade,
     domain_lookup_candidates, normalize_policy_domain, parse_authentication_results, parse_mailbox,
 };
 pub use templates::*;

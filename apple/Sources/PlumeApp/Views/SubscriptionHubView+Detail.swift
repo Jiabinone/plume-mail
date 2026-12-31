@@ -9,6 +9,10 @@ struct SubscriptionHubDetailView: View {
     @State private var isDigestExpanded: Bool = true
     @State private var creatingRuleForAddr: String? = nil
 
+    private var feedController: SubscriptionFeedController {
+        SubscriptionFeedController.shared(for: store)
+    }
+
     private var selectedSender: SubscriptionSenderSummary? {
         guard let addr = store.selectedSubscriptionSender else { return nil }
         return store.subscriptions.first(where: { $0.senderAddr == addr })
@@ -22,7 +26,9 @@ struct SubscriptionHubDetailView: View {
 
     var body: some View {
         Group {
-            if selectedSender != nil || shouldShowDigestCard {
+            if feedController.mode == .feed {
+                SubscriptionFeedView(store: store, controller: feedController)
+            } else if selectedSender != nil || shouldShowDigestCard {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                         if shouldShowDigestCard {

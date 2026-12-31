@@ -2,9 +2,10 @@ use super::{emit_counts, map_store_err, parse_params};
 use crate::DaemonState;
 use plume_core::{CachePruneRequest, CachePruneResult};
 use plume_protocol::{
-    ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse, SecurityDeletePolicyParams,
-    SecurityListPoliciesParams, SecurityPrivacyStatsParams, SecurityUpsertPolicyParams,
-    TempAliasCreateParams, TempAliasIdParams,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse, SecurityAuditInboxParams,
+    SecurityDeletePolicyParams, SecurityListPoliciesParams, SecurityPrivacyStatsParams,
+    SecurityUpsertPolicyParams, StorageCleanupDuplicatesParams, StorageEvictCacheParams,
+    StorageScanDuplicatesParams, StorageSpaceHogsParams, TempAliasCreateParams, TempAliasIdParams,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -145,6 +146,73 @@ pub(super) async fn dispatch(
                 Err(e) => map_store_err(&id, e),
             }
         }
+        "storage.space_hogs" => {
+            let p: StorageSpaceHogsParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let limit = p.effective_limit();
+            match state
+                .store
+                .compute_storage_space_hogs(p.account_id, limit)
+                .await
+            {
+                Ok(report) => {
+                    RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "storage.evict_message_cache" => {
+            let p: StorageEvictCacheParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            if let Err(msg) = p.validate() {
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, msg);
+            }
+            let cache_dir = state.attachment_cache_dir();
+            match state
+                .store
+                .evict_message_cache(Some(cache_dir), p.message_ids)
+                .await
+            {
+                Ok(res) => RpcResponse::ok(id, serde_json::to_value(res).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "storage.scan_duplicates" => {
+            let p: StorageScanDuplicatesParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let limit = p.limit.unwrap_or(50).clamp(1, 200);
+            match state
+                .store
+                .scan_duplicate_messages(p.account_id, limit)
+                .await
+            {
+                Ok(report) => {
+                    RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "storage.cleanup_duplicates" => {
+            let p: StorageCleanupDuplicatesParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.cleanup_duplicate_messages(p.message_ids).await {
+                Ok(res) => {
+                    if res.removed_count > 0 {
+                        emit_counts(state).await;
+                    }
+                    RpcResponse::ok(id, serde_json::to_value(res).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
         "security.list_policies" => {
             let p: SecurityListPoliciesParams = match parse_params(params) {
                 Ok(v) => v,
@@ -193,6 +261,23 @@ pub(super) async fn dispatch(
             match state.store.get_privacy_shield_stats(limit).await {
                 Ok(stats) => {
                     RpcResponse::ok(id, serde_json::to_value(stats).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "security.audit_inbox" => {
+            let p: SecurityAuditInboxParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .audit_inbox_security(p.account_id, p.limit, p.max_findings, now)
+                .await
+            {
+                Ok(report) => {
+                    RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
             }

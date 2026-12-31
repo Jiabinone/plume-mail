@@ -1,3 +1,4 @@
+import AppKit
 import PlumeModels
 import SwiftUI
 
@@ -11,9 +12,32 @@ struct ThreadTimelineView: View {
     @State private var isExpanded: Bool = false
     @State private var isHeaderHovered: Bool = false
     @State private var hoveredRowId: String? = nil
+    @State private var filterState: ThreadTimelineFilterState = .default
+    @State private var didCopyDigest: Bool = false
+    @State private var copyFeedbackTask: Task<Void, Never>? = nil
 
     private var orderedMessages: [MessageSummary] {
         ThreadTimelineHelper.orderedChronologically(store.threadMessages)
+    }
+
+    private var vipAddresses: Set<String> {
+        Set(
+            store.senderPreferencesByAddress.values
+                .filter { $0.isVip == true }
+                .map(\.senderAddr)
+        )
+    }
+
+    private var metrics: ThreadSnapshotMetrics {
+        ThreadTimelineInsightsEngine.metrics(for: orderedMessages, vipAddresses: vipAddresses)
+    }
+
+    private var filteredMessages: [MessageSummary] {
+        ThreadTimelineInsightsEngine.filter(orderedMessages, state: filterState)
+    }
+
+    private var threadIdentitySignature: [String] {
+        orderedMessages.map { "\($0.threadId):\($0.id)" }
     }
 
     private var position: (current: Int, total: Int)? {
@@ -45,6 +69,19 @@ struct ThreadTimelineView: View {
                     .fill(palette.borderSubtle.opacity(0.75))
                     .frame(height: 1)
 
+                ThreadTimelineFilterBarView(
+                    metrics: metrics,
+                    filterState: $filterState,
+                    filteredCount: filteredMessages.count,
+                    localeCode: store.effectiveLocaleCode,
+                    didCopyDigest: didCopyDigest,
+                    onCopyDigest: copyMarkdownDigest
+                )
+
+                Rectangle()
+                    .fill(palette.borderSubtle.opacity(0.55))
+                    .frame(height: 1)
+
                 expandedTimelineList
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
@@ -56,6 +93,16 @@ struct ThreadTimelineView: View {
         }
         .onChange(of: store.launchExpandThread) { _, _ in
             consumeLaunchExpandIfNeeded()
+        }
+        .onChange(of: threadIdentitySignature) { _, _ in
+            filterState.reset()
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
+            didCopyDigest = false
+        }
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            copyFeedbackTask = nil
         }
     }
 
@@ -101,6 +148,8 @@ struct ThreadTimelineView: View {
                                 )
                             )
                     }
+
+                    headerSummaryBadges
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -184,32 +233,88 @@ struct ThreadTimelineView: View {
 
     // MARK: - Expanded Timeline List
 
+    @ViewBuilder
     private var expandedTimelineList: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 0) {
-                    ForEach(Array(orderedMessages.enumerated()), id: \.element.id) { index, msg in
-                        timelineRow(
-                            msg,
-                            isFirst: index == 0,
-                            isLast: index == orderedMessages.count - 1
-                        )
-                        .id(msg.id)
+        if filteredMessages.isEmpty {
+            emptyFilterStateView
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(filteredMessages.enumerated()), id: \.element.id) { index, msg in
+                            timelineRow(
+                                msg,
+                                isFirst: index == 0,
+                                isLast: index == filteredMessages.count - 1
+                            )
+                            .id(msg.id)
+                        }
+                    }
+                    .padding(.horizontal, PlumeMetrics.space6)
+                    .padding(.vertical, PlumeMetrics.space2)
+                }
+                .frame(maxHeight: 230)
+                .onAppear {
+                    if filteredMessages.contains(where: { $0.id == currentMessageId }) {
+                        proxy.scrollTo(currentMessageId, anchor: .center)
                     }
                 }
-                .padding(.horizontal, PlumeMetrics.space6)
-                .padding(.vertical, PlumeMetrics.space2)
-            }
-            .frame(maxHeight: 230)
-            .onAppear {
-                proxy.scrollTo(currentMessageId, anchor: .center)
-            }
-            .onChange(of: currentMessageId) { _, newId in
-                PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                    proxy.scrollTo(newId, anchor: .center)
+                .onChange(of: currentMessageId) { _, newId in
+                    guard filteredMessages.contains(where: { $0.id == newId }) else { return }
+                    PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        proxy.scrollTo(newId, anchor: .center)
+                    }
                 }
             }
         }
+    }
+
+    private var emptyFilterStateView: some View {
+        let locale = store.effectiveLocaleCode
+
+        return VStack(spacing: PlumeMetrics.space2) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(palette.inkTertiary)
+
+            Text(ThreadTimelineInsightsL10n.string("thread.timeline.empty.title", localeCode: locale))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.inkPrimary)
+
+            Text(ThreadTimelineInsightsL10n.string("thread.timeline.empty.subtitle", localeCode: locale))
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkSecondary)
+                .multilineTextAlignment(.center)
+
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    filterState.reset()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(ThreadTimelineInsightsL10n.string("thread.timeline.filter.reset", localeCode: locale))
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(palette.accentPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(palette.accentPrimarySoft))
+                .overlay(
+                    Capsule().strokeBorder(
+                        palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24),
+                        lineWidth: 0.75
+                    )
+                )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, PlumeMetrics.space6)
+        .padding(.vertical, PlumeMetrics.space4)
     }
 
     private func timelineRow(
@@ -340,6 +445,100 @@ struct ThreadTimelineView: View {
                 }
             }
             .padding(.vertical, 3)
+        }
+    }
+
+    @ViewBuilder
+    private var headerSummaryBadges: some View {
+        let locale = store.effectiveLocaleCode
+
+        if metrics.unreadCount > 0 {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(palette.accentPrimary)
+                    .frame(width: 5, height: 5)
+                Text(
+                    ThreadTimelineInsightsL10n.formatted(
+                        "thread.timeline.badge.unread",
+                        localeCode: locale,
+                        Int64(metrics.unreadCount)
+                    )
+                )
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(palette.accentPrimary)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(palette.accentPrimarySoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.20),
+                    lineWidth: 0.75
+                )
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .help(
+                ThreadTimelineInsightsL10n.formatted(
+                    "thread.timeline.badge.unread_help",
+                    localeCode: locale,
+                    Int64(metrics.unreadCount)
+                )
+            )
+        }
+
+        if metrics.attachmentMessageCount > 0 {
+            HStack(spacing: 3) {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                Text("\(metrics.attachmentMessageCount)")
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(
+                Capsule().fill(palette.surfaceCard.opacity(palette.isDark ? 0.68 : 0.88))
+            )
+            .overlay(
+                Capsule().strokeBorder(palette.borderSubtle, lineWidth: 0.75)
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .help(
+                ThreadTimelineInsightsL10n.formatted(
+                    "thread.timeline.badge.attachments_help",
+                    localeCode: locale,
+                    Int64(metrics.attachmentMessageCount)
+                )
+            )
+        }
+    }
+
+    private func copyMarkdownDigest() {
+        let targetMessages = (filterState.isActive && !filteredMessages.isEmpty)
+            ? filteredMessages
+            : orderedMessages
+        let digest = ThreadTimelineInsightsEngine.exportMarkdownDigest(
+            messages: targetMessages,
+            localeCode: store.effectiveLocaleCode
+        )
+        guard !digest.isEmpty else { return }
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(digest, forType: .string)
+
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            didCopyDigest = true
+        }
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            PlumeMotion.perform(PlumeMotion.hover, reduceMotion: reduceMotion) {
+                didCopyDigest = false
+            }
         }
     }
 

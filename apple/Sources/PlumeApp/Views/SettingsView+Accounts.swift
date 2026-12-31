@@ -11,6 +11,7 @@ struct AccountsSettingsTab: View {
     @State private var pendingDeleteAccount: AccountInfo? = nil
     @State private var deletingAccountIds: Set<String> = []
     @State private var showContactsDirectory: Bool = false
+    @State private var showSignatureStudio: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -91,6 +92,7 @@ struct AccountsSettingsTab: View {
                     }
 
                     ContactsDirectorySettingsCard(store: store, showSheet: $showContactsDirectory)
+                    SignatureStudioSettingsCard(store: store, showSheet: $showSignatureStudio)
                 }
             }
         }
@@ -119,6 +121,10 @@ struct AccountsSettingsTab: View {
         }
         .sheet(isPresented: $showContactsDirectory) {
             ContactsDirectorySheetView(store: store)
+                .plumeThemeScope()
+        }
+        .sheet(isPresented: $showSignatureStudio) {
+            SignatureStudioSheetView(store: store)
                 .plumeThemeScope()
         }
     }

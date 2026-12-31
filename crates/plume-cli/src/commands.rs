@@ -1,4 +1,9 @@
+use crate::agent_cmds::{ScreenerAction, SubscriptionsAction};
+use crate::attachments_cmd::AttachmentsCommandArgs;
+use crate::audit::{AuditFormat, SecurityPolicyAction};
 use crate::batch_and_drafts::{BatchCommandArgs, DraftsAction, resolve_target_timestamp};
+use crate::contacts_cmd::ContactsCommandArgs;
+use crate::otp_cmd::OtpCommandArgs;
 use crate::workflow_cmds::{LabelsAction, RulesAction};
 use clap::{Parser, Subcommand, ValueEnum};
 use plume_core::{
@@ -157,8 +162,8 @@ pub enum CliCommand {
         #[arg(long)]
         dismiss: bool,
     },
-    /// List recently extracted verification codes (OTPs)
-    Otp,
+    /// List, extract, copy, or wait for verification codes (OTPs)
+    Otp(OtpCommandArgs),
     /// Manage temporary disposable email aliases
     Tempmail {
         #[command(subcommand)]
@@ -218,7 +223,7 @@ pub enum CliCommand {
         #[arg(long, default_value = "127.0.0.1:8765")]
         listen: String,
     },
-    /// Batch-export messages to RFC 4155 MBOX or RFC 5322 EML directory
+    /// Batch-export messages to RFC 4155 MBOX, RFC 5322 EML, or Markdown notes
     Export {
         #[arg(long, value_enum)]
         format: ExportFormat,
@@ -238,6 +243,12 @@ pub enum CliCommand {
         unread: bool,
         #[arg(long)]
         limit: Option<usize>,
+        /// Group messages sharing a thread_id into chronological thread notes (--format markdown)
+        #[arg(long)]
+        group_threads: bool,
+        /// Strip trailing quoted reply chains from exported notes (--format markdown)
+        #[arg(long)]
+        strip_quotes: bool,
     },
     /// Inspect and validate local MBOX/EML archives offline
     Archive {
@@ -308,6 +319,61 @@ pub enum CliCommand {
     },
     /// Safely preview and execute batch triage actions on messages
     Batch(BatchCommandArgs),
+    /// Ask a natural-language question over the local mailbox using FTS5 RAG
+    Ask {
+        question: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        window_hours: Option<u32>,
+        #[arg(long)]
+        lang: Option<String>,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long)]
+        vip: bool,
+        #[arg(long)]
+        has_attachment: bool,
+    },
+    /// Screen first-time senders (list pending or record a decision)
+    Screener {
+        #[command(subcommand)]
+        action: ScreenerAction,
+    },
+    /// Inspect and manage newsletter/promotional subscriptions
+    Subscriptions {
+        #[command(subcommand)]
+        action: SubscriptionsAction,
+    },
+    /// Show per-account sync health and offline mutation queue summary
+    Health,
+    /// Generate a local inbox security, phishing & tracker privacy audit report
+    Audit {
+        /// Optional account ID filter
+        #[arg(long)]
+        account: Option<String>,
+        /// Maximum recent unified inbox messages to scan (1..=500)
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        /// Maximum top tracker hosts to include in the report (1..=50)
+        #[arg(long, default_value_t = 8)]
+        top_trackers: usize,
+        /// Human-readable output format when --json is not set
+        #[arg(long, value_enum, default_value_t = AuditFormat::Text)]
+        format: AuditFormat,
+        /// Exit with non-zero status code when high-risk findings are detected
+        #[arg(long)]
+        fail_on_high: bool,
+    },
+    /// Manage local domain trust policies (trusted, suspicious, blocked)
+    Security {
+        #[command(subcommand)]
+        action: SecurityPolicyAction,
+    },
+    /// Manage contacts, VIP senders, sender preferences, and relationship dossiers
+    Contacts(ContactsCommandArgs),
+    /// List, safely download, and export receipt/invoice expense ledgers from attachments
+    Attachments(AttachmentsCommandArgs),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -321,6 +387,8 @@ pub enum McpClientTarget {
 pub enum ExportFormat {
     Mbox,
     Eml,
+    #[value(alias = "md")]
+    Markdown,
 }
 
 #[derive(Debug, Subcommand)]
@@ -599,7 +667,6 @@ pub(crate) fn build_rpc_request_with_now(
                 )?
             }
         }
-        CliCommand::Otp => RpcRequest::new("otp.list", json!({})),
         CliCommand::Tempmail { action } => match action {
             TempMailAction::List => RpcRequest::new("tempmail.list", json!({})),
             TempMailAction::Create {
@@ -677,6 +744,7 @@ pub(crate) fn build_rpc_request_with_now(
             },
         )?,
         CliCommand::Watch { .. }
+        | CliCommand::Otp(_)
         | CliCommand::Auth { .. }
         | CliCommand::Export { .. }
         | CliCommand::Archive { .. }
@@ -689,6 +757,14 @@ pub(crate) fn build_rpc_request_with_now(
         | CliCommand::Rules { .. }
         | CliCommand::Insights { .. }
         | CliCommand::Drafts { .. }
-        | CliCommand::Batch(_) => unreachable!(),
+        | CliCommand::Batch(_)
+        | CliCommand::Ask { .. }
+        | CliCommand::Screener { .. }
+        | CliCommand::Subscriptions { .. }
+        | CliCommand::Health
+        | CliCommand::Audit { .. }
+        | CliCommand::Security { .. }
+        | CliCommand::Contacts(_)
+        | CliCommand::Attachments(_) => unreachable!(),
     })
 }

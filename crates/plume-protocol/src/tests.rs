@@ -562,12 +562,20 @@ fn ai_briefing_and_ask_inbox_params_and_results_roundtrip() {
                     .to_owned(),
                 urgency: BriefingUrgency::High,
                 date_ts: 1_766_999_100,
+                is_read: true,
+                is_starred: true,
+                is_snoozed: false,
+                is_archived: false,
             }],
         }],
     };
     let brief_val = serde_json::to_value(&briefing).unwrap();
     assert_eq!(brief_val["sections"][0]["kind"], "urgent_replies");
     assert_eq!(brief_val["sections"][0]["items"][0]["urgency"], "high");
+    assert_eq!(brief_val["sections"][0]["items"][0]["is_read"], true);
+    assert_eq!(brief_val["sections"][0]["items"][0]["is_starred"], true);
+    assert_eq!(brief_val["sections"][0]["items"][0]["is_snoozed"], false);
+    assert_eq!(brief_val["sections"][0]["items"][0]["is_archived"], false);
     let brief_back: AiDailyBriefingResult = serde_json::from_value(brief_val).unwrap();
     assert_eq!(brief_back, briefing);
 

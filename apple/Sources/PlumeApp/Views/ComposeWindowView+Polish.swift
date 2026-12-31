@@ -5,7 +5,7 @@ import SwiftUI
 extension ComposeWindowView {
     // MARK: - AI Polish Menu & Preview Panel
 
-    var polishMenu: some View {
+    func polishMenu(compact: Bool = false) -> some View {
         let isPolishActive = store.isPolishingDraft || store.polishPreviewVisible
         let isSubtleIdle = !isPolishActive && !hasTranslatableContent
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
@@ -44,7 +44,7 @@ extension ComposeWindowView {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: compact ? 3.5 : 5) {
                 if store.isPolishingDraft && !reduceMotion {
                     ProgressView()
                         .controlSize(.mini)
@@ -54,12 +54,14 @@ extension ComposeWindowView {
                     Image(systemName: "sparkles")
                         .font(.system(size: 11.5, weight: .medium))
                 }
-                Text(store.l("compose.polish.button"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+                if !compact {
+                    Text(store.l("compose.polish.button"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: compact ? 8 : 8.5, weight: .semibold))
                     .foregroundStyle(isPolishActive ? palette.accentAi.opacity(0.85) : palette.inkTertiary)
             }
             .foregroundStyle(
@@ -67,7 +69,7 @@ extension ComposeWindowView {
                     ? palette.accentAi
                     : (isSubtleIdle ? palette.inkSecondary : palette.inkPrimary)
             )
-            .padding(.horizontal, 8.5)
+            .padding(.horizontal, compact ? 7 : 8.5)
             .padding(.vertical, 6)
             .background(
                 pillShape.fill(isPolishActive ? palette.accentAiSoft : palette.surfaceSubtle)
@@ -88,6 +90,7 @@ extension ComposeWindowView {
         .focusEffectDisabled()
         .fixedSize()
         .help(store.l("compose.polish.button_help"))
+        .accessibilityLabel(store.l("compose.polish.button"))
     }
 
     var polishPreviewPanel: some View {

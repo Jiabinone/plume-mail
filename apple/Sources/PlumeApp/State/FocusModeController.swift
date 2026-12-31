@@ -20,6 +20,8 @@ final class FocusModeController {
     private let refreshInterval: Duration
     private(set) var isDemoMode: Bool
     private var hasMutatedDemoState: Bool = false
+    private var hasSeededDemoHeld: Bool = false
+    private var hasSeededDemoHeldFromMessages: Bool = false
     private var refreshTask: Task<Void, Never>?
 
     var config: FocusModeConfig {
@@ -96,13 +98,47 @@ final class FocusModeController {
             hasMutatedDemoState = false
             config = Self.defaultDemoConfig()
             activeSession = nil
-            heldNotifications = Self.defaultDemoHeldNotifications(localeCode: localeCode)
+            if !hasSeededDemoHeld {
+                heldNotifications = Self.defaultDemoHeldNotifications(localeCode: localeCode)
+            }
             hasMutatedDemoState = false
             return
         }
-        if !hasMutatedDemoState {
+        if !hasMutatedDemoState && !hasSeededDemoHeld {
             heldNotifications = Self.defaultDemoHeldNotifications(localeCode: localeCode)
             hasMutatedDemoState = false
+        }
+    }
+
+    /// Seeds realistic `--demo` held notifications strictly in memory (never persisted to `UserDefaults`),
+    /// binding to loaded `MessageSummary` records when available and respecting user clears/mutations.
+    func seedDemoHeldIfNeeded(
+        messages: [MessageSummary],
+        isDemoMode: Bool,
+        localeCode: String = AppLanguage.system.resolveLocaleCode()
+    ) {
+        guard isDemoMode else { return }
+        if !self.isDemoMode {
+            self.isDemoMode = true
+        }
+        guard !hasMutatedDemoState else {
+            hasSeededDemoHeld = true
+            return
+        }
+        let shouldUpgradeFromMessages = !messages.isEmpty && !hasSeededDemoHeldFromMessages
+        let shouldInitialSeed = !hasSeededDemoHeld && heldNotifications.isEmpty
+        guard shouldUpgradeFromMessages || shouldInitialSeed else { return }
+
+        let previousMutated = hasMutatedDemoState
+        heldNotifications = FocusCatchUpEngine.demoHeldNotifications(
+            messages: messages,
+            now: nowProvider(),
+            localeCode: localeCode
+        )
+        hasMutatedDemoState = previousMutated
+        hasSeededDemoHeld = true
+        if !messages.isEmpty {
+            hasSeededDemoHeldFromMessages = true
         }
     }
 
@@ -140,10 +176,18 @@ final class FocusModeController {
     }
 
     func removeHeldNotification(id: String) {
+        hasSeededDemoHeld = true
         heldNotifications.removeAll { $0.id == id }
     }
 
+    func removeHeldNotifications(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        hasSeededDemoHeld = true
+        heldNotifications.removeAll { ids.contains($0.id) }
+    }
+
     func clearHeldNotifications() {
+        hasSeededDemoHeld = true
         heldNotifications = []
     }
 

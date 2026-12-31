@@ -10,13 +10,16 @@ mod labels_and_threads;
 mod messages_and_outbox;
 mod productivity;
 mod rag;
+mod rag_filter_tests;
 mod retention_tests;
 mod rules_apply;
 mod rules_crud_and_preview;
 mod screener_tests;
 mod search;
 mod security_and_privacy;
+mod security_audit_tests;
 mod storage_and_offline_queue;
+mod storage_hogs_tests;
 mod subscriptions;
 mod triage_and_categories;
 

@@ -1,18 +1,39 @@
 #![forbid(unsafe_code)]
 
+pub mod agent_cmds;
 pub mod archive;
+pub mod attachments_cmd;
+mod attachments_receipts;
+pub mod audit;
+mod audit_exec;
+mod audit_render;
+mod audit_rpc;
 pub mod backup;
 pub mod batch_and_drafts;
 mod commands;
+pub mod contacts_cmd;
+mod contacts_format;
 pub mod doctor;
+pub(crate) mod event_stream;
 mod export_backup;
 pub mod mcp;
+pub mod otp_cmd;
 mod rpc_client;
 pub mod watch;
 pub mod workflow_cmds;
 
 #[cfg(test)]
+mod agent_cmds_tests;
+#[cfg(test)]
+mod attachments_cmd_tests;
+#[cfg(test)]
+mod audit_tests;
+#[cfg(test)]
 mod batch_and_drafts_tests;
+#[cfg(test)]
+mod contacts_cmd_tests;
+#[cfg(test)]
+mod otp_cmd_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -20,11 +41,19 @@ mod watch_tests;
 #[cfg(test)]
 mod workflow_cmds_tests;
 
+pub use agent_cmds::{ScreenerAction, ScreenerCliDecision, SubscriptionsAction};
+pub use attachments_cmd::{AttachmentsAction, AttachmentsCommandArgs, ReceiptReportFormat};
+pub use audit::{AuditFormat, DomainPolicyLevelArg, SecurityPolicyAction};
 pub use batch_and_drafts::{BatchAction, BatchArgs, BatchCommandArgs, DraftsAction};
 pub use commands::{
     AiAction, ArchiveAction, CliArgs, CliCommand, ExitCode, ExportFormat, McpClientTarget,
     TempMailAction,
 };
+pub use contacts_cmd::{
+    ContactCategoryArg, ContactDisplayModeArg, ContactEngineArg, ContactsAction,
+    ContactsCommandArgs,
+};
+pub use otp_cmd::OtpCommandArgs;
 pub use workflow_cmds::{LabelsAction, RulesAction};
 
 use commands::build_rpc_request;
@@ -80,6 +109,8 @@ pub async fn run_cli(args: CliArgs) -> i32 {
             query,
             unread,
             limit,
+            group_threads,
+            strip_quotes,
         } => {
             return run_export(
                 &args,
@@ -92,6 +123,8 @@ pub async fn run_cli(args: CliArgs) -> i32 {
                 query.as_deref(),
                 *unread,
                 *limit,
+                *group_threads,
+                *strip_quotes,
             )
             .await;
         }
@@ -134,6 +167,67 @@ pub async fn run_cli(args: CliArgs) -> i32 {
         }
         CliCommand::Batch(batch) => {
             return batch_and_drafts::run_batch(&args, batch).await;
+        }
+        CliCommand::Ask {
+            question,
+            account,
+            window_hours,
+            lang,
+            from,
+            vip,
+            has_attachment,
+        } => {
+            return agent_cmds::run_ask(
+                &args,
+                question,
+                agent_cmds::AskOptions {
+                    account: account.as_deref(),
+                    window_hours: *window_hours,
+                    lang: lang.as_deref(),
+                    from: from.as_deref(),
+                    vip_only: *vip,
+                    has_attachment: *has_attachment,
+                },
+            )
+            .await;
+        }
+        CliCommand::Screener { action } => {
+            return agent_cmds::run_screener(&args, action).await;
+        }
+        CliCommand::Subscriptions { action } => {
+            return agent_cmds::run_subscriptions(&args, action).await;
+        }
+        CliCommand::Health => {
+            return agent_cmds::run_health(&args).await;
+        }
+        CliCommand::Audit {
+            account,
+            limit,
+            top_trackers,
+            format,
+            fail_on_high,
+        } => {
+            return audit::run_audit(
+                &args,
+                account.as_deref(),
+                *limit,
+                *top_trackers,
+                *format,
+                *fail_on_high,
+            )
+            .await;
+        }
+        CliCommand::Security { action } => {
+            return audit::run_security_policy(&args, action).await;
+        }
+        CliCommand::Contacts(opts) => {
+            return contacts_cmd::run_contacts(&args, opts).await;
+        }
+        CliCommand::Attachments(opts) => {
+            return attachments_cmd::run_attachments(&args, opts).await;
+        }
+        CliCommand::Otp(opts) => {
+            return otp_cmd::run_otp(&args, opts).await;
         }
         _ => {}
     }

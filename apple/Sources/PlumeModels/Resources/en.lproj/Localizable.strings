@@ -64,9 +64,6 @@
 "trash.empty_confirm.title" = "Empty Trash?";
 "trash.empty_confirm.message" = "Permanently delete %lld messages in Trash? This action cannot be undone.";
 "trash.empty_confirm.confirm" = "Empty Trash";
-"multiselect.title" = "%lld Messages Selected";
-"multiselect.subtitle" = "Choose a batch action below or press ⌫ to delete.";
-"multiselect.clear" = "Clear Selection";
 "action.unread" = "Unread";
 "action.read" = "Read";
 "action.mark_unread" = "Mark as Unread";
@@ -88,6 +85,7 @@
 "action.reply_all" = "Reply All";
 "action.forward" = "Forward";
 "action.cancel" = "Cancel";
+"action.close" = "Close";
 "action.edit_draft" = "Edit Draft";
 "action.edit_account" = "Edit Account…";
 "action.remove_account" = "Remove Account…";
@@ -343,7 +341,6 @@
 "compose.attach.panel_prompt" = "Attach";
 "compose.attach.drop_hint" = "Drop files to attach";
 "compose.attach.remove_help" = "Remove %@";
-"compose.attach.total_size" = "%lld files · %@";
 "compose.attach.error.too_large" = "Attachments exceed the 25 MB total limit (%@).";
 "compose.attach.error.read_failed" = "Could not read \"%@\": %@";
 "compose.attach.error.upload_failed" = "Failed to upload \"%@\": %@";
@@ -691,8 +688,6 @@
 /* Temp Mail */
 "tempmail.note_placeholder" = "Alias note (e.g. Trial signup)...";
 "tempmail.expires" = "Expires";
-"tempmail.expires_in" = "Expires %@";
-"tempmail.expired" = "Expired";
 "tempmail.creating" = "Creating…";
 "tempmail.ttl_15m" = "15 min";
 "tempmail.ttl_1h" = "1 hour";
@@ -1030,7 +1025,6 @@
 "compose.templates.editor.shortcut_placeholder" = "Shortcut (e.g. ack)";
 "compose.templates.editor.body_placeholder" = "Use {{sender_name}}, {{subject}}, {{date}}, {{my_name}}";
 "compose.templates.editor.save" = "Save";
-"compose.templates.expand_slash" = "Expand /%@ → %@";
 "toast.template_saved" = "Template saved";
 "toast.template_deleted" = "Template deleted";
 

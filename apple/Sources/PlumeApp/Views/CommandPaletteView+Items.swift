@@ -204,6 +204,17 @@ extension CommandPaletteView {
                 store.openBriefingSheet(mode: .briefing)
             },
             PaletteItem(
+                id: "triage-sprint",
+                group: .action,
+                title: TriageSprintL10n.string("sprint.command.title", localeCode: localeCode),
+                subtitle: TriageSprintL10n.string("sprint.command.subtitle", localeCode: localeCode),
+                searchKeywords: "sprint inbox zero speed triage deck cards 冲刺 清零 极速 整理 卡片",
+                icon: "bolt.fill",
+                shortcut: "⇧⌘I"
+            ) {
+                NotificationCenter.default.post(name: .plumeOpenTriageSprint, object: nil)
+            },
+            PaletteItem(
                 id: "ask-inbox",
                 group: .action,
                 title: store.l("palette.ask_inbox.title"),
@@ -634,7 +645,8 @@ extension CommandPaletteView {
                     + rankGroup(remainingSelections, applyMruWhenEmpty: false)
                     + rankGroup(remainingActions, applyMruWhenEmpty: true)
             }
-            return rankGroup(selectionCommands, applyMruWhenEmpty: false)
+            return buildSmartActionItems(query: term, localeCode: localeCode)
+                + rankGroup(selectionCommands, applyMruWhenEmpty: false)
                 + rankGroup(actionCommands, applyMruWhenEmpty: true)
 
         case .labelsAndViews:
@@ -659,7 +671,8 @@ extension CommandPaletteView {
                     + labelAndViewCommands
                     + rankGroup(viewCommands, applyMruWhenEmpty: true)
             }
-            return rankGroup(selectionCommands, applyMruWhenEmpty: false)
+            return buildSmartActionItems(query: term, localeCode: localeCode)
+                + rankGroup(selectionCommands, applyMruWhenEmpty: false)
                 + rankGroup(actionCommands, applyMruWhenEmpty: true)
                 + rankGroup(labelAndViewCommands, applyMruWhenEmpty: false)
                 + rankGroup(viewCommands, applyMruWhenEmpty: true)

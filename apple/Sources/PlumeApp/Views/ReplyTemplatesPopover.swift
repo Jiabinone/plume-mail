@@ -18,11 +18,23 @@ struct ReplyTemplatesPopover: View {
     @State private var isSaving: Bool = false
     @State private var hoveredTemplateId: String? = nil
 
+    private var availableTemplates: [ReplyTemplate] {
+        ComposeSnippetEngine.effectiveTemplates(
+            base: store.replyTemplates,
+            isDemoMode: store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo"),
+            localeCode: store.effectiveLocaleCode
+        )
+    }
+
+    private var userTemplateIds: Set<String> {
+        Set(store.replyTemplates.map(\.id))
+    }
+
     private var filteredTemplates: [ReplyTemplate] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return store.replyTemplates }
+        guard !q.isEmpty else { return availableTemplates }
         let strippedSlash = q.hasPrefix("/") ? String(q.dropFirst()) : q
-        return store.replyTemplates.filter { tpl in
+        return availableTemplates.filter { tpl in
             tpl.title.lowercased().contains(q)
                 || tpl.body.lowercased().contains(q)
                 || (!tpl.shortcut.isEmpty && (
@@ -201,34 +213,36 @@ struct ReplyTemplatesPopover: View {
             .buttonStyle(.plain)
             .focusEffectDisabled()
 
-            HStack(spacing: 2) {
-                Button {
-                    startEditing(tpl)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.inkSecondary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
-                .focusEffectDisabled()
+            if userTemplateIds.contains(tpl.id) {
+                HStack(spacing: 2) {
+                    Button {
+                        startEditing(tpl)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
+                    .focusEffectDisabled()
 
-                Button {
-                    Task { await store.deleteReplyTemplate(id: tpl.id) }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(palette.accentDanger.opacity(0.85))
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                    Button {
+                        Task { await store.deleteReplyTemplate(id: tpl.id) }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.accentDanger.opacity(0.85))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
+                    .focusEffectDisabled()
+                    .help(store.l("action.delete"))
+                    .accessibilityLabel(store.l("action.delete"))
                 }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.90))
-                .focusEffectDisabled()
-                .help(store.l("action.delete"))
-                .accessibilityLabel(store.l("action.delete"))
+                .opacity(isHovered ? 1.0 : 0.45)
             }
-            .opacity(isHovered ? 1.0 : 0.45)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)

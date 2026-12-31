@@ -4,6 +4,7 @@
 //! detects display-name spoofing, Reply-To domain mismatches, Punycode/homograph
 //! domains, and HTML link-text vs destination-domain mismatches.
 
+mod audit;
 mod auth;
 mod links;
 mod policy;
@@ -11,6 +12,10 @@ mod policy;
 #[cfg(test)]
 mod security_tests;
 
+pub use audit::{
+    SecurityAuditFinding, SecurityAuditGrade, SecurityAuditReport, SecurityAuditSeverity,
+    SecurityAuditSummary, compute_audit_score_and_grade,
+};
 pub use auth::{AuthCheckStatus, EmailAuthResults, parse_authentication_results};
 pub use links::{
     is_punycode_or_homograph_host, normalize_email_address, parse_mailbox, registrable_domain,

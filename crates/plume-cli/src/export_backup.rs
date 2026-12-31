@@ -27,12 +27,21 @@ pub(crate) async fn run_export(
     query: Option<&str>,
     unread: bool,
     limit: Option<usize>,
+    group_threads: bool,
+    strip_quotes: bool,
 ) -> i32 {
     if output.is_some() && output_dir.is_some() {
         return emit_cli_error(
             args.json,
             ExitCode::Usage as i32,
             "cannot specify both --output and --output-dir",
+        );
+    }
+    if !matches!(format, ExportFormat::Markdown) && (group_threads || strip_quotes) {
+        return emit_cli_error(
+            args.json,
+            ExitCode::Usage as i32,
+            "--group-threads and --strip-quotes can only be used with --format markdown",
         );
     }
     if matches!(format, ExportFormat::Mbox) && output_dir.is_some() {
@@ -59,6 +68,27 @@ pub(crate) async fn run_export(
         );
     }
 
+    enum MarkdownTarget {
+        File(PathBuf),
+        Dir(PathBuf),
+    }
+
+    let md_target = if matches!(format, ExportFormat::Markdown) {
+        match (output, output_dir) {
+            (Some(p), None) => Some(MarkdownTarget::File(p.clone())),
+            (None, Some(p)) => Some(MarkdownTarget::Dir(p.clone())),
+            _ => {
+                return emit_cli_error(
+                    args.json,
+                    ExitCode::Usage as i32,
+                    "--format markdown requires either --output <file.md> or --output-dir <dir>",
+                );
+            }
+        }
+    } else {
+        None
+    };
+
     let target = match format {
         ExportFormat::Mbox => match output {
             Some(p) => p.clone(),
@@ -80,6 +110,7 @@ pub(crate) async fn run_export(
                 );
             }
         },
+        ExportFormat::Markdown => PathBuf::new(),
     };
 
     let summaries =
@@ -118,6 +149,17 @@ pub(crate) async fn run_export(
     let report = match format {
         ExportFormat::Mbox => archive::export_mbox_file(&details, &target),
         ExportFormat::Eml => archive::export_eml_dir(&details, &target),
+        ExportFormat::Markdown => {
+            let opts = archive::MarkdownExportOptions {
+                group_threads,
+                strip_quotes,
+            };
+            match md_target {
+                Some(MarkdownTarget::File(p)) => archive::export_markdown_file(&details, &p, opts),
+                Some(MarkdownTarget::Dir(p)) => archive::export_markdown_dir(&details, &p, opts),
+                None => unreachable!(),
+            }
+        }
     };
     match report {
         Ok(rep) => emit_cli_output(args.json, &rep, archive::print_export_human),

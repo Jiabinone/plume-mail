@@ -441,6 +441,8 @@ async fn live_demo_daemon_smoke_test_export_inspect_backup_restore() {
         query: None,
         unread: false,
         limit: Some(10),
+        group_threads: false,
+        strip_quotes: false,
     }))
     .await;
     assert_eq!(code, 0);
@@ -461,6 +463,8 @@ async fn live_demo_daemon_smoke_test_export_inspect_backup_restore() {
         query: Some("has:attachment".to_owned()),
         unread: false,
         limit: Some(10),
+        group_threads: false,
+        strip_quotes: false,
     }))
     .await;
     assert_eq!(code, 0);

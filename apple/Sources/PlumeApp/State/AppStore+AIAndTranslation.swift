@@ -553,6 +553,10 @@ extension AppStore {
     // MARK: - Daily Briefing & Ask My Inbox
 
     func openBriefingSheet(mode: BriefingDrawerMode = .briefing) {
+        AskInboxScopeController.shared.configureDemoModeIfNeeded(
+            isDemo: isDemoMode || launchDemoMode,
+            localeCode: effectiveLocaleCode
+        )
         briefingMode = mode
         briefingNeedsAiConfig = false
         askInboxNeedsAiConfig = false
@@ -604,6 +608,13 @@ extension AppStore {
             return
         }
 
+        let scopeController = AskInboxScopeController.shared
+        scopeController.configureDemoModeIfNeeded(
+            isDemo: isDemoMode || launchDemoMode,
+            localeCode: effectiveLocaleCode
+        )
+        let activeScope = scopeController.scope.canonicalized
+
         askInboxQuestion = trimmed
         askInboxLastQuestion = trimmed
         askInboxGeneration &+= 1
@@ -621,12 +632,18 @@ extension AppStore {
             let result = try await client.aiAskInbox(
                 question: trimmed,
                 accountId: nil,
-                locale: effectiveLocaleCode
+                locale: effectiveLocaleCode,
+                windowHours: activeScope.rpcWindowHours,
+                sender: activeScope.rpcSender,
+                vipOnly: activeScope.rpcVipOnly,
+                hasAttachment: activeScope.rpcHasAttachment
             )
             guard generation == askInboxGeneration else { return }
             askInboxResult = result
             askInboxError = nil
             askInboxNeedsAiConfig = false
+            scopeController.lastAppliedScope = activeScope
+            scopeController.recordQuery(question: trimmed, scope: activeScope)
         } catch {
             guard generation == askInboxGeneration else { return }
             let message = error.localizedDescription

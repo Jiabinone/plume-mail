@@ -11,10 +11,13 @@ struct CalendarInviteCardView: View {
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     @State private var showAttendees: Bool = false
     @State private var selectedRsvp: CalendarRsvpStatus? = nil
     @State private var pendingSuspiciousConferenceURL: SuspiciousLinkWarning? = nil
+    @State private var scheduleResult: CalendarScheduleLoadResult? = nil
+    @State private var conflictAssessment: CalendarConflictAssessment? = nil
 
     private var locale: Locale {
         Locale(identifier: store.effectiveLocaleCode)
@@ -144,12 +147,30 @@ struct CalendarInviteCardView: View {
                         .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                 }
 
+                if let scheduleResult {
+                    CalendarConflictStripView(
+                        invite: invite,
+                        assessment: conflictAssessment,
+                        scheduleResult: scheduleResult,
+                        localeCode: store.effectiveLocaleCode,
+                        displayCalendar: conflictDisplayCalendar,
+                        isDemo: isDemoActive,
+                        onRequestPermission: {
+                            Task { await requestCalendarPermissionAndEvaluate() }
+                        },
+                        onConflictReply: openConflictRescheduleReply
+                    )
+                }
+
                 Rectangle()
                     .fill(palette.borderSubtle)
                     .frame(height: 1)
 
                 actionBar
             }
+        }
+        .task(id: conflictReloadKey) {
+            await loadScheduleAndEvaluate()
         }
         .alert(
             store.l("security.link_guard.title"),
@@ -604,6 +625,66 @@ struct CalendarInviteCardView: View {
         } catch {
             store.showActionToast(store.l("calendar.toast.export_failed"))
         }
+    }
+
+    // MARK: - Conflict Radar Integration
+
+    private var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
+
+    private var conflictDisplayCalendar: Calendar {
+        CalendarConflictEngine.preferredDisplayCalendar(for: invite, fallback: .current)
+    }
+
+    private var conflictReloadKey: String {
+        "\(invite.id)|\(isDemoActive)|\(store.effectiveLocaleCode)"
+    }
+
+    @MainActor
+    private func loadScheduleAndEvaluate() async {
+        let cal = conflictDisplayCalendar
+        let result = await CalendarScheduleService.shared.loadDaySchedule(
+            for: invite,
+            calendar: cal,
+            isDemoMode: isDemoActive,
+            localeCode: store.effectiveLocaleCode
+        )
+        applyScheduleResult(result, calendar: cal)
+    }
+
+    @MainActor
+    private func requestCalendarPermissionAndEvaluate() async {
+        let cal = conflictDisplayCalendar
+        let result = await CalendarScheduleService.shared.requestAccessAndLoad(
+            for: invite,
+            calendar: cal,
+            isDemoMode: isDemoActive,
+            localeCode: store.effectiveLocaleCode
+        )
+        applyScheduleResult(result, calendar: cal)
+    }
+
+    private func applyScheduleResult(_ result: CalendarScheduleLoadResult, calendar: Calendar) {
+        scheduleResult = result
+        if case .loaded(let events) = result {
+            conflictAssessment = CalendarConflictEngine.evaluate(
+                invite: invite,
+                dayEvents: events,
+                calendar: calendar
+            )
+        } else {
+            conflictAssessment = nil
+        }
+    }
+
+    private func openConflictRescheduleReply(_ draftBody: String) {
+        store.prepareReply(detail: detail, replyAll: false)
+        if let safeOrganizer = CalendarInviteHelper.singleSafeEmail(invite.organizerEmail) {
+            store.composeState.to = safeOrganizer
+        }
+        store.composeState.body = draftBody + store.composeState.body
+        openWindow(id: "compose")
     }
 }
 

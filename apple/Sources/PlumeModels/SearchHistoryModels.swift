@@ -314,7 +314,8 @@ public struct SavedViewFormDraft: Equatable, Sendable {
         updatedAtTs: Int64 = 0
     ) -> SavedSearch? {
         guard isValid else { return nil }
-        let resolvedIcon = Self.iconOptions.contains(icon) ? icon : "bookmark.fill"
+        let allowedIcons = Set(Self.iconOptions).union(SavedViewStarterPreset.allCases.map(\.icon))
+        let resolvedIcon = allowedIcons.contains(icon) ? icon : "bookmark.fill"
         let resolvedColor = Self.colorOptions.contains(color) ? color : "indigo"
         return SavedSearch(
             id: id,

@@ -212,6 +212,21 @@ struct InboxInsightsSheetView: View {
         } else if let report {
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    InboxInsightsDigestCardView(
+                        report: report,
+                        localeCode: localeCode,
+                        isSenderVip: { store.isSenderVip(address: $0) },
+                        onFilterSender: { drillDown(toQuery: $0.searchFilterQuery) },
+                        onToggleVip: { candidate in
+                            Task {
+                                await store.toggleSenderVip(
+                                    senderAddr: candidate.senderAddr,
+                                    displayName: candidate.displayTitle
+                                )
+                            }
+                        }
+                    )
+
                     kpiGrid(report.overview)
 
                     HStack(alignment: .top, spacing: PlumeMetrics.space3) {
@@ -685,7 +700,11 @@ struct InboxInsightsSheetView: View {
     }
 
     private func drillDown(to sender: TopSenderInsight) {
-        store.searchText = sender.searchFilterQuery
+        drillDown(toQuery: sender.searchFilterQuery)
+    }
+
+    private func drillDown(toQuery query: String) {
+        store.searchText = query
         dismiss()
         Task {
             await store.loadMessages()

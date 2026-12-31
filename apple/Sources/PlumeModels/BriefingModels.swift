@@ -44,6 +44,10 @@ public struct BriefingItem: Codable, Sendable, Equatable, Identifiable {
     public var summary: String
     public var urgency: BriefingUrgency
     public var dateTs: Int64
+    public var isRead: Bool
+    public var isStarred: Bool
+    public var isSnoozed: Bool
+    public var isArchived: Bool
 
     public var id: String { messageId }
 
@@ -57,7 +61,11 @@ public struct BriefingItem: Codable, Sendable, Equatable, Identifiable {
         subject: String,
         summary: String,
         urgency: BriefingUrgency = .normal,
-        dateTs: Int64
+        dateTs: Int64,
+        isRead: Bool = false,
+        isStarred: Bool = false,
+        isSnoozed: Bool = false,
+        isArchived: Bool = false
     ) {
         self.messageId = messageId
         self.senderName = senderName
@@ -65,6 +73,10 @@ public struct BriefingItem: Codable, Sendable, Equatable, Identifiable {
         self.summary = summary
         self.urgency = urgency
         self.dateTs = dateTs
+        self.isRead = isRead
+        self.isStarred = isStarred
+        self.isSnoozed = isSnoozed
+        self.isArchived = isArchived
     }
 
     enum CodingKeys: String, CodingKey {
@@ -74,6 +86,10 @@ public struct BriefingItem: Codable, Sendable, Equatable, Identifiable {
         case summary
         case urgency
         case dateTs = "date_ts"
+        case isRead = "is_read"
+        case isStarred = "is_starred"
+        case isSnoozed = "is_snoozed"
+        case isArchived = "is_archived"
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,6 +100,10 @@ public struct BriefingItem: Codable, Sendable, Equatable, Identifiable {
         self.summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
         self.urgency = try container.decodeIfPresent(BriefingUrgency.self, forKey: .urgency) ?? .normal
         self.dateTs = try container.decodeIfPresent(Int64.self, forKey: .dateTs) ?? 0
+        self.isRead = try container.decodeIfPresent(Bool.self, forKey: .isRead) ?? false
+        self.isStarred = try container.decodeIfPresent(Bool.self, forKey: .isStarred) ?? false
+        self.isSnoozed = try container.decodeIfPresent(Bool.self, forKey: .isSnoozed) ?? false
+        self.isArchived = try container.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
     }
 }
 

@@ -14,6 +14,7 @@ struct AttachmentsHubListView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var showExpenseLedger: Bool = false
 
     private var hasActiveFilter: Bool {
         store.attachmentCategoryFilter != .all
@@ -98,6 +99,9 @@ struct AttachmentsHubListView: View {
             }
             await store.loadAttachments(expectedGeneration: generation)
         }
+        .sheet(isPresented: $showExpenseLedger) {
+            ReceiptExpenseLedgerSheetView(store: store)
+        }
     }
 
     private var hubHeader: some View {
@@ -130,42 +134,46 @@ struct AttachmentsHubListView: View {
                 }
             }
 
-            // Compact search capsule
+            // Compact search capsule + Expense Ledger trigger
             HStack(spacing: PlumeMetrics.space2) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(store.attachmentSearchQuery.isEmpty ? palette.inkTertiary : palette.accentPrimary)
+                HStack(spacing: PlumeMetrics.space2) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(store.attachmentSearchQuery.isEmpty ? palette.inkTertiary : palette.accentPrimary)
 
-                TextField(
-                    store.l("attachments.search.placeholder"),
-                    text: $store.attachmentSearchQuery
-                )
-                .textFieldStyle(.plain)
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkPrimary)
+                    TextField(
+                        store.l("attachments.search.placeholder"),
+                        text: $store.attachmentSearchQuery
+                    )
+                    .textFieldStyle(.plain)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkPrimary)
 
-                if !store.attachmentSearchQuery.isEmpty {
-                    Button {
-                        store.attachmentSearchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkTertiary)
+                    if !store.attachmentSearchQuery.isEmpty {
+                        Button {
+                            store.attachmentSearchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.inkTertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .help(store.l("list.search.clear"))
+                        .accessibilityLabel(store.l("list.search.clear"))
                     }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .help(store.l("list.search.clear"))
-                    .accessibilityLabel(store.l("list.search.clear"))
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(palette.surfaceSubtle)
+                )
+                .overlay(
+                    Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
+                )
+
+                expenseLedgerButton
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                Capsule().fill(palette.surfaceSubtle)
-            )
-            .overlay(
-                Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
-            )
 
             // Wrapping category pills — zero horizontal right-edge clipping
             AttachmentFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -176,6 +184,36 @@ struct AttachmentsHubListView: View {
         }
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
+    }
+
+    private var expenseLedgerButton: some View {
+        Button {
+            showExpenseLedger = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(ReceiptExpenseLedgerL10n.string("ledger.hub.open_button", localeCode: store.effectiveLocaleCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(palette.accentPrimarySoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.22),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help(ReceiptExpenseLedgerL10n.string("ledger.hub.open_help", localeCode: store.effectiveLocaleCode))
     }
 
     private var accountFilterMenu: some View {

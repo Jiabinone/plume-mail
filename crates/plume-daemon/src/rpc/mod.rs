@@ -346,10 +346,15 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         | "storage.stats"
         | "storage.prune_cache"
         | "storage.vacuum"
+        | "storage.space_hogs"
+        | "storage.evict_message_cache"
+        | "storage.scan_duplicates"
+        | "storage.cleanup_duplicates"
         | "security.list_policies"
         | "security.upsert_policy"
         | "security.delete_policy"
-        | "security.privacy_stats" => {
+        | "security.privacy_stats"
+        | "security.audit_inbox" => {
             storage_security::dispatch(state, id, req.method.as_str(), req.params).await
         }
         other => RpcResponse::err(id, ERR_METHOD_NOT_FOUND, format!("unknown method: {other}")),

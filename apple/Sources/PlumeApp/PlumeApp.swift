@@ -395,7 +395,7 @@ struct PlumeMailApp: App {
                 .plumeThemeScope()
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 660, height: 520)
+        .defaultSize(width: 720, height: 560)
 
         Settings {
             SettingsView(store: store)

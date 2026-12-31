@@ -46,6 +46,18 @@ pub struct BriefingItem {
     /// Unix timestamp (seconds) of the originating message.
     #[serde(default)]
     pub date_ts: i64,
+    /// Whether the originating message is marked read in the local store.
+    #[serde(default)]
+    pub is_read: bool,
+    /// Whether the originating message is starred/flagged in the local store.
+    #[serde(default)]
+    pub is_starred: bool,
+    /// Whether the originating message is currently snoozed in the local store.
+    #[serde(default)]
+    pub is_snoozed: bool,
+    /// Whether the originating message is archived in the local store.
+    #[serde(default)]
+    pub is_archived: bool,
 }
 
 /// A themed group of [`BriefingItem`] entries in an [`AiDailyBriefingResult`].
@@ -388,6 +400,9 @@ pub fn sanitize_briefing_result(
                 item.sender_name = cand.sender_name.clone();
                 item.subject = cand.subject.clone();
                 item.date_ts = cand.date_ts;
+                item.is_read = cand.is_read;
+                item.is_starred = cand.is_starred;
+                item.is_snoozed = cand.snooze_until_ts.is_some();
                 if item.summary.trim().is_empty() {
                     let fallback = [
                         cand.snippet.trim(),

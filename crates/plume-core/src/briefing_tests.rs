@@ -58,6 +58,10 @@ fn json_contract_roundtrip_and_defaults() {
     assert_eq!(parsed.sections[0].kind, BriefingSectionKind::UrgentReplies);
     assert_eq!(parsed.sections[0].items[0].urgency, BriefingUrgency::Normal);
     assert_eq!(parsed.sections[0].items[0].date_ts, 0);
+    assert!(!parsed.sections[0].items[0].is_read);
+    assert!(!parsed.sections[0].items[0].is_starred);
+    assert!(!parsed.sections[0].items[0].is_snoozed);
+    assert!(!parsed.sections[0].items[0].is_archived);
     assert_eq!(
         parsed.sections[1].kind,
         BriefingSectionKind::BillsAndDeliveries
@@ -197,6 +201,10 @@ fn sanitize_briefing_result_strips_hallucinations_canonicalizes_and_dedups() {
                         summary: "Please confirm the Q2 quote".to_owned(),
                         urgency: BriefingUrgency::High,
                         date_ts: 123,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                     // Duplicate (same section.kind + message_id) -> must be dropped
                     BriefingItem {
@@ -206,6 +214,10 @@ fn sanitize_briefing_result_strips_hallucinations_canonicalizes_and_dedups() {
                         summary: "Duplicate summary".to_owned(),
                         urgency: BriefingUrgency::Normal,
                         date_ts: 456,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                     // Hallucinated ID -> must be dropped
                     BriefingItem {
@@ -215,6 +227,10 @@ fn sanitize_briefing_result_strips_hallucinations_canonicalizes_and_dedups() {
                         summary: "Hallucinated".to_owned(),
                         urgency: BriefingUrgency::High,
                         date_ts: 789,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                 ],
             },
@@ -229,6 +245,10 @@ fn sanitize_briefing_result_strips_hallucinations_canonicalizes_and_dedups() {
                     summary: "Fake".to_owned(),
                     urgency: BriefingUrgency::Low,
                     date_ts: 0,
+                    is_read: false,
+                    is_starred: false,
+                    is_snoozed: false,
+                    is_archived: false,
                 }],
             },
         ],
@@ -287,6 +307,10 @@ fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and
                     summary: "   ".to_owned(), // fallback -> snippet ("Paid $49.00")
                     urgency: BriefingUrgency::Normal,
                     date_ts: 0,
+                    is_read: false,
+                    is_starred: false,
+                    is_snoozed: false,
+                    is_archived: false,
                 }],
             },
             // Urgent section in between
@@ -301,6 +325,10 @@ fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and
                         summary: "".to_owned(), // fallback -> excerpt
                         urgency: BriefingUrgency::High,
                         date_ts: 0,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                     // Same email already seen in BillsAndDeliveries -> globally deduplicated!
                     BriefingItem {
@@ -310,6 +338,10 @@ fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and
                         summary: "Duplicate across sections".to_owned(),
                         urgency: BriefingUrgency::High,
                         date_ts: 0,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                 ],
             },
@@ -325,6 +357,10 @@ fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and
                         summary: "Package arrived".to_owned(),
                         urgency: BriefingUrgency::Low,
                         date_ts: 0,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                     BriefingItem {
                         message_id: MessageId::new("work:INBOX:21"),
@@ -333,6 +369,10 @@ fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and
                         summary: "  ".to_owned(), // fallback -> subject
                         urgency: BriefingUrgency::Normal,
                         date_ts: 0,
+                        is_read: false,
+                        is_starred: false,
+                        is_snoozed: false,
+                        is_archived: false,
                     },
                 ],
             },
@@ -408,4 +448,82 @@ fn sanitize_ask_citations_preserves_order_dedups_and_strips_hallucinations() {
     assert_eq!(out[0].date_ts, 200);
     assert_eq!(out[1].message_id, MessageId::new("m1"));
     assert_eq!(out[1].sender_name, "Alice");
+}
+
+#[test]
+fn sanitize_briefing_result_grounds_state_flags_from_candidates_and_preserves_archived() {
+    let mut read_snoozed = sample_candidate(
+        "work:INBOX:30",
+        "Alice",
+        "Project Kickoff",
+        "Let us meet tomorrow.",
+        1_740_270_000,
+    );
+    read_snoozed.is_read = true;
+    read_snoozed.is_starred = false;
+    read_snoozed.snooze_until_ts = Some(1_740_356_400);
+
+    let mut starred_unread = sample_candidate(
+        "work:INBOX:31",
+        "Bob",
+        "Design Sign-Off",
+        "Please star for review.",
+        1_740_280_000,
+    );
+    starred_unread.is_read = false;
+    starred_unread.is_starred = true;
+    starred_unread.snooze_until_ts = None;
+
+    let raw = AiDailyBriefingResult {
+        headline: "Morning briefing".to_owned(),
+        generated_at_ts: 1_740_300_000,
+        window_hours: 48,
+        analyzed_count: 2,
+        sections: vec![BriefingSection {
+            kind: BriefingSectionKind::FollowUps,
+            title: "Follow-Ups".to_owned(),
+            items: vec![
+                // AI draft had inverted read/starred/snoozed flags -> must be overwritten by candidate
+                BriefingItem {
+                    message_id: MessageId::new("work:INBOX:30"),
+                    sender_name: String::new(),
+                    subject: String::new(),
+                    summary: "Snoozed until tomorrow".to_owned(),
+                    urgency: BriefingUrgency::Normal,
+                    date_ts: 0,
+                    is_read: false,
+                    is_starred: true,
+                    is_snoozed: false,
+                    is_archived: false,
+                },
+                BriefingItem {
+                    message_id: MessageId::new("work:INBOX:31"),
+                    sender_name: String::new(),
+                    subject: String::new(),
+                    summary: "Needs review".to_owned(),
+                    urgency: BriefingUrgency::High,
+                    date_ts: 0,
+                    is_read: true,
+                    is_starred: false,
+                    is_snoozed: true,
+                    is_archived: true,
+                },
+            ],
+        }],
+    };
+
+    let sanitized = sanitize_briefing_result(raw, &[read_snoozed, starred_unread]);
+    assert_eq!(sanitized.sections.len(), 1);
+    let items = &sanitized.sections[0].items;
+    assert_eq!(items.len(), 2);
+
+    assert!(items[0].is_read);
+    assert!(!items[0].is_starred);
+    assert!(items[0].is_snoozed);
+    assert!(!items[0].is_archived);
+
+    assert!(!items[1].is_read);
+    assert!(items[1].is_starred);
+    assert!(!items[1].is_snoozed);
+    assert!(items[1].is_archived);
 }

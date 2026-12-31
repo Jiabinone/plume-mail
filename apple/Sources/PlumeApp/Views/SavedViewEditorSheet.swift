@@ -43,6 +43,14 @@ struct SavedViewEditorSheet: View {
         !originalSavedSearch.id.isEmpty
     }
 
+    private var matchPreview: SavedViewMatchPreview {
+        SavedViewQueryBuilderEngine.evaluateLocalMatches(
+            query: draft.parsedQuery,
+            messages: store.messages,
+            sampleLimit: 2
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             sheetHeader
@@ -51,20 +59,33 @@ struct SavedViewEditorSheet: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
-            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                nameSection
-                querySection
-                livePreviewSection
-                iconPickerSection
-                colorPickerSection
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    nameSection
+                    SavedViewQueryBuilderView(
+                        draft: $draft,
+                        localeCode: localeCode,
+                        selectedTint: selectedTint
+                    )
+                    querySection
+                    livePreviewSection
+                    SavedViewMatchPreviewBanner(
+                        preview: matchPreview,
+                        localeCode: localeCode,
+                        selectedTint: selectedTint
+                    )
+                    iconPickerSection
+                    colorPickerSection
 
-                if showValidationHint && !draft.isValid {
-                    Text(SearchHistoryL10n.string("saved_views.editor.validation_empty", localeCode: localeCode))
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.accentDanger)
+                    if showValidationHint && !draft.isValid {
+                        Text(SearchHistoryL10n.string("saved_views.editor.validation_empty", localeCode: localeCode))
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.accentDanger)
+                    }
                 }
+                .padding(PlumeMetrics.space4)
             }
-            .padding(PlumeMetrics.space4)
+            .frame(maxHeight: 580)
 
             Rectangle()
                 .fill(palette.borderSubtle)
@@ -72,7 +93,7 @@ struct SavedViewEditorSheet: View {
 
             sheetFooter
         }
-        .frame(width: 404)
+        .frame(width: 468)
         .background(palette.canvasDetail)
     }
 
@@ -185,7 +206,7 @@ struct SavedViewEditorSheet: View {
                 } else {
                     PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
                         ForEach(chips) { chip in
-                            readOnlyPreviewChip(chip)
+                            removablePreviewChip(chip)
                         }
                         if !terms.isEmpty {
                             keywordPreviewPill(terms.joined(separator: " "))
@@ -206,7 +227,7 @@ struct SavedViewEditorSheet: View {
         }
     }
 
-    private func readOnlyPreviewChip(_ chip: SearchFilterChip) -> some View {
+    private func removablePreviewChip(_ chip: SearchFilterChip) -> some View {
         let accountName = chip.kind == .account ? store.accountDisplayName(forSearchToken: chip.value) : nil
         let label = chip.localizedLabel(localeCode: localeCode, accountDisplayName: accountName)
         let accent = chip.kind == .muted ? palette.accentWarning : selectedTint
@@ -220,8 +241,25 @@ struct SavedViewEditorSheet: View {
                 .fontWeight(.medium)
                 .foregroundStyle(palette.inkPrimary)
                 .lineLimit(1)
+
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    draft.query = SavedViewQueryBuilderEngine.removeChip(chip, from: draft.query)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 14, height: 14)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .focusEffectDisabled()
+            .help(SavedViewQueryBuilderL10n.string("builder.chip.remove_help", localeCode: localeCode))
+            .accessibilityLabel(SavedViewQueryBuilderL10n.string("builder.chip.remove_help", localeCode: localeCode))
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 5)
         .padding(.vertical, 3)
         .background(
             Capsule().fill(
@@ -259,10 +297,10 @@ struct SavedViewEditorSheet: View {
                 .foregroundStyle(palette.inkTertiary)
 
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8),
+                columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5),
                 spacing: 6
             ) {
-                ForEach(SavedViewFormDraft.iconOptions, id: \.self) { iconName in
+                ForEach(SavedViewQueryBuilderEngine.editorIconOptions, id: \.self) { iconName in
                     let isPicked = draft.icon == iconName
                     Button {
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {

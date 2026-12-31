@@ -8,6 +8,7 @@ struct ComposeMarkdownPreviewView: View {
     let localeCode: String
 
     @Environment(\.plumePalette) private var palette
+    @State private var isWebViewReady: Bool = false
 
     private var isBodyEmpty: Bool {
         markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -63,18 +64,143 @@ struct ComposeMarkdownPreviewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvasDetail)
             } else {
-                SandboxedMarkdownWebView(markdown: markdown, isDark: palette.isDark)
+                ZStack(alignment: .topLeading) {
+                    if !isWebViewReady {
+                        InstantNativeMarkdownPreview(markdown: markdown)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .background(palette.canvasDetail)
+                    }
+
+                    SandboxedMarkdownWebView(
+                        markdown: markdown,
+                        isDark: palette.isDark,
+                        onDidFinishLoad: {
+                            if !isWebViewReady {
+                                isWebViewReady = true
+                            }
+                        }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(palette.canvasDetail)
+                    .opacity(isWebViewReady ? 1 : 0)
+                }
             }
         }
         .background(palette.canvasDetail)
+        .onChange(of: isBodyEmpty) { _, empty in
+            if empty {
+                isWebViewReady = false
+            }
+        }
+        .onChange(of: palette.isDark) { _, _ in
+            isWebViewReady = false
+        }
+    }
+}
+
+/// Immediate pure-SwiftUI preview shown during WKWebView cold-start or background
+/// window creation so the split preview pane never flashes blank.
+private struct InstantNativeMarkdownPreview: View {
+    let markdown: String
+
+    @Environment(\.plumePalette) private var palette
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(ComposeMarkdownPreviewParser.parse(markdown)) { block in
+                    blockView(block)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
+        }
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: ComposeMarkdownPreviewBlock) -> some View {
+        switch block {
+        case .heading(_, let level, let text):
+            let size: CGFloat = level == 1 ? 19.5 : (level == 2 ? 16.5 : 14.5)
+            inlineText(text)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(palette.inkPrimary)
+        case .paragraph(_, let text):
+            inlineText(text)
+                .font(.system(size: 13.5))
+                .lineSpacing(4)
+                .foregroundStyle(palette.inkPrimary)
+        case .listItem(_, let marker, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(marker)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                inlineText(text)
+                    .font(.system(size: 13.5))
+                    .lineSpacing(3.5)
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            .padding(.leading, 6)
+        case .blockquote(_, let text):
+            inlineText(text)
+                .font(.system(size: 13.5))
+                .lineSpacing(3.5)
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.surfaceSubtle)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(palette.accentPrimary.opacity(palette.isDark ? 0.55 : 0.40))
+                        .frame(width: 3)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        case .codeBlock(_, let language, let code):
+            VStack(alignment: .leading, spacing: 6) {
+                if let language, !language.isEmpty {
+                    Text(language)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkTertiary)
+                }
+                Text(code)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(palette.inkPrimary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surfaceSubtle)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(palette.borderSubtle, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .horizontalRule:
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+        }
+    }
+
+    private func inlineText(_ raw: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: raw,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attributed)
+        }
+        return Text(raw)
     }
 }
 
 private struct SandboxedMarkdownWebView: NSViewRepresentable {
     let markdown: String
     let isDark: Bool
+    let onDidFinishLoad: @MainActor () -> Void
 
     private static let blockRemoteRuleJSON = """
     [{
@@ -86,8 +212,11 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
     @MainActor
     private static var cachedBlockRemoteRuleList: WKContentRuleList? = nil
 
+    @MainActor
+    private static var isCompilingRuleList: Bool = false
+
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(onDidFinishLoad: onDidFinishLoad)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -99,13 +228,19 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
 
+        context.coordinator.onDidFinishLoad = onDidFinishLoad
+        context.coordinator.webView = webView
+        context.coordinator.startObservingActivation()
         context.coordinator.lastMarkdown = markdown
         context.coordinator.lastIsDark = isDark
-        loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator)
+        loadHTMLImmediately(into: webView, coordinator: context.coordinator)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onDidFinishLoad = onDidFinishLoad
+        context.coordinator.webView = webView
+        context.coordinator.notifyReadyIfVisibleAndActive()
         let markdownChanged = context.coordinator.lastMarkdown != markdown
         let themeChanged = context.coordinator.lastIsDark != isDark
         guard markdownChanged || themeChanged else { return }
@@ -113,10 +248,10 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
         context.coordinator.lastMarkdown = markdown
         context.coordinator.lastIsDark = isDark
 
-        if themeChanged || Self.cachedBlockRemoteRuleList == nil {
+        if themeChanged {
             context.coordinator.debounceTask?.cancel()
             context.coordinator.debounceTask = nil
-            loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator)
+            loadHTMLImmediately(into: webView, coordinator: context.coordinator)
             return
         }
 
@@ -142,53 +277,113 @@ private struct SandboxedMarkdownWebView: NSViewRepresentable {
     static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
         coordinator.debounceTask?.cancel()
         coordinator.debounceTask = nil
-        coordinator.loadGeneration += 1
+        coordinator.stopObservingActivation()
+        coordinator.webView = nil
         nsView.navigationDelegate = nil
     }
 
     @MainActor
-    private func loadContentAfterApplyingRules(into webView: WKWebView, coordinator: Coordinator) {
-        coordinator.loadGeneration += 1
-        let generation = coordinator.loadGeneration
+    private func loadHTMLImmediately(into webView: WKWebView, coordinator: Coordinator) {
+        attachOrPrewarmRemoteBlockingRules(on: webView)
         let html = MarkdownEmailRenderer.renderPreviewHTML(markdown: markdown, isDark: isDark)
-
-        applyRemoteBlockingRules(to: webView) {
-            guard coordinator.loadGeneration == generation else { return }
-            webView.loadHTMLString(html, baseURL: nil)
-        }
+        webView.loadHTMLString(html, baseURL: nil)
     }
 
     @MainActor
-    private func applyRemoteBlockingRules(to webView: WKWebView, completion: @escaping @MainActor () -> Void) {
+    private func attachOrPrewarmRemoteBlockingRules(on webView: WKWebView) {
         let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
         if let cached = Self.cachedBlockRemoteRuleList {
+            controller.removeAllContentRuleLists()
             controller.add(cached)
-            completion()
             return
         }
+        guard !Self.isCompilingRuleList else { return }
+        Self.isCompilingRuleList = true
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "plume.compose.preview.block.remote",
             encodedContentRuleList: Self.blockRemoteRuleJSON
-        ) { list, _ in
+        ) { [weak webView] list, _ in
             Task { @MainActor in
+                Self.isCompilingRuleList = false
                 if let list {
                     Self.cachedBlockRemoteRuleList = list
-                    controller.add(list)
+                    if let webView {
+                        webView.configuration.userContentController.removeAllContentRuleLists()
+                        webView.configuration.userContentController.add(list)
+                    }
                 }
-                completion()
             }
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var onDidFinishLoad: @MainActor () -> Void
         var lastMarkdown: String = ""
         var lastIsDark: Bool = false
-        var loadGeneration: Int = 0
         var debounceTask: Task<Void, Never>? = nil
+        weak var webView: WKWebView?
+        private var hasFinishedNavigation: Bool = false
+        private var hasReportedReady: Bool = false
+        private var activationTask: Task<Void, Never>? = nil
+
+        init(onDidFinishLoad: @escaping @MainActor () -> Void) {
+            self.onDidFinishLoad = onDidFinishLoad
+        }
 
         deinit {
             debounceTask?.cancel()
+            activationTask?.cancel()
+        }
+
+        @MainActor
+        func startObservingActivation() {
+            guard activationTask == nil else { return }
+            activationTask = Task { @MainActor [weak self] in
+                for await _ in NotificationCenter.default.notifications(
+                    named: NSApplication.didBecomeActiveNotification
+                ) {
+                    guard !Task.isCancelled, let self else { break }
+                    if let webView = self.webView {
+                        webView.setNeedsDisplay(webView.bounds)
+                    }
+                    self.notifyReadyIfVisibleAndActive()
+                }
+            }
+        }
+
+        @MainActor
+        func stopObservingActivation() {
+            activationTask?.cancel()
+            activationTask = nil
+        }
+
+        @MainActor
+        func notifyReadyIfVisibleAndActive() {
+            guard hasFinishedNavigation,
+                  !hasReportedReady,
+                  NSApp.isActive,
+                  let webView,
+                  webView.bounds.width > 1,
+                  webView.bounds.height > 1,
+                  let window = webView.window,
+                  window.isVisible,
+                  window.occlusionState.contains(.visible) else {
+                return
+            }
+            hasReportedReady = true
+            onDidFinishLoad()
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hasFinishedNavigation = true
+                self.notifyReadyIfVisibleAndActive()
+                if !self.hasReportedReady && NSApp.isActive {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    self.notifyReadyIfVisibleAndActive()
+                }
+            }
         }
 
         func webView(

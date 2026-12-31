@@ -64,9 +64,6 @@
 "trash.empty_confirm.title" = "确定清空废纸篓？";
 "trash.empty_confirm.message" = "将永久删除废纸篓中的 %lld 封邮件，此操作不可撤销。";
 "trash.empty_confirm.confirm" = "永久清空";
-"multiselect.title" = "已选择 %lld 封邮件";
-"multiselect.subtitle" = "可直接点击下方批量操作，或按 ⌫ 一键删除。";
-"multiselect.clear" = "取消选择";
 "action.unread" = "未读";
 "action.read" = "已读";
 "action.mark_unread" = "标为未读";
@@ -88,6 +85,7 @@
 "action.reply_all" = "回复全部";
 "action.forward" = "转发";
 "action.cancel" = "取消";
+"action.close" = "关闭";
 "action.edit_draft" = "继续编辑草稿";
 "action.edit_account" = "编辑账户…";
 "action.remove_account" = "移除账户…";
@@ -343,7 +341,6 @@
 "compose.attach.panel_prompt" = "添加附件";
 "compose.attach.drop_hint" = "松开即可添加附件";
 "compose.attach.remove_help" = "移除 %@";
-"compose.attach.total_size" = "共 %lld 个附件 · %@";
 "compose.attach.error.too_large" = "附件总大小超过 25 MB 限制（%@）。";
 "compose.attach.error.read_failed" = "无法读取「%@」：%@";
 "compose.attach.error.upload_failed" = "上传「%@」失败：%@";
@@ -691,8 +688,6 @@
 /* Temp Mail */
 "tempmail.note_placeholder" = "别名备注（如：试用注册）...";
 "tempmail.expires" = "有效期";
-"tempmail.expires_in" = "%@后过期";
-"tempmail.expired" = "已过期";
 "tempmail.creating" = "正在生成…";
 "tempmail.ttl_15m" = "15 分钟";
 "tempmail.ttl_1h" = "1 小时";
@@ -1030,7 +1025,6 @@
 "compose.templates.editor.shortcut_placeholder" = "快捷词（如 ack）";
 "compose.templates.editor.body_placeholder" = "支持 {{sender_name}}、{{subject}}、{{date}}、{{my_name}}";
 "compose.templates.editor.save" = "保存";
-"compose.templates.expand_slash" = "展开 /%@ → %@";
 "toast.template_saved" = "模板已保存";
 "toast.template_deleted" = "模板已删除";
 

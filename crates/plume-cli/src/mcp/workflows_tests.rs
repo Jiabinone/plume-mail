@@ -79,7 +79,11 @@ async fn prompts_list_and_get_cover_valid_and_invalid_cases() {
             "morning_briefing",
             "inbox_zero_triage",
             "draft_reply",
-            "extract_action_items"
+            "extract_action_items",
+            "receipts_expense_digest",
+            "security_privacy_review",
+            "sender_briefing",
+            "automation_maintenance_audit"
         ]
     );
 

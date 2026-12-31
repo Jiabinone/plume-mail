@@ -2780,11 +2780,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 replay_offline_mutation_batch(state, items).await;
 
                 if !overflow.is_empty() {
-                    let bg_state = Arc::clone(state);
-                    tokio::spawn(async move {
-                        replay_offline_mutation_batch(&bg_state, overflow).await;
-                        emit_offline_queue_updated(&bg_state).await;
-                    });
+                    drop(spawn_overflow_offline_mutation_replay(
+                        Arc::clone(state),
+                        overflow,
+                    ));
                 }
 
                 match state.store.list_offline_mutations().await {
@@ -8354,11 +8353,42 @@ pub(crate) async fn emit_offline_queue_updated(state: &Arc<DaemonState>) {
     }
 }
 
+fn spawn_overflow_offline_mutation_replay(
+    bg_state: Arc<DaemonState>,
+    overflow: Vec<plume_core::OfflineMutationItem>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut shutdown_rx = bg_state.shutdown_tx.subscribe();
+        if *shutdown_rx.borrow() {
+            return;
+        }
+        let _queue_guard = tokio::select! {
+            biased;
+            _ = shutdown_rx.wait_for(|&stopped| stopped) => {
+                tracing::debug!("cancelling overflow offline mutation replay before lock acquisition due to daemon shutdown");
+                return;
+            }
+            guard = bg_state.offline_queue_lock.lock() => guard,
+        };
+        if *bg_state.shutdown_tx.borrow() {
+            return;
+        }
+        replay_offline_mutation_batch(&bg_state, overflow).await;
+        if !*bg_state.shutdown_tx.borrow() {
+            emit_offline_queue_updated(&bg_state).await;
+        }
+    })
+}
+
 async fn replay_offline_mutation_batch(
     state: &Arc<DaemonState>,
     items: Vec<plume_core::OfflineMutationItem>,
 ) {
     for item in items {
+        if *state.shutdown_tx.borrow() {
+            tracing::debug!("stopping offline mutation batch replay due to daemon shutdown");
+            break;
+        }
         let step_now = time::OffsetDateTime::now_utc().unix_timestamp();
         let claimed = match state
             .store
@@ -8821,6 +8851,140 @@ mod offline_queue_tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn offline_queue_retry_now_overflow_serializes_under_lock_and_stops_on_shutdown() {
+        let (state, dir) = build_state(false).await;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+        // Enqueue 5 overflow items directly to test lock serialization and shutdown cancellation
+        let mut overflow_items = Vec::new();
+        for idx in 1..=5u32 {
+            let item = state
+                .store
+                .enqueue_offline_mutation(
+                    EnqueueOfflineMutationInput::new(
+                        AccountId::new("work"),
+                        MessageId::new(format!("work:INBOX:{}", 800 + idx)),
+                        FolderPath::new("INBOX"),
+                        MessageUid(800 + idx),
+                        format!("Overflow item {idx}"),
+                        OfflineMutationPayload::SetFlags {
+                            read: Some(true),
+                            starred: None,
+                        },
+                        Some("offline".to_owned()),
+                    ),
+                    now - 60,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            overflow_items.push(item);
+        }
+
+        let overflow_ids: HashSet<String> = overflow_items.iter().map(|m| m.id.clone()).collect();
+
+        // 1. Hold offline_queue_lock and launch overflow replay: it must wait on the lock
+        let lock_guard = state.offline_queue_lock.lock().await;
+        let handle = spawn_overflow_offline_mutation_replay(Arc::clone(&state), overflow_items.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let snap_while_locked = state.store.list_offline_mutations().await.unwrap();
+        assert!(
+            snap_while_locked
+                .items
+                .iter()
+                .filter(|m| overflow_ids.contains(&m.id))
+                .all(|m| m.attempts == 0),
+            "overflow replay must not run while offline_queue_lock is held"
+        );
+
+        // 2. Signal daemon shutdown while lock is still held: overflow task must cancel cleanly
+        let _ = state.shutdown_tx.send(true);
+        tokio::time::timeout(std::time::Duration::from_secs(1), handle)
+            .await
+            .expect("overflow replay must exit promptly on daemon shutdown")
+            .expect("overflow task should not panic");
+        drop(lock_guard);
+
+        let snap_after_shutdown = state.store.list_offline_mutations().await.unwrap();
+        assert!(
+            snap_after_shutdown
+                .items
+                .iter()
+                .filter(|m| overflow_ids.contains(&m.id))
+                .all(|m| m.attempts == 0),
+            "cancelled overflow replay must not attempt any items after shutdown"
+        );
+
+        // 3. Direct batch replay also stops immediately when shutdown is active
+        replay_offline_mutation_batch(&state, overflow_items).await;
+        let snap_after_direct = state.store.list_offline_mutations().await.unwrap();
+        assert!(
+            snap_after_direct
+                .items
+                .iter()
+                .filter(|m| overflow_ids.contains(&m.id))
+                .all(|m| m.attempts == 0),
+            "replay_offline_mutation_batch must stop immediately when shutdown_tx is true"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 4. End-to-end: on a live daemon with >20 items, retry_now processes inline + overflow
+        let (live_state, live_dir) = build_state(false).await;
+        let mut live_ids = HashSet::new();
+        for idx in 1..=23u32 {
+            let item = live_state
+                .store
+                .enqueue_offline_mutation(
+                    EnqueueOfflineMutationInput::new(
+                        AccountId::new("work"),
+                        MessageId::new(format!("work:INBOX:{}", 900 + idx)),
+                        FolderPath::new("INBOX"),
+                        MessageUid(900 + idx),
+                        format!("Batch item {idx}"),
+                        OfflineMutationPayload::SetFlags {
+                            read: Some(true),
+                            starred: None,
+                        },
+                        Some("offline".to_owned()),
+                    ),
+                    now - 60,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            live_ids.insert(item.id);
+        }
+        let resp = dispatch_rpc(
+            &live_state,
+            RpcRequest::new("offline_queue.retry_now", json!({})),
+        )
+        .await;
+        assert!(resp.error.is_none());
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let snap = live_state.store.list_offline_mutations().await.unwrap();
+            let tracked: Vec<_> = snap
+                .items
+                .iter()
+                .filter(|m| live_ids.contains(&m.id))
+                .collect();
+            if tracked.len() == 23 && tracked.iter().all(|m| m.attempts >= 1) {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "expected all 23 inline+overflow items to be replayed"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        let _ = std::fs::remove_dir_all(&live_dir);
     }
 
     #[tokio::test]

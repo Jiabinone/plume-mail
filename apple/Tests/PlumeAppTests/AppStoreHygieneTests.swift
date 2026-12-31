@@ -658,4 +658,116 @@ struct AppStoreHygieneTests {
         #expect(store.triageUndoStack.peek?.items.map(\.accountId) == ["acct-keep"])
         #expect(store.activeTriageUndoEntry == nil)
     }
+
+    @Test @MainActor func disconnectDuringInFlightDiagnosticsDiscardsStaleSuccessAndErrors() async throws {
+        let successServer = try ConcurrentRpcServer(label: "diag-disc-ok") { method, _, reqId in
+            Thread.sleep(forTimeInterval: 0.18)
+            switch method {
+            case "sync.health":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"accounts\":[],\"total_accounts\":0,\"healthy_count\":0,\"degraded_count\":0,\"error_count\":0}}".utf8)
+            case "storage.stats":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"db_bytes\":1024,\"attachment_cache_bytes\":0,\"ai_cache_bytes\":0,\"total_bytes\":1024,\"accounts\":[]}}".utf8)
+            case "offline_queue.list":
+                return Data("{\"id\":\"\(reqId)\",\"result\":{\"pending_count\":1,\"failed_count\":0,\"items\":[{\"id\":\"m-diag\",\"account_id\":\"acct-1\",\"message_id\":\"acct-1:INBOX:1\",\"folder_path\":\"INBOX\",\"uid\":1,\"subject\":\"Stale\",\"kind\":\"set_flags\",\"payload\":{\"type\":\"set_flags\",\"read\":true,\"starred\":null},\"status\":\"pending\",\"attempts\":0,\"max_attempts\":5,\"next_retry_ts\":1767000100,\"last_error\":null,\"created_at_ts\":1767000000,\"updated_at_ts\":1767000000}]}}".utf8)
+            default:
+                return Data("{\"id\":\"\(reqId)\",\"result\":{}}".utf8)
+            }
+        }
+        defer { successServer.stop() }
+
+        let store = await makeTestStore(socketPath: successServer.socketPath)
+        let okTask = Task { @MainActor in
+            await store.refreshDiagnostics()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        store.disconnect()
+        await okTask.value
+
+        #expect(store.syncHealthReport == nil)
+        #expect(store.storageBreakdown == nil)
+        #expect(store.diagnosticsError == nil)
+        #expect(store.offlineQueue == .empty)
+        #expect(store.offlineQueueError == nil)
+
+        let encoder = JSONEncoder()
+        let errorServer = try ConcurrentRpcServer(label: "diag-disc-err") { method, _, reqId in
+            Thread.sleep(forTimeInterval: 0.18)
+            return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -32000, message: "boom \(method)")))) ?? Data()
+        }
+        defer { errorServer.stop() }
+
+        let errStore = await makeTestStore(socketPath: errorServer.socketPath)
+        let errTask = Task { @MainActor in
+            await errStore.refreshDiagnostics()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        errStore.disconnect()
+        await errTask.value
+
+        #expect(errStore.syncHealthReport == nil)
+        #expect(errStore.storageBreakdown == nil)
+        #expect(errStore.diagnosticsError == nil)
+        #expect(errStore.offlineQueue == .empty)
+        #expect(errStore.offlineQueueError == nil)
+    }
+
+    @Test @MainActor func disconnectDuringInFlightOfflineQueueMutationsDiscardsStaleState() async throws {
+        let staleSnapshotJSON = "{\"pending_count\":1,\"failed_count\":0,\"items\":[{\"id\":\"mut-stale\",\"account_id\":\"acct-1\",\"message_id\":\"acct-1:INBOX:2\",\"folder_path\":\"INBOX\",\"uid\":2,\"subject\":\"Stale Mut\",\"kind\":\"set_flags\",\"payload\":{\"type\":\"set_flags\",\"read\":true,\"starred\":null},\"status\":\"pending\",\"attempts\":1,\"max_attempts\":5,\"next_retry_ts\":1767000100,\"last_error\":null,\"created_at_ts\":1767000000,\"updated_at_ts\":1767000000}]}"
+        let successServer = try ConcurrentRpcServer(label: "oq-mut-disc-ok") { _, _, reqId in
+            Thread.sleep(forTimeInterval: 0.18)
+            return Data("{\"id\":\"\(reqId)\",\"result\":\(staleSnapshotJSON)}".utf8)
+        }
+        defer { successServer.stop() }
+
+        // Retry single item + disconnect while in flight
+        let store1 = await makeTestStore(socketPath: successServer.socketPath)
+        let retryOneTask = Task { @MainActor in
+            await store1.retryOfflineMutations(id: "mut-1")
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        store1.disconnect()
+        await retryOneTask.value
+        #expect(store1.offlineQueue == .empty)
+        #expect(store1.offlineQueueError == nil)
+
+        // Retry all + disconnect while in flight
+        let store2 = await makeTestStore(socketPath: successServer.socketPath)
+        let retryAllTask = Task { @MainActor in
+            await store2.retryOfflineMutations(id: nil)
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        store2.disconnect()
+        await retryAllTask.value
+        #expect(store2.offlineQueue == .empty)
+        #expect(store2.offlineQueueError == nil)
+
+        // Discard + disconnect while in flight
+        let store3 = await makeTestStore(socketPath: successServer.socketPath)
+        let discardTask = Task { @MainActor in
+            await store3.discardOfflineMutation(id: "mut-1")
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        store3.disconnect()
+        await discardTask.value
+        #expect(store3.offlineQueue == .empty)
+        #expect(store3.offlineQueueError == nil)
+
+        // Error path + disconnect while in flight
+        let encoder = JSONEncoder()
+        let errorServer = try ConcurrentRpcServer(label: "oq-mut-disc-err") { method, _, reqId in
+            Thread.sleep(forTimeInterval: 0.18)
+            return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -32000, message: "failed \(method)")))) ?? Data()
+        }
+        defer { errorServer.stop() }
+
+        let store4 = await makeTestStore(socketPath: errorServer.socketPath)
+        let errDiscardTask = Task { @MainActor in
+            await store4.discardOfflineMutation(id: "mut-err")
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        store4.disconnect()
+        await errDiscardTask.value
+        #expect(store4.offlineQueue == .empty)
+        #expect(store4.offlineQueueError == nil)
+    }
 }

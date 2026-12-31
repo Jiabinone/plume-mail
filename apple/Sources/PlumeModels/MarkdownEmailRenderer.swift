@@ -712,7 +712,7 @@ public enum MarkdownEmailRenderer: Sendable {
         }
         var result = ""
         var i = text.startIndex
-        var noMoreClosingParen = false
+        var matchingParens: [String.Index: String.Index]? = nil
         var noMoreDoubleAsterisk = false
         var noMoreDoubleTilde = false
         var noMoreSingleAsterisk = false
@@ -752,12 +752,11 @@ public enum MarkdownEmailRenderer: Sendable {
             }
 
             // 3. Link ([label](url)) with strict scheme & attribute validation
-            if allowLinks, !noMoreClosingParen, ch == "[" {
-                let linkAttempt = parseLink(in: text, from: i)
-                if linkAttempt.noClosingParenInRemainder {
-                    noMoreClosingParen = true
+            if allowLinks, ch == "[" {
+                if matchingParens == nil {
+                    matchingParens = buildMatchingParenMap(in: text, from: i)
                 }
-                if let parsedLink = linkAttempt.parsed {
+                if let parsedLink = parseLink(in: text, from: i, matchingParens: matchingParens ?? [:]) {
                     if let safeHref = sanitizedLinkURL(parsedLink.rawURL) {
                         let escapedHref = escapeHTMLAttribute(safeHref)
                         let renderedLabel = renderInline(
@@ -865,17 +864,43 @@ public enum MarkdownEmailRenderer: Sendable {
         return nil
     }
 
-    private static func parseLink(
+    /// Precomputes same-line matching `(` -> `)` indices in a single O(N) pass so `parseLink`
+    /// resolves balanced parentheses in O(1) without quadratic rescanning on unbalanced prefixes.
+    private static func buildMatchingParenMap(
         in text: String,
         from start: String.Index
-    ) -> (parsed: (label: String, rawURL: String, nextIndex: String.Index)?, noClosingParenInRemainder: Bool) {
-        guard text[start] == "[" else { return (nil, false) }
+    ) -> [String.Index: String.Index] {
+        var map: [String.Index: String.Index] = [:]
+        var openStack: [String.Index] = []
+        var idx = start
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "\n" {
+                openStack.removeAll(keepingCapacity: true)
+            } else if ch == "(" {
+                openStack.append(idx)
+            } else if ch == ")" {
+                if let openIdx = openStack.popLast() {
+                    map[openIdx] = idx
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return map
+    }
+
+    private static func parseLink(
+        in text: String,
+        from start: String.Index,
+        matchingParens: [String.Index: String.Index]
+    ) -> (label: String, rawURL: String, nextIndex: String.Index)? {
+        guard text[start] == "[" else { return nil }
         var idx = text.index(after: start)
         var labelClose: String.Index? = nil
         while idx < text.endIndex {
             let ch = text[idx]
             if ch == "\n" || ch == "[" {
-                return (nil, false)
+                return nil
             }
             if ch == "]" {
                 labelClose = idx
@@ -883,32 +908,14 @@ public enum MarkdownEmailRenderer: Sendable {
             }
             idx = text.index(after: idx)
         }
-        guard let closeBracket = labelClose else { return (nil, false) }
+        guard let closeBracket = labelClose else { return nil }
         let afterBracket = text.index(after: closeBracket)
-        guard afterBracket < text.endIndex, text[afterBracket] == "(" else { return (nil, false) }
+        guard afterBracket < text.endIndex, text[afterBracket] == "(" else { return nil }
+        guard let closeParen = matchingParens[afterBracket] else { return nil }
 
-        var urlIdx = text.index(after: afterBracket)
-        var parenDepth = 1
-        var sawClosingParen = false
-        while urlIdx < text.endIndex {
-            let ch = text[urlIdx]
-            if ch == "\n" {
-                return (nil, false)
-            }
-            if ch == "(" {
-                parenDepth += 1
-            } else if ch == ")" {
-                sawClosingParen = true
-                parenDepth -= 1
-                if parenDepth == 0 {
-                    let label = String(text[text.index(after: start)..<closeBracket])
-                    let rawURL = String(text[text.index(after: afterBracket)..<urlIdx])
-                    return ((label: label, rawURL: rawURL, nextIndex: text.index(after: urlIdx)), false)
-                }
-            }
-            urlIdx = text.index(after: urlIdx)
-        }
-        return (nil, !sawClosingParen)
+        let label = String(text[text.index(after: start)..<closeBracket])
+        let rawURL = String(text[text.index(after: afterBracket)..<closeParen])
+        return (label: label, rawURL: rawURL, nextIndex: text.index(after: closeParen))
     }
 
     /// Strictly allows only `http://`, `https://`, and `mailto:` URLs without control characters,

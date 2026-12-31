@@ -89,6 +89,38 @@ public struct TriageUndoEntry: Identifiable, Sendable, Equatable {
         }
     }
 
+    /// Returns the message IDs (preserving entry order) whose unread (`!wasRead`) flag must be
+    /// restored after unmuting threads during undo, scoped strictly to `restoredThreadIds`.
+    public func unreadRestorationIds(forRestoredThreadIds restoredThreadIds: Set<String>) -> [String] {
+        guard !restoredThreadIds.isEmpty else { return [] }
+        let normalizedThreads = Set(
+            restoredThreadIds
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        guard !normalizedThreads.isEmpty else { return [] }
+        return items.compactMap { item in
+            let tid = item.threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !item.wasRead && !tid.isEmpty && normalizedThreads.contains(tid) ? item.messageId : nil
+        }
+    }
+
+    /// Returns the message IDs (preserving entry order) whose `needsReply` flag must be
+    /// restored after unmuting threads during undo, scoped strictly to `restoredThreadIds`.
+    public func needsReplyRestorationIds(forRestoredThreadIds restoredThreadIds: Set<String>) -> [String] {
+        guard !restoredThreadIds.isEmpty else { return [] }
+        let normalizedThreads = Set(
+            restoredThreadIds
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        guard !normalizedThreads.isEmpty else { return [] }
+        return items.compactMap { item in
+            let tid = item.threadId.trimmingCharacters(in: .whitespacesAndNewlines)
+            return item.wasNeedsReply && !tid.isEmpty && normalizedThreads.contains(tid) ? item.messageId : nil
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         kind: TriageUndoActionKind,

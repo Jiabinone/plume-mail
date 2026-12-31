@@ -344,6 +344,64 @@ private func makeIsolatedDefaults(prefix: String) -> (defaults: UserDefaults, su
     #expect(progress.revertTriaged(count: remainingRevert, on: now) == 0)
 }
 
+@Test func mutedThreadUndoFlagRestorationScopesStrictlyToRestoredThreads() {
+    let items = [
+        TriageUndoItemSnapshot(
+            messageId: "m-a1",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: false,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: "thread-A",
+            wasNeedsReply: true
+        ),
+        TriageUndoItemSnapshot(
+            messageId: "m-a2",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: true,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: " thread-A ",
+            wasNeedsReply: true
+        ),
+        TriageUndoItemSnapshot(
+            messageId: "m-b1",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: false,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: "thread-B",
+            wasNeedsReply: true
+        ),
+        TriageUndoItemSnapshot(
+            messageId: "m-empty",
+            accountId: "a1",
+            previousFolder: "INBOX",
+            wasRead: false,
+            wasStarred: false,
+            wasMuted: false,
+            threadId: "   ",
+            wasNeedsReply: true
+        ),
+    ]
+    let entry = TriageUndoEntry(kind: .setMuted(true), items: items)
+
+    // Full restore (both threads succeeded): excludes empty threadId item
+    #expect(entry.unreadRestorationIds(forRestoredThreadIds: ["thread-A", "thread-B"]) == ["m-a1", "m-b1"])
+    #expect(entry.needsReplyRestorationIds(forRestoredThreadIds: ["thread-A", "thread-B"]) == ["m-a1", "m-a2", "m-b1"])
+
+    // Partial restore (only thread-A succeeded, thread-B failed): thread-B flags must NOT be mutated
+    #expect(entry.unreadRestorationIds(forRestoredThreadIds: ["thread-A"]) == ["m-a1"])
+    #expect(entry.needsReplyRestorationIds(forRestoredThreadIds: ["thread-A"]) == ["m-a1", "m-a2"])
+
+    // Failed restore (no threads succeeded): no flags should be restored
+    #expect(entry.unreadRestorationIds(forRestoredThreadIds: []).isEmpty)
+    #expect(entry.needsReplyRestorationIds(forRestoredThreadIds: []).isEmpty)
+}
+
 @Test func triageUndoNeedsReplyRestorationIntentForArchiveDeleteAndMoveSnapshots() {
     let items = [
         TriageUndoItemSnapshot(

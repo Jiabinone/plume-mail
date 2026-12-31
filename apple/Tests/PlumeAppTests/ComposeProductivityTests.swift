@@ -173,6 +173,81 @@ private func makeSummary(
     #expect(persistedMatches.contains(where: { $0.email == "sam.recent@acme.dev" && $0.interactionCount == 2 }))
 }
 
+@Test func demoSessionsIsolateContactAndDraftRecoveryStorageOutsideApplicationSupport() throws {
+    let fakePid: Int32 = 424_242
+    let demoDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("plume-demo-\(fakePid)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: demoDir) }
+
+    // 1. isDemoMode == true without PLUME_HOME -> isolated temp dir, NOT Application Support
+    let contactDemoURL = ContactAutocompleteStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: true,
+        commandLineArguments: ["PlumeApp"],
+        pid: fakePid
+    )
+    let recoveryDemoURL = LocalDraftRecoveryStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: true,
+        commandLineArguments: ["PlumeApp"],
+        pid: fakePid
+    )
+    #expect(contactDemoURL.path == demoDir.appendingPathComponent("compose-contacts.json").path)
+    #expect(recoveryDemoURL.path == demoDir.appendingPathComponent("compose-draft-recovery.json").path)
+    #expect(!contactDemoURL.path.contains("Application Support"))
+    #expect(!recoveryDemoURL.path.contains("Application Support"))
+
+    // 2. --demo CLI flag without PLUME_HOME -> also isolated temp dir
+    let contactFlagURL = ContactAutocompleteStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp", "--demo"],
+        pid: fakePid
+    )
+    let recoveryFlagURL = LocalDraftRecoveryStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp", "--demo"],
+        pid: fakePid
+    )
+    #expect(contactFlagURL.path == contactDemoURL.path)
+    #expect(recoveryFlagURL.path == recoveryDemoURL.path)
+
+    // 3. Non-demo without PLUME_HOME -> production Application Support/PlumeMail
+    let prodContactURL = ContactAutocompleteStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp"],
+        pid: fakePid
+    )
+    let prodRecoveryURL = LocalDraftRecoveryStore.defaultStorageURL(
+        environment: [:],
+        isDemoMode: false,
+        commandLineArguments: ["PlumeApp"],
+        pid: fakePid
+    )
+    #expect(prodContactURL.path.contains("PlumeMail/compose-contacts.json"))
+    #expect(prodRecoveryURL.path.contains("PlumeMail/compose-draft-recovery.json"))
+
+    // 4. Persisting in demo stores writes only inside the per-PID temp dir
+    let demoContacts = ContactAutocompleteStore(storageURL: contactDemoURL)
+    demoContacts.recordSentRecipients(["Demo Contact <demo@example.com>"], now: 1_767_000_000)
+    #expect(FileManager.default.fileExists(atPath: contactDemoURL.path))
+
+    let demoRecovery = LocalDraftRecoveryStore(storageURL: recoveryDemoURL)
+    _ = demoRecovery.saveSnapshot(LocalDraftSnapshot(
+        sessionKey: "demo-sess",
+        accountId: "demo",
+        to: "demo@example.com",
+        cc: "",
+        bcc: "",
+        subject: "Demo",
+        body: "Isolated draft body",
+        updatedAtTs: 1_767_000_000
+    ))
+    #expect(FileManager.default.fileExists(atPath: recoveryDemoURL.path))
+}
+
 // MARK: - LocalDraftRecoveryStore Tests
 
 @Test func draftRecoveryStorePersistsInPlumeHomeSuppressesEmptyAndClearsCleanly() throws {

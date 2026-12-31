@@ -76,11 +76,19 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
     private var ingestedMessageIds: Set<String> = []
 
     public static func defaultStorageURL(
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        isDemoMode: Bool = false,
+        commandLineArguments: [String] = CommandLine.arguments,
+        pid: Int32 = ProcessInfo.processInfo.processIdentifier
     ) -> URL {
         if let rawHome = environment["PLUME_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawHome.isEmpty {
             return URL(fileURLWithPath: rawHome, isDirectory: true)
+                .appendingPathComponent("compose-contacts.json")
+        }
+        if isDemoMode || commandLineArguments.contains("--demo") {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("plume-demo-\(pid)", isDirectory: true)
                 .appendingPathComponent("compose-contacts.json")
         }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

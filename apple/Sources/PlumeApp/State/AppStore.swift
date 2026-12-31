@@ -153,6 +153,7 @@ final class AppStore {
     var syncHealthReport: SyncHealthReport?
     var storageBreakdown: StorageBreakdown?
     var offlineQueue: OfflineQueueSnapshot = .empty
+    private var diagnosticsGeneration: Int = 0
     private var offlineQueueGeneration: Int = 0
     var isLoadingOfflineQueue: Bool = false
     var retryingOfflineMutationIds: Set<String> = []
@@ -1513,10 +1514,13 @@ final class AppStore {
         cancelTransientTimerTasks()
         loadMessagesGeneration += 1
         loadMessageDetailGeneration += 1
+        diagnosticsGeneration += 1
         offlineQueueGeneration += 1
         offlineQueue = .empty
+        offlineQueueError = nil
         syncHealthReport = nil
         storageBreakdown = nil
+        diagnosticsError = nil
         triageUndoStack.clear()
         activeTriageUndoEntry = nil
     }
@@ -1786,20 +1790,31 @@ final class AppStore {
         isLoadingDiagnostics = true
         diagnosticsError = nil
         defer { isLoadingDiagnostics = false }
+        let diagGeneration = diagnosticsGeneration
         let queueGeneration = offlineQueueGeneration
         async let healthTask = client.syncHealth()
         async let statsTask = client.storageStats()
         async let queueTask = client.offlineQueueList()
         var errors: [String] = []
         do {
-            syncHealthReport = try await healthTask
+            let loadedHealth = try await healthTask
+            if diagnosticsGeneration == diagGeneration {
+                syncHealthReport = loadedHealth
+            }
         } catch {
-            errors.append(error.localizedDescription)
+            if diagnosticsGeneration == diagGeneration {
+                errors.append(error.localizedDescription)
+            }
         }
         do {
-            storageBreakdown = try await statsTask
+            let loadedStats = try await statsTask
+            if diagnosticsGeneration == diagGeneration {
+                storageBreakdown = loadedStats
+            }
         } catch {
-            errors.append(error.localizedDescription)
+            if diagnosticsGeneration == diagGeneration {
+                errors.append(error.localizedDescription)
+            }
         }
         do {
             let loadedQueue = try await queueTask
@@ -1808,9 +1823,13 @@ final class AppStore {
                 offlineQueueError = nil
             }
         } catch {
-            offlineQueueError = error.localizedDescription
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueueError = error.localizedDescription
+            }
         }
-        diagnosticsError = errors.isEmpty ? nil : errors.joined(separator: " · ")
+        if diagnosticsGeneration == diagGeneration {
+            diagnosticsError = errors.isEmpty ? nil : errors.joined(separator: " · ")
+        }
     }
 
     // MARK: - Offline Mutation Queue Actions
@@ -1827,7 +1846,9 @@ final class AppStore {
                 offlineQueue = loadedQueue
             }
         } catch {
-            offlineQueueError = error.localizedDescription
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueueError = error.localizedDescription
+            }
         }
     }
 
@@ -1837,23 +1858,33 @@ final class AppStore {
             guard !retryingOfflineMutationIds.contains(id) else { return }
             retryingOfflineMutationIds.insert(id)
             defer { retryingOfflineMutationIds.remove(id) }
+            let queueGeneration = offlineQueueGeneration
             do {
                 let updated = try await client.offlineQueueRetryNow(mutationId: id)
-                offlineQueueGeneration += 1
-                offlineQueue = updated
+                if offlineQueueGeneration == queueGeneration {
+                    offlineQueueGeneration += 1
+                    offlineQueue = updated
+                }
             } catch {
-                offlineQueueError = error.localizedDescription
+                if offlineQueueGeneration == queueGeneration {
+                    offlineQueueError = error.localizedDescription
+                }
             }
         } else {
             guard !isRetryingAllOfflineMutations else { return }
             isRetryingAllOfflineMutations = true
             defer { isRetryingAllOfflineMutations = false }
+            let queueGeneration = offlineQueueGeneration
             do {
                 let updated = try await client.offlineQueueRetryNow(mutationId: nil)
-                offlineQueueGeneration += 1
-                offlineQueue = updated
+                if offlineQueueGeneration == queueGeneration {
+                    offlineQueueGeneration += 1
+                    offlineQueue = updated
+                }
             } catch {
-                offlineQueueError = error.localizedDescription
+                if offlineQueueGeneration == queueGeneration {
+                    offlineQueueError = error.localizedDescription
+                }
             }
         }
     }
@@ -1863,12 +1894,17 @@ final class AppStore {
         discardingOfflineMutationIds.insert(id)
         offlineQueueError = nil
         defer { discardingOfflineMutationIds.remove(id) }
+        let queueGeneration = offlineQueueGeneration
         do {
             let updated = try await client.offlineQueueDiscard(mutationId: id)
-            offlineQueueGeneration += 1
-            offlineQueue = updated
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueueGeneration += 1
+                offlineQueue = updated
+            }
         } catch {
-            offlineQueueError = error.localizedDescription
+            if offlineQueueGeneration == queueGeneration {
+                offlineQueueError = error.localizedDescription
+            }
         }
     }
 
@@ -2615,18 +2651,20 @@ final class AppStore {
 
         case .setMuted(let newMuted):
             var seenThreads: Set<String> = []
+            var restoredThreads: Set<String> = []
             for item in entry.items {
                 let tid = item.threadId.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !tid.isEmpty, seenThreads.insert(tid).inserted else { continue }
                 do {
                     _ = try await client.setThreadMuted(threadId: tid, muted: item.wasMuted)
                     succeededCount += entry.itemCount(forThreadId: tid)
+                    restoredThreads.insert(tid)
                 } catch {
                     errors.append(error.localizedDescription)
                 }
             }
             if newMuted {
-                let restoreUnreadIds = entry.items.filter { !$0.wasRead }.map(\.messageId)
+                let restoreUnreadIds = entry.unreadRestorationIds(forRestoredThreadIds: restoredThreads)
                 if !restoreUnreadIds.isEmpty {
                     do {
                         _ = try await client.batchSetFlags(messageIds: restoreUnreadIds, read: false)
@@ -2634,7 +2672,7 @@ final class AppStore {
                         errors.append(error.localizedDescription)
                     }
                 }
-                let restoreNeedsReplyIds = entry.items.filter(\.wasNeedsReply).map(\.messageId)
+                let restoreNeedsReplyIds = entry.needsReplyRestorationIds(forRestoredThreadIds: restoredThreads)
                 if !restoreNeedsReplyIds.isEmpty {
                     do {
                         _ = try await client.batchSetFlags(messageIds: restoreNeedsReplyIds, needsReply: true)

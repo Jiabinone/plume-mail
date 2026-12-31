@@ -607,6 +607,23 @@ import Testing
     #expect(elapsed < 2.0, "renderInline took \(elapsed)s; expected linear-time execution")
 }
 
+@Test func parseLinkAvoidsQuadraticRescanOnRepeatedUnclosedPrefixesWithTrailingClosingParen() {
+    let repeatedWithTrailingParen = String(repeating: "[a](", count: 8_000) + ")"
+    let repeatedWithTrailingValidLink = String(repeating: "[a](", count: 8_000)
+        + "[ok](https://example.com/wiki/Swift_(lang))"
+
+    let start = Date()
+    let html1 = MarkdownEmailRenderer.renderEmailHTML(markdown: repeatedWithTrailingParen)
+    let html2 = MarkdownEmailRenderer.renderEmailHTML(markdown: repeatedWithTrailingValidLink)
+    let elapsed = Date().timeIntervalSince(start)
+
+    #expect(html1.contains("[a]("))
+    #expect(!html1.contains("<a href="))
+    #expect(html2.contains("<a href=\"https://example.com/wiki/Swift_(lang)\""))
+    #expect(html2.contains(">ok</a>"))
+    #expect(elapsed < 2.0, "parseLink took \(elapsed)s on unbalanced prefixes with trailing ')'; expected O(N)")
+}
+
 @Test func composeL10nMatchesAppLanguageForZhHantAndZhHans() {
     let mdKey = "compose.markdown.preview.title"
     let prodKey = "compose.recovery.restore"

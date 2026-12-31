@@ -132,6 +132,43 @@ final class DomainTrustPolicyTests: XCTestCase {
         }
     }
 
+    func testNormalizeDomainInputSupportsUnicodeIDNMatchingRust() {
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("bücher.de"),
+            "xn--bcher-kva.de"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("BÜCHER.DE"),
+            "xn--bcher-kva.de"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("alerts@bücher.de"),
+            "xn--bcher-kva.de"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("mail.bücher.de"),
+            "mail.xn--bcher-kva.de"
+        )
+        XCTAssertEqual(
+            DomainTrustPolicyHelper.normalizeDomainInput("测试.中国"),
+            "xn--0zwm56d.xn--fiqs8s"
+        )
+
+        let invalidIDN = [
+            "测试",
+            "bücher",
+            "alerts@测试",
+            "bücher.de/path",
+            "bad bücher.de",
+        ]
+        for bad in invalidIDN {
+            XCTAssertNil(
+                DomainTrustPolicyHelper.normalizeDomainInput(bad),
+                "Expected invalid IDN '\(bad)' to be rejected"
+            )
+        }
+    }
+
     func testBarWidthFractionIsSafeAndClamped() {
         XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 0, maxCount: 0), 0.0)
         XCTAssertEqual(DomainTrustPolicyHelper.barWidthFraction(count: 5, maxCount: 0), 0.0)

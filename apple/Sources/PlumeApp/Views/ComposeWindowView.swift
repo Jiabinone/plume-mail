@@ -31,8 +31,23 @@ struct ComposeWindowView: View {
     @State private var hasAppliedDemoMarkdownSample: Bool = false
 
     // Contact Autocomplete & Local Draft Recovery state
-    @State private var contactStore = ContactAutocompleteStore()
-    @State private var recoveryStore = LocalDraftRecoveryStore()
+    @State private var contactStore: ContactAutocompleteStore
+    @State private var recoveryStore: LocalDraftRecoveryStore
+
+    init(store: AppStore) {
+        self.store = store
+        let demoActive = store.isDemoMode || CommandLine.arguments.contains("--demo")
+        _contactStore = State(
+            initialValue: ContactAutocompleteStore(
+                storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: demoActive)
+            )
+        )
+        _recoveryStore = State(
+            initialValue: LocalDraftRecoveryStore(
+                storageURL: LocalDraftRecoveryStore.defaultStorageURL(isDemoMode: demoActive)
+            )
+        )
+    }
     @State private var recoveryStatus: DraftRecoveryStatus = .none
     @State private var localSnapshotTask: Task<Void, Never>? = nil
     @State private var activeComposeSessionKey: String = ""
@@ -474,6 +489,14 @@ struct ComposeWindowView: View {
         }
         .onChange(of: store.isDemoMode) { _, isDemo in
             if isDemo {
+                contactStore = ContactAutocompleteStore(
+                    storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: true)
+                )
+                recoveryStore = LocalDraftRecoveryStore(
+                    storageURL: LocalDraftRecoveryStore.defaultStorageURL(isDemoMode: true)
+                )
+                syncContactAutocompleteIndex()
+                refreshDraftRecoveryStatus()
                 applyLaunchMarkdownDemoIfNeeded()
             }
         }

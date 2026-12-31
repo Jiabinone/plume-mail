@@ -241,9 +241,26 @@ public enum DomainTrustPolicyHelper {
             hostCandidate = trimmed
         }
 
-        let clean = hostCandidate
+        let stripped = hostCandidate
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-            .lowercased()
+        guard !stripped.isEmpty else { return nil }
+
+        let clean: String
+        if stripped.allSatisfy(\.isASCII) {
+            clean = stripped.lowercased()
+        } else {
+            var comps = URLComponents()
+            comps.scheme = "https"
+            comps.host = stripped
+            guard let asciiHost = comps.encodedHost?
+                .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                .lowercased(),
+                  !asciiHost.isEmpty,
+                  asciiHost.allSatisfy(\.isASCII) else {
+                return nil
+            }
+            clean = asciiHost
+        }
         guard !clean.isEmpty, clean.count <= 253 else { return nil }
         if isIPv4Literal(clean) {
             return nil

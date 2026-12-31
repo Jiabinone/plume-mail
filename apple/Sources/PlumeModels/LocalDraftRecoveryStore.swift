@@ -138,11 +138,19 @@ public final class LocalDraftRecoveryStore: @unchecked Sendable {
     private var snapshotsByKey: [String: LocalDraftSnapshot] = [:]
 
     public static func defaultStorageURL(
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        isDemoMode: Bool = false,
+        commandLineArguments: [String] = CommandLine.arguments,
+        pid: Int32 = ProcessInfo.processInfo.processIdentifier
     ) -> URL {
         if let rawHome = environment["PLUME_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawHome.isEmpty {
             return URL(fileURLWithPath: rawHome, isDirectory: true)
+                .appendingPathComponent("compose-draft-recovery.json")
+        }
+        if isDemoMode || commandLineArguments.contains("--demo") {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("plume-demo-\(pid)", isDirectory: true)
                 .appendingPathComponent("compose-draft-recovery.json")
         }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

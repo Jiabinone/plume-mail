@@ -4,7 +4,7 @@
 {
   "branch": "auto-evolve/20261230",
   "started_at": "2026-12-30T20:42:52+08:00",
-  "last_completed_wave": 13,
+  "last_completed_wave": 14,
   "delivered": [
     {
       "wave": 2,
@@ -325,6 +325,15 @@
       "gate": "Stage 3 timeout rolled back",
       "visual_qa": "跳过",
       "audit": "跳过"
+    },
+    {
+      "wave": 14,
+      "kind": "功能进化波",
+      "screen_locked": false,
+      "delivered_count": 0,
+      "gate": "Stage 3 timeout rolled back",
+      "visual_qa": "跳过",
+      "audit": "跳过"
     }
   ]
 }
@@ -333,7 +342,7 @@ LEDGER_STATE_END -->
 ## 当前状态
 - **演化分支**：`auto-evolve/20261230`
 - **启动时间**：`2026-12-30T20:42:52+08:00`
-- **最近完成 Wave**：`13`
+- **最近完成 Wave**：`14`
 - **已清零交付项数**：`18`
 - **已剥离黑名单项数**：`12`
 - **延迟视觉验收队列数**：`0`
@@ -483,3 +492,4 @@ All isolated temp PLUME_HOME directories and PlumeApp/daemon processes verified 
 4. 代码洁净度：diff 中无 TODO/FIXME/unimplemented!/todo!/unsafe/panic! 及半成品。
 5. 实测验证：cargo test --workspace 全部通过，cargo clippy --workspace --all-targets -- -D warnings 零告警，swift test --package-path apple 全部通过（8 XCTest + 221 Swift Testing）。未发现任何可修复残留风险。 |
 | 13 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |
+| 14 | 功能进化波 | False | 0 | Stage 3 timeout rolled back | 跳过 | 跳过 |

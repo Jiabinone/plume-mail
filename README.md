@@ -102,7 +102,11 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 - **Search 2.0 & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH & Unicode case-insensitive matching) with structured operators (`from:`, `to:`, `label:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `is:muted`, `category:`, `after:`, `before:`, `account:`), editable chips, AI natural-language query parsing, and custom Sidebar Saved Views.
 - **Custom Color Labels & IMAP/Gmail Sync**: Multi-label organization with 10 Atelier colors, sidebar counts, bulk labeling, `label:` filtering, and bidirectional protocol sync via RFC 3501 IMAP keywords (`$plume_*`) and Gmail user labels.
 - **Calendar `.ics` Invite Cards & RSVP**: Local Rust RFC 5545 parser renders structured meeting cards with timezone-aware schedules, conference link phishing guard, 1-click **Add to Calendar** / **Export `.ics`**, and Accept/Tentative/Decline RSVP replies attaching `METHOD:REPLY` `.ics`.
-- **Inline Quick Reply Bar, Templates & Full Compose**: Docked bottom quick reply bar with Reply/Reply All toggle, `/shortcut` template expansion (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`), `⌘↩` undo-send outbox queueing, and seamless expansion to the standalone Compose window (attachments, Bcc, per-account signatures, 2.5s auto-save, Scheduled Send).
+- **Inline Quick Reply Bar, Markdown Rich Compose & Draft Recovery**: Docked bottom quick reply bar with Reply/Reply All toggle, `/shortcut` template expansion (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`), and `⌘↩` undo-send outbox queueing; standalone Compose adds **Markdown Rich Compose** (formatting toolbar & sandboxed live HTML preview), keyboard-first **Frequent Contact Autocomplete**, **Crash-Safe Offline Draft Recovery** (with remote conflict detection), attachments, Bcc, per-account signatures, and Scheduled Send.
+- **Triage Undo (`⌘Z`), Inbox Zero Flow & Contextual `⌘K` Commands**: 25-step LIFO undo stack for single and batch triage actions (Archive, Delete, Read/Unread, Star, Mute) without hijacking text-editing undo, daily Inbox Zero completion flow, and contextual selected-message & Settings actions in the `⌘K` Command Palette.
+- **Menu Bar Quick Triage & Interactive Notifications**: Segmented `MenuBarExtra` popover (*Unread / VIP / Needs Reply*) with inline hover actions (Read / Archive / Star) and Mark All Read, plus interactive macOS Notification Center actions that triage in the background without stealing focus.
+- **Local Structured Entity Cards**: Zero-token local extraction cards in the reader for **bills/invoices, parcel tracking, and flight/train itineraries** with 1-click copy and collapse controls.
+- **Offline Mutation Queue, Storage Manager & Sync Health Diagnostics**: Failed remote mutations (flags, moves, deletes, labels) queue locally in SQLite with capped exponential-backoff auto-replay and a sidebar pending-sync indicator; **Settings → Connection** provides live per-account sync health diagnostics, queue retry/discard controls, metadata-preserving attachment/AI cache pruning, and SQLite `VACUUM`.
 - **Thread Muting (`⇧⌘M`)**: Silence noisy discussion threads so future replies are automatically marked read and suppress desktop notifications, filterable anytime via `is:muted`.
 - **Native Print (`⌘P`), Multi-Format Export & Reader Preferences**: Print or export emails to light-paper PDF (with remote-tracker blocking), YAML-frontmatter Markdown, or RFC 5322 `.eml`, alongside persistent reading zoom (`85%`–`140%`), Standard/Wide reading width, and configurable mark-as-read delay.
 - **Smart Mail Rules Engine**: Multi-condition/action automation with dry-run preview, hit stats, and natural-language AI rule generation (non-destructive by design).
@@ -114,7 +118,7 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 - **Daily Inbox Briefing & Ask Your Inbox (Local FTS5 RAG)**: Generates structured daily briefings and answers natural-language questions over your mailbox with clickable citations jumping straight to source emails — zero external vector DB required.
 - **Streaming AI & Offline Bilingual Translation**: OpenAI-compatible & local CLI AI backends for streaming summaries, action-item extraction, draft replies, and writing polish; native macOS offline Translation framework with Original / Translated / Bilingual modes and per-sender auto-translate memory.
 - **HTML Dark Reader 2.0**: Hue-preserving contrast lift for dark-navy commercial typography, light gradient neutralization, and automatic Atelier Light Paper for baked-graphic HTML emails (with per-sender override memory).
-- **Phishing & Security Shield**: Evaluates SPF/DKIM/DMARC authentication headers, display-name spoofing, `Reply-To` domain mismatches, Punycode/IDN homographs, and mismatched HTML link targets with an interactive confirmation guard, alongside `ammonia` HTML sanitization and `WKContentRuleList` remote-tracker blocking.
+- **Phishing Shield, Domain Trust Policies & Privacy Control Center**: Evaluates SPF/DKIM/DMARC authentication headers, display-name spoofing, `Reply-To` domain mismatches, Punycode/IDN homographs, and mismatched HTML link targets with an interactive confirmation guard; supports 1-click per-domain trust rules (*Trusted / Suspicious / Blocked*), aggregated Tracker Shield analytics in **Settings → Privacy**, `ammonia` HTML sanitization, and `WKContentRuleList` remote-tracker blocking.
 
 ### Rust Engine, Protocols & Provider Presets
 - **`#![forbid(unsafe_code)]`** across all 13 Rust crates, pure `rustls` TLS, bundled SQLite WAL + FTS5 (zero CGO, zero OpenSSL), encrypted AES-256-GCM credential vault (`0600`).
@@ -127,7 +131,7 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 
 | Shortcut | Action |
 | --- | --- |
-| `⌘K` | Open Command Palette (0ms) |
+| `⌘K` | Open Command Palette (0ms, with contextual message & Settings commands) |
 | `?` / `⌘/` | Toggle Keyboard Shortcuts Cheat Sheet (0ms) |
 | `⌃1` – `⌃6` | Switch Split Inbox tab (*Primary / VIP / Updates / Digests / Promos / All*) |
 | `⌘1` – `⌘5` | Jump to Smart Views (*Unified Inbox / Needs Reply / OTP / Starred / Temp Mail*) |
@@ -135,6 +139,7 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 | `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | New message / Reply / Reply All / Forward |
 | `⌘↩` | Send quick reply or composed message (with undo window) |
 | `⌘E` / `⌘U` / `⇧⌘L` / `⇧⌘M` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Mute Thread / Delete |
+| `⌘Z` | Undo last triage action (Archive / Delete / Read / Star / Mute, up to 25 steps) |
 | `⌘=` / `⌘-` / `⌘0` / `⌘P` | Zoom In / Zoom Out / Reset Reader Zoom / Print Message |
 | `t` / `s` / `h` | Cycle Translation / AI Summarize / Snooze |
 
@@ -163,6 +168,15 @@ plume --json cancel-send <outbox_id>
 
 # Stream real-time mail & OTP events (NDJSON)
 plume watch
+
+# Batch export to portable MBOX or EML (+ manifest.json) and inspect archives offline
+plume --json export --format mbox --smart unified_inbox --output ./inbox.mbox
+plume --json export --format eml --query "has:attachment invoice" --output-dir ./invoices
+plume --json archive inspect ./inbox.mbox
+
+# Vault-safe non-credential config backup & SHA-256 verified restore
+plume --json backup --output ./plume-config.json
+plume --json restore --input ./plume-config.json --dry-run
 ```
 
 Install the bundled Agent Skill ([`skills/plume/SKILL.md`](skills/plume/SKILL.md)):

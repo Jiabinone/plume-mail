@@ -61,4 +61,4 @@ Call BOTH tools in parallel in a single turn:
 
 - Never run `git push`, never force-push, never modify `main`, and never pause to ask confirmation questions during evolution.
 - Follow all `AGENTS.md` redlines (zero 3rd-party Swift deps, Rust `#![forbid(unsafe_code)]`, file-line limits `scripts/check-file-lines.sh`, Zero-Hijack UI QA).
-- Evolution builds serialize across worktrees via `scripts/with-build-lock.sh` (`PLUME_BG_QOS=1` using `taskpolicy -b` + auto `sccache`, with no CPU core caps); isolated workers run targeted tests only and leave full incremental gates and `.app` builds to the warm main workspace.
+- Evolution builds serialize across worktrees via `scripts/with-build-lock.sh` (`PLUME_BG_QOS=1` using `nice -n 10` + shared warm `CARGO_TARGET_DIR` + auto `sccache`, with no CPU core caps and process-group teardown); isolated workers run targeted tests only and leave full incremental gates and `.app` builds to the warm main workspace.

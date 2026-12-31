@@ -649,7 +649,7 @@ async def run_tdd_worker(
    - 涉及 UI 文案必须 EN / ZH-Hans 100% 键对齐，并提供 `--demo` 演示数据。
 5. **必要单元测试不可省**：必须编写覆盖核心路径与关键边界的单元测试。
 6. **分支内定向验证（严禁重跑全仓测试或打 App 包，避免多 worktree 冷编译争抢 CPU）**：
-   - 所有 `cargo` / `swift` 编译与测试命令**必须**通过 `PLUME_BG_QOS=1 bash scripts/with-build-lock.sh <cmd>` 执行（自动排队串行编译、后台 `taskpolicy -b` 调度、并启用 `sccache` 跨 worktree 缓存，不限核数）。
+   - 所有 `cargo` / `swift` 编译与测试命令**必须**通过 `PLUME_BG_QOS=1 bash scripts/with-build-lock.sh <cmd>` 执行（自动排队串行编译、`nice -n 10` 低优先级调度保留 P 核性能、跨 worktree 共享热 `CARGO_TARGET_DIR` 并启用 `sccache` 缓存）。
    - 先跑 `bash scripts/check-file-lines.sh`；
    - 按实际改动运行**定向测试**：
      - 纯 Swift：`PLUME_BG_QOS=1 bash scripts/with-build-lock.sh swift test --package-path apple --disable-xctest --disable-index-store --filter <本票新增或改动测试名>`

@@ -69,18 +69,25 @@ public actor PlumeAPIClient {
     private var config: ConnectionConfig
     private let session: URLSession
     private let localSocketTimeoutSeconds: TimeInterval
+    private let localSocketMaxFrameBytes: Int
 
     public init(config: ConnectionConfig = .defaultLocal) {
         self.config = config
         self.localSocketTimeoutSeconds = UnixRpcRunner.defaultTimeoutSeconds
+        self.localSocketMaxFrameBytes = UnixRpcRunner.defaultMaxFrameBytes
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30
         self.session = URLSession(configuration: cfg)
     }
 
-    internal init(config: ConnectionConfig, localSocketTimeoutSeconds: TimeInterval) {
+    internal init(
+        config: ConnectionConfig,
+        localSocketTimeoutSeconds: TimeInterval,
+        localSocketMaxFrameBytes: Int = UnixRpcRunner.defaultMaxFrameBytes
+    ) {
         self.config = config
         self.localSocketTimeoutSeconds = localSocketTimeoutSeconds
+        self.localSocketMaxFrameBytes = localSocketMaxFrameBytes
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 30
         self.session = URLSession(configuration: cfg)
@@ -156,7 +163,8 @@ public actor PlumeAPIClient {
         accountId: String,
         email: String? = nil,
         proxy: String? = nil,
-        redirectPort: UInt16? = nil
+        redirectPort: UInt16? = nil,
+        flow: String? = nil
     ) async throws -> OAuthStartResult {
         struct P: Encodable, Sendable {
             let provider: String
@@ -166,6 +174,7 @@ public actor PlumeAPIClient {
             let email: String?
             let proxy: String?
             let redirect_port: UInt16?
+            let flow: String?
         }
         return try await call(
             method: "oauth.start",
@@ -176,7 +185,8 @@ public actor PlumeAPIClient {
                 account_id: accountId,
                 email: email,
                 proxy: proxy,
-                redirect_port: redirectPort
+                redirect_port: redirectPort,
+                flow: flow
             )
         )
     }
@@ -1200,7 +1210,8 @@ public actor PlumeAPIClient {
         let runner = UnixRpcRunner(
             path: path,
             payload: payload,
-            timeoutSeconds: localSocketTimeoutSeconds
+            timeoutSeconds: localSocketTimeoutSeconds,
+            maxFrameBytes: localSocketMaxFrameBytes
         )
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

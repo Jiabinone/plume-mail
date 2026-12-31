@@ -109,6 +109,8 @@ const AUTOMATED_LOCAL_SUBSTRINGS: &[&str] = &[
 const AUTOMATED_DOMAIN_HINTS: &[&str] = &[
     "notifications.github.com",
     "announcements.",
+    "communication.",
+    "communications.",
     "newsletter.",
     "marketing.",
     "promo.",
@@ -125,14 +127,14 @@ const AUTOMATED_DOMAIN_HINTS: &[&str] = &[
 
 static AUTOMATED_SUBJECT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(run\s+failed:|workflow\s+run|build\s+failed|pipeline\s+failed|dependabot|security\s+alert|action\s+required:|order\s+confirm|your\s+order|shipment|your\s+receipt|invoice\s*#|verification\s+code|security\s+code|app[- ]specific\s+password|app\s*专用密码|登录安全|安全提醒|账单|电子发票|验证码|动态密码|优惠|促销|折扣|大促|感恩活动|年终|限时|立即抢购|每周精选|每日信用管家|your\s+go-to\s+brands|\bnewsletter\b|\bdigest\b|\bweekly\b|\bissue\s*#\d+)",
+        r"(?i)(run\s+failed:|workflow\s+run|build\s+failed|pipeline\s+failed|dependabot|security\s+alert|action\s+required:|order\s+confirm|your\s+order|shipment|your\s+receipt|invoice\s*#|verification\s+code|security\s+code|app[- ]specific\s+password|app\s*专用密码|登录安全|安全提醒|登录信息警报|登录警报|异常登录|新登录|新设备登录|sign[- ]?in\s+alert|login\s+alert|new\s+sign[- ]?in|new\s+login|unrecognized\s+device|suspicious\s+sign[- ]?in|使用条款|服务条款|服务协议|隐私政策|隐私声明|terms\s+of\s+(?:service|use)|privacy\s+(?:policy|statement)|user\s+agreement|legal\s+update|policy\s+update|账单|电子发票|验证码|动态密码|优惠|促销|折扣|大促|感恩活动|年终|限时|立即抢购|每周精选|每日信用管家|your\s+go-to\s+brands|\bnewsletter\b|\bdigest\b|\bweekly\b|\bissue\s*#\d+)",
     )
     .expect("valid automated subject regex")
 });
 
 static AUTOMATED_BODY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(\bunsubscribe\b|manage\s+(?:your\s+)?(?:email\s+)?preferences|manage\s+notifications|email\s+preferences|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|opt[- ]out|you\s+are\s+receiving\s+this\s+email\s+because|please\s+do\s+not\s+reply|do\s+not\s+reply\s+to\s+this\s+email|this\s+is\s+an\s+automated|automatically\s+generated|view\s+workflow\s+run|ci\s+workflow\s+run|退订|取消订阅|不想再收到|系统自动发送|请勿直接回复|此邮件由系统自动发出|退订此邮件)",
+        r"(?i)(\bunsubscribe\b|manage\s+(?:your\s+)?(?:email\s+)?preferences|manage\s+notifications|email\s+preferences|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|opt[- ]out|you\s+are\s+receiving\s+this\s+email\s+because|you\s+received\s+this\s+email\s+because|please\s+do\s+not\s+reply|do\s+not\s+reply\s+to\s+this\s+email|this\s+is\s+an\s+automated|automatically\s+generated|unmonitored|mailbox\s+is\s+not\s+monitored|replies\s+to\s+this\s+email\s+are\s+not|view\s+workflow\s+run|ci\s+workflow\s+run|退订|取消订阅|不想再收到|系统自动发送|请勿直接回复|此邮件由系统自动发出|退订此邮件|此电子邮件由未受监控的邮箱发送|未受监控的邮箱|您之所以会收到此邮件|你之所以会收到此邮件|您收到此邮件是因为|可忽视此电子邮件|可以忽略此邮件|不认识此设备|如非本人操作|如果你并未操作|if\s+you\s+(?:did\s+not|didn['’]t)\s+(?:make|initiate|recognize|request|sign\s+in)|if\s+this\s+(?:was\s+not|wasn['’]t)\s+you)",
     )
     .expect("valid automated body regex")
 });
@@ -157,6 +159,9 @@ static HUMAN_QUESTION_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 static URL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"https?://").expect("valid url regex"));
+
+static URL_TOKEN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:https?://|mailto:)\S+").expect("valid url token regex"));
 
 pub fn should_mark_needs_reply(input: &NeedsReplyInput<'_>) -> bool {
     if !input.is_inbox || input.is_read || input.has_otp || input.is_automated_header {
@@ -200,8 +205,9 @@ pub fn should_mark_needs_reply(input: &NeedsReplyInput<'_>) -> bool {
         .map(str::trim)
         .is_some_and(|s| !s.is_empty())
         || REPLY_SUBJECT_RE.is_match(subject);
+    let body_without_urls = URL_TOKEN_RE.replace_all(input.text_body, " ");
     let has_question_or_request =
-        HUMAN_QUESTION_RE.is_match(subject) || HUMAN_QUESTION_RE.is_match(input.text_body);
+        HUMAN_QUESTION_RE.is_match(subject) || HUMAN_QUESTION_RE.is_match(&body_without_urls);
 
     if input.to_count > 5 && !is_reply_thread && !has_question_or_request {
         return false;
@@ -407,5 +413,52 @@ mod tests {
             ..base_input()
         };
         assert!(!should_mark_needs_reply(&broadcast));
+    }
+
+    #[test]
+    fn excludes_terms_updates_login_alerts_and_url_query_question_marks() {
+        // 1. Microsoft Terms of Service update with ?LinkID= query parameter and unmonitored footer
+        let ms_terms = NeedsReplyInput {
+            from_addr: "msa@communication.microsoft.com",
+            from_name: Some("Microsoft"),
+            subject: "使用条款更新",
+            text_body: "您好，您之所以会收到此邮件，是因为我们正在更新 Microsoft 服务协议。\n\
+                        https://go.microsoft.com/fwlink/?LinkID=2091994&clcid=0x804\n\
+                        此电子邮件由未受监控的邮箱发送。",
+            ..base_input()
+        };
+        assert!(!should_mark_needs_reply(&ms_terms));
+
+        // 2. 1Password new device login alert with rhetorical question mark
+        let onepass_alert = NeedsReplyInput {
+            from_addr: "hello@1password.com",
+            from_name: Some("1Password"),
+            subject: "新 1Password 登录信息警报",
+            text_body: "我们注意到您的 1Password 帐户在新设备上有新登录。如果你并未操作，可忽视此电子邮件。\n\
+                        不认识此设备？请按照这些步骤立即保护您的帐户：https://support.1password.com/unrecognized-device/",
+            ..base_input()
+        };
+        assert!(!should_mark_needs_reply(&onepass_alert));
+
+        // 3. Generic email whose only '?' is inside a URL query string (with >1 URL so it doesn't hit short-personal fallback)
+        let url_only_q = NeedsReplyInput {
+            from_addr: "alex@vendor.io",
+            from_name: Some("Alex Vendor"),
+            subject: "Monthly Product Release Notes",
+            text_body: "Read the release notes at https://example.com/page?id=123&ref=email \
+                        and docs at https://example.com/docs?v=2.",
+            ..base_input()
+        };
+        assert!(!should_mark_needs_reply(&url_only_q));
+
+        // 4. Genuine human question containing both a URL with '?' and a real question mark
+        let human_with_url = NeedsReplyInput {
+            from_addr: "alex@example.com",
+            from_name: Some("Alex Chen"),
+            subject: "Doc link",
+            text_body: "Check https://example.com/doc?id=42 and https://example.com/spec?v=1 — does this look right?",
+            ..base_input()
+        };
+        assert!(should_mark_needs_reply(&human_with_url));
     }
 }

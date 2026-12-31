@@ -438,7 +438,7 @@ mod tests {
         };
         let started = std::time::Instant::now();
         let err = sender
-            .send_message_with_timeout(&req, std::time::Duration::from_millis(50))
+            .send_message_with_timeout(&req, std::time::Duration::from_millis(20))
             .await
             .expect_err("stalled SMTP server must time out");
         assert!(

@@ -24,6 +24,13 @@ pub struct AiClassification {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiOtpResult {
+    pub is_otp: bool,
+    pub code: Option<String>,
+    pub service: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct SubscriptionDigestInput<'a> {
     pub message_id: &'a str,
@@ -1506,6 +1513,22 @@ impl AiClient {
         })
     }
 
+    pub async fn extract_otp(&self, from: &str, subject: &str, body: &str) -> Result<AiOtpResult> {
+        let prompt = format!(
+            "From: {from}\nSubject: {subject}\n\nBody:\n{}",
+            body.chars().take(2000).collect::<String>()
+        );
+        let system = "You are a strict one-time verification code (OTP) extractor for emails.\n\
+             Determine whether this email is delivering a one-time login, security, 2FA, or account verification code.\n\
+             Rules:\n\
+             - Return is_otp=true ONLY if there is a genuine verification/security/login code meant for the user to enter.\n\
+             - NEVER return order numbers, invoice numbers, tracking numbers, phone numbers, postal/ZIP codes, card last-4 digits, years, prices, or URL IDs.\n\
+             - Copy the code verbatim as it appears in the email.\n\
+             - Return JSON strictly matching {\"is_otp\": true|false, \"code\": \"...\"|null, \"service\": \"...\"|null} with no extra text.";
+        let raw = self.complete(system, &prompt).await?;
+        Ok(parse_ai_otp_output(&raw))
+    }
+
     pub async fn digest_subscriptions(
         &self,
         items: &[SubscriptionDigestInput<'_>],
@@ -2249,6 +2272,50 @@ pub fn parse_polished_email_output(
         }
     }
     (original_subject.to_owned(), cleaned.to_owned())
+}
+
+pub fn parse_ai_otp_output(raw: &str) -> AiOtpResult {
+    let cleaned = strip_code_fences(raw).trim();
+    #[derive(Deserialize)]
+    struct RawAiOtp {
+        #[serde(default)]
+        is_otp: bool,
+        #[serde(default)]
+        code: Option<String>,
+        #[serde(default)]
+        service: Option<String>,
+    }
+    let candidate_json = if cleaned.starts_with('{') {
+        cleaned
+    } else if let (Some(start), Some(end)) = (cleaned.find('{'), cleaned.rfind('}'))
+        && start < end
+    {
+        &cleaned[start..=end]
+    } else {
+        cleaned
+    };
+
+    if let Ok(parsed) = serde_json::from_str::<RawAiOtp>(candidate_json) {
+        let code = parsed
+            .code
+            .map(|c| c.trim().to_owned())
+            .filter(|c| !c.is_empty());
+        let service = parsed
+            .service
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let is_otp = parsed.is_otp && code.is_some();
+        return AiOtpResult {
+            is_otp,
+            code: if is_otp { code } else { None },
+            service: if is_otp { service } else { None },
+        };
+    }
+    AiOtpResult {
+        is_otp: false,
+        code: None,
+        service: None,
+    }
 }
 
 pub fn reply_subject_for(subject: &str) -> String {
@@ -3252,7 +3319,7 @@ mod tests {
             for chunk in sse_chunks {
                 sock.write_all(chunk.as_bytes()).await.unwrap();
                 sock.flush().await.unwrap();
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::time::sleep(Duration::from_millis(2)).await;
             }
         });
 
@@ -3318,7 +3385,7 @@ mod tests {
                 for ev in events {
                     sock.write_all(ev.as_bytes()).await.unwrap();
                     sock.flush().await.unwrap();
-                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    tokio::time::sleep(Duration::from_millis(2)).await;
                 }
             }
             // 2. Non-SSE application/json fallback on Responses API
@@ -3459,7 +3526,7 @@ mod tests {
                 for ev in events {
                     sock.write_all(ev.as_bytes()).await.unwrap();
                     sock.flush().await.unwrap();
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    tokio::time::sleep(Duration::from_millis(2)).await;
                 }
             }
             // 2. Responses SSE body-only wrapped in markdown fences (include_subject = false)
@@ -4495,5 +4562,35 @@ mod tests {
                 "newlines in header fields must be collapsed: {user_content}"
             );
         }
+    }
+
+    #[test]
+    fn parse_ai_otp_output_handles_valid_fenced_and_invalid_responses() {
+        let valid =
+            parse_ai_otp_output(r#"{"is_otp": true, "code": "527695", "service": "Microsoft"}"#);
+        assert_eq!(
+            valid,
+            AiOtpResult {
+                is_otp: true,
+                code: Some("527695".to_owned()),
+                service: Some("Microsoft".to_owned()),
+            }
+        );
+
+        let fenced = parse_ai_otp_output(
+            "```json\n{\"is_otp\": true, \"code\": \" 849-201 \", \"service\": \"Linear\"}\n```",
+        );
+        assert!(fenced.is_otp);
+        assert_eq!(fenced.code.as_deref(), Some("849-201"));
+        assert_eq!(fenced.service.as_deref(), Some("Linear"));
+
+        let non_otp =
+            parse_ai_otp_output(r#"{"is_otp": false, "code": "98052", "service": "Microsoft"}"#);
+        assert!(!non_otp.is_otp);
+        assert!(non_otp.code.is_none());
+
+        let malformed = parse_ai_otp_output("Sorry, I cannot extract a code.");
+        assert!(!malformed.is_otp);
+        assert!(malformed.code.is_none());
     }
 }

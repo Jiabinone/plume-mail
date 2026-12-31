@@ -215,8 +215,6 @@
 "preset.netease126.hint" = "在 126 邮箱设置 -> POP3/SMTP/IMAP 中获取客户端授权密码。";
 "preset.alimail.name" = "阿里企业邮箱";
 "preset.alimail.hint" = "使用企业邮箱账号与安全密码（支持直连，无需代理）。";
-"preset.fastmail.name" = "Fastmail (JMAP / IMAP)";
-"preset.fastmail.hint" = "支持 JMAP API Token 或 IMAP 应用密码。";
 "preset.custom.name" = "自定义 IMAP / SMTP / JMAP";
 "preset.custom.hint" = "填写自定义邮件服务器主机与端口。";
 "preset.gmail.short" = "Gmail";
@@ -228,7 +226,6 @@
 "preset.netease163.short" = "网易 163";
 "preset.netease126.short" = "网易 126";
 "preset.alimail.short" = "阿里企业邮箱";
-"preset.fastmail.short" = "Fastmail";
 "preset.custom.short" = "自定义邮箱";
 
 /* Search & Message List */
@@ -517,24 +514,33 @@
 "onboarding.quick_email.continue" = "下一步";
 "onboarding.detected_badge" = "已识别：%@";
 "onboarding.change_provider" = "更换服务商";
+"onboarding.switch_suggestion.message" = "检测到该域名通常属于 %@，是否切换服务商？";
+"onboarding.switch_suggestion.action" = "切换到 %@";
+"onboarding.switch_suggestion.dismiss" = "忽略切换建议";
 "onboarding.email.label" = "邮箱地址";
 "onboarding.secret.gmail" = "Google 应用专用密码";
-"onboarding.secret.outlook" = "应用密码 / 授权令牌";
 "onboarding.secret.icloud" = "Apple App 专用密码";
 "onboarding.secret.qq" = "QQ 邮箱 16 位授权码";
 "onboarding.secret.exmail" = "企业邮箱密码 / 客户端专用密码";
 "onboarding.secret.linuxdo" = "LINUX DO 邮箱密码";
 "onboarding.secret.netease" = "客户端授权密码";
 "onboarding.secret.alimail" = "企业邮箱安全密码";
-"onboarding.secret.fastmail" = "应用密码 / API Token";
 "onboarding.secret.custom" = "邮箱密码 / 授权码";
 "onboarding.secret.placeholder" = "请输入或粘贴密码 / 授权码";
 "onboarding.open_guide" = "前往获取";
-"onboarding.auth_mode.oauth" = "浏览器登录 (OAuth2)";
-"onboarding.auth_mode.password" = "密码 / 令牌";
+"onboarding.outlook_mode.device_imap" = "网页设备码登录 (IMAP / SMTP)";
+"onboarding.outlook_mode.azure_graph" = "浏览器直接登录 (Graph API)";
+"onboarding.device_oauth.hint" = "通过微软官方网页设备码登录 Outlook / Hotmail（IMAP/SMTP + OAuth2），无需注册 Azure 目录。请确认已在 Outlook 网页「转发和 IMAP」中开启 IMAP。";
+"onboarding.device_oauth.start_btn" = "获取网页登录码";
+"onboarding.device_oauth.instruction" = "登录码已自动复制，请在打开的微软验证页面粘贴并完成授权：";
+"onboarding.device_oauth.copy" = "复制登录码";
+"onboarding.device_oauth.copied" = "已复制";
+"onboarding.device_oauth.open_page" = "打开验证页";
+"onboarding.device_oauth.client_id_label" = "IMAP OAuth Client ID（选填覆盖）";
+"onboarding.device_oauth.client_id_hint" = "默认内置 Plume Mail 官方 Client ID；如有自建 Azure 应用可按需替换。";
 "onboarding.oauth.client_id" = "Microsoft 应用 (Client) ID";
 "onboarding.oauth.client_id_placeholder" = "粘贴 Azure 公共客户端 ID（UUID）";
-"onboarding.oauth.hint" = "在 Azure Entra ID 免费创建公共客户端应用（重定向 URI 设为 http://127.0.0.1），填入 Client ID 后即可通过浏览器授权登录并自动续期。";
+"onboarding.oauth.hint" = "已内置 Plume Mail 官方 Client ID，可直接点击下方按钮完成浏览器授权；如需使用自建 Azure 应用（重定向 URI 设为 http://127.0.0.1/callback），可替换上方 Client ID。";
 "onboarding.oauth.azure_guide" = "前往创建";
 "onboarding.oauth.sign_in_btn" = "前往浏览器登录授权";
 "onboarding.oauth.waiting" = "正在等待浏览器完成授权...";
@@ -557,6 +563,7 @@
 "onboarding.error.empty_email" = "请输入有效的邮箱地址（如 name@example.com）。";
 "onboarding.error.empty_secret" = "请输入邮箱密码或授权码。";
 "onboarding.error.auth" = "认证失败：请确认填写的是「应用专用密码 / 授权码」，而不是邮箱网页登录密码。";
+"onboarding.error.auth_outlook" = "Microsoft 授权认证失败：请确认已在 Outlook 网页开启 IMAP（若用自建 Azure 应用，请确认重定向 URI 为 http://127.0.0.1/callback），并重新在浏览器中完成授权。";
 "onboarding.error.network_proxy" = "无法连接邮件服务器：请检查网络，或展开「高级选项」配置本地代理（如 socks5h://127.0.0.1:7890）。";
 "onboarding.error.network" = "无法连接邮件服务器：请检查网络连接或服务器地址与端口。";
 "onboarding.error.tls" = "TLS 安全握手失败：请在「高级选项」中检查服务器地址与端口。";

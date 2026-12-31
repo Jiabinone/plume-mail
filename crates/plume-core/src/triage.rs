@@ -153,7 +153,7 @@ const UPDATE_DOMAIN_HINTS: &[&str] = &[
 
 static SECURITY_OTP_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)(verification\s+code|security\s+code|one[- ]time\s+(?:code|passcode|password)|\b2fa\b|two[- ]factor|verify\s+your\s+(?:device|account|email|identity)|login\s+alert|sign[- ]?in\s+attempt|sign[- ]?in\s+link|magic\s+link|confirm\s+your\s+(?:email|login|sign[- ]?in)|app[- ]specific\s+password|password\s+reset|reset\s+your\s+password|验证码|动态密码|登录安全|安全提醒|安全验证码|账号安全|密码重置|新设备登录|登录确认|app\s*专用密码)",
+        r"(?i)(verification\s+code|security\s+code|one[- ]time\s+(?:code|passcode|password)|\b2fa\b|two[- ]factor|verify\s+your\s+(?:device|account|email|identity)|login\s+alert|sign[- ]?in\s+attempt|sign[- ]?in\s+link|magic\s+link|confirm\s+your\s+(?:email|login|sign[- ]?in)|app[- ]specific\s+password|password\s+reset|reset\s+your\s+password|验证码|安全代码|验证代码|登录代码|动态口令|动态密码|登录安全|安全提醒|安全验证码|账号安全|密码重置|新设备登录|登录确认|app\s*专用密码)",
     )
     .expect("valid security otp regex")
 });
@@ -233,6 +233,12 @@ pub fn classify_message(input: &TriageInput<'_>) -> TriageResult {
     if input.has_otp
         || SECURITY_OTP_RE.is_match(input.subject)
         || SECURITY_OTP_RE.is_match(input.text_body)
+        || crate::otp::has_security_otp_intent(
+            input.subject,
+            input.text_body,
+            input.html_body,
+            input.from_addr,
+        )
     {
         return TriageResult {
             category: MailCategory::Primary,
@@ -606,5 +612,30 @@ mod tests {
             classify_message(&zh_receipt).category,
             MailCategory::Updates
         );
+    }
+
+    #[test]
+    fn keeps_microsoft_chinese_security_code_in_primary_and_card_auth_in_updates() {
+        let ms_code = TriageInput {
+            from_addr: "account-security-noreply@accountprotection.microsoft.com",
+            from_name: Some("Microsoft 帐户团队"),
+            subject: "个人 Microsoft 帐户安全代码",
+            text_body: "请对个人 Microsoft 帐户 fj**c@hotmail.com 使用以下安全代码。\n\n安全代码: 527695",
+            has_otp: false,
+            is_automated_header: true,
+            ..base_input()
+        };
+        assert_eq!(classify_message(&ms_code).category, MailCategory::Primary);
+
+        let card_auth = TriageInput {
+            from_addr: "notify@worldfirst.com",
+            from_name: Some("WorldFirst"),
+            subject: "万里付卡 World Card 授权成功通知",
+            text_body: "400 976 6666 尊敬的万里付卡 (WorldFirst) 用户：您尾号 2205 的万里付卡 World Card 授权成功。",
+            has_otp: false,
+            is_automated_header: true,
+            ..base_input()
+        };
+        assert_eq!(classify_message(&card_auth).category, MailCategory::Updates);
     }
 }

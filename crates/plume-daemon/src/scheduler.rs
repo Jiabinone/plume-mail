@@ -548,11 +548,11 @@ mod tests {
         assert_eq!(fast_tick.missed_tick_behavior(), MissedTickBehavior::Skip);
         assert_eq!(slow_tick.missed_tick_behavior(), MissedTickBehavior::Skip);
 
-        let mut short_tick = create_skip_interval(Duration::from_millis(60));
+        let mut short_tick = create_skip_interval(Duration::from_millis(50));
         short_tick.tick().await;
 
         // Block the thread across multiple periods to simulate OS sleep/stall.
-        std::thread::sleep(Duration::from_millis(140));
+        std::thread::sleep(Duration::from_millis(120));
 
         // First tick after wake returns immediately, and missed intermediate ticks are skipped.
         short_tick.tick().await;

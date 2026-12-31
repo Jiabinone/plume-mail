@@ -1159,17 +1159,12 @@ private struct AccountsSettingsTab: View {
 
     private func accountRow(_ acct: AccountInfo) -> some View {
         let isDeleting = deletingAccountIds.contains(acct.id)
-        let monogram = acct.displayName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .first
-            .map { String($0).uppercased() } ?? "@"
 
         return HStack(spacing: PlumeMetrics.space3) {
-            PlumeAvatarBadge(
-                monogram: monogram,
-                color: acct.color.swiftUIColor,
-                size: 32,
-                shape: .squircle
+            PlumeAccountIconBadge(
+                account: acct,
+                presets: store.presets,
+                size: 32
             )
 
             VStack(alignment: .leading, spacing: 2) {

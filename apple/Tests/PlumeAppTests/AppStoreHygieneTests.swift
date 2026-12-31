@@ -19,6 +19,49 @@ private final class WeakBox<T: AnyObject>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
 }
 
+private final class RpcGate: @unchecked Sendable {
+    private let cond = NSCondition()
+    private var arrivedCount = 0
+    private var released = false
+
+    func signalArrived() {
+        cond.lock()
+        arrivedCount += 1
+        cond.broadcast()
+        cond.unlock()
+    }
+
+    func waitArrived(count: Int = 1, timeout: TimeInterval = 2.0) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let deadline = Date().addingTimeInterval(timeout)
+                self.cond.lock()
+                while self.arrivedCount < count && Date() < deadline {
+                    self.cond.wait(until: deadline)
+                }
+                self.cond.unlock()
+                cont.resume()
+            }
+        }
+    }
+
+    func waitRelease(timeout: TimeInterval = 2.0) {
+        let deadline = Date().addingTimeInterval(timeout)
+        cond.lock()
+        while !released && Date() < deadline {
+            cond.wait(until: deadline)
+        }
+        cond.unlock()
+    }
+
+    func signalRelease() {
+        cond.lock()
+        released = true
+        cond.broadcast()
+        cond.unlock()
+    }
+}
+
 private func makeHygieneTestSocketPath(_ label: String) -> String {
     "/tmp/plume-hygiene-\(label)-\(UUID().uuidString.prefix(8)).sock"
 }
@@ -207,7 +250,7 @@ private final class ConcurrentRpcServer: @unchecked Sendable {
         self.stopBox = box
         self.thread = Thread {
             while !box.isStopped {
-                let conn = acceptHygieneConnection(listenFd: lfd, timeoutMs: 100)
+                let conn = acceptHygieneConnection(listenFd: lfd, timeoutMs: 10)
                 guard conn >= 0 else { continue }
                 Thread.detachNewThread {
                     defer { Darwin.close(conn) }
@@ -223,7 +266,7 @@ private final class ConcurrentRpcServer: @unchecked Sendable {
                             writeAllHygieneBytes(fd: conn, data: payload)
                         }
                         while !box.isStopped {
-                            Thread.sleep(forTimeInterval: 0.02)
+                            Thread.sleep(forTimeInterval: 0.005)
                         }
                         return
                     }
@@ -274,18 +317,18 @@ private func makeTestStore(socketPath: String) async -> AppStore {
 struct AppStoreHygieneTests {
     @Test @MainActor func loadMessageDetailDiscardsStaleSuccessOnRapidSameMessageReload() async throws {
         let encoder = JSONEncoder()
+        let staleGate = RpcGate()
         let server = try ConcurrentRpcServer(label: "stale-same-id") { method, params, reqId in
             let msgId = params["message_id"]?.stringValue ?? ""
             let allowRemote = params["allow_remote"]?.boolValue ?? false
             switch method {
             case "messages.read":
                 if !allowRemote {
-                    // Older local-only request stalls longer than the newer remote-allowed request.
-                    Thread.sleep(forTimeInterval: 0.22)
+                    staleGate.signalArrived()
+                    staleGate.waitRelease()
                     let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "stale-local-body", remoteAllowed: false)
                     return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
                 } else {
-                    Thread.sleep(forTimeInterval: 0.02)
                     let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "fresh-remote-body", remoteAllowed: true)
                     return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
                 }
@@ -297,7 +340,10 @@ struct AppStoreHygieneTests {
                 return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
             }
         }
-        defer { server.stop() }
+        defer {
+            staleGate.signalRelease()
+            server.stop()
+        }
 
         let store = await makeTestStore(socketPath: server.socketPath)
         store.selectSingleMessage("msg-1")
@@ -305,7 +351,7 @@ struct AppStoreHygieneTests {
         let staleTask = Task { @MainActor in
             await store.loadMessageDetail(id: "msg-1", allowRemote: false)
         }
-        try await Task.sleep(for: .milliseconds(25))
+        await staleGate.waitArrived()
 
         // User rapidly triggers a newer detail load for the same message with allowRemote: true.
         let freshTask = Task { @MainActor in
@@ -313,6 +359,7 @@ struct AppStoreHygieneTests {
         }
 
         await freshTask.value
+        staleGate.signalRelease()
         await staleTask.value
 
         #expect(store.selectedDetail?.summary.id == "msg-1")
@@ -322,15 +369,16 @@ struct AppStoreHygieneTests {
 
     @Test @MainActor func loadMessageDetailDiscardsStaleErrorAcrossRapidNavigation() async throws {
         let encoder = JSONEncoder()
+        let staleGate = RpcGate()
         let server = try ConcurrentRpcServer(label: "stale-error") { method, params, reqId in
             let msgId = params["message_id"]?.stringValue ?? ""
             switch method {
             case "messages.read":
                 if msgId == "msg-slow-fail" {
-                    Thread.sleep(forTimeInterval: 0.22)
+                    staleGate.signalArrived()
+                    staleGate.waitRelease()
                     return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: 500, message: "stale failure from earlier message")))) ?? Data()
                 } else {
-                    Thread.sleep(forTimeInterval: 0.02)
                     let detail = makeDetail(id: msgId, threadId: "t-\(msgId)", body: "ok-body-\(msgId)", remoteAllowed: false)
                     return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
                 }
@@ -341,7 +389,10 @@ struct AppStoreHygieneTests {
                 return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
             }
         }
-        defer { server.stop() }
+        defer {
+            staleGate.signalRelease()
+            server.stop()
+        }
 
         let store = await makeTestStore(socketPath: server.socketPath)
         store.selectSingleMessage("msg-slow-fail")
@@ -349,11 +400,12 @@ struct AppStoreHygieneTests {
         let staleFailingTask = Task { @MainActor in
             await store.loadMessageDetail(id: "msg-slow-fail", allowRemote: false)
         }
-        try await Task.sleep(for: .milliseconds(25))
+        await staleGate.waitArrived()
 
         // Rapidly press `j` to move to the next message before the earlier read fails.
         store.selectSingleMessage("msg-fast-ok")
         await store.loadMessageDetail(id: "msg-fast-ok", allowRemote: false)
+        staleGate.signalRelease()
         await staleFailingTask.value
 
         #expect(store.selectedMessageId == "msg-fast-ok")
@@ -365,6 +417,7 @@ struct AppStoreHygieneTests {
 
     @Test @MainActor func loadMessageDetailDiscardsStaleThreadWhenSuperseded() async throws {
         let encoder = JSONEncoder()
+        let staleGate = RpcGate()
         let server = try ConcurrentRpcServer(label: "stale-thread") { method, params, reqId in
             let msgId = params["message_id"]?.stringValue ?? ""
             switch method {
@@ -373,11 +426,11 @@ struct AppStoreHygieneTests {
                 return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: detail))) ?? Data()
             case "messages.thread":
                 if msgId == "msg-1" {
-                    Thread.sleep(forTimeInterval: 0.22)
+                    staleGate.signalArrived()
+                    staleGate.waitRelease()
                     let staleThread = [makeSummary(id: "stale-thread-item", threadId: "t-msg-1", subject: "Stale")]
                     return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: staleThread))) ?? Data()
                 } else {
-                    Thread.sleep(forTimeInterval: 0.02)
                     let freshThread = [makeSummary(id: "fresh-thread-item", threadId: "t-msg-2", subject: "Fresh")]
                     return (try? encoder.encode(RpcSuccessEnvelope(id: reqId, result: freshThread))) ?? Data()
                 }
@@ -385,7 +438,10 @@ struct AppStoreHygieneTests {
                 return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
             }
         }
-        defer { server.stop() }
+        defer {
+            staleGate.signalRelease()
+            server.stop()
+        }
 
         let store = await makeTestStore(socketPath: server.socketPath)
         store.selectSingleMessage("msg-1")
@@ -393,10 +449,11 @@ struct AppStoreHygieneTests {
         let staleTask = Task { @MainActor in
             await store.loadMessageDetail(id: "msg-1", allowRemote: false)
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await staleGate.waitArrived()
 
         store.selectSingleMessage("msg-2")
         await store.loadMessageDetail(id: "msg-2", allowRemote: false)
+        staleGate.signalRelease()
         await staleTask.value
 
         #expect(store.selectedMessageId == "msg-2")
@@ -408,7 +465,7 @@ struct AppStoreHygieneTests {
 
         // Allow cooperative main-actor cleanup to settle; weakBox.value must not be retained by the 5s timer task.
         await Task.yield()
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(5))
         #expect(weakBox.value == nil)
     }
 
@@ -472,7 +529,7 @@ struct AppStoreHygieneTests {
         // 4. Wait for the pushed DaemonEvent.countsUpdated(totalUnread: 42) to arrive via the restarted event loop.
         let deadline = Date().addingTimeInterval(2.0)
         while store.totalUnread != 42 && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+            try await Task.sleep(for: .milliseconds(5))
         }
         #expect(store.totalUnread == 42)
     }
@@ -529,6 +586,7 @@ struct AppStoreHygieneTests {
 
         let store = await makeTestStore(socketPath: server.socketPath)
         defer { store.disconnect() }
+        store.autoSummarizeDelayNanoseconds = 5_000_000
         store.settings.ai.enabled = true
         store.settings.ai.autoSummarize = true
         store.selectSingleMessage("msg-sum")
@@ -537,7 +595,7 @@ struct AppStoreHygieneTests {
 
         let deadline = Date().addingTimeInterval(2.0)
         while store.hasActiveTransientTimerTasks && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(25))
+            try await Task.sleep(for: .milliseconds(5))
         }
         #expect(!store.hasActiveTransientTimerTasks)
     }
@@ -579,25 +637,31 @@ struct AppStoreHygieneTests {
 
     @Test @MainActor func offlineQueueGenerationDiscardsStaleListAndDisconnectClearsState() async throws {
         let encoder = JSONEncoder()
+        let listGate = RpcGate()
         let server = try ConcurrentRpcServer(label: "offline-q-gen") { method, _, reqId in
             switch method {
             case "offline_queue.list":
-                Thread.sleep(forTimeInterval: 0.20)
+                listGate.signalArrived()
+                listGate.waitRelease()
                 return Data("{\"id\":\"\(reqId)\",\"result\":{\"pending_count\":1,\"failed_count\":0,\"items\":[{\"id\":\"stale-mut\",\"account_id\":\"acct-1\",\"message_id\":\"acct-1:INBOX:1\",\"folder_path\":\"INBOX\",\"uid\":1,\"subject\":\"Stale\",\"kind\":\"set_flags\",\"payload\":{\"type\":\"set_flags\",\"read\":true,\"starred\":null},\"status\":\"pending\",\"attempts\":0,\"max_attempts\":5,\"next_retry_ts\":1767000100,\"last_error\":null,\"created_at_ts\":1767000000,\"updated_at_ts\":1767000000}]}}".utf8)
             default:
                 return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -1, message: "unexpected \(method)")))) ?? Data()
             }
         }
-        defer { server.stop() }
+        defer {
+            listGate.signalRelease()
+            server.stop()
+        }
 
         let store = await makeTestStore(socketPath: server.socketPath)
         let staleRefresh = Task { @MainActor in
             await store.refreshOfflineQueue()
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await listGate.waitArrived()
 
         // Newer event arrives while slow list RPC is in flight
         store.handleEvent(.offlineQueueUpdated(.empty))
+        listGate.signalRelease()
         await staleRefresh.value
 
         // Stale list response must be discarded
@@ -660,8 +724,10 @@ struct AppStoreHygieneTests {
     }
 
     @Test @MainActor func disconnectDuringInFlightDiagnosticsDiscardsStaleSuccessAndErrors() async throws {
+        let okGate = RpcGate()
         let successServer = try ConcurrentRpcServer(label: "diag-disc-ok") { method, _, reqId in
-            Thread.sleep(forTimeInterval: 0.18)
+            okGate.signalArrived()
+            okGate.waitRelease()
             switch method {
             case "sync.health":
                 return Data("{\"id\":\"\(reqId)\",\"result\":{\"accounts\":[],\"total_accounts\":0,\"healthy_count\":0,\"degraded_count\":0,\"error_count\":0}}".utf8)
@@ -673,14 +739,18 @@ struct AppStoreHygieneTests {
                 return Data("{\"id\":\"\(reqId)\",\"result\":{}}".utf8)
             }
         }
-        defer { successServer.stop() }
+        defer {
+            okGate.signalRelease()
+            successServer.stop()
+        }
 
         let store = await makeTestStore(socketPath: successServer.socketPath)
         let okTask = Task { @MainActor in
             await store.refreshDiagnostics()
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await okGate.waitArrived()
         store.disconnect()
+        okGate.signalRelease()
         await okTask.value
 
         #expect(store.syncHealthReport == nil)
@@ -690,18 +760,24 @@ struct AppStoreHygieneTests {
         #expect(store.offlineQueueError == nil)
 
         let encoder = JSONEncoder()
+        let errGate = RpcGate()
         let errorServer = try ConcurrentRpcServer(label: "diag-disc-err") { method, _, reqId in
-            Thread.sleep(forTimeInterval: 0.18)
+            errGate.signalArrived()
+            errGate.waitRelease()
             return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -32000, message: "boom \(method)")))) ?? Data()
         }
-        defer { errorServer.stop() }
+        defer {
+            errGate.signalRelease()
+            errorServer.stop()
+        }
 
         let errStore = await makeTestStore(socketPath: errorServer.socketPath)
         let errTask = Task { @MainActor in
             await errStore.refreshDiagnostics()
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await errGate.waitArrived()
         errStore.disconnect()
+        errGate.signalRelease()
         await errTask.value
 
         #expect(errStore.syncHealthReport == nil)
@@ -713,59 +789,81 @@ struct AppStoreHygieneTests {
 
     @Test @MainActor func disconnectDuringInFlightOfflineQueueMutationsDiscardsStaleState() async throws {
         let staleSnapshotJSON = "{\"pending_count\":1,\"failed_count\":0,\"items\":[{\"id\":\"mut-stale\",\"account_id\":\"acct-1\",\"message_id\":\"acct-1:INBOX:2\",\"folder_path\":\"INBOX\",\"uid\":2,\"subject\":\"Stale Mut\",\"kind\":\"set_flags\",\"payload\":{\"type\":\"set_flags\",\"read\":true,\"starred\":null},\"status\":\"pending\",\"attempts\":1,\"max_attempts\":5,\"next_retry_ts\":1767000100,\"last_error\":null,\"created_at_ts\":1767000000,\"updated_at_ts\":1767000000}]}"
-        let successServer = try ConcurrentRpcServer(label: "oq-mut-disc-ok") { _, _, reqId in
-            Thread.sleep(forTimeInterval: 0.18)
-            return Data("{\"id\":\"\(reqId)\",\"result\":\(staleSnapshotJSON)}".utf8)
-        }
-        defer { successServer.stop() }
 
         // Retry single item + disconnect while in flight
-        let store1 = await makeTestStore(socketPath: successServer.socketPath)
+        let g1 = RpcGate()
+        let s1 = try ConcurrentRpcServer(label: "oq-mut-disc-ok-1") { _, _, reqId in
+            g1.signalArrived()
+            g1.waitRelease()
+            return Data("{\"id\":\"\(reqId)\",\"result\":\(staleSnapshotJSON)}".utf8)
+        }
+        defer { g1.signalRelease(); s1.stop() }
+        let store1 = await makeTestStore(socketPath: s1.socketPath)
         let retryOneTask = Task { @MainActor in
             await store1.retryOfflineMutations(id: "mut-1")
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await g1.waitArrived()
         store1.disconnect()
+        g1.signalRelease()
         await retryOneTask.value
         #expect(store1.offlineQueue == .empty)
         #expect(store1.offlineQueueError == nil)
 
         // Retry all + disconnect while in flight
-        let store2 = await makeTestStore(socketPath: successServer.socketPath)
+        let g2 = RpcGate()
+        let s2 = try ConcurrentRpcServer(label: "oq-mut-disc-ok-2") { _, _, reqId in
+            g2.signalArrived()
+            g2.waitRelease()
+            return Data("{\"id\":\"\(reqId)\",\"result\":\(staleSnapshotJSON)}".utf8)
+        }
+        defer { g2.signalRelease(); s2.stop() }
+        let store2 = await makeTestStore(socketPath: s2.socketPath)
         let retryAllTask = Task { @MainActor in
             await store2.retryOfflineMutations(id: nil)
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await g2.waitArrived()
         store2.disconnect()
+        g2.signalRelease()
         await retryAllTask.value
         #expect(store2.offlineQueue == .empty)
         #expect(store2.offlineQueueError == nil)
 
         // Discard + disconnect while in flight
-        let store3 = await makeTestStore(socketPath: successServer.socketPath)
+        let g3 = RpcGate()
+        let s3 = try ConcurrentRpcServer(label: "oq-mut-disc-ok-3") { _, _, reqId in
+            g3.signalArrived()
+            g3.waitRelease()
+            return Data("{\"id\":\"\(reqId)\",\"result\":\(staleSnapshotJSON)}".utf8)
+        }
+        defer { g3.signalRelease(); s3.stop() }
+        let store3 = await makeTestStore(socketPath: s3.socketPath)
         let discardTask = Task { @MainActor in
             await store3.discardOfflineMutation(id: "mut-1")
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await g3.waitArrived()
         store3.disconnect()
+        g3.signalRelease()
         await discardTask.value
         #expect(store3.offlineQueue == .empty)
         #expect(store3.offlineQueueError == nil)
 
         // Error path + disconnect while in flight
         let encoder = JSONEncoder()
+        let g4 = RpcGate()
         let errorServer = try ConcurrentRpcServer(label: "oq-mut-disc-err") { method, _, reqId in
-            Thread.sleep(forTimeInterval: 0.18)
+            g4.signalArrived()
+            g4.waitRelease()
             return (try? encoder.encode(RpcErrorEnvelope(id: reqId, error: TestRpcError(code: -32000, message: "failed \(method)")))) ?? Data()
         }
-        defer { errorServer.stop() }
+        defer { g4.signalRelease(); errorServer.stop() }
 
         let store4 = await makeTestStore(socketPath: errorServer.socketPath)
         let errDiscardTask = Task { @MainActor in
             await store4.discardOfflineMutation(id: "mut-err")
         }
-        try await Task.sleep(for: .milliseconds(30))
+        await g4.waitArrived()
         store4.disconnect()
+        g4.signalRelease()
         await errDiscardTask.value
         #expect(store4.offlineQueue == .empty)
         #expect(store4.offlineQueueError == nil)

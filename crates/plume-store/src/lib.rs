@@ -178,6 +178,7 @@ impl Store {
     fn from_connection(mut conn: Connection, run_backfill: bool) -> StoreResult<Self> {
         schema::initialize_schema(&conn)?;
         if run_backfill {
+            ops::backfill_verification_codes_if_needed(&mut conn)?;
             ops::backfill_mail_categories_if_needed(&mut conn)?;
             ops::backfill_message_attachments_if_needed(&mut conn)?;
         }
@@ -424,6 +425,26 @@ impl Store {
 
     pub async fn reclassify_historical_needs_reply(&self) -> StoreResult<usize> {
         self.exec(ops::reclassify_historical_needs_reply).await
+    }
+
+    pub async fn backfill_verification_codes(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_verification_codes).await
+    }
+
+    pub async fn backfill_verification_codes_if_needed(&self) -> StoreResult<usize> {
+        self.exec(ops::backfill_verification_codes_if_needed).await
+    }
+
+    pub async fn update_message_otp(
+        &self,
+        message_id: MessageId,
+        otp_code: String,
+        otp_service: Option<String>,
+    ) -> StoreResult<bool> {
+        self.exec(move |conn| {
+            ops::update_message_otp(conn, &message_id, &otp_code, otp_service.as_deref())
+        })
+        .await
     }
 
     pub async fn backfill_mail_categories(&self) -> StoreResult<usize> {

@@ -1,3 +1,7 @@
+const DEMO_SYNC_STEP_DELAY_MS: u64 = if cfg!(test) { 1 } else { 160 };
+const DEMO_AI_STREAM_CHUNK_DELAY_MS: u64 = if cfg!(test) { 2 } else { 25 };
+const DEMO_AI_POLISH_CHUNK_DELAY_MS: u64 = if cfg!(test) { 2 } else { 20 };
+
 use crate::{ActiveAiStream, DaemonState, OAuthSessionEntry, attachments, demo};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use plume_ai::{AiClient, detect_local_clis, parse_streaming_summary, reply_subject_for};
@@ -345,23 +349,6 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             if client_id.is_empty() {
                 return RpcResponse::err(id, ERR_INVALID_PARAMS, "client_id must not be empty");
             }
-            let (listener, port) = match plume_oauth::bind_loopback_listener(p.redirect_port).await
-            {
-                Ok(v) => v,
-                Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
-            };
-            let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-            let pkce = plume_oauth::generate_pkce();
-            let authorize_url = match plume_oauth::build_authorize_url_with_hint(
-                &provider,
-                &client_id,
-                &redirect_uri,
-                &pkce,
-                p.email.as_deref(),
-            ) {
-                Ok(u) => u,
-                Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
-            };
 
             let client_secret_opt = p
                 .client_secret
@@ -389,6 +376,113 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .collect();
             let token_path = tokens_dir.join(format!("{safe_acct}.json"));
             let proxy_opt = p.proxy.filter(|s| !s.trim().is_empty());
+
+            if p.flow.as_deref() == Some("device_code") {
+                let challenge = match plume_oauth::start_device_code(
+                    &provider,
+                    &client_id,
+                    proxy_opt.as_deref(),
+                )
+                .await
+                {
+                    Ok(c) => c,
+                    Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+                };
+
+                let st_bg = Arc::clone(state);
+                let sid_bg = session_id.clone();
+                let device_code_bg = challenge.device_code.clone();
+                let interval_bg = challenge.interval;
+                let expires_bg = challenge.expires_in;
+                let join_handle = tokio::spawn(async move {
+                    let result = async {
+                        let token_set = plume_oauth::poll_device_code_token(
+                            &provider,
+                            &client_id,
+                            &device_code_bg,
+                            interval_bg,
+                            expires_bg,
+                            proxy_opt.as_deref(),
+                        )
+                        .await?;
+                        token_set.save(&token_path)?;
+                        Ok::<_, plume_core::CoreError>((token_path, token_set.expires_at_ts))
+                    }
+                    .await;
+
+                    let mut sessions = st_bg.oauth_sessions.lock().await;
+                    if let Some(entry) = sessions.get_mut(&sid_bg) {
+                        if entry.status.status == "canceled" {
+                            return;
+                        }
+                        entry.abort_handle = None;
+                        match result {
+                            Ok((path, exp)) => {
+                                entry.status = OAuthSessionStatus {
+                                    status: "completed".to_owned(),
+                                    token_file: Some(path.display().to_string()),
+                                    expires_at_ts: Some(exp),
+                                    error: None,
+                                };
+                            }
+                            Err(err) => {
+                                entry.status = OAuthSessionStatus {
+                                    status: "failed".to_owned(),
+                                    token_file: None,
+                                    expires_at_ts: None,
+                                    error: Some(err.to_string()),
+                                };
+                            }
+                        }
+                    }
+                });
+
+                {
+                    let mut sessions = state.oauth_sessions.lock().await;
+                    sessions.insert(
+                        session_id.clone(),
+                        OAuthSessionEntry {
+                            status: OAuthSessionStatus {
+                                status: "pending".to_owned(),
+                                token_file: None,
+                                expires_at_ts: None,
+                                error: None,
+                            },
+                            abort_handle: Some(join_handle.abort_handle()),
+                        },
+                    );
+                }
+
+                return ok_serialized(
+                    id,
+                    OAuthStartResult {
+                        session_id,
+                        authorize_url: challenge.verification_uri.clone(),
+                        redirect_uri: String::new(),
+                        user_code: Some(challenge.user_code),
+                        verification_uri: Some(challenge.verification_uri),
+                        expires_in: Some(challenge.expires_in),
+                    },
+                );
+            }
+
+            let (listener, port) = match plume_oauth::bind_loopback_listener(p.redirect_port).await
+            {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+            };
+            let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+            let pkce = plume_oauth::generate_pkce();
+            let authorize_url = match plume_oauth::build_authorize_url_with_hint(
+                &provider,
+                &client_id,
+                &redirect_uri,
+                &pkce,
+                p.email.as_deref(),
+            ) {
+                Ok(u) => u,
+                Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+            };
 
             let st_bg = Arc::clone(state);
             let sid_bg = session_id.clone();
@@ -465,6 +559,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     session_id,
                     authorize_url,
                     redirect_uri,
+                    user_code: None,
+                    verification_uri: None,
+                    expires_in: None,
                 },
             )
         }
@@ -605,7 +702,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         total_folders: Some(total),
                         phase: Some("syncing_folder".into()),
                     });
-                    tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(DEMO_SYNC_STEP_DELAY_MS))
+                        .await;
                     let _ = state.events_tx.send(DaemonEvent::SyncProgress {
                         account_id: p.account_id.clone(),
                         folder: plume_core::FolderPath::new(*path),
@@ -3237,7 +3335,10 @@ async fn handle_ai_summarize_stream(
                     kind: "summarize".to_owned(),
                     delta,
                 });
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    DEMO_AI_STREAM_CHUNK_DELAY_MS,
+                ))
+                .await;
             }
             if canceled_bg.load(Ordering::Relaxed) {
                 return;
@@ -3494,7 +3595,10 @@ async fn handle_ai_draft_reply_stream(
                     kind: "draft_reply".to_owned(),
                     delta,
                 });
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    DEMO_AI_STREAM_CHUNK_DELAY_MS,
+                ))
+                .await;
             }
             if canceled_bg.load(Ordering::Relaxed) {
                 return;
@@ -3728,7 +3832,10 @@ async fn handle_ai_polish_text_stream(
                     kind: "polish_text".to_owned(),
                     delta,
                 });
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    DEMO_AI_POLISH_CHUNK_DELAY_MS,
+                ))
+                .await;
             }
             if canceled_bg.load(Ordering::Relaxed) {
                 return;
@@ -4664,14 +4771,42 @@ pub(crate) async fn sync_folder_with_backend(
     } else {
         Vec::new()
     };
+    let ai_otp_config = if is_inbox && !is_initial_sync && !state.config.demo_mode {
+        let settings = state.store.get_settings().await.unwrap_or_default();
+        if settings.ai.enabled {
+            let api_key = settings
+                .ai
+                .api_key_vault_id
+                .as_deref()
+                .and_then(|k| state.vault.get(k).ok());
+            Some((settings.ai, api_key))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let mut ai_otp_fallback_spawned = 0usize;
     let count = delta.messages.len();
     let mut new_inbox_summaries: Vec<plume_core::MessageSummary> = Vec::new();
     for m in delta.messages {
-        let otp = if is_inbox {
-            plume_core::extract_verification_code(m.from.display_label(), &m.subject, &m.text_body)
+        let otp_outcome = if is_inbox {
+            Some(plume_core::extract_verification_code_rich(
+                &plume_core::OtpExtractionInput {
+                    from_addr: &m.from.address,
+                    from_name: m.from.name.as_deref(),
+                    subject: &m.subject,
+                    text_body: &m.text_body,
+                    html_body: m.html_body.as_deref(),
+                },
+            ))
         } else {
             None
         };
+        let otp = otp_outcome.as_ref().and_then(|o| o.extracted.clone());
+        let needs_ai_otp_fallback = otp_outcome
+            .as_ref()
+            .is_some_and(|o| o.extracted.is_none() && o.needs_ai_fallback);
         let msg_id = MessageId::new(format!("{}:{}:{}", account_id, folder, m.uid.0));
         let existed_before = if is_inbox && !is_initial_sync {
             state
@@ -4695,11 +4830,16 @@ pub(crate) async fn sync_folder_with_backend(
             .await
             .unwrap_or(false);
         let effective_is_read = m.is_read || thread_muted;
+        let unsub_info = plume_core::parse_list_unsubscribe_headers(
+            m.list_unsubscribe.as_deref(),
+            m.list_unsubscribe_post.as_deref(),
+        );
+        let has_list_unsubscribe = unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
         let needs_reply = plume_core::should_mark_needs_reply(&plume_core::NeedsReplyInput {
             is_inbox,
             is_read: effective_is_read,
             has_otp: otp.is_some(),
-            is_automated_header: m.is_automated,
+            is_automated_header: m.is_automated || has_list_unsubscribe,
             from_addr: &m.from.address,
             from_name: m.from.name.as_deref(),
             own_account_addr: own_account_addr.as_deref(),
@@ -4714,11 +4854,6 @@ pub(crate) async fn sync_folder_with_backend(
         let is_starred = m.is_starred || special_use == SpecialUse::Flagged;
         let is_draft = m.is_draft || special_use == SpecialUse::Drafts;
         let has_attachments = !m.attachments.is_empty();
-        let unsub_info = plume_core::parse_list_unsubscribe_headers(
-            m.list_unsubscribe.as_deref(),
-            m.list_unsubscribe_post.as_deref(),
-        );
-        let has_list_unsubscribe = unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
 
         let mut candidate_summary =
             if is_inbox && !is_initial_sync && !effective_is_read && !existed_before {
@@ -4776,6 +4911,26 @@ pub(crate) async fn sync_folder_with_backend(
         let from_addr_for_followup = m.from.address.clone();
         let date_ts_for_followup = m.date_ts;
         let remote_labels = m.remote_labels;
+        let ai_otp_payload = if is_inbox
+            && !is_initial_sync
+            && !existed_before
+            && !is_draft
+            && needs_ai_otp_fallback
+            && ai_otp_fallback_spawned < 3
+            && let Some((ai_cfg, api_key)) = ai_otp_config.clone()
+        {
+            Some((
+                ai_cfg,
+                api_key,
+                m.from.clone(),
+                m.subject.clone(),
+                m.text_body.clone(),
+                m.html_body.clone(),
+                m.date_ts,
+            ))
+        } else {
+            None
+        };
 
         let input = UpsertMessageInput {
             id: msg_id.clone(),
@@ -4986,6 +5141,125 @@ pub(crate) async fn sync_folder_with_backend(
                     subject: m.subject,
                     date_ts: m.date_ts,
                 },
+            });
+        } else if let Some((
+            ai_cfg,
+            api_key,
+            from_for_ai,
+            subject_for_ai,
+            text_body_for_ai,
+            html_body_for_ai,
+            date_ts_for_ai,
+        )) = ai_otp_payload
+        {
+            ai_otp_fallback_spawned += 1;
+            let st = Arc::clone(state);
+            let msg_id_for_ai = msg_id.clone();
+            let account_id_for_ai = account_id.clone();
+            tokio::spawn(async move {
+                let Ok(client) = AiClient::new(ai_cfg, api_key) else {
+                    return;
+                };
+                let plain_for_ai = plume_core::extract_plain_text_for_otp(
+                    &text_body_for_ai,
+                    html_body_for_ai.as_deref(),
+                );
+                let from_label = match from_for_ai.name.as_deref().map(str::trim) {
+                    Some(name) if !name.is_empty() => {
+                        format!("{name} <{}>", from_for_ai.address)
+                    }
+                    _ => from_for_ai.address.clone(),
+                };
+                let ai_res = match tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    client.extract_otp(&from_label, &subject_for_ai, &plain_for_ai),
+                )
+                .await
+                {
+                    Ok(Ok(res)) => res,
+                    Ok(Err(err)) => {
+                        tracing::debug!(
+                            message_id = %msg_id_for_ai,
+                            error = %err,
+                            "gray-zone AI OTP fallback failed"
+                        );
+                        return;
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            message_id = %msg_id_for_ai,
+                            "gray-zone AI OTP fallback timed out"
+                        );
+                        return;
+                    }
+                };
+                if !ai_res.is_otp {
+                    return;
+                }
+                let Some(raw_code) = ai_res.code.as_deref() else {
+                    return;
+                };
+                let input_for_verify = plume_core::OtpExtractionInput {
+                    from_addr: &from_for_ai.address,
+                    from_name: from_for_ai.name.as_deref(),
+                    subject: &subject_for_ai,
+                    text_body: &text_body_for_ai,
+                    html_body: html_body_for_ai.as_deref(),
+                };
+                let Some(validated_code) =
+                    plume_core::validate_ai_extracted_otp(raw_code, &input_for_verify)
+                else {
+                    tracing::debug!(
+                        message_id = %msg_id_for_ai,
+                        raw_code = %raw_code,
+                        "rejected unverified AI-extracted OTP code"
+                    );
+                    return;
+                };
+                let service = ai_res.service.or_else(|| {
+                    from_for_ai
+                        .name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned)
+                });
+                match st
+                    .store
+                    .update_message_otp(
+                        msg_id_for_ai.clone(),
+                        validated_code.clone(),
+                        service.clone(),
+                    )
+                    .await
+                {
+                    Ok(true) => {
+                        let _ = st.events_tx.send(DaemonEvent::VerificationCodeDetected {
+                            record: plume_core::OtpRecord {
+                                message_id: msg_id_for_ai.clone(),
+                                account_id: account_id_for_ai.clone(),
+                                code: validated_code,
+                                service,
+                                from: from_for_ai,
+                                subject: subject_for_ai,
+                                date_ts: date_ts_for_ai,
+                            },
+                        });
+                        let _ = st.events_tx.send(DaemonEvent::MessageUpdated {
+                            message_id: msg_id_for_ai,
+                            account_id: account_id_for_ai,
+                        });
+                        emit_counts(&st).await;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        tracing::warn!(
+                            message_id = %msg_id_for_ai,
+                            error = %err,
+                            "failed to persist AI-extracted OTP"
+                        );
+                    }
+                }
             });
         }
     }
@@ -7946,7 +8220,14 @@ async fn handle_demo_simulate_incoming(
         name: p.from_name.clone(),
         address: p.from_address.clone(),
     };
-    let otp = plume_core::extract_verification_code(from.display_label(), &p.subject, &p.body);
+    let otp = plume_core::extract_verification_code_rich(&plume_core::OtpExtractionInput {
+        from_addr: &from.address,
+        from_name: from.name.as_deref(),
+        subject: &p.subject,
+        text_body: &p.body,
+        html_body: None,
+    })
+    .extracted;
     let otp_code = otp.as_ref().map(|o| o.code.clone());
     let otp_service = otp.as_ref().and_then(|o| o.service.clone());
     let needs_reply = plume_core::should_mark_needs_reply(&plume_core::NeedsReplyInput {
@@ -8672,12 +8953,48 @@ mod offline_queue_tests {
     use tokio::sync::{Mutex, broadcast, watch};
 
     async fn build_state(demo_mode: bool) -> (Arc<DaemonState>, PathBuf) {
+        build_state_with_seed(demo_mode, true).await
+    }
+
+    async fn build_state_unseeded(demo_mode: bool) -> (Arc<DaemonState>, PathBuf) {
+        build_state_with_seed(demo_mode, false).await
+    }
+
+    async fn build_state_with_seed(
+        demo_mode: bool,
+        seed_demo: bool,
+    ) -> (Arc<DaemonState>, PathBuf) {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-oq-test-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
         let store = Store::open_in_memory().unwrap();
-        demo::seed_demo_data(&store).await.unwrap();
+        if seed_demo {
+            demo::seed_demo_data(&store).await.unwrap();
+        } else {
+            store
+                .upsert_account(plume_core::AccountConfig {
+                    id: AccountId::new("work"),
+                    display_name: "Work".to_owned(),
+                    email: plume_core::EmailAddress::new(
+                        Some("Test User".to_owned()),
+                        "work@example.com",
+                    ),
+                    color: plume_core::AccountColor::Blue,
+                    protocol: plume_core::AccountProtocol::ImapSmtp,
+                    imap: None,
+                    smtp: None,
+                    oauth: None,
+                    proxy: None,
+                    signature: None,
+                    enabled: true,
+                    sync_on_start: false,
+                    jmap_session_url: None,
+                    secret: None,
+                })
+                .await
+                .unwrap();
+        }
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -8870,7 +9187,7 @@ mod offline_queue_tests {
 
     #[tokio::test]
     async fn offline_move_followed_by_flags_and_labels_inherits_origin_folder_and_replays_first() {
-        let (state, dir) = build_state(false).await;
+        let (state, dir) = build_state_unseeded(false).await;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let acct = AccountId::new("work");
         let msg_id = MessageId::new("work:INBOX:501");
@@ -8978,7 +9295,7 @@ mod offline_queue_tests {
 
     #[tokio::test]
     async fn offline_queue_retry_now_recovers_lease_expired_retrying_item() {
-        let (state, dir) = build_state(false).await;
+        let (state, dir) = build_state_unseeded(false).await;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
         let item = state
@@ -9042,7 +9359,7 @@ mod offline_queue_tests {
 
     #[tokio::test]
     async fn offline_queue_retry_now_overflow_serializes_under_lock_and_stops_on_shutdown() {
-        let (state, dir) = build_state(false).await;
+        let (state, dir) = build_state_unseeded(false).await;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
         // Enqueue 5 overflow items directly to test lock serialization and shutdown cancellation
@@ -9077,7 +9394,7 @@ mod offline_queue_tests {
         let lock_guard = state.offline_queue_lock.lock().await;
         let handle =
             spawn_overflow_offline_mutation_replay(Arc::clone(&state), overflow_items.clone());
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
 
         let snap_while_locked = state.store.list_offline_mutations().await.unwrap();
         assert!(
@@ -9122,7 +9439,7 @@ mod offline_queue_tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         // 4. End-to-end: on a live daemon with >20 items, retry_now processes inline + overflow
-        let (live_state, live_dir) = build_state(false).await;
+        let (live_state, live_dir) = build_state_unseeded(false).await;
         let mut live_ids = HashSet::new();
         for idx in 1..=23u32 {
             let item = live_state
@@ -9169,7 +9486,7 @@ mod offline_queue_tests {
                 tokio::time::Instant::now() < deadline,
                 "expected all 23 inline+overflow items to be replayed"
             );
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
 
         let _ = std::fs::remove_dir_all(&live_dir);

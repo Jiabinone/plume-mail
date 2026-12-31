@@ -1563,7 +1563,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             if let Ok(Ok((mut sock, _))) =
-                tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept()).await
+                tokio::time::timeout(std::time::Duration::from_millis(20), listener.accept()).await
             {
                 count_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let _ = read_http_request(&mut sock).await;

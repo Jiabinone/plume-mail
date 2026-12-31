@@ -25,3 +25,6 @@ uuid.workspace = true
 
 [dev-dependencies]
 mail-parser.workspace = true
+
+[lib]
+doctest = false

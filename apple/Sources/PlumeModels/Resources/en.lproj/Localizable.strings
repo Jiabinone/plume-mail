@@ -215,8 +215,6 @@
 "preset.netease126.hint" = "Obtain a client authorization password in 126 Mail Settings -> POP3/SMTP/IMAP.";
 "preset.alimail.name" = "Alibaba Enterprise Mail";
 "preset.alimail.hint" = "Use your enterprise email address and security password (direct connection supported).";
-"preset.fastmail.name" = "Fastmail (JMAP / IMAP)";
-"preset.fastmail.hint" = "Supports JMAP API Token or IMAP App Password.";
 "preset.custom.name" = "Custom IMAP / SMTP / JMAP";
 "preset.custom.hint" = "Enter your custom mail server host and port.";
 "preset.gmail.short" = "Gmail";
@@ -228,7 +226,6 @@
 "preset.netease163.short" = "NetEase 163";
 "preset.netease126.short" = "NetEase 126";
 "preset.alimail.short" = "Alibaba Mail";
-"preset.fastmail.short" = "Fastmail";
 "preset.custom.short" = "Custom IMAP";
 
 /* Search & Message List */
@@ -517,24 +514,33 @@
 "onboarding.quick_email.continue" = "Continue";
 "onboarding.detected_badge" = "Detected: %@";
 "onboarding.change_provider" = "Change Provider";
+"onboarding.switch_suggestion.message" = "This domain usually uses %@. Switch provider?";
+"onboarding.switch_suggestion.action" = "Switch to %@";
+"onboarding.switch_suggestion.dismiss" = "Dismiss suggestion";
 "onboarding.email.label" = "Email Address";
 "onboarding.secret.gmail" = "Google App Password";
-"onboarding.secret.outlook" = "App Password / OAuth Token";
 "onboarding.secret.icloud" = "Apple App-Specific Password";
 "onboarding.secret.qq" = "QQ Mail Authorization Code";
 "onboarding.secret.exmail" = "Exmail Password / Client Code";
 "onboarding.secret.linuxdo" = "LINUX DO Mail Password";
 "onboarding.secret.netease" = "Client Authorization Code";
 "onboarding.secret.alimail" = "Enterprise Mail Password";
-"onboarding.secret.fastmail" = "App Password / API Token";
 "onboarding.secret.custom" = "Password / Auth Code";
 "onboarding.secret.placeholder" = "Enter or paste password / auth code";
 "onboarding.open_guide" = "Get Auth Code";
-"onboarding.auth_mode.oauth" = "Browser OAuth2";
-"onboarding.auth_mode.password" = "App Password / Token";
+"onboarding.outlook_mode.device_imap" = "Device Code Login (IMAP / SMTP)";
+"onboarding.outlook_mode.azure_graph" = "Browser OAuth2 (Graph API)";
+"onboarding.device_oauth.hint" = "Sign in to Outlook / Hotmail via Microsoft's official browser device-code flow (IMAP/SMTP + OAuth2) with no Azure setup required. Make sure IMAP is enabled in Outlook.com settings.";
+"onboarding.device_oauth.start_btn" = "Get Sign-in Code";
+"onboarding.device_oauth.instruction" = "Code copied! Paste it in the opened Microsoft sign-in page to authorize:";
+"onboarding.device_oauth.copy" = "Copy Code";
+"onboarding.device_oauth.copied" = "Copied";
+"onboarding.device_oauth.open_page" = "Open Page";
+"onboarding.device_oauth.client_id_label" = "IMAP OAuth Client ID (Optional Override)";
+"onboarding.device_oauth.client_id_hint" = "Uses Plume Mail's built-in official Client ID by default; replace with your own Azure Client ID if needed.";
 "onboarding.oauth.client_id" = "Microsoft App (Client) ID";
 "onboarding.oauth.client_id_placeholder" = "Paste Azure Entra Public Client ID (UUID)";
-"onboarding.oauth.hint" = "Create a free Public Client app in Azure Entra ID (Redirect URI: http://127.0.0.1), paste its Client ID, then sign in via browser. Tokens refresh automatically.";
+"onboarding.oauth.hint" = "Pre-filled with Plume Mail's built-in Client ID for one-click browser sign-in. You can also replace it with your own Azure Entra Public Client ID (Redirect URI: http://127.0.0.1/callback).";
 "onboarding.oauth.azure_guide" = "Open Azure";
 "onboarding.oauth.sign_in_btn" = "Sign in with Browser";
 "onboarding.oauth.waiting" = "Waiting for browser authorization...";
@@ -557,6 +563,7 @@
 "onboarding.error.empty_email" = "Please enter a valid email address (e.g. name@example.com).";
 "onboarding.error.empty_secret" = "Please enter your password or authorization code.";
 "onboarding.error.auth" = "Authentication failed. Please make sure you entered an App Password or Authorization Code instead of your web login password.";
+"onboarding.error.auth_outlook" = "Microsoft OAuth2 authentication failed. Verify IMAP is enabled in Outlook.com settings (or that your Azure app uses http://127.0.0.1/callback), and complete sign-in in the browser.";
 "onboarding.error.network_proxy" = "Could not reach the mail server. Check your network, or expand Advanced Options to configure a local proxy.";
 "onboarding.error.network" = "Could not reach the mail server. Please verify your internet connection and server settings.";
 "onboarding.error.tls" = "TLS handshake failed. Please check the server host and port in Advanced Options.";

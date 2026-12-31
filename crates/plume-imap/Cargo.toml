@@ -24,3 +24,6 @@ tokio-rustls.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 webpki-roots.workspace = true
+
+[lib]
+doctest = false

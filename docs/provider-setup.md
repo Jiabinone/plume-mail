@@ -10,4 +10,3 @@
 | **LINUX DO Mail** | IMAP+SMTP | `mail.linux.do:993` (TLS) | `mail.linux.do:465` (TLS) | Use your full `@linux.do` email address and mailbox password. |
 | **NetEase 163 / 126** | IMAP+SMTP | `imap.163.com:993` / `imap.126.com:993` | `smtp.163.com:465` / `smtp.126.com:465` | Use client authorization password. |
 | **Alibaba Enterprise Mail (阿里企业邮箱)** | IMAP+SMTP | `imap.qiye.aliyun.com:993` (TLS) | `smtp.qiye.aliyun.com:465` (TLS) | Direct connection supported (leave proxy empty). |
-| **Fastmail** | JMAP / IMAP | `imap.fastmail.com:993` (TLS) | `smtp.fastmail.com:465` (TLS) | JMAP API Token or IMAP App Password. |

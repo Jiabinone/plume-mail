@@ -521,11 +521,6 @@ struct SidebarView: View {
                     .localizedCaseInsensitiveCompare(cleanedFolderDisplayName(rhs.displayName)) == .orderedAscending
             }
 
-        let initial = acct.displayName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .first
-            .map { String($0).uppercased() } ?? "@"
-
         Button {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 if isExpanded {
@@ -536,11 +531,11 @@ struct SidebarView: View {
             }
         } label: {
             HStack(spacing: PlumeMetrics.space2) {
-                PlumeAvatarBadge(
-                    monogram: initial,
-                    color: acct.color.swiftUIColor,
+                PlumeAccountIconBadge(
+                    account: acct,
+                    presets: store.presets,
                     size: 22,
-                    shape: .squircle
+                    quiet: true
                 )
 
                 VStack(alignment: .leading, spacing: 1) {

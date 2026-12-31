@@ -52,8 +52,8 @@ public enum AccountOnboardingHelper {
                 symbolName: nil,
                 emailPlaceholder: "name@outlook.com",
                 domainHint: "outlook.com",
-                secretLabelKey: "onboarding.secret.outlook",
-                helpURL: URL(string: "https://account.live.com/proofs/manage/additional"),
+                secretLabelKey: "onboarding.oauth.client_id",
+                helpURL: URL(string: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"),
                 recommendsProxyHint: true
             )
         case "icloud":
@@ -97,8 +97,8 @@ public enum AccountOnboardingHelper {
                 emailPlaceholder: "name@linux.do",
                 domainHint: "linux.do",
                 secretLabelKey: "onboarding.secret.linuxdo",
-                helpURL: URL(string: "https://mail.linux.do"),
-                recommendsProxyHint: false
+                helpURL: URL(string: "https://webmail.linux.do"),
+                recommendsProxyHint: true
             )
         case "netease163":
             return ProviderUIProfile(
@@ -133,17 +133,6 @@ public enum AccountOnboardingHelper {
                 helpURL: URL(string: "https://qiye.aliyun.com"),
                 recommendsProxyHint: false
             )
-        case "fastmail":
-            return ProviderUIProfile(
-                id: "fastmail",
-                shortBadgeText: "FM",
-                symbolName: nil,
-                emailPlaceholder: "name@fastmail.com",
-                domainHint: "fastmail.com",
-                secretLabelKey: "onboarding.secret.fastmail",
-                helpURL: URL(string: "https://app.fastmail.com/settings/security/tokens"),
-                recommendsProxyHint: false
-            )
         default:
             return ProviderUIProfile(
                 id: "custom",
@@ -162,6 +151,73 @@ public enum AccountOnboardingHelper {
         let key = "preset.\(preset.id).short"
         let value = L10n.string(key, localeCode: localeCode)
         return value == key ? preset.localizedName(localeCode: localeCode) : value
+    }
+
+    private static let bundledIconPresetIds: Set<String> = [
+        "gmail", "outlook", "icloud", "qq", "exmail", "linuxdo", "netease163", "netease126", "alimail",
+    ]
+
+    public static func providerIconURL(for presetId: String) -> URL? {
+        guard bundledIconPresetIds.contains(presetId) else { return nil }
+        let resourceName = "provider-\(presetId)"
+        var candidates: [Bundle] = []
+        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("PlumeApple_PlumeModels.bundle"),
+           let spmBundle = Bundle(url: resURL) {
+            candidates.append(spmBundle)
+        }
+        candidates.append(Bundle.module)
+        candidates.append(Bundle.main)
+        for bundle in candidates {
+            if let url = bundle.url(forResource: resourceName, withExtension: "png", subdirectory: "ProviderIcons")
+                ?? bundle.url(forResource: resourceName, withExtension: "png") {
+                return url
+            }
+        }
+        return nil
+    }
+
+    public static func providerPresetId(
+        forEmail email: String,
+        protocolType: AccountProtocol,
+        in presets: [ProviderPreset] = []
+    ) -> String? {
+        switch protocolType {
+        case .microsoftGraph:
+            return "outlook"
+        case .gmailApi:
+            return "gmail"
+        case .imapSmtp, .jmap:
+            break
+        }
+        if let matched = detectPreset(forEmail: email, in: presets),
+           bundledIconPresetIds.contains(matched.id) {
+            return matched.id
+        }
+        let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let atIdx = trimmed.lastIndex(of: "@") else { return nil }
+        let domain = String(trimmed[trimmed.index(after: atIdx)...])
+        switch domain {
+        case "gmail.com", "googlemail.com":
+            return "gmail"
+        case "outlook.com", "hotmail.com", "live.com", "msn.com":
+            return "outlook"
+        case "icloud.com", "me.com", "mac.com":
+            return "icloud"
+        case "qq.com", "foxmail.com", "vip.qq.com":
+            return "qq"
+        case "exmail.qq.com":
+            return "exmail"
+        case "linux.do":
+            return "linuxdo"
+        case "163.com", "vip.163.com":
+            return "netease163"
+        case "126.com", "vip.126.com":
+            return "netease126"
+        case "aliyun.com":
+            return "alimail"
+        default:
+            return nil
+        }
     }
 
     public static func isValidEmail(_ raw: String) -> Bool {
@@ -357,6 +413,22 @@ public enum AccountOnboardingHelper {
         }
     }
 
+    public static func suggestedPresetSwitch(
+        forEmail email: String,
+        currentPresetId: String,
+        dismissedPresetId: String?,
+        userEditedServer: Bool,
+        in presets: [ProviderPreset]
+    ) -> ProviderPreset? {
+        guard !userEditedServer else { return nil }
+        guard let matched = detectPreset(forEmail: email, in: presets),
+              matched.id != currentPresetId,
+              matched.id != dismissedPresetId else {
+            return nil
+        }
+        return matched
+    }
+
     public static func generateAccountId(email: String, existingIds: Set<String>) -> String {
         let trimmed = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let parts = trimmed.split(separator: "@", maxSplits: 1)
@@ -414,6 +486,9 @@ public enum AccountOnboardingHelper {
             || lower.contains("unauthorized")
             || lower.contains("invalid")
         {
+            if presetId == "outlook" {
+                return L10n.string("onboarding.error.auth_outlook", localeCode: localeCode)
+            }
             return L10n.string("onboarding.error.auth", localeCode: localeCode)
         }
         if lower.contains("tls")

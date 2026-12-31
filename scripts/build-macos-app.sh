@@ -58,16 +58,19 @@ case "$BUILD_MODE" in
     RUST_PROFILE_ARGS=()
     RUST_BIN_PATH="$ROOT_DIR/target/debug/plume"
     SWIFT_CONFIG="debug"
+    SWIFT_EXTRA_ARGS=(--disable-index-store)
     ;;
   dist)
     RUST_PROFILE_ARGS=(--profile dist)
     RUST_BIN_PATH="$ROOT_DIR/target/dist/plume"
     SWIFT_CONFIG="release"
+    SWIFT_EXTRA_ARGS=()
     ;;
   *)
     RUST_PROFILE_ARGS=(--release)
     RUST_BIN_PATH="$ROOT_DIR/target/release/plume"
     SWIFT_CONFIG="release"
+    SWIFT_EXTRA_ARGS=()
     ;;
 esac
 
@@ -86,7 +89,7 @@ SWIFT_LOG="$BUILD_LOG_DIR/swift.log"
 cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
 RUST_PID=$!
 
-swift build -c "$SWIFT_CONFIG" --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
+swift build -c "$SWIFT_CONFIG" ${SWIFT_EXTRA_ARGS[@]+"${SWIFT_EXTRA_ARGS[@]}"} --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
 SWIFT_PID=$!
 
 RUST_RC=0
@@ -233,9 +236,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.1.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>NSHighResolutionCapable</key>

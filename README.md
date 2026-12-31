@@ -123,7 +123,7 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 ### Rust Engine, Protocols & Provider Presets
 - **`#![forbid(unsafe_code)]`** across all 13 Rust crates, pure `rustls` TLS, bundled SQLite WAL + FTS5 (zero CGO, zero OpenSSL), encrypted AES-256-GCM credential vault (`0600`).
 - **Actor-per-Account multi-protocol sync**: IMAP/SMTP (Implicit TLS / STARTTLS, `IMAP IDLE`, RFC 6154 `SPECIAL-USE`, Modified UTF-7), OAuth2 PKCE (`XOAUTH2`), Gmail REST API v1, Microsoft Graph API v1.0, and JMAP (RFC 8620/8621).
-- **Per-Account Proxy & 10+ Presets**: Independent `http://` / `socks5://` / `socks5h://` proxy per account with built-in presets for **Gmail / Google Workspace**, **Outlook / Microsoft 365**, **iCloud**, **Fastmail**, **QQ / Foxmail**, **Tencent Exmail**, **NetEase 163 / 126**, **Alibaba Enterprise Mail**, **LINUX DO Mail**, and **Custom IMAP/SMTP/JMAP**, plus a Cloudflare Email Worker Temp Mail gateway (`deploy/cloudflare-worker/worker.js`).
+- **Per-Account Proxy & 10 Presets**: Independent `http://` / `socks5://` / `socks5h://` proxy per account with built-in presets for **Gmail / Google Workspace**, **Outlook / Microsoft 365**, **iCloud**, **QQ / Foxmail**, **Tencent Exmail**, **NetEase 163 / 126**, **Alibaba Enterprise Mail**, **LINUX DO Mail**, and **Custom IMAP/SMTP/JMAP**, plus a Cloudflare Email Worker Temp Mail gateway (`deploy/cloudflare-worker/worker.js`).
 
 ---
 

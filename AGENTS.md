@@ -3,11 +3,17 @@
 ## Build & Test
 - **Default dev loop (compile-only)**: for routine changes, verifying compilation/build is enough — do **not** run unit test suites (`cargo test` / `swift test`) every turn.
 - **Release gate (full tests required)**: run full test suites when preparing a new release:
-  - Rust tests & clippy: `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings`
-  - Swift tests (includes EN/ZH localization parity): `swift test --package-path apple`
+  - Fast parallel full suite (file-size redlines + all Rust & Swift tests): `bash scripts/test-all.sh`
+  - Rust clippy & tests: `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+  - Swift tests (includes EN/ZH localization parity): `swift test --package-path apple --disable-xctest`
 - **UI & animation changes**: still run visual verification (Zero-Hijack combo + `decision-gate`) whenever layout, styling, or motion changes.
 - **Routine app install (dev & UI iteration default)**: `bash scripts/build-macos-app.sh --fast --install` (incremental debug build + `Plume Mail Local Dev` signing; skips Swift WMO full rebuild).
 - **Release / distribution app build**: use `bash scripts/build-macos-app.sh --install` (parallel release) or `bash scripts/build-macos-app.sh --dist --no-install` (Thin-LTO stripped bundle) only when preparing a release or verifying release performance.
+
+## File Size Redlines
+- Keep production `.rs` / `.swift` files at **≤ 800 lines** and test files at **≤ 1,000 lines**.
+- Legacy files listed in `.file-size-baseline.json` are ratchet-frozen at their recorded ceiling — place new features, views, RPC handlers, store ops, and tests in new sibling modules or extensions (`foo/bar.rs`, `AppStore+Feature.swift`, `FeatureTests.swift`).
+- Verify with `bash scripts/check-file-lines.sh` (automatically run by `scripts/test-all.sh` and CI); tighten ceilings downward after refactors via `bash scripts/check-file-lines.sh --ratchet`.
 
 ## Zero-Hijack macOS UI Verification Combo
 Verify UI changes silently in the background so the user's cursor, active window, and real preferences stay untouched:

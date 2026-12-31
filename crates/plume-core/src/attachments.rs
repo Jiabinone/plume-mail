@@ -117,6 +117,62 @@ pub fn is_non_user_attachment_meta(filename: &str, content_type: &str) -> bool {
     is_non_user_attachment(content_type, has_explicit)
 }
 
+/// Returns `true` if `html_body` contains a `cid:` reference to `content_id`
+/// (case-insensitive, ignoring optional surrounding `<` / `>`).
+pub fn is_cid_referenced_in_html(content_id: &str, html_body: &str) -> bool {
+    let normalized = content_id.trim().trim_matches(['<', '>']).trim();
+    if normalized.is_empty() || html_body.is_empty() {
+        return false;
+    }
+    let html_lower = html_body.to_ascii_lowercase();
+    let cid_lower = normalized.to_ascii_lowercase();
+    let needle = format!("cid:{cid_lower}");
+    if html_lower.contains(&needle) {
+        return true;
+    }
+    if cid_lower.contains('@') {
+        let encoded = format!("cid:{}", cid_lower.replace('@', "%40"));
+        if html_lower.contains(&encoded) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Determines whether a MIME attachment part is an inline HTML asset (such as an embedded
+/// logo, social icon, or sender avatar) rather than a user-facing file attachment.
+pub fn is_inline_attachment(
+    disposition: Option<&str>,
+    content_id: Option<&str>,
+    content_type: &str,
+    html_body: Option<&str>,
+) -> bool {
+    if disposition.is_some_and(|d| d.trim().eq_ignore_ascii_case("inline")) {
+        return true;
+    }
+    if let Some(cid) = content_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if html_body.is_some_and(|html| is_cid_referenced_in_html(cid, html)) {
+            return true;
+        }
+        if disposition.is_none() && normalize_mime(content_type).starts_with("image/") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Effective inline check for an already-constructed [`crate::AttachmentMeta`].
+pub fn is_effective_inline_attachment(
+    att: &crate::AttachmentMeta,
+    html_body: Option<&str>,
+) -> bool {
+    att.is_inline
+        || att
+            .content_id
+            .as_deref()
+            .is_some_and(|cid| html_body.is_some_and(|html| is_cid_referenced_in_html(cid, html)))
+}
+
 /// Deterministically classifies an attachment using its filename, MIME content type,
 /// and originating email subject.
 pub fn classify_attachment(
@@ -504,5 +560,67 @@ mod tests {
             "application/pdf"
         ));
         assert!(!is_non_user_attachment_meta("invite.ics", "text/calendar"));
+    }
+
+    #[test]
+    fn detects_inline_cid_images_and_keeps_real_attachments() {
+        let html = r#"<html><body><img src="cid:90377afb6cfaf3afb659@mail.proton.me"><img src="CID:147547a9503cc705b241@mail.proton.me"></body></html>"#;
+
+        assert!(is_inline_attachment(
+            Some("inline"),
+            None,
+            "image/png",
+            None
+        ));
+        assert!(is_inline_attachment(
+            Some("attachment"),
+            Some("<90377afb6cfaf3afb659@mail.proton.me>"),
+            "image/png",
+            Some(html),
+        ));
+        assert!(is_inline_attachment(
+            None,
+            Some("147547a9503cc705b241@mail.proton.me"),
+            "image/png",
+            Some(html),
+        ));
+        assert!(is_inline_attachment(
+            None,
+            Some("orphan-logo@example.com"),
+            "image/png",
+            None,
+        ));
+        assert!(!is_inline_attachment(
+            Some("attachment"),
+            None,
+            "application/pdf",
+            Some(html),
+        ));
+        assert!(!is_inline_attachment(
+            Some("attachment"),
+            Some("unreferenced@example.com"),
+            "image/png",
+            Some(html),
+        ));
+
+        let proton_inline = crate::AttachmentMeta {
+            part_id: "0".to_owned(),
+            filename: "logos-footer.png".to_owned(),
+            content_type: "image/png".to_owned(),
+            size_bytes: 5230,
+            content_id: Some("90377afb6cfaf3afb659@mail.proton.me".to_owned()),
+            is_inline: false,
+        };
+        assert!(is_effective_inline_attachment(&proton_inline, Some(html)));
+
+        let stripe_pdf = crate::AttachmentMeta {
+            part_id: "0".to_owned(),
+            filename: "Invoice-07A34EC0-0001.pdf".to_owned(),
+            content_type: "application/pdf".to_owned(),
+            size_bytes: 38403,
+            content_id: None,
+            is_inline: false,
+        };
+        assert!(!is_effective_inline_attachment(&stripe_pdf, Some(html)));
     }
 }

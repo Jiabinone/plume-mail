@@ -343,7 +343,7 @@ import Testing
             raw.append(contentsOf: buf[0..<n])
             if raw.contains(0x0A) { break }
         }
-        guard let line = raw.split(separator: 0x0A).first.map(Data.init),
+        guard let line = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
               let reqObj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = reqObj["id"] as? String else {
             return
@@ -491,7 +491,7 @@ import Testing
                 raw.append(contentsOf: buf[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let line = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let line = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {

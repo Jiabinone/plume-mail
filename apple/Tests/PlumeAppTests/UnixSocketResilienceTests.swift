@@ -184,7 +184,7 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
         _ = sem.wait(timeout: .now() + 5.0)
     }
 
-    let client = PlumeAPIClient(config: .localSocket(path: sockPath), localSocketTimeoutSeconds: 0.25)
+    let client = PlumeAPIClient(config: .localSocket(path: sockPath), localSocketTimeoutSeconds: 0.08)
     let startedAt = Date()
     do {
         _ = try await client.status()
@@ -200,11 +200,13 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
     releaseCont.finish()
     await server.value
 
-    #expect(elapsed >= 0.15)
-    #expect(elapsed < 2.0)
+    #expect(elapsed >= 0.04)
+    #expect(elapsed < 1.0)
 }
 
 @Test func unixRpcRejectsOversizedFrameOver16MiB() async throws {
+    #expect(UnixRpcRunner.defaultMaxFrameBytes == 16 * 1024 * 1024)
+    let testLimit = 64 * 1024
     let sockPath = makeTempSocketPath("rpc-oversized")
     defer { unlink(sockPath) }
 
@@ -217,9 +219,9 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
         defer { Darwin.close(conn) }
 
         _ = readLineTestBytes(fd: conn)
-        // Send 16 MiB + 128 bytes without a newline (exceeding 16 MiB frame cap).
-        let oversizedChunk = Data(repeating: 0x41, count: 64 * 1024)
-        let chunksToSend = (16 * 1024 * 1024) / oversizedChunk.count + 1
+        // Send testLimit + 4 KiB without a newline (exceeding frame cap).
+        let oversizedChunk = Data(repeating: 0x41, count: 4 * 1024)
+        let chunksToSend = testLimit / oversizedChunk.count + 2
         for _ in 0..<chunksToSend {
             if !writeAllTestBytes(fd: conn, data: oversizedChunk) {
                 break
@@ -227,13 +229,17 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
         }
     }
 
-    let client = PlumeAPIClient(config: .localSocket(path: sockPath), localSocketTimeoutSeconds: 5.0)
+    let client = PlumeAPIClient(
+        config: .localSocket(path: sockPath),
+        localSocketTimeoutSeconds: 5.0,
+        localSocketMaxFrameBytes: testLimit
+    )
     do {
         _ = try await client.status()
         Issue.record("Expected oversized frame to be rejected with invalidResponse")
     } catch let error as PlumeClientError {
         if case .invalidResponse(let msg) = error {
-            #expect(msg.contains("16777216") || msg.localizedCaseInsensitiveContains("exceeds"))
+            #expect(msg.contains("\(testLimit)") || msg.localizedCaseInsensitiveContains("exceeds"))
         } else {
             Issue.record("Expected invalidResponse for oversized frame, got \(error)")
         }
@@ -242,6 +248,8 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
 }
 
 @Test func unixEventRunnerStopsCleanlyOnOversizedEventFrameOver16MiB() async throws {
+    #expect(UnixEventRunner.defaultMaxFrameBytes == 16 * 1024 * 1024)
+    let testLimit = 64 * 1024
     let sockPath = makeTempSocketPath("ev-oversized")
     defer { unlink(sockPath) }
 
@@ -257,8 +265,8 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
         let ack = Data("{\"id\":\"sub\",\"result\":{\"subscribed\":true}}\n".utf8)
         _ = writeAllTestBytes(fd: conn, data: ack)
 
-        let oversizedChunk = Data(repeating: 0x42, count: 64 * 1024)
-        let chunksToSend = (16 * 1024 * 1024) / oversizedChunk.count + 2
+        let oversizedChunk = Data(repeating: 0x42, count: 4 * 1024)
+        let chunksToSend = testLimit / oversizedChunk.count + 2
         for _ in 0..<chunksToSend {
             if !writeAllTestBytes(fd: conn, data: oversizedChunk) {
                 break
@@ -267,7 +275,7 @@ private func spawnBackgroundThread(_ work: @escaping @Sendable () -> Void) -> Ta
     }
 
     let (stream, continuation) = AsyncStream<DaemonEvent>.makeStream()
-    let runner = UnixEventRunner(path: sockPath, continuation: continuation)
+    let runner = UnixEventRunner(path: sockPath, maxFrameBytes: testLimit, continuation: continuation)
     let startedAt = Date()
     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
         runner.start(done: done)

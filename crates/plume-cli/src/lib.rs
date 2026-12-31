@@ -1641,7 +1641,7 @@ mod tests {
         let (code, msg) = send_unix_rpc_with_limits(
             &sock_path,
             &req,
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_millis(20),
             MAX_UNIX_RPC_RESPONSE_BYTES,
         )
         .await
@@ -1659,6 +1659,7 @@ mod tests {
     #[tokio::test]
     async fn unix_rpc_rejects_oversized_response_frame_above_16_mib() {
         assert_eq!(MAX_UNIX_RPC_RESPONSE_BYTES, 16 * 1024 * 1024);
+        const TEST_LIMIT: usize = 64 * 1024;
         let (tmp_dir, sock_path) = short_test_socket_dir();
         let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
 
@@ -1669,7 +1670,7 @@ mod tests {
             let mut req_line = String::new();
             let _ = reader.read_line(&mut req_line).await;
 
-            let mut oversized = vec![b'a'; 16 * 1024 * 1024 + 256];
+            let mut oversized = vec![b'a'; TEST_LIMIT + 256];
             oversized.push(b'\n');
             let _ = w.write_all(&oversized).await;
             let _ = w.flush().await;
@@ -1680,7 +1681,7 @@ mod tests {
             &sock_path,
             &req,
             std::time::Duration::from_secs(5),
-            MAX_UNIX_RPC_RESPONSE_BYTES,
+            TEST_LIMIT,
         )
         .await
         .expect_err("oversized >16 MiB frame must be rejected");

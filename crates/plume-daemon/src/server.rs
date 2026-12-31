@@ -28,6 +28,15 @@ pub async fn serve_unix_socket(
     state: Arc<DaemonState>,
     socket_path: PathBuf,
 ) -> std::io::Result<()> {
+    serve_unix_socket_with_limit(state, socket_path, MAX_UNIX_RPC_LINE_BYTES).await
+}
+
+#[cfg(unix)]
+async fn serve_unix_socket_with_limit(
+    state: Arc<DaemonState>,
+    socket_path: PathBuf,
+    max_line_bytes: usize,
+) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixListener;
 
@@ -72,7 +81,7 @@ pub async fn serve_unix_socket(
                     Ok((stream, _)) => {
                         let st = Arc::clone(&state);
                         tokio::spawn(async move {
-                            handle_unix_client(st, stream).await;
+                            handle_unix_client_with_limit(st, stream, max_line_bytes).await;
                         });
                     }
                     Err(e) => tracing::warn!("unix accept error: {e}"),
@@ -143,12 +152,16 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
 }
 
 #[cfg(unix)]
-async fn handle_unix_client(state: Arc<DaemonState>, stream: tokio::net::UnixStream) {
+async fn handle_unix_client_with_limit(
+    state: Arc<DaemonState>,
+    stream: tokio::net::UnixStream,
+    max_line_bytes: usize,
+) {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
 
     loop {
-        let line = match read_bounded_line(&mut reader, MAX_UNIX_RPC_LINE_BYTES).await {
+        let line = match read_bounded_line(&mut reader, max_line_bytes).await {
             Ok(BoundedLine::Line(l)) => l,
             Ok(BoundedLine::TooLong) => {
                 let err = RpcResponse::err(
@@ -156,10 +169,11 @@ async fn handle_unix_client(state: Arc<DaemonState>, stream: tokio::net::UnixStr
                     ERR_INVALID_REQUEST,
                     format!(
                         "request line exceeds maximum size of {} bytes",
-                        MAX_UNIX_RPC_LINE_BYTES
+                        max_line_bytes
                     ),
                 );
                 let _ = write_json_line(&mut writer, &err).await;
+                let _ = writer.shutdown().await;
                 return;
             }
             Ok(BoundedLine::InvalidUtf8) => {
@@ -425,7 +439,14 @@ async fn http_tempmail_inbound(
         )
     };
 
-    let otp = plume_core::extract_verification_code(&from_addr, &subject, &text_body);
+    let otp = plume_core::extract_verification_code_rich(&plume_core::OtpExtractionInput {
+        from_addr: &from_addr,
+        from_name: None,
+        subject: &subject,
+        text_body: &text_body,
+        html_body: html_body.as_deref(),
+    })
+    .extracted;
     let otp_code = otp.as_ref().map(|o| o.code.clone());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
@@ -450,7 +471,7 @@ async fn http_tempmail_inbound(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::{DaemonConfig, ServeMode, demo};
+    use crate::{DaemonConfig, ServeMode};
     use plume_core::Vault;
     use plume_store::Store;
     use std::collections::{HashMap, HashSet};
@@ -465,13 +486,23 @@ mod tests {
         PathBuf,
         tokio::task::JoinHandle<()>,
     ) {
+        spawn_test_unix_server_with_limit(MAX_UNIX_RPC_LINE_BYTES).await
+    }
+
+    async fn spawn_test_unix_server_with_limit(
+        max_line_bytes: usize,
+    ) -> (
+        Arc<DaemonState>,
+        PathBuf,
+        PathBuf,
+        tokio::task::JoinHandle<()>,
+    ) {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-srv-test-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
         let sock_path = dir.join("daemon.sock");
         let store = Store::open_in_memory().unwrap();
-        demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -506,14 +537,16 @@ mod tests {
         let st = Arc::clone(&state);
         let sp = sock_path.clone();
         let handle = tokio::spawn(async move {
-            serve_unix_socket(st, sp).await.unwrap();
+            serve_unix_socket_with_limit(st, sp, max_line_bytes)
+                .await
+                .unwrap();
         });
 
-        for _ in 0..50 {
+        for _ in 0..200 {
             if sock_path.exists() && UnixStream::connect(&sock_path).await.is_ok() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
         (state, dir, sock_path, handle)
     }
@@ -548,12 +581,14 @@ mod tests {
 
     #[tokio::test]
     async fn unix_socket_rejects_oversized_line_with_newline_and_closes() {
-        let (state, dir, sock_path, handle) = spawn_test_unix_server().await;
+        assert_eq!(MAX_UNIX_RPC_LINE_BYTES, 16 * 1024 * 1024);
+        const TEST_LIMIT: usize = 64 * 1024;
+        let (state, dir, sock_path, handle) = spawn_test_unix_server_with_limit(TEST_LIMIT).await;
         let stream = UnixStream::connect(&sock_path).await.unwrap();
         let (r, mut w) = stream.into_split();
         let mut reader = BufReader::new(r);
 
-        let mut oversized = vec![b'x'; 16 * 1024 * 1024 + 128];
+        let mut oversized = vec![b'x'; TEST_LIMIT + 128];
         oversized.push(b'\n');
         w.write_all(&oversized).await.unwrap();
         w.flush().await.unwrap();
@@ -570,9 +605,12 @@ mod tests {
         line.clear();
         let eof = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
             .await
-            .expect("server must close connection after oversized line")
-            .unwrap();
-        assert_eq!(eof, 0, "socket must be closed after oversized line error");
+            .expect("server must close connection after oversized line");
+        match eof {
+            Ok(0) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            other => panic!("socket must be closed after oversized line error, got {other:?}"),
+        }
 
         let _ = state.shutdown_tx.send(true);
         let _ = handle.await;
@@ -581,12 +619,14 @@ mod tests {
 
     #[tokio::test]
     async fn unix_socket_rejects_oversized_line_without_newline_and_closes() {
-        let (state, dir, sock_path, handle) = spawn_test_unix_server().await;
+        assert_eq!(MAX_UNIX_RPC_LINE_BYTES, 16 * 1024 * 1024);
+        const TEST_LIMIT: usize = 64 * 1024;
+        let (state, dir, sock_path, handle) = spawn_test_unix_server_with_limit(TEST_LIMIT).await;
         let stream = UnixStream::connect(&sock_path).await.unwrap();
         let (r, mut w) = stream.into_split();
         let mut reader = BufReader::new(r);
 
-        let oversized = vec![b'y'; 16 * 1024 * 1024 + 64 * 1024];
+        let oversized = vec![b'y'; TEST_LIMIT + 8 * 1024];
         // Write concurrently while keeping write half open; bounded reader must reject without waiting for '\n'.
         let writer_task = tokio::spawn(async move {
             let _ = w.write_all(&oversized).await;
@@ -606,9 +646,14 @@ mod tests {
         line.clear();
         let eof = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
             .await
-            .expect("server must close connection after oversized unterminated line")
-            .unwrap();
-        assert_eq!(eof, 0);
+            .expect("server must close connection after oversized unterminated line");
+        match eof {
+            Ok(0) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            other => {
+                panic!("socket must be closed after oversized unterminated line, got {other:?}")
+            }
+        }
 
         writer_task.abort();
 

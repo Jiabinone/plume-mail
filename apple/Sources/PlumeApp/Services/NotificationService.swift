@@ -77,10 +77,25 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    func authorizationStatus() async -> UNAuthorizationStatus {
-        guard isAppBundle else { return .notDetermined }
+    private nonisolated static func fetchAuthorizationStatus() async -> UNAuthorizationStatus {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return settings.authorizationStatus
+    }
+
+    private nonisolated static func removeDeliveredOtpNotifications(matchingCode trimmed: String) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let matching = delivered
+            .filter { ($0.request.content.userInfo["otp_code"] as? String) == trimmed }
+            .map(\.request.identifier)
+        if !matching.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: matching)
+        }
+    }
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        guard isAppBundle else { return .notDetermined }
+        return await Self.fetchAuthorizationStatus()
     }
 
     func requestAuthorization() async -> UNAuthorizationStatus {
@@ -140,14 +155,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         guard !trimmed.isEmpty else { return }
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: ["otp-\(trimmed)"])
-        Task { @MainActor in
-            let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
-            let matching = delivered
-                .filter { ($0.request.content.userInfo["otp_code"] as? String) == trimmed }
-                .map(\.request.identifier)
-            if !matching.isEmpty {
-                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: matching)
-            }
+        Task.detached(priority: .utility) {
+            await Self.removeDeliveredOtpNotifications(matchingCode: trimmed)
         }
     }
 

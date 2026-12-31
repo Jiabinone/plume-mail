@@ -377,11 +377,17 @@ public struct OAuthStartResult: Decodable, Sendable {
     public var sessionId: String
     public var authorizeUrl: String
     public var redirectUri: String
+    public var userCode: String?
+    public var verificationUri: String?
+    public var expiresIn: UInt64?
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
         case authorizeUrl = "authorize_url"
         case redirectUri = "redirect_uri"
+        case userCode = "user_code"
+        case verificationUri = "verification_uri"
+        case expiresIn = "expires_in"
     }
 }
 

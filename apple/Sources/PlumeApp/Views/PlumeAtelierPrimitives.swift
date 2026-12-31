@@ -1,3 +1,4 @@
+import AppKit
 import PlumeModels
 import SwiftUI
 
@@ -409,6 +410,116 @@ struct PlumeAvatarBadge: View {
                 lineWidth: 1
             )
         )
+        .accessibilityHidden(true)
+    }
+}
+
+/// Official provider icon badge with adaptive dark/light hairline border and automatic fallback to SF Symbol or monogram.
+struct PlumeAccountIconBadge: View {
+    @MainActor
+    private static var iconCache: [String: NSImage] = [:]
+
+    @MainActor
+    private static func iconImage(for presetId: String?) -> NSImage? {
+        guard let presetId else { return nil }
+        if let cached = iconCache[presetId] {
+            return cached
+        }
+        guard let url = AccountOnboardingHelper.providerIconURL(for: presetId),
+              let image = NSImage(contentsOf: url) else {
+            return nil
+        }
+        iconCache[presetId] = image
+        return image
+    }
+
+    let presetId: String?
+    let fallbackMonogram: String?
+    let fallbackSymbol: String?
+    let fallbackColor: Color
+    var size: CGFloat = 32
+    var quiet: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(account: AccountInfo, presets: [ProviderPreset], size: CGFloat = 32, quiet: Bool = false) {
+        self.presetId = AccountOnboardingHelper.providerPresetId(
+            forEmail: account.email.address,
+            protocolType: account.protocolType,
+            in: presets
+        )
+        self.fallbackMonogram = account.displayName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .first
+            .map { String($0).uppercased() } ?? "@"
+        self.fallbackSymbol = nil
+        self.fallbackColor = account.color.swiftUIColor
+        self.size = size
+        self.quiet = quiet
+    }
+
+    init(profile: ProviderUIProfile, tint: Color, size: CGFloat = 34, quiet: Bool = false) {
+        self.presetId = profile.id
+        self.fallbackMonogram = profile.shortBadgeText
+        self.fallbackSymbol = profile.symbolName
+        self.fallbackColor = tint
+        self.size = size
+        self.quiet = quiet
+    }
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        let cornerRadius = max(5.5, round(size * 0.27))
+        let shape = PlumeMetrics.roundedShape(cornerRadius)
+
+        Group {
+            if let icon = Self.iconImage(for: presetId) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .opacity(quiet && isDark ? 0.94 : 1.0)
+                    .clipShape(shape)
+                    .overlay(
+                        shape.strokeBorder(
+                            isDark ? Color.white.opacity(quiet ? 0.12 : 0.14) : Color.black.opacity(0.10),
+                            lineWidth: 0.75
+                        )
+                    )
+                    .shadow(
+                        color: Color.black.opacity(quiet ? (isDark ? 0.16 : 0.05) : (isDark ? 0.28 : 0.08)),
+                        radius: quiet ? 1 : 2,
+                        x: 0,
+                        y: quiet ? 0.5 : 1
+                    )
+            } else if let sym = fallbackSymbol {
+                ZStack {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                fallbackColor.opacity(isDark ? 0.34 : 0.22),
+                                fallbackColor.opacity(isDark ? 0.18 : 0.11),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    shape.strokeBorder(fallbackColor.opacity(isDark ? 0.38 : 0.28), lineWidth: 1)
+                    Image(systemName: sym)
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(isDark ? fallbackColor.opacity(0.96) : fallbackColor)
+                }
+                .frame(width: size, height: size)
+            } else {
+                PlumeAvatarBadge(
+                    monogram: fallbackMonogram ?? "@",
+                    color: fallbackColor,
+                    size: size,
+                    shape: .squircle
+                )
+            }
+        }
         .accessibilityHidden(true)
     }
 }

@@ -998,8 +998,8 @@ mod tests {
 
         let client = build_jmap_http_client(
             None,
-            std::time::Duration::from_millis(100),
-            std::time::Duration::from_millis(150),
+            std::time::Duration::from_millis(25),
+            std::time::Duration::from_millis(35),
         )
         .unwrap();
         let err = client

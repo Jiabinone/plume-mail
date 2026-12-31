@@ -21,7 +21,8 @@ pub mod types;
 pub mod unsubscribe;
 
 pub use attachments::{
-    AttachmentCategory, IndexedAttachmentItem, classify_attachment, is_non_user_attachment,
+    AttachmentCategory, IndexedAttachmentItem, classify_attachment, is_cid_referenced_in_html,
+    is_effective_inline_attachment, is_inline_attachment, is_non_user_attachment,
     is_non_user_attachment_meta,
 };
 pub use briefing::{
@@ -42,7 +43,11 @@ pub use offline_queue::{
     OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus, OfflineQueueSnapshot,
     coalesce_flag_values, coalesce_label_diff, next_retry_delay_secs,
 };
-pub use otp::{ExtractedOtp, extract_verification_code};
+pub use otp::{
+    ExtractedOtp, OtpExtractionInput, OtpExtractionOutcome, extract_plain_text_for_otp,
+    extract_verification_code, extract_verification_code_rich, has_security_otp_intent,
+    validate_ai_extracted_otp,
+};
 pub use presets::{detect_preset_for_email, preset_by_id, provider_presets};
 pub use proxy::{ProxyConfig, connect_tcp};
 pub use rules::{

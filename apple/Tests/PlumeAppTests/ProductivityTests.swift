@@ -408,7 +408,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {

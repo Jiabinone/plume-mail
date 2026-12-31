@@ -118,6 +118,8 @@ pub struct OAuthStartParams {
     pub proxy: Option<String>,
     #[serde(default)]
     pub redirect_port: Option<u16>,
+    #[serde(default)]
+    pub flow: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +127,12 @@ pub struct OAuthStartResult {
     pub session_id: String,
     pub authorize_url: String,
     pub redirect_uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_uri: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

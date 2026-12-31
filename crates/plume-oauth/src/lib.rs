@@ -13,6 +13,8 @@ pub struct OAuthProviderConfig {
     pub name: String,
     pub auth_url: String,
     pub token_url: String,
+    #[serde(default)]
+    pub device_auth_url: Option<String>,
     pub scopes: Vec<String>,
 }
 
@@ -22,6 +24,7 @@ impl OAuthProviderConfig {
             name: "google".to_owned(),
             auth_url: "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
             token_url: "https://oauth2.googleapis.com/token".to_owned(),
+            device_auth_url: None,
             scopes: vec!["https://mail.google.com/".to_owned(), "email".to_owned()],
         }
     }
@@ -31,6 +34,9 @@ impl OAuthProviderConfig {
             name: "microsoft".to_owned(),
             auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".to_owned(),
             token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".to_owned(),
+            device_auth_url: Some(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode".to_owned(),
+            ),
             // Single-resource Microsoft Graph scopes (mixing outlook.office.com causes AADSTS28000).
             scopes: vec![
                 "offline_access".to_owned(),
@@ -41,10 +47,28 @@ impl OAuthProviderConfig {
         }
     }
 
+    pub fn microsoft_imap() -> Self {
+        Self {
+            name: "microsoft-imap".to_owned(),
+            auth_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".to_owned(),
+            token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token".to_owned(),
+            device_auth_url: Some(
+                "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode".to_owned(),
+            ),
+            // Single-resource Exchange/Outlook IMAP+SMTP scopes (never mix Graph scopes here).
+            scopes: vec![
+                "https://outlook.office.com/IMAP.AccessAsUser.All".to_owned(),
+                "https://outlook.office.com/SMTP.Send".to_owned(),
+                "offline_access".to_owned(),
+            ],
+        }
+    }
+
     pub fn by_name(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
             "google" | "gmail" => Ok(Self::google()),
             "microsoft" | "microsoft-graph" | "outlook" => Ok(Self::microsoft()),
+            "microsoft-imap" | "outlook-imap" | "outlook-xoauth2" => Ok(Self::microsoft_imap()),
             other => Err(CoreError::Config(format!(
                 "unknown oauth provider '{other}'"
             ))),
@@ -129,7 +153,7 @@ pub fn build_authorize_url_with_hint(
             .append_pair("code_challenge", &pkce.challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("state", &pkce.state);
-        if provider.name == "microsoft" {
+        if provider.name.starts_with("microsoft") {
             pairs.append_pair("prompt", "select_account");
         } else {
             pairs
@@ -216,11 +240,15 @@ pub async fn refresh_if_needed(
         .clone()
         .ok_or_else(|| CoreError::Auth("oauth token expired and no refresh_token".to_owned()))?;
     let client = build_http_client(proxy)?;
+    let scope_str = provider.scopes.join(" ");
     let mut form = vec![
         ("grant_type", "refresh_token"),
         ("client_id", client_id),
         ("refresh_token", refresh_token.as_str()),
     ];
+    if provider.name.starts_with("microsoft") && !scope_str.is_empty() {
+        form.push(("scope", scope_str.as_str()));
+    }
     if let Some(secret) = client_secret {
         form.push(("client_secret", secret));
     }
@@ -245,6 +273,166 @@ pub async fn refresh_if_needed(
     token.expires_at_ts = now + parsed.expires_in.unwrap_or(3600);
     token.save(token_file)?;
     Ok(token)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceCodeChallenge {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawDeviceCodeResponse {
+    device_code: String,
+    user_code: String,
+    #[serde(default)]
+    verification_uri: Option<String>,
+    #[serde(default)]
+    verification_url: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
+    #[serde(default)]
+    interval: Option<u64>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthErrorResponse {
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    error_description: Option<String>,
+}
+
+pub async fn start_device_code(
+    provider: &OAuthProviderConfig,
+    client_id: &str,
+    proxy: Option<&str>,
+) -> Result<DeviceCodeChallenge> {
+    let device_url = provider.device_auth_url.as_deref().ok_or_else(|| {
+        CoreError::Config(format!(
+            "oauth provider '{}' does not support device code flow",
+            provider.name
+        ))
+    })?;
+    let client = build_http_client(proxy)?;
+    let scope_str = provider.scopes.join(" ");
+    let form = vec![("client_id", client_id), ("scope", scope_str.as_str())];
+    let resp = client
+        .post(device_url)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| CoreError::Network(format!("oauth device code request failed: {e}")))?;
+    if !resp.status().is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        return Err(CoreError::Auth(format!(
+            "oauth device code rejected: {text}"
+        )));
+    }
+    let parsed: RawDeviceCodeResponse = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Protocol(format!("invalid device code json: {e}")))?;
+    let verification_uri = parsed
+        .verification_uri
+        .or(parsed.verification_url)
+        .unwrap_or_else(|| "https://microsoft.com/devicelogin".to_owned());
+    Ok(DeviceCodeChallenge {
+        device_code: parsed.device_code,
+        user_code: parsed.user_code,
+        verification_uri,
+        expires_in: parsed.expires_in.unwrap_or(900),
+        interval: parsed.interval.unwrap_or(5).max(2),
+        message: parsed.message,
+    })
+}
+
+pub async fn poll_device_code_token(
+    provider: &OAuthProviderConfig,
+    client_id: &str,
+    device_code: &str,
+    interval_secs: u64,
+    expires_in_secs: u64,
+    proxy: Option<&str>,
+) -> Result<TokenSet> {
+    let client = build_http_client(proxy)?;
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(expires_in_secs.clamp(30, 900));
+    let mut interval = interval_secs.clamp(2, 30);
+
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(CoreError::Auth(
+                "device code expired before authorization completed".to_owned(),
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(interval).min(remaining)).await;
+
+        let form = vec![
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", client_id),
+            ("device_code", device_code),
+        ];
+        let resp = client
+            .post(&provider.token_url)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| CoreError::Network(format!("oauth device poll failed: {e}")))?;
+
+        if resp.status().is_success() {
+            let parsed: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| CoreError::Protocol(format!("invalid device token json: {e}")))?;
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            return Ok(TokenSet {
+                access_token: parsed.access_token,
+                refresh_token: parsed.refresh_token,
+                expires_at_ts: now + parsed.expires_in.unwrap_or(3600),
+                token_type: parsed.token_type.unwrap_or_else(|| "Bearer".to_owned()),
+            });
+        }
+
+        let text = resp.text().await.unwrap_or_default();
+        if let Ok(err_body) = serde_json::from_str::<OAuthErrorResponse>(&text) {
+            match err_body.error.as_deref() {
+                Some("authorization_pending") => continue,
+                Some("slow_down") => {
+                    interval = (interval + 5).min(30);
+                    continue;
+                }
+                Some("expired_token") => {
+                    return Err(CoreError::Auth(
+                        "device code expired before authorization completed".to_owned(),
+                    ));
+                }
+                Some("access_denied") | Some("authorization_declined") => {
+                    return Err(CoreError::Auth(
+                        "device authorization was denied or canceled".to_owned(),
+                    ));
+                }
+                Some(code) => {
+                    let desc = err_body.error_description.unwrap_or_default();
+                    return Err(CoreError::Auth(if desc.is_empty() {
+                        format!("device oauth rejected ({code})")
+                    } else {
+                        format!("device oauth rejected ({code}): {desc}")
+                    }));
+                }
+                None => {}
+            }
+        }
+        return Err(CoreError::Auth(format!("device oauth rejected: {text}")));
+    }
 }
 
 /// Binds a loopback TCP listener on `127.0.0.1:<preferred_port>` (falling back to an ephemeral port).
@@ -557,7 +745,7 @@ mod tests {
             accept_loopback_code(
                 listener,
                 "state-timeout",
-                std::time::Duration::from_millis(150),
+                std::time::Duration::from_millis(25),
             )
             .await
         });
@@ -587,6 +775,44 @@ mod tests {
         assert!(
             matches!(err, CoreError::Proxy(_)),
             "expected Proxy error, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn microsoft_imap_provider_uses_single_resource_exchange_scopes_and_device_url() {
+        let p = OAuthProviderConfig::by_name("microsoft-imap").expect("microsoft-imap");
+        assert_eq!(p.name, "microsoft-imap");
+        assert!(
+            p.device_auth_url
+                .as_deref()
+                .unwrap_or_default()
+                .contains("/common/oauth2/v2.0/devicecode")
+        );
+        assert!(
+            p.scopes
+                .iter()
+                .any(|s| s == "https://outlook.office.com/IMAP.AccessAsUser.All")
+        );
+        assert!(
+            p.scopes
+                .iter()
+                .any(|s| s == "https://outlook.office.com/SMTP.Send")
+        );
+        assert!(p.scopes.iter().any(|s| s == "offline_access"));
+        assert!(
+            !p.scopes
+                .iter()
+                .any(|s| s.contains("User.Read") || s.contains("graph.microsoft.com"))
+        );
+
+        let raw: RawDeviceCodeResponse = serde_json::from_str(
+            r#"{"device_code":"dev-1","user_code":"ABCD1234","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":5}"#,
+        )
+        .expect("parse device code");
+        assert_eq!(raw.user_code, "ABCD1234");
+        assert_eq!(
+            raw.verification_uri.as_deref(),
+            Some("https://microsoft.com/devicelogin")
         );
     }
 }

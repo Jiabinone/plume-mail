@@ -318,7 +318,7 @@ async fn complete_via_acp_inner(
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": { "name": "plume-mail", "version": "0.1.0" }
+                "clientInfo": { "name": "plume-mail", "version": env!("CARGO_PKG_VERSION") }
             }),
             None,
             None,
@@ -482,7 +482,7 @@ async fn list_models_via_acp_inner(
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": {},
-                "clientInfo": { "name": "plume-mail", "version": "0.1.0" }
+                "clientInfo": { "name": "plume-mail", "version": env!("CARGO_PKG_VERSION") }
             }),
             None,
             None,
@@ -833,7 +833,7 @@ for line in sys.stdin:
                     }
                 }
             }), flush=True)
-            time.sleep(0.08)
+            time.sleep(0.025)
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
     elif method == "session/close":
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
@@ -878,7 +878,7 @@ for line in sys.stdin:
         );
         assert_eq!(reply, "First line\n- Bullet one\n- Bullet two");
         assert!(
-            finished_at.duration_since(received[0].0) >= Duration::from_millis(80),
+            finished_at.duration_since(received[0].0) >= Duration::from_millis(25),
             "first chunk should arrive live before prompt completes"
         );
 

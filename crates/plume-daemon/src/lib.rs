@@ -308,6 +308,18 @@ pub async fn run_daemon(
         let st = Arc::clone(&state);
         tokio::spawn(async move {
             let mut changed = 0usize;
+            match st.store.backfill_verification_codes_if_needed().await {
+                Ok(updated) => {
+                    if updated > 0 {
+                        tracing::info!(
+                            updated,
+                            "backfilled historical verification codes in background"
+                        );
+                        changed += updated;
+                    }
+                }
+                Err(e) => tracing::warn!("background verification code backfill failed: {e}"),
+            }
             match st.store.backfill_mail_categories_if_needed().await {
                 Ok(updated) => {
                     if updated > 0 {
@@ -382,11 +394,11 @@ mod tests {
         });
 
         // Wait briefly for socket creation
-        for _ in 0..40 {
+        for _ in 0..500 {
             if sock.exists() {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
         }
         assert!(sock.exists(), "socket should exist");
 
@@ -434,7 +446,7 @@ mod tests {
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
 
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -545,7 +557,7 @@ mod tests {
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
 
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -628,7 +640,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-archive-trash-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -829,7 +841,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-tr-cache-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -928,7 +940,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-draft-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -1072,7 +1084,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sender-prefs-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -1310,7 +1322,7 @@ mod tests {
                 for chunk in chunks {
                     let _ = sock.write_all(chunk.as_bytes()).await;
                     let _ = sock.flush().await;
-                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
                 }
             }
         });
@@ -1319,7 +1331,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-sum-stream-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -1553,7 +1565,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-cancel-stream-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -1742,7 +1754,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-demo-stream-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let (events_tx, _) = broadcast::channel(128);
@@ -1843,7 +1855,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-spref-merge-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -1964,7 +1976,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-dup-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let (events_tx, _) = broadcast::channel(128);
@@ -2072,7 +2084,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-followup-test-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -2254,7 +2266,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-draft-del-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -2473,7 +2485,7 @@ mod tests {
                 for ev in events {
                     sock.write_all(ev.as_bytes()).await.unwrap();
                     sock.flush().await.unwrap();
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
                 }
             }
             // Connection 2: slow SSE stream to test mid-flight cancellation
@@ -2494,7 +2506,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-polish-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let mut settings = store.get_settings().await.unwrap();
         settings.ai.enabled = false;
@@ -2682,7 +2694,7 @@ mod tests {
         let demo_dir = dir.join("demo");
         let demo_uploads = demo_dir.join("uploads");
         std::fs::create_dir_all(&demo_uploads).unwrap();
-        let demo_store = Store::open(&demo_dir.join("plume.db")).unwrap();
+        let demo_store = Store::open_in_memory().unwrap();
         let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
         let (demo_events_tx, _) = broadcast::channel(64);
         let (demo_shutdown_tx, _) = watch::channel(false);
@@ -2758,7 +2770,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-rem-events-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -2900,7 +2912,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-demo-fu-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3003,7 +3015,7 @@ mod tests {
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
 
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3112,7 +3124,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-triage-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3317,7 +3329,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-spref-cat-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3454,7 +3466,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-cls-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3611,7 +3623,7 @@ mod tests {
         let demo_dir = PathBuf::from(format!("/tmp/plume-ai-cls-demo-{short}"));
         let demo_uploads = demo_dir.join("uploads");
         std::fs::create_dir_all(&demo_uploads).unwrap();
-        let demo_store = Store::open(&demo_dir.join("plume-demo.db")).unwrap();
+        let demo_store = Store::open_in_memory().unwrap();
         let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
         demo::seed_demo_data(&demo_store).await.unwrap();
         let (demo_events_tx, _) = broadcast::channel(64);
@@ -3742,7 +3754,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-html-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -3890,7 +3902,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-spref-unsub-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -4065,7 +4077,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-unsub-ssrf-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -4195,7 +4207,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sub-rpcs-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -4496,7 +4508,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-digest-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -4684,7 +4696,7 @@ mod tests {
         let demo_dir = PathBuf::from(format!("/tmp/plume-ai-digest-demo-{short}"));
         let demo_uploads = demo_dir.join("uploads");
         std::fs::create_dir_all(&demo_uploads).unwrap();
-        let demo_store = Store::open(&demo_dir.join("plume-demo.db")).unwrap();
+        let demo_store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&demo_store).await.unwrap();
         let demo_vault = Vault::open_in_dir(&demo_dir).unwrap();
         let (d_events_tx, _) = broadcast::channel(32);
@@ -4776,7 +4788,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-unsub-fixes-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, mut events_rx) = broadcast::channel(64);
         let (shutdown_tx, _) = watch::channel(false);
@@ -5112,12 +5124,12 @@ mod tests {
 
         // Connect once daemon replaces the stale socket with a live listener
         let mut connected_stream = None;
-        for _ in 0..80 {
+        for _ in 0..500 {
             if let Ok(stream) = tokio::net::UnixStream::connect(&sock).await {
                 connected_stream = Some(stream);
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
         }
         let stream = connected_stream
             .expect("daemon should recover from stale socket and accept connections");
@@ -5174,7 +5186,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sig-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
@@ -5278,7 +5290,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-att-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -5431,7 +5443,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-send-att-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
@@ -5710,7 +5722,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-http-att-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -5792,7 +5804,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-http-3mb-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -5866,7 +5878,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-gc-sched-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
@@ -5991,7 +6003,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-rules-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         // Idempotent second seed call must not duplicate rules
         demo::seed_demo_data(&store).await.unwrap();
@@ -6234,7 +6246,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-rule-demo-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
         let vault = Vault::open_in_dir(&dir).unwrap();
@@ -6371,7 +6383,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-rule-real-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
 
         let acct = plume_core::AccountConfig {
             id: AccountId::new("work"),
@@ -6564,7 +6576,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sim-rules-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
         let vault = Vault::open_in_dir(&dir).unwrap();
@@ -6859,7 +6871,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sync-rules-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
         let acct_id = AccountId::new("work");
@@ -7181,7 +7193,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-rules-nb-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(64);
@@ -7392,7 +7404,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-search-demo-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -7570,7 +7582,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-search-real-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -7827,7 +7839,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ai-search-demo2-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -7952,7 +7964,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-security-demo-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8074,7 +8086,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-att-hub-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
@@ -8286,7 +8298,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-briefing-demo-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8421,7 +8433,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-briefing-real-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8552,7 +8564,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ask-demo-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8745,7 +8757,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-ask-real-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8853,7 +8865,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-briefing-cache-fp-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
@@ -8983,7 +8995,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-new-features-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         // Idempotent re-seed must not duplicate rows
         demo::seed_demo_data(&store).await.unwrap();
@@ -9187,7 +9199,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-labels-cal-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
         // Idempotent re-seed must not duplicate labels
         demo::seed_demo_data(&store).await.unwrap();
@@ -9443,7 +9455,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-mute-rpc-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume-demo.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         demo::seed_demo_data(&store).await.unwrap();
 
         let vault = Vault::open_in_dir(&dir).unwrap();
@@ -9715,7 +9727,7 @@ mod tests {
         let dir = PathBuf::from(format!("/tmp/plume-sync-labels-mute-{short}"));
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
         let acct_id = AccountId::new("work");
@@ -10124,7 +10136,7 @@ mod tests {
         let uploads_dir = dir.join("uploads");
         std::fs::create_dir_all(&uploads_dir).unwrap();
 
-        let store = Store::open(&dir.join("plume.db")).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let vault = Vault::open_in_dir(&dir).unwrap();
         let (events_tx, _) = broadcast::channel(32);
         let (shutdown_tx, _) = watch::channel(false);
@@ -10315,7 +10327,7 @@ mod tests {
             let uploads_dir = dir.join("uploads");
             std::fs::create_dir_all(&uploads_dir).unwrap();
 
-            let store = Store::open(&dir.join("plume.db")).unwrap();
+            let store = Store::open_in_memory().unwrap();
             let vault = Vault::open_in_dir(&dir).unwrap();
             let (events_tx, _) = broadcast::channel(32);
             let (shutdown_tx, _) = watch::channel(false);

@@ -458,6 +458,7 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             i32::from(input.is_draft),
             i32::from(input.attachments.iter().any(|att| {
                 !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+                    && !plume_core::is_effective_inline_attachment(att, input.html_body.as_deref())
             })),
             i32::from(input.needs_reply),
             input.snooze_until_ts,
@@ -521,6 +522,8 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
         for att in input.attachments.iter().filter(|att| {
             !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
         }) {
+            let effective_inline =
+                plume_core::is_effective_inline_attachment(att, input.html_body.as_deref());
             let category = classify_attachment(&att.filename, &att.content_type, &input.subject);
             tx.execute(
                 "INSERT OR REPLACE INTO message_attachments (
@@ -535,7 +538,7 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
                     &att.content_type,
                     att.size_bytes as i64,
                     category.as_str(),
-                    i32::from(att.is_inline),
+                    i32::from(effective_inline),
                     input.from_name.as_deref(),
                     &input.from_addr,
                     &input.subject,
@@ -883,17 +886,17 @@ pub fn get_message_detail(
         .optional()?;
 
     let (text_body, html_body, attachments) = match body_row {
-        Some((t, h, att_json)) => (
-            t,
-            h,
-            serde_json::from_str::<Vec<AttachmentMeta>>(&att_json)
+        Some((t, h, att_json)) => {
+            let parsed_atts = serde_json::from_str::<Vec<AttachmentMeta>>(&att_json)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|att| {
                     !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+                        && !plume_core::is_effective_inline_attachment(att, h.as_deref())
                 })
-                .collect(),
-        ),
+                .collect();
+            (t, h, parsed_atts)
+        }
         None => (summary.snippet.clone(), None, Vec::new()),
     };
 
@@ -2218,12 +2221,16 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
         date_ts: i64,
         snippet: String,
         otp_code: Option<String>,
+        is_automated: bool,
+        list_unsubscribe_url: Option<String>,
+        list_unsubscribe_mailto: Option<String>,
     }
 
     let candidates: Vec<Candidate> = {
         let mut stmt = conn.prepare(
             "SELECT id, account_id, folder_path, message_id_header, thread_id, in_reply_to,
-                    subject, from_name, from_addr, to_json, date_ts, snippet, otp_code
+                    subject, from_name, from_addr, to_json, date_ts, snippet, otp_code,
+                    is_automated, list_unsubscribe_url, list_unsubscribe_mailto
              FROM messages
              WHERE needs_reply = 1",
         )?;
@@ -2242,6 +2249,9 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
                 date_ts: r.get(10)?,
                 snippet: r.get(11)?,
                 otp_code: r.get(12)?,
+                is_automated: r.get::<_, i32>(13)? != 0,
+                list_unsubscribe_url: r.get(14)?,
+                list_unsubscribe_mailto: r.get(15)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?
@@ -2310,7 +2320,9 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
             is_inbox: true,
             is_read: false,
             has_otp: c.otp_code.is_some(),
-            is_automated_header: false,
+            is_automated_header: c.is_automated
+                || c.list_unsubscribe_url.is_some()
+                || c.list_unsubscribe_mailto.is_some(),
             from_addr: &c.from_addr,
             from_name: c.from_name.as_deref(),
             own_account_addr: own_addrs.get(&c.account_id).map(String::as_str),
@@ -2503,6 +2515,144 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
     Ok(updates.len())
 }
 
+const OTP_BACKFILL_KEY: &str = "otp_extraction_backfill_v2";
+
+/// Updates an existing message's `otp_code` and `otp_service` when `otp_code IS NULL`.
+/// Also clears `needs_reply` and promotes rule/default category to `primary`.
+pub fn update_message_otp(
+    conn: &mut Connection,
+    message_id: &MessageId,
+    otp_code: &str,
+    otp_service: Option<&str>,
+) -> StoreResult<bool> {
+    let changed = conn.execute(
+        "UPDATE messages
+         SET otp_code = ?2,
+             otp_service = COALESCE(?3, otp_service),
+             needs_reply = 0,
+             mail_category = CASE
+                 WHEN category_source IS NULL OR category_source IN ('', 'rule') THEN 'primary'
+                 ELSE mail_category
+             END
+         WHERE id = ?1 AND otp_code IS NULL",
+        params![&message_id.0, otp_code, otp_service],
+    )?;
+    Ok(changed > 0)
+}
+
+/// Runs `backfill_verification_codes` at most once per database (tracked in `kv_settings`).
+pub fn backfill_verification_codes_if_needed(conn: &mut Connection) -> StoreResult<usize> {
+    let already_done: Option<String> = conn
+        .query_row(
+            "SELECT value_json FROM kv_settings WHERE key = ?1",
+            params![OTP_BACKFILL_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if already_done.is_some() {
+        return Ok(0);
+    }
+    backfill_verification_codes(conn)
+}
+
+/// Scans up to the 2000 most recent inbox messages without an extracted OTP and runs the
+/// multi-signal local OTP extractor over their subject, text body, and HTML body.
+pub fn backfill_verification_codes(conn: &mut Connection) -> StoreResult<usize> {
+    struct RowCandidate {
+        id: String,
+        account_id: String,
+        message_id_header: Option<String>,
+        subject: String,
+        from_name: Option<String>,
+        from_addr: String,
+        snippet: String,
+    }
+
+    let candidates: Vec<RowCandidate> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, account_id, message_id_header, subject, from_name, from_addr, snippet
+             FROM messages
+             WHERE lower(folder_path) = 'inbox'
+               AND otp_code IS NULL
+               AND is_draft = 0
+             ORDER BY date_ts DESC
+             LIMIT 2000",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(RowCandidate {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                message_id_header: r.get(2)?,
+                subject: r.get(3)?,
+                from_name: r.get(4)?,
+                from_addr: r.get(5)?,
+                snippet: r.get(6)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+
+    let mut updates: Vec<(String, String, Option<String>)> = Vec::new();
+    for c in candidates {
+        let body_key = body_cache_key(
+            c.message_id_header.as_deref(),
+            &MessageId::new(c.id.clone()),
+        );
+        let body_row: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT text_body, html_body FROM message_bodies WHERE account_id = ?1 AND message_id_key = ?2",
+                params![&c.account_id, &body_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (text_body, html_body) = match body_row {
+            Some((t, h)) if !t.trim().is_empty() || h.is_some() => (t, h),
+            _ => (c.snippet.clone(), None),
+        };
+
+        let outcome = plume_core::extract_verification_code_rich(&plume_core::OtpExtractionInput {
+            from_addr: &c.from_addr,
+            from_name: c.from_name.as_deref(),
+            subject: &c.subject,
+            text_body: &text_body,
+            html_body: html_body.as_deref(),
+        });
+        if let Some(otp) = outcome.extracted {
+            updates.push((c.id, otp.code, otp.service));
+        }
+    }
+
+    if !updates.is_empty() {
+        let tx = conn.transaction()?;
+        for (id, code, service) in &updates {
+            tx.execute(
+                "UPDATE messages
+                 SET otp_code = ?2,
+                     otp_service = COALESCE(?3, otp_service),
+                     needs_reply = 0,
+                     mail_category = CASE
+                         WHEN category_source IS NULL OR category_source IN ('', 'rule') THEN 'primary'
+                         ELSE mail_category
+                     END
+                 WHERE id = ?1 AND otp_code IS NULL",
+                params![id, code, service.as_deref()],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO kv_settings (key, value_json) VALUES (?1, '1')",
+            params![OTP_BACKFILL_KEY],
+        )?;
+        tx.commit()?;
+    } else {
+        conn.execute(
+            "INSERT OR REPLACE INTO kv_settings (key, value_json) VALUES (?1, '1')",
+            params![OTP_BACKFILL_KEY],
+        )?;
+    }
+
+    Ok(updates.len())
+}
+
 const VISIBLE_ATTACHMENT_WHERE: &str = "\
     a.is_inline = 0 \
     AND m.is_draft = 0 \
@@ -2578,9 +2728,98 @@ fn deduped_visible_attachments_cte() -> String {
 }
 
 /// Idempotently backfills `message_attachments` for messages with `has_attachments = 1`
-/// that have no indexed attachment rows yet (fast no-op once populated).
+/// that have no indexed attachment rows yet, and reconciles legacy inline CID assets
+/// that were stored with `is_inline = 0` before inline detection was added.
 pub fn backfill_message_attachments_if_needed(conn: &mut Connection) -> StoreResult<usize> {
-    backfill_message_attachments(conn)
+    let inserted = backfill_message_attachments(conn)?;
+    let _ = reconcile_inline_cid_attachments(conn)?;
+    Ok(inserted)
+}
+
+/// Marks previously cached inline CID attachments (referenced via `cid:` in `html_body`)
+/// as `is_inline = 1` in `message_bodies` and `message_attachments`, and updates
+/// `messages.has_attachments` accordingly. Fast no-op once reconciled.
+pub fn reconcile_inline_cid_attachments(conn: &mut Connection) -> StoreResult<usize> {
+    struct ReconcileCandidate {
+        message_id: String,
+        account_id: String,
+        body_key: String,
+        attachments_json: String,
+        html_body: Option<String>,
+    }
+
+    let candidates: Vec<ReconcileCandidate> = {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.account_id, b.message_id_key, b.attachments_json, b.html_body
+             FROM messages m
+             JOIN message_bodies b
+               ON b.account_id = m.account_id
+              AND b.message_id_key = COALESCE(NULLIF(trim(m.message_id_header), ''), m.id)
+             WHERE b.attachments_json LIKE '%\"content_id\":\"%'
+               AND b.html_body IS NOT NULL
+               AND EXISTS (
+                   SELECT 1 FROM message_attachments a
+                   WHERE a.message_id = m.id AND a.is_inline = 0
+               )",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(ReconcileCandidate {
+                message_id: r.get(0)?,
+                account_id: r.get(1)?,
+                body_key: r.get(2)?,
+                attachments_json: r.get(3)?,
+                html_body: r.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    let tx = conn.transaction()?;
+    let mut reconciled = 0usize;
+    for c in candidates {
+        let mut attachments: Vec<AttachmentMeta> =
+            serde_json::from_str(&c.attachments_json).unwrap_or_default();
+        let mut newly_inline_parts = Vec::new();
+        for att in &mut attachments {
+            if !att.is_inline
+                && plume_core::is_effective_inline_attachment(att, c.html_body.as_deref())
+            {
+                att.is_inline = true;
+                newly_inline_parts.push(att.part_id.clone());
+            }
+        }
+        if newly_inline_parts.is_empty() {
+            continue;
+        }
+        let updated_json = serde_json::to_string(&attachments)?;
+        tx.execute(
+            "UPDATE message_bodies SET attachments_json = ?1
+             WHERE account_id = ?2 AND message_id_key = ?3",
+            params![updated_json, &c.account_id, &c.body_key],
+        )?;
+        for part_id in &newly_inline_parts {
+            tx.execute(
+                "UPDATE message_attachments SET is_inline = 1
+                 WHERE message_id = ?1 AND part_id = ?2",
+                params![&c.message_id, part_id],
+            )?;
+            reconciled += 1;
+        }
+        let has_real_attachments = attachments.iter().any(|att| {
+            !att.is_inline
+                && !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+        });
+        tx.execute(
+            "UPDATE messages SET has_attachments = ?1 WHERE id = ?2",
+            params![i32::from(has_real_attachments), &c.message_id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(reconciled)
 }
 
 /// Backfills `message_attachments` from `messages JOIN message_bodies` using `body_cache_key`.
@@ -7654,24 +7893,70 @@ mod tests {
             ))
             .await
             .unwrap();
+        // Historical false positive: Microsoft Terms update
+        store
+            .upsert_message(make_msg(
+                4,
+                "<ms-terms-4@communication.microsoft.com>",
+                "<ms-terms-4@communication.microsoft.com>",
+                "Microsoft",
+                "msa@communication.microsoft.com",
+                "使用条款更新",
+                "您好，您之所以会收到此邮件，是因为我们正在更新 Microsoft 服务协议。https://go.microsoft.com/fwlink/?LinkID=2091994",
+            ))
+            .await
+            .unwrap();
+        // Historical false positive: 1Password sign-in alert
+        store
+            .upsert_message(make_msg(
+                5,
+                "<1p-5@1password.com>",
+                "<1p-5@1password.com>",
+                "1Password",
+                "hello@1password.com",
+                "新 1Password 登录信息警报",
+                "我们注意到您的 1Password 帐户在新设备上有新登录。不认识此设备？",
+            ))
+            .await
+            .unwrap();
+        // Historical false positive: automated header stored in DB
+        let mut auto_hdr = make_msg(
+            6,
+            "<auto-6@partner.io>",
+            "<auto-6@partner.io>",
+            "Pat Lee",
+            "pat@partner.io",
+            "Quick status?",
+            "Can you check this?",
+        );
+        auto_hdr.is_automated = true;
+        store.upsert_message(auto_hdr).await.unwrap();
+        // Historical false positive: List-Unsubscribe URL stored in DB
+        let mut unsub_hdr = make_msg(
+            7,
+            "<unsub-7@partner.io>",
+            "<unsub-7@partner.io>",
+            "Sam Wu",
+            "sam@partner.io",
+            "Thoughts?",
+            "What do you think?",
+        );
+        unsub_hdr.list_unsubscribe_url = Some("https://partner.io/unsub".to_owned());
+        store.upsert_message(unsub_hdr).await.unwrap();
 
-        // 1. Historical backfill clears Amazon & GitHub CI, keeps Alex
+        // 1. Historical backfill clears all 6 false positives, keeps Alex (#3)
         let cleared = store.reclassify_historical_needs_reply().await.unwrap();
-        assert_eq!(cleared, 2);
-        assert!(
-            !store
-                .get_message_summary(MessageId::new("gmail:INBOX:1"))
-                .await
-                .unwrap()
-                .needs_reply
-        );
-        assert!(
-            !store
-                .get_message_summary(MessageId::new("gmail:INBOX:2"))
-                .await
-                .unwrap()
-                .needs_reply
-        );
+        assert_eq!(cleared, 6);
+        for uid in [1, 2, 4, 5, 6, 7] {
+            assert!(
+                !store
+                    .get_message_summary(MessageId::new(format!("gmail:INBOX:{uid}")))
+                    .await
+                    .unwrap()
+                    .needs_reply,
+                "expected gmail:INBOX:{uid} to be cleared"
+            );
+        }
         assert!(
             store
                 .get_message_summary(MessageId::new("gmail:INBOX:3"))
@@ -11617,6 +11902,101 @@ mod tests {
         assert_eq!(items[0].message_id, MessageId::new("work:INBOX:99"));
     }
 
+    #[test]
+    fn reconcile_inline_cid_attachments_hides_cached_inline_images_and_clears_has_attachments() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let proton_atts = serde_json::to_string(&vec![
+            AttachmentMeta {
+                part_id: "0".to_owned(),
+                filename: "logos-footer.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                size_bytes: 5230,
+                content_id: Some("90377afb6cfaf3afb659@mail.proton.me".to_owned()),
+                is_inline: false,
+            },
+            AttachmentMeta {
+                part_id: "1".to_owned(),
+                filename: "facebook.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                size_bytes: 1668,
+                content_id: Some("91b06a6d262700d29a5c@mail.proton.me".to_owned()),
+                is_inline: false,
+            },
+        ])
+        .unwrap();
+        let proton_html = r#"<html><img src="cid:90377afb6cfaf3afb659@mail.proton.me"><img src="cid:91b06a6d262700d29a5c@mail.proton.me"></html>"#;
+
+        conn.execute(
+            "INSERT INTO messages (
+                id, account_id, folder_path, uid, message_id_header, thread_id,
+                subject, from_name, from_addr, date_ts, has_attachments
+             ) VALUES (
+                'work:INBOX:5665', 'work', 'INBOX', 5665, '<proton-5665@mail.proton.me>', 't-5665',
+                'You have 1 new message(s)', 'Proton', 'no-reply@mail.proton.me', 1740001000, 1
+             )",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO message_bodies (
+                account_id, message_id_key, text_body, html_body, attachments_json, cached_at_ts
+             ) VALUES (
+                'work', '<proton-5665@mail.proton.me>', 'body', ?1, ?2, 1740001000
+             )",
+            params![proton_html, proton_atts],
+        )
+        .unwrap();
+        for (pid, fname) in [("0", "logos-footer.png"), ("1", "facebook.png")] {
+            conn.execute(
+                "INSERT INTO message_attachments (
+                    message_id, account_id, part_id, filename, content_type, size_bytes,
+                    category, is_inline, sender_name, sender_addr, subject, message_date_ts
+                 ) VALUES (
+                    'work:INBOX:5665', 'work', ?1, ?2, 'image/png', 2000,
+                    'images', 0, 'Proton', 'no-reply@mail.proton.me', 'You have 1 new message(s)', 1740001000
+                 )",
+                params![pid, fname],
+            )
+            .unwrap();
+        }
+
+        let reconciled_first = reconcile_inline_cid_attachments(&mut conn).unwrap();
+        assert_eq!(reconciled_first, 2);
+        let reconciled_second = reconcile_inline_cid_attachments(&mut conn).unwrap();
+        assert_eq!(reconciled_second, 0);
+
+        let items = list_attachments(
+            &mut conn,
+            &ListAttachmentsQuery {
+                category: None,
+                account_id: None,
+                query: None,
+                limit: 20,
+                offset: 0,
+            },
+        )
+        .unwrap();
+        assert!(
+            items.is_empty(),
+            "inline CID images must not appear in Attachments Hub"
+        );
+
+        let has_att: i32 = conn
+            .query_row(
+                "SELECT has_attachments FROM messages WHERE id = 'work:INBOX:5665'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            has_att, 0,
+            "has_attachments must be cleared when only inline CID images existed"
+        );
+    }
+
     #[tokio::test]
     async fn upsert_message_persists_attachment_only_body_and_preserves_attachments_json_on_conflict()
      {
@@ -14756,5 +15136,108 @@ mod tests {
             matches!(err, crate::StoreError::Sqlite(_)),
             "expected SQLite error propagation, got: {err:?}"
         );
+    }
+
+    #[test]
+    fn update_message_otp_and_backfill_verification_codes_work_idempotently() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize_schema(&conn).unwrap();
+        upsert_account(&mut conn, &sample_account()).unwrap();
+
+        let make_msg =
+            |id: &str, uid: u32, subject: &str, text_body: &str, html_body: Option<&str>| {
+                UpsertMessageInput {
+                    id: MessageId::new(id),
+                    account_id: AccountId::new("work"),
+                    folder_path: FolderPath::new("INBOX"),
+                    uid: MessageUid(uid),
+                    message_id_header: Some(format!("<{id}@example.com>")),
+                    thread_id: format!("thread-{id}"),
+                    in_reply_to: None,
+                    references: vec![],
+                    subject: subject.to_owned(),
+                    from_name: Some("Microsoft 帐户团队".to_owned()),
+                    from_addr: "account-security-noreply@accountprotection.microsoft.com"
+                        .to_owned(),
+                    to: vec![EmailAddress::new(None, "me@qq.com")],
+                    cc: vec![],
+                    date_ts: 1_735_276_800 + i64::from(uid),
+                    snippet: text_body.chars().take(120).collect(),
+                    text_body: text_body.to_owned(),
+                    html_body: html_body.map(ToOwned::to_owned),
+                    attachments: vec![],
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: true,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: true,
+                    list_unsubscribe_url: None,
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: false,
+                    authentication_results: None,
+                    reply_to: None,
+                    raw_size: 256,
+                }
+            };
+
+        // Seed a historical Microsoft Chinese security code email that previously had otp_code = NULL & category = updates
+        let hist_id = MessageId::new("qq:INBOX:101");
+        upsert_message(
+            &mut conn,
+            &make_msg(
+                "qq:INBOX:101",
+                101,
+                "个人 Microsoft 帐户安全代码",
+                "请对个人 Microsoft 帐户使用以下安全代码。\n\n安全代码: 527695",
+                None,
+            ),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET mail_category = 'updates', category_source = 'rule', needs_reply = 1 WHERE id = ?1",
+            params![&hist_id.0],
+        )
+        .unwrap();
+
+        // First backfill detects 527695, promotes category to primary, clears needs_reply
+        let updated_first = backfill_verification_codes_if_needed(&mut conn).unwrap();
+        assert_eq!(updated_first, 1);
+        let summary = get_message_summary(&mut conn, &hist_id).unwrap();
+        assert_eq!(summary.otp_code.as_deref(), Some("527695"));
+        assert_eq!(summary.otp_service.as_deref(), Some("Microsoft 帐户团队"));
+        assert_eq!(summary.category, MailCategory::Primary);
+        assert!(!summary.needs_reply);
+
+        // Second backfill_if_needed skips via kv_settings marker
+        let updated_second = backfill_verification_codes_if_needed(&mut conn).unwrap();
+        assert_eq!(updated_second, 0);
+
+        // Direct update_message_otp promotes rule category but preserves manual category
+        let manual_id = MessageId::new("qq:INBOX:102");
+        upsert_message(
+            &mut conn,
+            &make_msg("qq:INBOX:102", 102, "Manual test", "Hello", None),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET mail_category = 'updates', category_source = 'manual', needs_reply = 1 WHERE id = ?1",
+            params![&manual_id.0],
+        )
+        .unwrap();
+
+        let changed = update_message_otp(&mut conn, &manual_id, "849201", Some("Example")).unwrap();
+        assert!(changed);
+        let manual_summary = get_message_summary(&mut conn, &manual_id).unwrap();
+        assert_eq!(manual_summary.otp_code.as_deref(), Some("849201"));
+        assert_eq!(manual_summary.otp_service.as_deref(), Some("Example"));
+        assert_eq!(manual_summary.category, MailCategory::Updates);
+        assert!(!manual_summary.needs_reply);
+
+        // Re-running update_message_otp when otp_code is already set is a no-op
+        assert!(!update_message_otp(&mut conn, &manual_id, "999999", None).unwrap());
     }
 }

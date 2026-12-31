@@ -16,14 +16,14 @@ use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 struct XOAuth2Authenticator {
-    response: String,
+    response: Option<String>,
 }
 
 impl async_imap::Authenticator for XOAuth2Authenticator {
     type Response = String;
 
     fn process(&mut self, _challenge: &[u8]) -> Self::Response {
-        self.response.clone()
+        self.response.take().unwrap_or_default()
     }
 }
 
@@ -76,9 +76,11 @@ where
 {
     match tokio::time::timeout(
         timeout,
-        session.run_command_and_check_ok(
-            r#"ID ("name" "Plume Mail" "version" "0.1.0" "vendor" "Plume")"#,
-        ),
+        session.run_command_and_check_ok(concat!(
+            r#"ID ("name" "Plume Mail" "version" ""#,
+            env!("CARGO_PKG_VERSION"),
+            r#"" "vendor" "Plume")"#
+        )),
     )
     .await
     {
@@ -211,7 +213,7 @@ impl ImapBackend {
 
         let mut session = if imap.use_xoauth2 {
             let auth = XOAuth2Authenticator {
-                response: plume_oauth::format_xoauth2_sasl(user, secret_trimmed),
+                response: Some(plume_oauth::format_xoauth2_sasl(user, secret_trimmed)),
             };
             tokio::time::timeout(
                 std::time::Duration::from_secs(20),
@@ -1220,13 +1222,21 @@ pub fn parse_rfc822(
             if plume_core::is_non_user_attachment(&content_type, explicit_name.is_some()) {
                 return None;
             }
+            let disposition = att.content_disposition().map(|cd| cd.ctype());
+            let content_id = att.content_id().map(ToOwned::to_owned);
+            let is_inline = plume_core::is_inline_attachment(
+                disposition,
+                content_id.as_deref(),
+                &content_type,
+                html_body.as_deref(),
+            );
             Some(AttachmentMeta {
                 part_id: i.to_string(),
                 filename: explicit_name.unwrap_or("attachment.bin").to_owned(),
                 content_type,
                 size_bytes: att.decoded_len() as u64,
-                content_id: att.content_id().map(ToOwned::to_owned),
-                is_inline: false,
+                content_id,
+                is_inline,
             })
         })
         .collect();
@@ -1528,6 +1538,15 @@ fn extract_attachment_from_raw(raw: &[u8], part_id: &str) -> Result<(AttachmentM
         .content_type()
         .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("octet-stream")))
         .unwrap_or_else(|| "application/octet-stream".to_owned());
+    let html_body = msg.body_html(0).map(|s| s.into_owned());
+    let disposition = att.content_disposition().map(|cd| cd.ctype());
+    let content_id = att.content_id().map(ToOwned::to_owned);
+    let is_inline = plume_core::is_inline_attachment(
+        disposition,
+        content_id.as_deref(),
+        &content_type,
+        html_body.as_deref(),
+    );
     let data = att.decoded().into_owned();
     Ok((
         AttachmentMeta {
@@ -1535,8 +1554,8 @@ fn extract_attachment_from_raw(raw: &[u8], part_id: &str) -> Result<(AttachmentM
             filename,
             content_type,
             size_bytes: data.len() as u64,
-            content_id: att.content_id().map(ToOwned::to_owned),
-            is_inline: false,
+            content_id,
+            is_inline,
         },
         data,
     ))
@@ -1832,7 +1851,7 @@ mod tests {
     async fn logout_with_timeout_completes_when_server_stalls() {
         let (session, _server_io) = open_mock_imap_session().await;
         let started = std::time::Instant::now();
-        logout_with_timeout_duration(session, std::time::Duration::from_millis(50)).await;
+        logout_with_timeout_duration(session, std::time::Duration::from_millis(20)).await;
         assert!(
             started.elapsed() < std::time::Duration::from_secs(1),
             "stalled LOGOUT must abort after timeout"
@@ -1855,7 +1874,7 @@ mod tests {
             &connector,
             server_name,
             tcp,
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_millis(20),
         )
         .await
         .expect_err("stalled TLS handshake must time out");
@@ -1869,7 +1888,7 @@ mod tests {
     async fn send_netease_id_with_timeout_does_not_hang_on_stalled_server() {
         let (mut session, _server_io) = open_mock_imap_session().await;
         let started = std::time::Instant::now();
-        let err = send_netease_id_with_timeout(&mut session, std::time::Duration::from_millis(50))
+        let err = send_netease_id_with_timeout(&mut session, std::time::Duration::from_millis(20))
             .await
             .expect_err("stalled NetEase ID command must return timeout error");
         assert!(
@@ -1925,7 +1944,7 @@ mod tests {
         let mut idle = session.idle();
         idle.init().await.unwrap();
         let started = std::time::Instant::now();
-        let err = idle_done_with_timeout(idle, std::time::Duration::from_millis(50))
+        let err = idle_done_with_timeout(idle, std::time::Duration::from_millis(20))
             .await
             .expect_err("stalled IDLE DONE must return timeout error");
         assert!(
@@ -1937,5 +1956,64 @@ mod tests {
             "expected CoreError::Network timeout, got {err:?}"
         );
         server_task.abort();
+    }
+
+    #[test]
+    fn parse_raw_message_marks_inline_cid_images_and_keeps_real_attachments() {
+        let raw = concat!(
+            "From: Proton <no-reply@mail.proton.me>\r\n",
+            "To: user@example.com\r\n",
+            "Subject: You have 1 new message(s)\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n",
+            "--mix\r\n",
+            "Content-Type: multipart/related; boundary=\"rel\"\r\n\r\n",
+            "--rel\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n\r\n",
+            "<html><body><img src=\"cid:90377afb6cfaf3afb659@mail.proton.me\"><img src=\"cid:logo@proton.me\"></body></html>\r\n",
+            "--rel\r\n",
+            "Content-Type: image/png; name=\"facebook.png\"\r\n",
+            "Content-Disposition: inline; filename=\"facebook.png\"\r\n",
+            "Content-ID: <90377afb6cfaf3afb659@mail.proton.me>\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\n",
+            "iVBORw0KGgo=\r\n",
+            "--rel\r\n",
+            "Content-Type: image/png; name=\"logo-proton.png\"\r\n",
+            "Content-Disposition: attachment; filename=\"logo-proton.png\"\r\n",
+            "Content-ID: <logo@proton.me>\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\n",
+            "iVBORw0KGgo=\r\n",
+            "--rel--\r\n",
+            "--mix\r\n",
+            "Content-Type: application/pdf; name=\"Invoice.pdf\"\r\n",
+            "Content-Disposition: attachment; filename=\"Invoice.pdf\"\r\n",
+            "Content-Transfer-Encoding: base64\r\n\r\n",
+            "JVBERi0xLjQ=\r\n",
+            "--mix--\r\n"
+        );
+
+        let fetched = parse_rfc822(42, raw.as_bytes(), false, false, false, raw.len() as u64);
+        assert_eq!(fetched.attachments.len(), 3);
+        let fb = fetched
+            .attachments
+            .iter()
+            .find(|a| a.filename == "facebook.png")
+            .unwrap();
+        let logo = fetched
+            .attachments
+            .iter()
+            .find(|a| a.filename == "logo-proton.png")
+            .unwrap();
+        let pdf = fetched
+            .attachments
+            .iter()
+            .find(|a| a.filename == "Invoice.pdf")
+            .unwrap();
+        assert!(fb.is_inline, "inline CID image must be marked is_inline");
+        assert!(
+            logo.is_inline,
+            "CID image referenced in HTML must be marked is_inline even with attachment disposition"
+        );
+        assert!(!pdf.is_inline, "real PDF attachment must remain non-inline");
     }
 }

@@ -387,6 +387,7 @@ final class AppStore {
     private var draftStreamYieldedToUser: Bool = false
     private var lastDraftStreamRequest: (detail: MessageDetail, instruction: String?)? = nil
     private var autoSummarizeTask: Task<Void, Never>? = nil
+    internal var autoSummarizeDelayNanoseconds: UInt64 = 250_000_000
 
     // Compose AI Polish Stream
     var activePolishStreamId: String? = nil
@@ -2421,13 +2422,14 @@ final class AppStore {
                aiSummary == nil,
                generation == loadMessageDetailGeneration,
                selectedMessageId == id {
+                let delayNs = autoSummarizeDelayNanoseconds
                 autoSummarizeTask = Task { [weak self] in
                     defer {
                         if let self, !Task.isCancelled, self.loadMessageDetailGeneration == generation {
                             self.autoSummarizeTask = nil
                         }
                     }
-                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    try? await Task.sleep(nanoseconds: delayNs)
                     guard let self,
                           !Task.isCancelled,
                           self.loadMessageDetailGeneration == generation,
@@ -5448,7 +5450,28 @@ final class AppStore {
             smartCounts = counts
             updateDockBadge(unread)
         case .verificationCodeDetected(let record):
+            otpRecords.removeAll { $0.messageId == record.messageId }
             otpRecords.insert(record, at: 0)
+            if let idx = messages.firstIndex(where: { $0.id == record.messageId }) {
+                messages[idx].otpCode = record.code
+                if let svc = record.service, !svc.isEmpty {
+                    messages[idx].otpService = svc
+                }
+                let src = messages[idx].categorySource
+                if src == nil || src == "" || src == "rule" {
+                    messages[idx].category = .primary
+                }
+            }
+            if selectedDetail?.summary.id == record.messageId {
+                selectedDetail?.summary.otpCode = record.code
+                if let svc = record.service, !svc.isEmpty {
+                    selectedDetail?.summary.otpService = svc
+                }
+                let src = selectedDetail?.summary.categorySource
+                if src == nil || src == "" || src == "rule" {
+                    selectedDetail?.summary.category = .primary
+                }
+            }
             if settings.autoCopyOtp {
                 copyOtp(record.code)
             }

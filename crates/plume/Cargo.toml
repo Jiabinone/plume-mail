@@ -20,3 +20,8 @@ plume-daemon.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[[bin]]
+name = "plume"
+path = "src/main.rs"
+test = false

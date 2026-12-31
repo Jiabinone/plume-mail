@@ -271,6 +271,52 @@ import PlumeClient
     #expect(AccountOnboardingHelper.detectPreset(forEmail: "user@linux.do", in: presets)?.id == "linuxdo")
     #expect(AccountOnboardingHelper.detectPreset(forEmail: "hello@custom.org", in: presets) == nil)
 
+    #expect(
+        AccountOnboardingHelper.suggestedPresetSwitch(
+            forEmail: "496618601@qq.com",
+            currentPresetId: "outlook",
+            dismissedPresetId: nil,
+            userEditedServer: false,
+            in: presets
+        )?.id == "qq"
+    )
+    #expect(
+        AccountOnboardingHelper.suggestedPresetSwitch(
+            forEmail: "496618601@qq.com",
+            currentPresetId: "outlook",
+            dismissedPresetId: "qq",
+            userEditedServer: false,
+            in: presets
+        ) == nil
+    )
+    #expect(
+        AccountOnboardingHelper.suggestedPresetSwitch(
+            forEmail: "496618601@qq.com",
+            currentPresetId: "outlook",
+            dismissedPresetId: nil,
+            userEditedServer: true,
+            in: presets
+        ) == nil
+    )
+    #expect(
+        AccountOnboardingHelper.suggestedPresetSwitch(
+            forEmail: "496618601@qq.com",
+            currentPresetId: "qq",
+            dismissedPresetId: nil,
+            userEditedServer: false,
+            in: presets
+        ) == nil
+    )
+    #expect(
+        AccountOnboardingHelper.suggestedPresetSwitch(
+            forEmail: "hello@custom.org",
+            currentPresetId: "outlook",
+            dismissedPresetId: nil,
+            userEditedServer: false,
+            in: presets
+        ) == nil
+    )
+
     let id1 = AccountOnboardingHelper.generateAccountId(email: "jiabin@qq.com", existingIds: [])
     #expect(id1 == "jiabin-qq")
     let id2 = AccountOnboardingHelper.generateAccountId(email: "jiabin@qq.com", existingIds: ["jiabin-qq"])
@@ -278,6 +324,12 @@ import PlumeClient
 
     let authErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "535 Authentication failed", presetId: "qq", localeCode: "zh-Hans")
     #expect(authErr.contains("授权码"))
+    let outlookAuthErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "401 Unauthorized", presetId: "outlook", localeCode: "zh-Hans")
+    #expect(outlookAuthErr.contains("Azure"))
+    #expect(!outlookAuthErr.contains("授权码"))
+    #expect(AccountOnboardingHelper.profile(for: "outlook").helpURL?.host == "portal.azure.com")
+    #expect(AccountOnboardingHelper.profile(for: "linuxdo").helpURL?.host == "webmail.linux.do")
+    #expect(AccountOnboardingHelper.profile(for: "linuxdo").recommendsProxyHint == true)
     let proxyErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "Connection timed out", presetId: "gmail", localeCode: "zh-Hans")
     #expect(proxyErr.contains("代理"))
     let tlsErr = AccountOnboardingHelper.friendlyErrorMessage(rawError: "TLS handshake error", presetId: "custom", localeCode: "en")
@@ -291,12 +343,26 @@ import PlumeClient
     #expect(!AccountOnboardingHelper.isValidEmail("foo@bar"))
     #expect(!AccountOnboardingHelper.isValidEmail("foo bar@example.com"))
 
-    for pid in ["gmail", "outlook", "icloud", "qq", "exmail", "linuxdo", "netease163", "netease126", "alimail", "fastmail", "custom"] {
+    for pid in ["gmail", "outlook", "icloud", "qq", "exmail", "linuxdo", "netease163", "netease126", "alimail", "custom"] {
         let p = AccountOnboardingHelper.profile(for: pid)
         #expect(p.shortBadgeText != nil || p.symbolName != nil)
         #expect(!L10n.string(p.secretLabelKey, localeCode: "zh-Hans").hasPrefix("onboarding."))
         #expect(!L10n.string(p.secretLabelKey, localeCode: "en").hasPrefix("onboarding."))
+        if pid == "custom" {
+            #expect(AccountOnboardingHelper.providerIconURL(for: pid) == nil)
+        } else {
+            #expect(AccountOnboardingHelper.providerIconURL(for: pid) != nil)
+        }
     }
+
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@gmail.com", protocolType: .imapSmtp) == "gmail")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@hotmail.com", protocolType: .microsoftGraph) == "outlook")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@outlook.com", protocolType: .imapSmtp) == "outlook")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "496618601@qq.com", protocolType: .microsoftGraph) == "outlook")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@qq.com", protocolType: .imapSmtp) == "qq")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@icloud.com", protocolType: .imapSmtp) == "icloud")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "fjiabinc@linux.do", protocolType: .imapSmtp) == "linuxdo")
+    #expect(AccountOnboardingHelper.providerPresetId(forEmail: "jiabin@studio.example.com", protocolType: .imapSmtp) == nil)
 }
 
 @Test func launchOptionsParsingWorksCleanly() {
@@ -1126,7 +1192,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String,
@@ -1338,7 +1404,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -1698,7 +1764,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -1880,7 +1946,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String,
@@ -2020,7 +2086,7 @@ import PlumeClient
             raw.append(contentsOf: chunk[0..<n])
             if raw.contains(0x0A) { break }
         }
-        guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+        guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
               let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
               let id = reqObj["id"] as? String else {
             return
@@ -2316,7 +2382,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -2780,7 +2846,7 @@ import PlumeClient
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -3070,7 +3136,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
         raw.append(contentsOf: chunk[0..<n])
         if raw.contains(0x0A) { break }
     }
-    guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+    guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
           let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
           let id = reqObj["id"] as? String else {
         return
@@ -3152,7 +3218,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
 
     let startedAt = Date()
     let serverTask = startDedicatedThread {
-        Thread.sleep(forTimeInterval: 0.25)
+        Thread.sleep(forTimeInterval: 0.08)
         guard let listenFd = try? bindUnixSocketForTest(at: sockPath) else { return }
         defer { Darwin.close(listenFd) }
         guard Darwin.listen(listenFd, 4) == 0 else { return }
@@ -3162,13 +3228,13 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
     let ready = await LocalDaemonSocketHelper.waitUntilDaemonReady(
         socketPath: sockPath,
         timeoutSeconds: 15.0,
-        pollIntervalMilliseconds: 40
+        pollIntervalMilliseconds: 15
     )
     let elapsed = Date().timeIntervalSince(startedAt)
     await serverTask.value
 
     #expect(ready == true)
-    #expect(elapsed >= 0.2, "waitUntilDaemonReady must wait for live status RPC instead of returning early on stale fileExists")
+    #expect(elapsed >= 0.05, "waitUntilDaemonReady must wait for live status RPC instead of returning early on stale fileExists")
 }
 
 @Test func localDaemonSocketWaitExitsPromptlyWhenProcessTerminates() async throws {
@@ -3469,7 +3535,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -4355,7 +4421,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -4687,7 +4753,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
             raw.append(contentsOf: chunk[0..<n])
             if raw.contains(0x0A) { break }
         }
-        guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+        guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
               let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
               let id = reqObj["id"] as? String,
               let method = reqObj["method"] as? String else {
@@ -5287,7 +5353,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {
@@ -5708,7 +5774,7 @@ private func serveSingleStatusRpc(listenFd: Int32, timeoutMs: Int32 = 15_000) {
                 raw.append(contentsOf: chunk[0..<n])
                 if raw.contains(0x0A) { break }
             }
-            guard let lineData = raw.split(separator: 0x0A).first.map(Data.init),
+            guard let lineData = (raw.split(separator: 0x0A) as [Data]).first.map(Data.init),
                   let reqObj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let id = reqObj["id"] as? String,
                   let method = reqObj["method"] as? String else {

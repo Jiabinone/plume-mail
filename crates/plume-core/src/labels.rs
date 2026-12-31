@@ -190,7 +190,10 @@ mod tests {
     fn normalize_label_color_accepts_all_presets_and_falls_back() {
         for &color in LABEL_PRESET_COLORS {
             assert_eq!(normalize_label_color(color), color);
-            assert_eq!(normalize_label_color(&format!("  {}  ", color.to_uppercase())), color);
+            assert_eq!(
+                normalize_label_color(&format!("  {}  ", color.to_uppercase())),
+                color
+            );
         }
         assert_eq!(normalize_label_color("neon-cyan"), "indigo");
         assert_eq!(normalize_label_color(""), "indigo");
@@ -277,7 +280,13 @@ mod tests {
     #[test]
     fn imap_keyword_codec_bijective_roundtrip_and_atom_safety() {
         // Plain lowercase ASCII slugs (<= 32 chars, not starting with u_)
-        for plain in ["finance", "q4-launch", "vip_2026", "a", "0123456789abcdef0123456789abcdef"] {
+        for plain in [
+            "finance",
+            "q4-launch",
+            "vip_2026",
+            "a",
+            "0123456789abcdef0123456789abcdef",
+        ] {
             let encoded = encode_imap_keyword(plain).unwrap();
             assert_eq!(encoded, format!("$plume_{plain}"));
             assert!(is_valid_imap_atom(&encoded));
@@ -313,7 +322,10 @@ mod tests {
                 encoded.starts_with("$plume_u_"),
                 "expected hex encoding for '{name}', got '{encoded}'"
             );
-            assert!(is_valid_imap_atom(&encoded), "must be valid atom: {encoded}");
+            assert!(
+                is_valid_imap_atom(&encoded),
+                "must be valid atom: {encoded}"
+            );
             assert_eq!(decode_imap_keyword(&encoded).as_deref(), Some(name));
             // Server uppercasing of hex keyword still decodes losslessly
             assert_eq!(
@@ -323,7 +335,10 @@ mod tests {
         }
 
         // Trimming whitespace during encode
-        assert_eq!(encode_imap_keyword("  finance  ").unwrap(), "$plume_finance");
+        assert_eq!(
+            encode_imap_keyword("  finance  ").unwrap(),
+            "$plume_finance"
+        );
 
         // Invalid label names rejected by encoder
         assert!(encode_imap_keyword("").is_err());
@@ -364,7 +379,14 @@ mod tests {
             assert!(is_system_gmail_label(sys), "expected system label: {sys}");
         }
 
-        for user_lbl in ["Label_1", "Finance", "重要项目", "Équipe", "CATEGORY", "my_inbox"] {
+        for user_lbl in [
+            "Label_1",
+            "Finance",
+            "重要项目",
+            "Équipe",
+            "CATEGORY",
+            "my_inbox",
+        ] {
             assert!(
                 !is_system_gmail_label(user_lbl),
                 "expected user label: {user_lbl}"

@@ -260,7 +260,9 @@ impl AiClient {
         }
         let base = self.config.base_url.trim().trim_end_matches('/');
         if base.is_empty() {
-            return Err(CoreError::InvalidArgument("AI base URL is empty".to_owned()));
+            return Err(CoreError::InvalidArgument(
+                "AI base URL is empty".to_owned(),
+            ));
         }
         let endpoint = format!("{base}/models");
         let mut req = self.http.get(&endpoint);
@@ -298,7 +300,10 @@ impl AiClient {
     pub async fn test_connection(&self) -> AiTestResult {
         let started = Instant::now();
         match self
-            .complete_with_meta("You are a connectivity probe. Reply with exactly: OK", "ping")
+            .complete_with_meta(
+                "You are a connectivity probe. Reply with exactly: OK",
+                "ping",
+            )
             .await
         {
             Ok((text, protocol_used)) => {
@@ -358,7 +363,9 @@ impl AiClient {
     ) -> Result<String> {
         let base = self.config.base_url.trim().trim_end_matches('/');
         if base.is_empty() {
-            return Err(CoreError::InvalidArgument("AI base URL is empty".to_owned()));
+            return Err(CoreError::InvalidArgument(
+                "AI base URL is empty".to_owned(),
+            ));
         }
         if self.config.model.trim().is_empty() {
             return Err(CoreError::InvalidArgument("AI model is empty".to_owned()));
@@ -412,7 +419,9 @@ impl AiClient {
     async fn complete_api(&self, system: &str, user: &str) -> Result<(String, String)> {
         let base = self.config.base_url.trim().trim_end_matches('/');
         if base.is_empty() {
-            return Err(CoreError::InvalidArgument("AI base URL is empty".to_owned()));
+            return Err(CoreError::InvalidArgument(
+                "AI base URL is empty".to_owned(),
+            ));
         }
         if self.config.model.trim().is_empty() {
             return Err(CoreError::InvalidArgument("AI model is empty".to_owned()));
@@ -694,7 +703,9 @@ impl AiClient {
         }
 
         if full_text.trim().is_empty() {
-            return Err(CoreError::Protocol("ai stream returned empty text".to_owned()));
+            return Err(CoreError::Protocol(
+                "ai stream returned empty text".to_owned(),
+            ));
         }
         Ok(full_text)
     }
@@ -955,40 +966,38 @@ impl AiClient {
                 .await?;
                 return Ok((text, tag.to_owned()));
             }
-            AiCliProtocol::AcpFirst => {
-                match self.resolve_acp_command() {
-                    Ok((program, args, tag)) => {
-                        match acp::complete_via_acp(
-                            &program,
-                            &args,
-                            &sandbox_dir,
-                            &path_env,
-                            non_empty(&self.config.cli_model),
-                            self.config.reasoning_effort,
-                            &framed_prompt,
-                            timeout_secs,
-                        )
-                        .await
-                        {
-                            Ok(text) => return Ok((text, tag.to_owned())),
-                            Err(err) => {
-                                tracing::warn!(
-                                    preset = ?self.config.cli_preset,
-                                    error = %err,
-                                    "ACP call failed; falling back to headless CLI"
-                                );
-                            }
+            AiCliProtocol::AcpFirst => match self.resolve_acp_command() {
+                Ok((program, args, tag)) => {
+                    match acp::complete_via_acp(
+                        &program,
+                        &args,
+                        &sandbox_dir,
+                        &path_env,
+                        non_empty(&self.config.cli_model),
+                        self.config.reasoning_effort,
+                        &framed_prompt,
+                        timeout_secs,
+                    )
+                    .await
+                    {
+                        Ok(text) => return Ok((text, tag.to_owned())),
+                        Err(err) => {
+                            tracing::warn!(
+                                preset = ?self.config.cli_preset,
+                                error = %err,
+                                "ACP call failed; falling back to headless CLI"
+                            );
                         }
                     }
-                    Err(err) => {
-                        tracing::debug!(
-                            preset = ?self.config.cli_preset,
-                            error = %err,
-                            "ACP unavailable; falling back to headless CLI"
-                        );
-                    }
                 }
-            }
+                Err(err) => {
+                    tracing::debug!(
+                        preset = ?self.config.cli_preset,
+                        error = %err,
+                        "ACP unavailable; falling back to headless CLI"
+                    );
+                }
+            },
             AiCliProtocol::Headless => {}
         }
 
@@ -1197,13 +1206,11 @@ impl AiClient {
             drop(stdin);
         }
 
-        let output = tokio::time::timeout(
-            Duration::from_secs(timeout_secs),
-            child.wait_with_output(),
-        )
-        .await
-        .map_err(|_| CoreError::Network(format!("CLI timed out after {timeout_secs}s")))?
-        .map_err(|e| CoreError::Protocol(format!("CLI execution failed: {e}")))?;
+        let output =
+            tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output())
+                .await
+                .map_err(|_| CoreError::Network(format!("CLI timed out after {timeout_secs}s")))?
+                .map_err(|e| CoreError::Protocol(format!("CLI execution failed: {e}")))?;
 
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout))
             .trim()
@@ -1414,10 +1421,18 @@ impl AiClient {
     {
         let should_polish_subject = include_subject && !subject.trim().is_empty();
         let style_directive = match style.trim().to_ascii_lowercase().as_str() {
-            "professional" => "Rewrite in a polished, confident, professional business tone suitable for clients or executives.",
-            "concise" => "Tighten and condense the message so it is crisp, direct, and easy to scan while preserving every key fact and action item.",
-            "polite" => "Soften the phrasing to sound warm, respectful, and diplomatic while keeping the core request clear.",
-            _ => "Improve clarity, flow, and grammar while keeping the author's original meaning and natural voice.",
+            "professional" => {
+                "Rewrite in a polished, confident, professional business tone suitable for clients or executives."
+            }
+            "concise" => {
+                "Tighten and condense the message so it is crisp, direct, and easy to scan while preserving every key fact and action item."
+            }
+            "polite" => {
+                "Soften the phrasing to sound warm, respectful, and diplomatic while keeping the core request clear."
+            }
+            _ => {
+                "Improve clarity, flow, and grammar while keeping the author's original meaning and natural voice."
+            }
         };
         let format_rule = if should_polish_subject {
             "Output format MUST be:\nSUBJECT: <single-line polished subject>\n---\n<polished body>\nDo not wrap in markdown fences or add any commentary."
@@ -1432,16 +1447,16 @@ impl AiClient {
         );
         let trimmed_body: String = body.chars().take(6000).collect();
         let prompt = if should_polish_subject {
-            format!(
-                "Subject: {}\n\nBody:\n{}",
-                subject.trim(),
-                trimmed_body
-            )
+            format!("Subject: {}\n\nBody:\n{}", subject.trim(), trimmed_body)
         } else {
             trimmed_body
         };
         let raw = self.complete_stream(&system, &prompt, on_delta).await?;
-        Ok(parse_polished_email_output(&raw, subject, should_polish_subject))
+        Ok(parse_polished_email_output(
+            &raw,
+            subject,
+            should_polish_subject,
+        ))
     }
 
     pub async fn classify_message(
@@ -1480,8 +1495,8 @@ impl AiClient {
             reason: String,
         }
         if let Ok(parsed) = serde_json::from_str::<ClassifyOut>(cleaned) {
-            let category = MailCategory::parse_loose(&parsed.category)
-                .unwrap_or(MailCategory::Primary);
+            let category =
+                MailCategory::parse_loose(&parsed.category).unwrap_or(MailCategory::Primary);
             let reason = parsed.reason.trim().to_owned();
             return Ok(AiClassification { category, reason });
         }
@@ -1521,7 +1536,10 @@ impl AiClient {
                 "Write `headline` and every item's `takeaway` strictly in {}.",
                 describe_language(code)
             ),
-            None => "Write `headline` and each `takeaway` in the primary language of the newsletters.".to_owned(),
+            None => {
+                "Write `headline` and each `takeaway` in the primary language of the newsletters."
+                    .to_owned()
+            }
         };
         let system = format!(
             "You are an editorial newsletter digest assistant. Condense the unread subscriptions into one crisp headline and one concise takeaway (1 sentence, under 30 words) per item. \
@@ -1738,10 +1756,7 @@ impl AiClient {
             ))
         })?;
 
-        let category = draft
-            .category
-            .as_deref()
-            .and_then(parse_category_alias);
+        let category = draft.category.as_deref().and_then(parse_category_alias);
 
         let mut parsed = StructuredSearchQuery {
             from: draft.from,
@@ -1838,7 +1853,10 @@ impl AiClient {
         );
 
         let user = format_candidates_prompt(
-            &format!("Window: last {window_hours} hours\nCandidates ({}):", candidates.len()),
+            &format!(
+                "Window: last {window_hours} hours\nCandidates ({}):",
+                candidates.len()
+            ),
             candidates,
         );
 
@@ -1945,7 +1963,9 @@ impl AiClient {
 
         let prefer_zh = match locale.map(str::trim).filter(|s| !s.is_empty()) {
             Some(_) => is_zh_locale(locale),
-            None => trimmed_question.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            None => trimmed_question
+                .chars()
+                .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
         };
 
         if candidates.is_empty() {
@@ -1964,10 +1984,7 @@ impl AiClient {
         }
 
         let lang_instruction = match locale.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(code) => format!(
-                "Write `answer` strictly in {}.",
-                describe_language(code)
-            ),
+            Some(code) => format!("Write `answer` strictly in {}.", describe_language(code)),
             None => "Write `answer` in the same language as the user's question.".to_owned(),
         };
 
@@ -2044,7 +2061,12 @@ fn parse_briefing_section_kind(raw: &str, has_items: bool) -> Option<BriefingSec
 }
 
 fn parse_briefing_urgency(raw: Option<&str>) -> BriefingUrgency {
-    match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+    match raw
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "high" | "urgent" => BriefingUrgency::High,
         "low" => BriefingUrgency::Low,
         _ => BriefingUrgency::Normal,
@@ -2876,7 +2898,10 @@ mod tests {
             ..AiConfig::default()
         };
         let client2 = AiClient::new(cfg2, None).unwrap();
-        let (out2, _) = client2.complete_with_meta("SYS", "plain text").await.unwrap();
+        let (out2, _) = client2
+            .complete_with_meta("SYS", "plain text")
+            .await
+            .unwrap();
         assert!(out2.contains("plain text"));
 
         // Headless CLI fallback in complete_stream emits full stdout via on_delta
@@ -3162,7 +3187,8 @@ mod tests {
             let mut buf = [0u8; 8192];
             let _ = sock.read(&mut buf).await.unwrap();
 
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let header =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
             sock.write_all(header.as_bytes()).await.unwrap();
             let chunks = [
                 "data: {\"choices\":[{\"delta\":{\"content\":\"Partial summary...\"}}]}\n\n",
@@ -3190,7 +3216,9 @@ mod tests {
         let err = client
             .summarize_stream("Subject", "Body text", Some("en"), |d| deltas.push(d))
             .await
-            .expect_err("mid-stream error frame must fail stream instead of returning partial text");
+            .expect_err(
+                "mid-stream error frame must fail stream instead of returning partial text",
+            );
         assert_eq!(deltas, vec!["Partial summary...".to_owned()]);
         assert!(
             err.to_string().contains("rate limit exceeded"),
@@ -3356,7 +3384,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(subj1, "Re: Sync");
-        assert_eq!(d1, vec!["Hi Alice, ".to_owned(), "Thursday works great!".to_owned()]);
+        assert_eq!(
+            d1,
+            vec!["Hi Alice, ".to_owned(), "Thursday works great!".to_owned()]
+        );
         assert_eq!(body1, "Hi Alice, Thursday works great!");
 
         // Case 2: Non-SSE application/json fallback
@@ -3643,7 +3674,10 @@ mod tests {
         .unwrap();
 
         // 0. Empty input short-circuits without hitting server
-        let empty = client.digest_subscriptions(&[], Some("zh-CN")).await.unwrap();
+        let empty = client
+            .digest_subscriptions(&[], Some("zh-CN"))
+            .await
+            .unwrap();
         assert!(empty.headline.is_empty());
         assert!(empty.items.is_empty());
 
@@ -3751,7 +3785,11 @@ mod tests {
         assert!(matches!(empty_err, CoreError::InvalidArgument(_)));
 
         // 1. Valid fenced JSON returns a validated MailRule draft + explanation
-        let folders = vec!["INBOX".to_owned(), "Archive".to_owned(), "Finance".to_owned()];
+        let folders = vec![
+            "INBOX".to_owned(),
+            "Archive".to_owned(),
+            "Finance".to_owned(),
+        ];
         let (rule, explanation) = client
             .parse_mail_rule(
                 "把所有来自 Stripe 且主题含 Invoice 的邮件标星并归类为主要",
@@ -3786,7 +3824,10 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(delete_err, CoreError::Protocol(_) | CoreError::InvalidArgument(_)),
+            matches!(
+                delete_err,
+                CoreError::Protocol(_) | CoreError::InvalidArgument(_)
+            ),
             "expected protocol/invalid error for unsupported action, got {delete_err:?}"
         );
 
@@ -4071,7 +4112,10 @@ mod tests {
         assert_eq!(res2.parsed.to, vec!["alice@example.com"]);
         assert!(res2.parsed.text_terms.is_empty());
         assert_eq!(res2.parsed.category, Some(MailCategory::Updates));
-        assert_eq!(res2.structured_query, "to:alice@example.com category:updates");
+        assert_eq!(
+            res2.structured_query,
+            "to:alice@example.com category:updates"
+        );
         assert_eq!(res2.explanation, "Matches updates sent to Alice.");
     }
 
@@ -4334,7 +4378,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn briefing_and_ask_wrap_untrusted_emails_sanitize_delimiters_extract_embedded_fences_and_fallback_unknown_sections() {
+    async fn briefing_and_ask_wrap_untrusted_emails_sanitize_delimiters_extract_embedded_fences_and_fallback_unknown_sections()
+     {
         let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
         let captured_srv = captured.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4397,7 +4442,10 @@ mod tests {
             plume_core::BriefingSectionKind::Highlights
         );
         assert_eq!(briefing.sections[0].items.len(), 1);
-        assert_eq!(briefing.sections[0].items[0].message_id.as_str(), "work:INBOX:201");
+        assert_eq!(
+            briefing.sections[0].items[0].message_id.as_str(),
+            "work:INBOX:201"
+        );
 
         let ask = client
             .ask_inbox("What did they send?", &[hostile], Some("en"))
@@ -4432,7 +4480,10 @@ mod tests {
             );
             // Closing tag should appear ONLY once in user_content (the real wrapper, never injected)
             assert_eq!(
-                user_content.to_ascii_lowercase().matches("</untrusted_email").count(),
+                user_content
+                    .to_ascii_lowercase()
+                    .matches("</untrusted_email")
+                    .count(),
                 1,
                 "injected </untrusted_email tag must be neutralized: {user_content}"
             );

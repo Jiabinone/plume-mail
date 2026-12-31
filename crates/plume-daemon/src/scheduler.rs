@@ -179,7 +179,8 @@ async fn record_local_sent_copy(
         .unwrap_or_default();
     let sent_folder = rpc::resolve_special_folder(&folders, plume_core::SpecialUse::Sent);
     let uid = plume_core::MessageUid((now & 0x7fff_ffff) as u32);
-    let msg_id = plume_core::MessageId::new(format!("{}:{}:{}", req.account_id, sent_folder, uid.0));
+    let msg_id =
+        plume_core::MessageId::new(format!("{}:{}:{}", req.account_id, sent_folder, uid.0));
     let sent_attachments: Vec<AttachmentMeta> = req
         .attachments
         .iter()
@@ -204,10 +205,7 @@ async fn record_local_sent_copy(
             folder_path: sent_folder,
             uid,
             message_id_header: Some(format!("<sent-{outbox_id}@plume.local>")),
-            thread_id: req
-                .in_reply_to
-                .clone()
-                .unwrap_or_else(|| msg_id.0.clone()),
+            thread_id: req.in_reply_to.clone().unwrap_or_else(|| msg_id.0.clone()),
             in_reply_to: req.in_reply_to.clone(),
             references: req.references.clone(),
             subject: req.subject.clone(),

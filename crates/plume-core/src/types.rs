@@ -1001,7 +1001,8 @@ mod tests {
             "otp_code": null,
             "otp_service": null
         }"#;
-        let decoded: MessageSummary = serde_json::from_str(legacy_json).expect("decode legacy summary");
+        let decoded: MessageSummary =
+            serde_json::from_str(legacy_json).expect("decode legacy summary");
         assert_eq!(decoded.category, MailCategory::Primary);
         assert_eq!(decoded.category_source, "rule");
         assert_eq!(decoded.unsubscribe_url, None);
@@ -1015,7 +1016,8 @@ mod tests {
             "sender_addr": "promo@shop.com",
             "updated_at_ts": 100
         }"#;
-        let decoded: SenderPreference = serde_json::from_str(legacy_json).expect("decode legacy pref");
+        let decoded: SenderPreference =
+            serde_json::from_str(legacy_json).expect("decode legacy pref");
         assert_eq!(decoded.default_category, None);
         assert_eq!(decoded.is_vip, None);
         assert_eq!(decoded.unsubscribed_at_ts, None);
@@ -1053,7 +1055,8 @@ mod tests {
             "drafts": 1,
             "temp_mail": 0
         }"#;
-        let decoded: SmartFolderCounts = serde_json::from_str(legacy_json).expect("decode legacy counts");
+        let decoded: SmartFolderCounts =
+            serde_json::from_str(legacy_json).expect("decode legacy counts");
         assert_eq!(decoded.subscriptions, 0);
         assert_eq!(decoded.attachments, 0);
         assert_eq!(decoded.inbox_primary, 0);
@@ -1088,7 +1091,10 @@ mod tests {
             "signature": "Best regards,\nAlice"
         }"#;
         let cfg_with_sig: AccountConfig = serde_json::from_str(with_sig_json).unwrap();
-        assert_eq!(cfg_with_sig.signature.as_deref(), Some("Best regards,\nAlice"));
+        assert_eq!(
+            cfg_with_sig.signature.as_deref(),
+            Some("Best regards,\nAlice")
+        );
 
         let legacy_info_json = r#"{
             "id": "work",

@@ -307,7 +307,8 @@ pub fn classify_message(input: &TriageInput<'_>) -> TriageResult {
 
     // 4. Newsletters (digests, weekly issues, editorial mailing lists)
     if !has_update_subject
-        && ((is_newsletter_sender && (has_newsletter_subject || has_unsubscribe || !is_update_sender))
+        && ((is_newsletter_sender
+            && (has_newsletter_subject || has_unsubscribe || !is_update_sender))
             || (has_newsletter_subject && (has_unsubscribe || input.is_automated_header))
             || has_newsletter_subject)
     {
@@ -404,7 +405,10 @@ mod tests {
             text_body: "限时优惠大促，立减 300 元，立即抢购！如不想再收到此类邮件请退订。",
             ..base_input()
         };
-        assert_eq!(classify_message(&navicat).category, MailCategory::Promotions);
+        assert_eq!(
+            classify_message(&navicat).category,
+            MailCategory::Promotions
+        );
 
         let coupon = TriageInput {
             from_addr: "offers@marketing.brand.io",
@@ -509,7 +513,10 @@ mod tests {
             text_body: "您的登录验证码为：739204，5分钟内有效。",
             ..base_input()
         };
-        assert_eq!(classify_message(&aliyun_sec).category, MailCategory::Primary);
+        assert_eq!(
+            classify_message(&aliyun_sec).category,
+            MailCategory::Primary
+        );
 
         // Genuine human thread
         let human = TriageInput {
@@ -543,7 +550,10 @@ mod tests {
             has_list_unsubscribe: true,
             ..base_input()
         };
-        assert_eq!(classify_message(&magic_link).category, MailCategory::Primary);
+        assert_eq!(
+            classify_message(&magic_link).category,
+            MailCategory::Primary
+        );
 
         let zh_login = TriageInput {
             from_addr: "security@acme.cn",
@@ -563,7 +573,10 @@ mod tests {
             has_list_unsubscribe: true,
             ..base_input()
         };
-        assert_eq!(classify_message(&sec_notice).category, MailCategory::Updates);
+        assert_eq!(
+            classify_message(&sec_notice).category,
+            MailCategory::Updates
+        );
     }
 
     #[test]
@@ -576,7 +589,10 @@ mod tests {
             has_list_unsubscribe: true,
             ..base_input()
         };
-        assert_eq!(classify_message(&en_receipt).category, MailCategory::Updates);
+        assert_eq!(
+            classify_message(&en_receipt).category,
+            MailCategory::Updates
+        );
 
         let zh_receipt = TriageInput {
             from_addr: "noreply@store.example.cn",
@@ -586,6 +602,9 @@ mod tests {
             has_list_unsubscribe: true,
             ..base_input()
         };
-        assert_eq!(classify_message(&zh_receipt).category, MailCategory::Updates);
+        assert_eq!(
+            classify_message(&zh_receipt).category,
+            MailCategory::Updates
+        );
     }
 }

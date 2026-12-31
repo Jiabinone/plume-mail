@@ -239,8 +239,14 @@ mod tests {
             account_id: AccountId::new("work"),
             idempotency_key: "k-cc-bcc-att".to_owned(),
             to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
-            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
-            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            cc: vec![EmailAddress::new(
+                Some("Carol".to_owned()),
+                "carol@example.com",
+            )],
+            bcc: vec![EmailAddress::new(
+                Some("Audit".to_owned()),
+                "audit@example.com",
+            )],
             subject: "Quarterly Report".to_owned(),
             text_body: "Please see attached report.".to_owned(),
             html_body: None,
@@ -259,7 +265,12 @@ mod tests {
         };
 
         let msg = sender.build_message(&req).unwrap();
-        let envelope_to: Vec<String> = msg.envelope().to().iter().map(ToString::to_string).collect();
+        let envelope_to: Vec<String> = msg
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         assert!(envelope_to.contains(&"bob@example.com".to_owned()));
         assert!(envelope_to.contains(&"carol@example.com".to_owned()));
         assert!(
@@ -367,7 +378,11 @@ mod tests {
                 signature: None,
             };
             let sender = SmtpSender::new(account, SecretValue::new("secret"));
-            assert!(sender.build_transport_with_timeout(SMTP_SEND_TIMEOUT).is_ok());
+            assert!(
+                sender
+                    .build_transport_with_timeout(SMTP_SEND_TIMEOUT)
+                    .is_ok()
+            );
         }
     }
 

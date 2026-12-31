@@ -148,24 +148,60 @@ const EN_STOPWORDS: &[&str] = &[
     "do", "does", "during", "email", "emails", "find", "for", "from", "give", "got", "had", "has",
     "have", "her", "here", "his", "how", "if", "in", "inbox", "into", "is", "it", "its", "just",
     "latest", "list", "mail", "many", "may", "me", "message", "messages", "might", "mine", "more",
-    "most", "much", "must", "my", "need", "needs", "new", "no", "nor", "not", "of", "off", "on", "only", "onto",
-    "or", "other", "our", "ours", "out", "over", "please", "recent", "recently", "received",
-    "sent", "shall", "she", "should", "show", "so", "some", "such", "tell", "than", "that", "the",
-    "their", "them", "then", "there", "these", "they", "this", "those", "through", "to", "too",
-    "under", "up", "very", "was", "we", "were", "what", "when", "where", "which", "who", "whom",
-    "whose", "why", "will", "with", "would", "you", "your", "yours",
+    "most", "much", "must", "my", "need", "needs", "new", "no", "nor", "not", "of", "off", "on",
+    "only", "onto", "or", "other", "our", "ours", "out", "over", "please", "recent", "recently",
+    "received", "sent", "shall", "she", "should", "show", "so", "some", "such", "tell", "than",
+    "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "through",
+    "to", "too", "under", "up", "very", "was", "we", "were", "what", "when", "where", "which",
+    "who", "whom", "whose", "why", "will", "with", "would", "you", "your", "yours",
 ];
 
 const CJK_FILLER_PHRASES: &[&str] = &[
-    "有没有", "有哪些", "是什么", "怎么样", "请帮我", "帮我查", "能不能", "可以吗", "为什么",
-    "收件箱", "查一下", "看一下", "找一下", "搜一下", "请问", "帮我", "给我", "一下", "最近",
-    "近期", "什么", "哪些", "哪里", "怎么", "发了", "发来", "发过", "收到", "邮箱", "邮件",
-    "里面", "里边", "关于", "有关", "是否", "需要", "还有", "以及", "或者", "还是",
+    "有没有",
+    "有哪些",
+    "是什么",
+    "怎么样",
+    "请帮我",
+    "帮我查",
+    "能不能",
+    "可以吗",
+    "为什么",
+    "收件箱",
+    "查一下",
+    "看一下",
+    "找一下",
+    "搜一下",
+    "请问",
+    "帮我",
+    "给我",
+    "一下",
+    "最近",
+    "近期",
+    "什么",
+    "哪些",
+    "哪里",
+    "怎么",
+    "发了",
+    "发来",
+    "发过",
+    "收到",
+    "邮箱",
+    "邮件",
+    "里面",
+    "里边",
+    "关于",
+    "有关",
+    "是否",
+    "需要",
+    "还有",
+    "以及",
+    "或者",
+    "还是",
 ];
 
 const CJK_FILLER_CHARS: &[char] = &[
-    '的', '吗', '呢', '啊', '吧', '了', '着', '和', '与', '或', '及', '是', '我', '你', '他',
-    '她', '它', '也', '么',
+    '的', '吗', '呢', '啊', '吧', '了', '着', '和', '与', '或', '及', '是', '我', '你', '他', '她',
+    '它', '也', '么',
 ];
 
 const GENERIC_RAG_INTENT_TOKENS: &[&str] = &[
@@ -215,11 +251,7 @@ fn is_cjk(c: char) -> bool {
     )
 }
 
-fn push_unique_keyword(
-    out: &mut Vec<String>,
-    seen: &mut HashSet<String>,
-    token: String,
-) -> bool {
+fn push_unique_keyword(out: &mut Vec<String>, seen: &mut HashSet<String>, token: String) -> bool {
     if out.len() >= MAX_RAG_KEYWORDS {
         return false;
     }
@@ -487,7 +519,10 @@ mod tests {
         assert_eq!(parsed.sections[0].kind, BriefingSectionKind::UrgentReplies);
         assert_eq!(parsed.sections[0].items[0].urgency, BriefingUrgency::Normal);
         assert_eq!(parsed.sections[0].items[0].date_ts, 0);
-        assert_eq!(parsed.sections[1].kind, BriefingSectionKind::BillsAndDeliveries);
+        assert_eq!(
+            parsed.sections[1].kind,
+            BriefingSectionKind::BillsAndDeliveries
+        );
         assert!(parsed.sections[1].items.is_empty());
 
         let ask_json = r#"{"answer":"Here is the invoice.","retrieved_count":3}"#;
@@ -503,10 +538,7 @@ mod tests {
             kw.iter().any(|k| k == "林知遥"),
             "expected '林知遥' in {kw:?}"
         );
-        assert!(
-            kw.iter().any(|k| k == "附件"),
-            "expected '附件' in {kw:?}"
-        );
+        assert!(kw.iter().any(|k| k == "附件"), "expected '附件' in {kw:?}");
         assert!(
             !kw.iter().any(|k| k == "请问" || k == "最近" || k == "什么"),
             "filler particles should be stripped: {kw:?}"
@@ -680,14 +712,22 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and_fills_blank_summary() {
-        let mut c_excerpt_only = sample_candidate("work:INBOX:20", "Ops", "Deploy Notice", "   ", 100);
+    fn sanitize_briefing_result_merges_duplicate_kinds_trims_ids_dedups_globally_and_fills_blank_summary()
+     {
+        let mut c_excerpt_only =
+            sample_candidate("work:INBOX:20", "Ops", "Deploy Notice", "   ", 100);
         c_excerpt_only.excerpt = "  Full excerpt body text  ".to_owned();
         let mut c_subject_only = sample_candidate("work:INBOX:21", "HR", "Policy Update", "", 200);
         c_subject_only.excerpt = "   ".to_owned();
         let candidates = vec![
             sample_candidate("work:INBOX:10", "Stripe", "Receipt #1", "Paid $49.00", 300),
-            sample_candidate("work:INBOX:11", "FedEx", "Package Delivered", "Left at front door", 400),
+            sample_candidate(
+                "work:INBOX:11",
+                "FedEx",
+                "Package Delivered",
+                "Left at front door",
+                400,
+            ),
             c_excerpt_only,
             c_subject_only,
         ];
@@ -762,22 +802,48 @@ mod tests {
         };
 
         let sanitized = sanitize_briefing_result(raw, &candidates);
-        assert_eq!(sanitized.sections.len(), 2, "duplicate kinds should merge: {:?}", sanitized.sections);
+        assert_eq!(
+            sanitized.sections.len(),
+            2,
+            "duplicate kinds should merge: {:?}",
+            sanitized.sections
+        );
         // Preserves first-seen order and first-seen title
-        assert_eq!(sanitized.sections[0].kind, BriefingSectionKind::BillsAndDeliveries);
+        assert_eq!(
+            sanitized.sections[0].kind,
+            BriefingSectionKind::BillsAndDeliveries
+        );
         assert_eq!(sanitized.sections[0].title, "Bills & Receipts");
         assert_eq!(sanitized.sections[0].items.len(), 3);
-        assert_eq!(sanitized.sections[0].items[0].message_id.as_str(), "work:INBOX:10");
+        assert_eq!(
+            sanitized.sections[0].items[0].message_id.as_str(),
+            "work:INBOX:10"
+        );
         assert_eq!(sanitized.sections[0].items[0].summary, "Paid $49.00");
-        assert_eq!(sanitized.sections[0].items[1].message_id.as_str(), "work:INBOX:11");
+        assert_eq!(
+            sanitized.sections[0].items[1].message_id.as_str(),
+            "work:INBOX:11"
+        );
         assert_eq!(sanitized.sections[0].items[1].summary, "Package arrived");
-        assert_eq!(sanitized.sections[0].items[2].message_id.as_str(), "work:INBOX:21");
+        assert_eq!(
+            sanitized.sections[0].items[2].message_id.as_str(),
+            "work:INBOX:21"
+        );
         assert_eq!(sanitized.sections[0].items[2].summary, "Policy Update");
 
-        assert_eq!(sanitized.sections[1].kind, BriefingSectionKind::UrgentReplies);
+        assert_eq!(
+            sanitized.sections[1].kind,
+            BriefingSectionKind::UrgentReplies
+        );
         assert_eq!(sanitized.sections[1].items.len(), 1);
-        assert_eq!(sanitized.sections[1].items[0].message_id.as_str(), "work:INBOX:20");
-        assert_eq!(sanitized.sections[1].items[0].summary, "Full excerpt body text");
+        assert_eq!(
+            sanitized.sections[1].items[0].message_id.as_str(),
+            "work:INBOX:20"
+        );
+        assert_eq!(
+            sanitized.sections[1].items[0].summary,
+            "Full excerpt body text"
+        );
     }
 
     #[test]

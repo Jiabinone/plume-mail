@@ -146,7 +146,10 @@ fn extract_rfc2369_entries(raw: &str) -> Vec<String> {
             break;
         };
         let raw_candidate = &after_start[..end];
-        if !raw_candidate.chars().any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_ascii_control()) {
+        if !raw_candidate
+            .chars()
+            .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_ascii_control())
+        {
             let trimmed = raw_candidate.trim();
             if !trimmed.is_empty() {
                 entries.push(trimmed.to_owned());
@@ -157,7 +160,10 @@ fn extract_rfc2369_entries(raw: &str) -> Vec<String> {
 
     if entries.is_empty() && !raw.contains('<') {
         for part in raw.split(',') {
-            if part.chars().any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_ascii_control()) {
+            if part
+                .chars()
+                .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_ascii_control())
+            {
                 continue;
             }
             let trimmed = part.trim();
@@ -294,7 +300,9 @@ mod tests {
     #[test]
     fn parses_rfc2369_https_and_mailto_with_rfc8058_one_click() {
         let info = parse_list_unsubscribe_headers(
-            Some("<mailto:unsub@news.example.com?subject=unsubscribe>, <https://news.example.com/unsub?id=42>"),
+            Some(
+                "<mailto:unsub@news.example.com?subject=unsubscribe>, <https://news.example.com/unsub?id=42>",
+            ),
             Some("List-Unsubscribe=One-Click"),
         );
         assert_eq!(
@@ -352,7 +360,9 @@ mod tests {
     #[test]
     fn skips_invalid_http_and_private_urls_and_picks_first_valid_public_https() {
         let info = parse_list_unsubscribe_headers(
-            Some("<http://insecure.example.com/unsub>, <https://localhost/unsub>, <https://valid.example.com/unsub>"),
+            Some(
+                "<http://insecure.example.com/unsub>, <https://localhost/unsub>, <https://valid.example.com/unsub>",
+            ),
             None,
         );
         assert_eq!(
@@ -419,8 +429,12 @@ mod tests {
     #[test]
     fn is_disallowed_ip_covers_cgnat_and_ipv4_mapped_ipv6() {
         assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))));
-        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 127, 255, 254))));
-        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 63, 255, 255))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(
+            100, 127, 255, 254
+        ))));
+        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(
+            100, 63, 255, 255
+        ))));
         assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1))));
 
         let mapped_private = IpAddr::V6("::ffff:192.168.1.10".parse::<Ipv6Addr>().unwrap());
@@ -497,16 +511,10 @@ mod tests {
         );
         assert_eq!(crlf_raw.mailto, None);
 
-        let multi = parse_list_unsubscribe_headers(
-            Some("<mailto:a@b.com,c@d.com>"),
-            None,
-        );
+        let multi = parse_list_unsubscribe_headers(Some("<mailto:a@b.com,c@d.com>"), None);
         assert_eq!(multi.mailto, None);
 
-        let semicolon = parse_list_unsubscribe_headers(
-            Some("<mailto:a@b.com;c@d.com>"),
-            None,
-        );
+        let semicolon = parse_list_unsubscribe_headers(Some("<mailto:a@b.com;c@d.com>"), None);
         assert_eq!(semicolon.mailto, None);
 
         let valid = parse_list_unsubscribe_headers(

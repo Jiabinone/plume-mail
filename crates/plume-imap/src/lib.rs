@@ -191,13 +191,11 @@ impl ImapBackend {
         let mut client = async_imap::Client::new(tls_stream);
         // RFC 3501 / async-imap requirement: consume the initial `* OK` server greeting BEFORE sending LOGIN.
         // Strict servers like QQ Mail (XMIMAP4Server) drop pipelined LOGIN commands sent before greeting read.
-        let greeting = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            client.read_response(),
-        )
-        .await
-        .map_err(|_| CoreError::Network("imap greeting timed out".to_owned()))?
-        .map_err(|e| CoreError::Network(format!("imap greeting read: {e}")))?;
+        let greeting =
+            tokio::time::timeout(std::time::Duration::from_secs(15), client.read_response())
+                .await
+                .map_err(|_| CoreError::Network("imap greeting timed out".to_owned()))?
+                .map_err(|e| CoreError::Network(format!("imap greeting read: {e}")))?;
         if greeting.is_none() {
             return Err(CoreError::Network(
                 "imap server closed connection before greeting".to_owned(),
@@ -247,7 +245,8 @@ impl ImapBackend {
     pub async fn idle_once(&self, folder: &FolderPath, max_wait_secs: u64) -> Result<bool> {
         let (_tx, rx) = tokio::sync::watch::channel(false);
         Ok(matches!(
-            self.idle_once_cancellable(folder, max_wait_secs, rx).await?,
+            self.idle_once_cancellable(folder, max_wait_secs, rx)
+                .await?,
             IdleEvent::NewData
         ))
     }
@@ -456,10 +455,7 @@ impl ImapBackend {
             });
         }
 
-        let max_seen_uid = candidates
-            .last()
-            .map(|(uid, _)| *uid)
-            .unwrap_or(since);
+        let max_seen_uid = candidates.last().map(|(uid, _)| *uid).unwrap_or(since);
         if limit > 0 && candidates.len() > limit {
             let keep_from = candidates.len() - limit;
             candidates = candidates.split_off(keep_from);
@@ -467,11 +463,8 @@ impl ImapBackend {
 
         // Phase 2: Fetch full bodies in size-bounded batches so one huge attachment
         // never bloats a single FETCH stream or triggers server/proxy connection resets.
-        let batches = batch_uids_by_size(
-            &candidates,
-            FETCH_BATCH_MAX_MESSAGES,
-            FETCH_BATCH_MAX_BYTES,
-        );
+        let batches =
+            batch_uids_by_size(&candidates, FETCH_BATCH_MAX_MESSAGES, FETCH_BATCH_MAX_BYTES);
         let mut messages = Vec::with_capacity(candidates.len());
         let mut highest_uid = since.max(max_seen_uid);
 
@@ -686,7 +679,10 @@ impl MailBackend for ImapBackend {
         let mut folders_to_scan: Vec<&FolderPath> = Vec::with_capacity(1 + fallback_folders.len());
         folders_to_scan.push(preferred_folder);
         for f in fallback_folders {
-            if !folders_to_scan.iter().any(|existing| existing.as_str() == f.as_str()) {
+            if !folders_to_scan
+                .iter()
+                .any(|existing| existing.as_str() == f.as_str())
+            {
                 folders_to_scan.push(f);
             }
         }
@@ -1266,11 +1262,21 @@ pub fn parse_rfc822(
                 return true;
             }
             if name.eq_ignore_ascii_case("Auto-Submitted") {
-                let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+                let val = h
+                    .value()
+                    .as_text()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
                 return !val.is_empty() && val != "no";
             }
             if name.eq_ignore_ascii_case("Precedence") {
-                let val = h.value().as_text().unwrap_or("").trim().to_ascii_lowercase();
+                let val = h
+                    .value()
+                    .as_text()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
                 return matches!(val.as_str(), "bulk" | "list" | "junk" | "auto_reply");
             }
             false
@@ -1570,7 +1576,10 @@ mod tests {
     #[test]
     fn cleans_gmail_folder_display_prefix() {
         assert_eq!(clean_folder_display_name("[Gmail]/重要"), "重要");
-        assert_eq!(clean_folder_display_name("[Google Mail]/Important"), "Important");
+        assert_eq!(
+            clean_folder_display_name("[Google Mail]/Important"),
+            "Important"
+        );
         assert_eq!(clean_folder_display_name("主动收藏"), "主动收藏");
     }
 
@@ -1662,7 +1671,10 @@ mod tests {
         assert_eq!(auth.spf, plume_core::AuthCheckStatus::Pass);
         assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Pass);
         assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Pass);
-        assert_eq!(parsed.reply_to.as_deref(), Some("support@reply.example.com"));
+        assert_eq!(
+            parsed.reply_to.as_deref(),
+            Some("support@reply.example.com")
+        );
     }
 
     #[test]

@@ -231,9 +231,7 @@ pub enum ExportFormat {
 #[derive(Debug, Subcommand)]
 pub enum ArchiveAction {
     /// Inspect a local .mbox file, .eml file, or .eml directory offline
-    Inspect {
-        path: PathBuf,
-    },
+    Inspect { path: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -722,11 +720,7 @@ fn emit_cli_output<T: Serialize>(json_mode: bool, val: &T, human_fn: impl FnOnce
     ExitCode::Ok as i32
 }
 
-async fn call_rpc_ok(
-    args: &CliArgs,
-    method: &str,
-    params: Value,
-) -> Result<Value, (i32, String)> {
+async fn call_rpc_ok(args: &CliArgs, method: &str, params: Value) -> Result<Value, (i32, String)> {
     let req = RpcRequest::new(method, params);
     let resp = send_rpc(args, &req).await?;
     if let Some(err) = resp.error {
@@ -823,10 +817,11 @@ async fn run_export(
         },
     };
 
-    let summaries = match fetch_export_summaries(args, account, folder, smart, query, unread, limit).await {
-        Ok(list) => list,
-        Err((code, msg)) => return emit_cli_error(args.json, code, &msg),
-    };
+    let summaries =
+        match fetch_export_summaries(args, account, folder, smart, query, unread, limit).await {
+            Ok(list) => list,
+            Err((code, msg)) => return emit_cli_error(args.json, code, &msg),
+        };
 
     let mut details = Vec::with_capacity(summaries.len());
     for summary in summaries {
@@ -835,7 +830,9 @@ async fn run_export(
             allow_remote: false,
         }) {
             Ok(v) => v,
-            Err(e) => return emit_cli_error(args.json, ExitCode::RemoteError as i32, &e.to_string()),
+            Err(e) => {
+                return emit_cli_error(args.json, ExitCode::RemoteError as i32, &e.to_string());
+            }
         };
         let val = match call_rpc_ok(args, "messages.read", params).await {
             Ok(v) => v,
@@ -887,8 +884,12 @@ async fn fetch_export_summaries(
         })
         .map_err(|e| (ExitCode::Usage as i32, e.to_string()))?;
         let val = call_rpc_ok(args, "messages.search", params).await?;
-        let mut list: Vec<MessageSummary> = serde_json::from_value(val)
-            .map_err(|e| (ExitCode::RemoteError as i32, format!("invalid search result: {e}")))?;
+        let mut list: Vec<MessageSummary> = serde_json::from_value(val).map_err(|e| {
+            (
+                ExitCode::RemoteError as i32,
+                format!("invalid search result: {e}"),
+            )
+        })?;
         if let Some(f) = folder {
             list.retain(|m| m.folder_path.as_str().eq_ignore_ascii_case(f));
         }
@@ -903,8 +904,12 @@ async fn fetch_export_summaries(
 
     let smart_folder = match smart {
         Some(s) => Some(
-            serde_json::from_value::<SmartFolder>(Value::String(s.to_owned()))
-                .map_err(|_| (ExitCode::Usage as i32, format!("invalid smart folder '{s}'")))?,
+            serde_json::from_value::<SmartFolder>(Value::String(s.to_owned())).map_err(|_| {
+                (
+                    ExitCode::Usage as i32,
+                    format!("invalid smart folder '{s}'"),
+                )
+            })?,
         ),
         None if account.is_none() && folder.is_none() => Some(SmartFolder::UnifiedInbox),
         None => None,
@@ -932,8 +937,12 @@ async fn fetch_export_summaries(
         })
         .map_err(|e| (ExitCode::Usage as i32, e.to_string()))?;
         let val = call_rpc_ok(args, "messages.list", params).await?;
-        let page: Vec<MessageSummary> = serde_json::from_value(val)
-            .map_err(|e| (ExitCode::RemoteError as i32, format!("invalid list result: {e}")))?;
+        let page: Vec<MessageSummary> = serde_json::from_value(val).map_err(|e| {
+            (
+                ExitCode::RemoteError as i32,
+                format!("invalid list result: {e}"),
+            )
+        })?;
         let fetched = page.len();
         all.extend(page);
         if fetched < batch_limit {
@@ -974,7 +983,8 @@ async fn run_backup(args: &CliArgs, output: &PathBuf) -> i32 {
         Ok(v) => v,
         Err((c, m)) => return emit_cli_error(args.json, c, &m),
     };
-    let sender_preferences: Vec<SenderPreference> = match fetch_vec(args, "sender_prefs.list").await {
+    let sender_preferences: Vec<SenderPreference> = match fetch_vec(args, "sender_prefs.list").await
+    {
         Ok(v) => v,
         Err((c, m)) => return emit_cli_error(args.json, c, &m),
     };
@@ -1045,7 +1055,11 @@ async fn run_restore(args: &CliArgs, input: &PathBuf, dry_run: bool) -> i32 {
             } else {
                 ExitCode::RemoteError as i32
             };
-            return emit_cli_error(args.json, code, &format!("read backup {}: {e}", input.display()));
+            return emit_cli_error(
+                args.json,
+                code,
+                &format!("read backup {}: {e}", input.display()),
+            );
         }
     };
 
@@ -1277,8 +1291,12 @@ async fn send_unix_rpc_with_limits(
     timeout: std::time::Duration,
     max_response_bytes: usize,
 ) -> Result<RpcResponse, (i32, String)> {
-    let mut line = serde_json::to_string(req)
-        .map_err(|e| (ExitCode::Usage as i32, format!("serialize rpc request: {e}")))?;
+    let mut line = serde_json::to_string(req).map_err(|e| {
+        (
+            ExitCode::Usage as i32,
+            format!("serialize rpc request: {e}"),
+        )
+    })?;
     line.push('\n');
 
     let rpc_fut = async {
@@ -1340,10 +1358,7 @@ async fn send_unix_rpc_with_limits(
     tokio::time::timeout(timeout, rpc_fut).await.map_err(|_| {
         (
             ExitCode::DaemonUnreachable as i32,
-            format!(
-                "daemon unix rpc timed out after {}s",
-                timeout.as_secs_f64()
-            ),
+            format!("daemon unix rpc timed out after {}s", timeout.as_secs_f64()),
         )
     })?
 }
@@ -1543,7 +1558,9 @@ mod tests {
         where
             S: serde::Serializer,
         {
-            Err(serde::ser::Error::custom("intentional cli serialization failure"))
+            Err(serde::ser::Error::custom(
+                "intentional cli serialization failure",
+            ))
         }
     }
 
@@ -1631,7 +1648,10 @@ mod tests {
         .expect_err("stalled unix socket must time out");
 
         assert_eq!(code, ExitCode::DaemonUnreachable as i32);
-        assert!(msg.contains("timed out"), "unexpected timeout message: {msg}");
+        assert!(
+            msg.contains("timed out"),
+            "unexpected timeout message: {msg}"
+        );
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 

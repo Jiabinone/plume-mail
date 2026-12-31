@@ -380,9 +380,12 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
     if let Some(policy) = resolve_domain_policy_for_sender(&tx, &input.from_addr)? {
         apply_domain_trust_policy(&mut security_report, Some(&policy));
     }
-    let auth_spf_col = (parsed_auth.spf != AuthCheckStatus::None).then_some(parsed_auth.spf.as_str());
-    let auth_dkim_col = (parsed_auth.dkim != AuthCheckStatus::None).then_some(parsed_auth.dkim.as_str());
-    let auth_dmarc_col = (parsed_auth.dmarc != AuthCheckStatus::None).then_some(parsed_auth.dmarc.as_str());
+    let auth_spf_col =
+        (parsed_auth.spf != AuthCheckStatus::None).then_some(parsed_auth.spf.as_str());
+    let auth_dkim_col =
+        (parsed_auth.dkim != AuthCheckStatus::None).then_some(parsed_auth.dkim.as_str());
+    let auth_dmarc_col =
+        (parsed_auth.dmarc != AuthCheckStatus::None).then_some(parsed_auth.dmarc.as_str());
     let reply_to_col = security_report.reply_to.as_deref();
     let risk_level_col = security_report.risk_level.as_str();
 
@@ -515,11 +518,9 @@ pub fn upsert_message(conn: &mut Connection, input: &UpsertMessageInput) -> Stor
             "DELETE FROM message_attachments WHERE message_id = ?1",
             params![&effective_message_id],
         )?;
-        for att in input
-            .attachments
-            .iter()
-            .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
-        {
+        for att in input.attachments.iter().filter(|att| {
+            !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+        }) {
             let category = classify_attachment(&att.filename, &att.content_type, &input.subject);
             tx.execute(
                 "INSERT OR REPLACE INTO message_attachments (
@@ -751,7 +752,8 @@ pub fn list_messages(
         }
     }
 
-    let dedup_starred = is_flagged_folder || matches!(query.smart_folder, Some(SmartFolder::Starred));
+    let dedup_starred =
+        is_flagged_folder || matches!(query.smart_folder, Some(SmartFolder::Starred));
 
     bind_vals.push(rusqlite::types::Value::Integer(query.limit as i64));
     let limit_idx = bind_vals.len();
@@ -887,7 +889,9 @@ pub fn get_message_detail(
             serde_json::from_str::<Vec<AttachmentMeta>>(&att_json)
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
+                .filter(|att| {
+                    !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+                })
                 .collect(),
         ),
         None => (summary.snippet.clone(), None, Vec::new()),
@@ -1418,7 +1422,10 @@ pub fn collect_briefing_candidates(
     );
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![cutoff_ts, now_ts, effective_limit], map_rag_candidate)?;
+    let rows = stmt.query_map(
+        params![cutoff_ts, now_ts, effective_limit],
+        map_rag_candidate,
+    )?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r?);
@@ -1505,7 +1512,8 @@ fn collect_fts_hits_for_keywords(
         }
         let fts_term = format!("\"{}\"", kw.replace('"', "\"\""));
         if let Some(aid) = account_id {
-            let rows = stmt.query_map(params![fts_term, aid.as_str()], |r| r.get::<_, String>(0))?;
+            let rows =
+                stmt.query_map(params![fts_term, aid.as_str()], |r| r.get::<_, String>(0))?;
             for r in rows {
                 let mid = r?;
                 *hits.entry(mid).or_insert(0) += 1;
@@ -1809,19 +1817,16 @@ pub fn retrieve_inbox_rag_context(
                              OR a.filename LIKE '%账单%' \
                              OR a.filename LIKE '%收据%') \
                   ))"
-                    .to_owned(),
+                .to_owned(),
             );
         }
 
         let pool = query_rag_candidate_pool(conn, &account_clause, &match_or_clauses, bind_vals)?;
         for cand in pool {
             let fields = LoweredRagFields::from_candidate(&cand);
-            let score = score_keywords_for_candidate(
-                &cand,
-                &fields,
-                &generic_fts_hits,
-                &generic_keywords,
-            ) + intent_boost(&cand);
+            let score =
+                score_keywords_for_candidate(&cand, &fields, &generic_fts_hits, &generic_keywords)
+                    + intent_boost(&cand);
 
             if score > 0 {
                 scored.push((score, cand));
@@ -2000,18 +2005,24 @@ pub fn set_message_category(
                 )
                 .optional()?;
 
-            let (auto_translate, display_mode, engine, force_light_paper, is_vip, unsubscribed_at_ts) =
-                match existing_pref {
-                    Some(p) => (
-                        p.auto_translate.map(i64::from),
-                        p.display_mode,
-                        p.engine,
-                        p.force_light_paper.map(i64::from),
-                        p.is_vip.map(i64::from),
-                        p.unsubscribed_at_ts,
-                    ),
-                    None => (None, None, None, None, None, None),
-                };
+            let (
+                auto_translate,
+                display_mode,
+                engine,
+                force_light_paper,
+                is_vip,
+                unsubscribed_at_ts,
+            ) = match existing_pref {
+                Some(p) => (
+                    p.auto_translate.map(i64::from),
+                    p.display_mode,
+                    p.engine,
+                    p.force_light_paper.map(i64::from),
+                    p.is_vip.map(i64::from),
+                    p.unsubscribed_at_ts,
+                ),
+                None => (None, None, None, None, None, None),
+            };
 
             tx.execute(
                 "INSERT OR REPLACE INTO sender_preferences
@@ -2116,9 +2127,7 @@ pub fn clear_follow_up_on_incoming_reply(
     if norm_from.is_empty() {
         return Ok(Vec::new());
     }
-    if let Some(own) = own_account_addr
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if let Some(own) = own_account_addr.map(str::trim).filter(|s| !s.is_empty())
         && norm_from == own.to_ascii_lowercase()
     {
         return Ok(Vec::new());
@@ -2186,9 +2195,8 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
     let mut own_addrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     {
         let mut acct_stmt = conn.prepare("SELECT id, config_json FROM accounts")?;
-        let acct_rows = acct_stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let acct_rows =
+            acct_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in acct_rows.flatten() {
             if let Ok(cfg) = serde_json::from_str::<AccountConfig>(&row.1) {
                 own_addrs.insert(row.0, cfg.email.address);
@@ -2279,7 +2287,10 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
             continue;
         }
 
-        let body_key = body_cache_key(c.message_id_header.as_deref(), &MessageId::new(c.id.clone()));
+        let body_key = body_cache_key(
+            c.message_id_header.as_deref(),
+            &MessageId::new(c.id.clone()),
+        );
         let body_row: Option<(String, Option<String>)> = conn
             .query_row(
                 "SELECT text_body, html_body FROM message_bodies WHERE account_id = ?1 AND message_id_key = ?2",
@@ -2317,7 +2328,10 @@ pub fn reclassify_historical_needs_reply(conn: &mut Connection) -> StoreResult<u
     if !to_clear.is_empty() {
         let tx = conn.transaction()?;
         for id in &to_clear {
-            tx.execute("UPDATE messages SET needs_reply = 0 WHERE id = ?1", params![id])?;
+            tx.execute(
+                "UPDATE messages SET needs_reply = 0 WHERE id = ?1",
+                params![id],
+            )?;
         }
         tx.commit()?;
     }
@@ -2349,9 +2363,8 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
     let mut own_addrs: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     {
         let mut acct_stmt = conn.prepare("SELECT id, config_json FROM accounts")?;
-        let acct_rows = acct_stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let acct_rows =
+            acct_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in acct_rows.flatten() {
             if let Ok(cfg) = serde_json::from_str::<AccountConfig>(&row.1) {
                 own_addrs.insert(row.0, cfg.email.address);
@@ -2365,9 +2378,8 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
         let mut pref_stmt = conn.prepare(
             "SELECT sender_addr, default_category FROM sender_preferences WHERE default_category IS NOT NULL",
         )?;
-        let pref_rows = pref_stmt.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let pref_rows =
+            pref_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         for row in pref_rows.flatten() {
             if let Some(cat) = MailCategory::parse_loose(&row.1) {
                 sender_cats.insert(normalize_sender_addr(&row.0), cat);
@@ -2429,7 +2441,10 @@ pub fn backfill_mail_categories(conn: &mut Connection) -> StoreResult<usize> {
         let (target_cat, target_src) = if let Some(pref_cat) = sender_cats.get(&sender_norm) {
             (pref_cat.as_str(), "sender_pref")
         } else {
-            let body_key = body_cache_key(c.message_id_header.as_deref(), &MessageId::new(c.id.clone()));
+            let body_key = body_cache_key(
+                c.message_id_header.as_deref(),
+                &MessageId::new(c.id.clone()),
+            );
             let body_row: Option<(String, Option<String>)> = conn
                 .query_row(
                     "SELECT text_body, html_body FROM message_bodies WHERE account_id = ?1 AND message_id_key = ?2",
@@ -2616,10 +2631,9 @@ pub fn backfill_message_attachments(conn: &mut Connection) -> StoreResult<usize>
     for c in candidates {
         let attachments: Vec<AttachmentMeta> =
             serde_json::from_str(&c.attachments_json).unwrap_or_default();
-        for att in attachments
-            .into_iter()
-            .filter(|att| !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type))
-        {
+        for att in attachments.into_iter().filter(|att| {
+            !plume_core::is_non_user_attachment_meta(&att.filename, &att.content_type)
+        }) {
             let category = classify_attachment(&att.filename, &att.content_type, &c.subject);
             tx.execute(
                 "INSERT OR IGNORE INTO message_attachments (
@@ -2668,7 +2682,12 @@ pub fn list_attachments(
         clauses.push(format!("account_id = ?{}", bind_vals.len()));
     }
 
-    if let Some(raw_q) = query.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_q) = query
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let pat = format!("%{}%", escape_like(&raw_q.to_ascii_lowercase()));
         bind_vals.push(rusqlite::types::Value::Text(pat));
         let idx = bind_vals.len();
@@ -2708,7 +2727,8 @@ pub fn list_attachments(
             filename: r.get(3)?,
             content_type: r.get(4)?,
             size_bytes: r.get::<_, i64>(5)?.max(0) as u64,
-            category: AttachmentCategory::parse_loose(&cat_str).unwrap_or(AttachmentCategory::Other),
+            category: AttachmentCategory::parse_loose(&cat_str)
+                .unwrap_or(AttachmentCategory::Other),
             is_inline: r.get::<_, i32>(7)? != 0,
             sender_name: r.get(8)?,
             sender_addr: r.get(9)?,
@@ -3525,8 +3545,7 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
            AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
     )?;
     let scheduled = q("SELECT COUNT(*) FROM outbox WHERE status IN ('scheduled', 'undo_window')")?;
-    let drafts = q(
-        "SELECT COUNT(*) FROM messages WHERE (is_draft = 1 \
+    let drafts = q("SELECT COUNT(*) FROM messages WHERE (is_draft = 1 \
          OR lower(folder_path) LIKE '%draft%' \
          OR EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'drafts')) \
          AND lower(folder_path) NOT LIKE '%trash%' \
@@ -3534,11 +3553,9 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
          AND lower(folder_path) NOT LIKE '%bin%' \
          AND folder_path NOT LIKE '%已删除%' \
          AND folder_path NOT LIKE '%废纸篓%' \
-         AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')",
-    )?;
+         AND NOT EXISTS (SELECT 1 FROM folders f WHERE f.account_id = messages.account_id AND f.path = messages.folder_path AND f.special_use = 'trash')")?;
     let temp_mail = q("SELECT COUNT(*) FROM temp_aliases")?;
-    let subscriptions = q(
-        "SELECT COUNT(DISTINCT lower(trim(m.from_addr)))
+    let subscriptions = q("SELECT COUNT(DISTINCT lower(trim(m.from_addr)))
          FROM messages m
          LEFT JOIN sender_preferences sp ON sp.sender_addr = lower(trim(m.from_addr))
          WHERE m.is_draft = 0
@@ -3557,22 +3574,18 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
                  AND f.path = m.folder_path
                  AND f.special_use = 'trash'
            )
-           AND sp.unsubscribed_at_ts IS NULL",
-    )?;
+           AND sp.unsubscribed_at_ts IS NULL")?;
     let attachments_sql = format!(
         "{} SELECT COUNT(*) FROM deduped WHERE rn = 1",
         deduped_visible_attachments_cte()
     );
     let attachments = q(&attachments_sql)?;
-    let inbox_primary = q(
-        "SELECT COUNT(*) FROM messages
+    let inbox_primary = q("SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
            AND snooze_until_ts IS NULL
            AND is_draft = 0
-           AND mail_category = 'primary'",
-    )?;
-    let inbox_vip = q(
-        "SELECT COUNT(*) FROM messages
+           AND mail_category = 'primary'")?;
+    let inbox_vip = q("SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
            AND snooze_until_ts IS NULL
            AND is_draft = 0
@@ -3580,29 +3593,22 @@ pub fn smart_folder_counts(conn: &mut Connection) -> StoreResult<(u64, SmartFold
                SELECT 1 FROM sender_preferences sp
                WHERE sp.sender_addr = lower(trim(messages.from_addr))
                  AND sp.is_vip = 1
-           )",
-    )?;
-    let inbox_updates = q(
-        "SELECT COUNT(*) FROM messages
+           )")?;
+    let inbox_updates = q("SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
            AND snooze_until_ts IS NULL
            AND is_draft = 0
-           AND mail_category = 'updates'",
-    )?;
-    let inbox_promotions = q(
-        "SELECT COUNT(*) FROM messages
+           AND mail_category = 'updates'")?;
+    let inbox_promotions = q("SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
            AND snooze_until_ts IS NULL
            AND is_draft = 0
-           AND mail_category = 'promotions'",
-    )?;
-    let inbox_newsletters = q(
-        "SELECT COUNT(*) FROM messages
+           AND mail_category = 'promotions'")?;
+    let inbox_newsletters = q("SELECT COUNT(*) FROM messages
          WHERE lower(folder_path) = 'inbox'
            AND snooze_until_ts IS NULL
            AND is_draft = 0
-           AND mail_category = 'newsletters'",
-    )?;
+           AND mail_category = 'newsletters'")?;
 
     Ok((
         unified_inbox,
@@ -3711,28 +3717,23 @@ pub fn list_subscriptions(
         // Items are already ordered by date_ts DESC, id DESC
         let latest = &items[0];
         let total_count = items.len() as u64;
-        let recent_30d_count = items
-            .iter()
-            .filter(|m| m.date_ts >= cutoff_30d)
-            .count() as u64;
+        let recent_30d_count = items.iter().filter(|m| m.date_ts >= cutoff_30d).count() as u64;
         let unread_count = items.iter().filter(|m| !m.is_read).count() as u64;
         let read_count = total_count.saturating_sub(unread_count);
         let read_rate_pct = (read_count * 100)
             .checked_div(total_count)
             .unwrap_or(0)
             .min(100) as u8;
-        let is_inactive =
-            (recent_30d_count >= 2 && read_rate_pct <= 20) || (total_count >= 3 && read_rate_pct == 0);
+        let is_inactive = (recent_30d_count >= 2 && read_rate_pct <= 20)
+            || (total_count >= 3 && read_rate_pct == 0);
 
-        let sender_name = items
-            .iter()
-            .find_map(|m| {
-                m.from_name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToOwned::to_owned)
-            });
+        let sender_name = items.iter().find_map(|m| {
+            m.from_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        });
 
         let unsub_source = items
             .iter()
@@ -3956,7 +3957,10 @@ pub fn archive_sender_messages(
         };
 
         if is_true_duplicate {
-            tx.execute("DELETE FROM messages_fts WHERE message_id = ?1", params![&msg_id])?;
+            tx.execute(
+                "DELETE FROM messages_fts WHERE message_id = ?1",
+                params![&msg_id],
+            )?;
             tx.execute("DELETE FROM messages WHERE id = ?1", params![&msg_id])?;
         } else {
             let uid_collision: bool = tx
@@ -4004,13 +4008,11 @@ pub fn archive_sender_messages(
 }
 
 pub fn message_exists(conn: &mut Connection, message_id: &MessageId) -> StoreResult<bool> {
-    let exists: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
-            params![message_id.as_str()],
-            |r| r.get::<_, i32>(0),
-        )?
-        != 0;
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
+        params![message_id.as_str()],
+        |r| r.get::<_, i32>(0),
+    )? != 0;
     Ok(exists)
 }
 
@@ -4039,7 +4041,9 @@ fn map_mail_rule(r: &Row<'_>) -> rusqlite::Result<MailRule> {
         id: r.get(0)?,
         name: r.get(1)?,
         enabled: r.get::<_, i32>(2)? != 0,
-        account_id: account_id.filter(|s| !s.trim().is_empty()).map(AccountId::new),
+        account_id: account_id
+            .filter(|s| !s.trim().is_empty())
+            .map(AccountId::new),
         match_mode: parse_rule_match_mode(&match_mode_str),
         conditions,
         actions,
@@ -4487,7 +4491,10 @@ fn apply_collected_actions_in_tx(
         .filter(|s| !s.is_empty());
 
     if acc.marked_read {
-        tx.execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![msg_id])?;
+        tx.execute(
+            "UPDATE messages SET is_read = 1 WHERE id = ?1",
+            params![msg_id],
+        )?;
         if let Some(hdr) = sibling_mid {
             tx.execute(
                 "UPDATE messages SET is_read = 1 WHERE account_id = ?1 AND message_id_header = ?2",
@@ -4661,7 +4668,9 @@ pub fn apply_mail_rule_to_existing(
         let moved_to_folder = apply_collected_actions_in_tx(&tx, &candidate.summary, &acc)?;
 
         result.matched_count += 1;
-        result.affected_message_ids.push(candidate.summary.id.clone());
+        result
+            .affected_message_ids
+            .push(candidate.summary.id.clone());
         if seen_accounts.insert(candidate.summary.account_id.clone()) {
             result
                 .affected_account_ids
@@ -4881,8 +4890,7 @@ fn map_message_summary(r: &Row<'_>) -> rusqlite::Result<MessageSummary> {
         .unwrap_or_else(|| "rule".to_owned());
     let unsubscribe_url: Option<String> = r.get(23)?;
     let unsubscribe_mailto: Option<String> = r.get(24)?;
-    let unsubscribe_one_click =
-        unsubscribe_url.is_some() && r.get::<_, i32>(25).unwrap_or(0) != 0;
+    let unsubscribe_one_click = unsubscribe_url.is_some() && r.get::<_, i32>(25).unwrap_or(0) != 0;
     let is_vip = r.get::<_, i32>(26).unwrap_or(0) != 0;
     let is_pinned = r.get::<_, i32>(27).unwrap_or(0) != 0;
     Ok(MessageSummary {
@@ -5206,9 +5214,8 @@ pub fn hydrate_muted_threads(
             .map(|i| format!("?{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let sql = format!(
-            "SELECT thread_id FROM muted_threads WHERE thread_id IN ({placeholders})"
-        );
+        let sql =
+            format!("SELECT thread_id FROM muted_threads WHERE thread_id IN ({placeholders})");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| {
             r.get::<_, String>(0)
@@ -5271,9 +5278,8 @@ pub fn is_thread_muted(conn: &mut Connection, thread_id: &str) -> StoreResult<bo
 }
 
 pub fn list_muted_threads(conn: &mut Connection) -> StoreResult<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT thread_id FROM muted_threads ORDER BY muted_at_ts DESC, thread_id ASC",
-    )?;
+    let mut stmt = conn
+        .prepare("SELECT thread_id FROM muted_threads ORDER BY muted_at_ts DESC, thread_id ASC")?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
     let mut out = Vec::new();
     for r in rows {
@@ -5579,9 +5585,11 @@ pub fn batch_set_message_labels(
             continue;
         }
         let exists: Option<i32> = tx
-            .query_row("SELECT 1 FROM labels WHERE id = ?1", params![trimmed], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT 1 FROM labels WHERE id = ?1",
+                params![trimmed],
+                |r| r.get(0),
+            )
             .optional()?;
         if exists.is_some() {
             valid_add_ids.push(trimmed.to_owned());
@@ -5739,7 +5747,10 @@ pub fn delete_reply_template(conn: &mut Connection, id: &str) -> StoreResult<boo
     if trimmed.is_empty() {
         return Ok(false);
     }
-    let affected = conn.execute("DELETE FROM reply_templates WHERE id = ?1", params![trimmed])?;
+    let affected = conn.execute(
+        "DELETE FROM reply_templates WHERE id = ?1",
+        params![trimmed],
+    )?;
     Ok(affected > 0)
 }
 
@@ -5890,17 +5901,13 @@ pub fn get_sender_profile(
     })?;
 
     let preference = get_sender_preference(conn, &normalized)?;
-    let is_vip = preference
-        .as_ref()
-        .and_then(|p| p.is_vip)
-        .unwrap_or(false);
+    let is_vip = preference.as_ref().and_then(|p| p.is_vip).unwrap_or(false);
 
-    let is_trusted_remote: bool = conn
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM trusted_senders WHERE sender_addr = ?1)",
-            params![&normalized],
-            |r| Ok(r.get::<_, i32>(0)? != 0),
-        )?;
+    let is_trusted_remote: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM trusted_senders WHERE sender_addr = ?1)",
+        params![&normalized],
+        |r| Ok(r.get::<_, i32>(0)? != 0),
+    )?;
 
     let recent_sql = format!(
         "{dedup_cte}
@@ -6061,7 +6068,8 @@ pub fn compute_storage_breakdown(
 
     let mut msg_counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     {
-        let mut stmt = conn.prepare("SELECT account_id, COUNT(*) FROM messages GROUP BY account_id")?;
+        let mut stmt =
+            conn.prepare("SELECT account_id, COUNT(*) FROM messages GROUP BY account_id")?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
         })?;
@@ -6280,15 +6288,11 @@ fn row_to_offline_mutation(row: &Row<'_>) -> rusqlite::Result<OfflineMutationIte
         .map(|cfg| cfg.display_name);
 
     let payload: OfflineMutationPayload = serde_json::from_str(&payload_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(
-            7,
-            rusqlite::types::Type::Text,
-            Box::new(e),
-        )
+        rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
     })?;
     let kind = OfflineMutationKind::from_db_str(&kind_raw).unwrap_or_else(|| payload.kind());
-    let status = OfflineMutationStatus::from_db_str(&status_raw)
-        .unwrap_or(OfflineMutationStatus::Pending);
+    let status =
+        OfflineMutationStatus::from_db_str(&status_raw).unwrap_or(OfflineMutationStatus::Pending);
 
     Ok(OfflineMutationItem {
         id,
@@ -6337,16 +6341,19 @@ pub fn enqueue_offline_mutation(
 ) -> StoreResult<Option<OfflineMutationItem>> {
     let tx = conn.transaction()?;
     let kind = input.payload.kind();
-    let max_attempts = input.max_attempts.unwrap_or(OFFLINE_MUTATION_MAX_ATTEMPTS).max(1);
+    let max_attempts = input
+        .max_attempts
+        .unwrap_or(OFFLINE_MUTATION_MAX_ATTEMPTS)
+        .max(1);
     let desired_status = input.status.unwrap_or(OfflineMutationStatus::Pending);
     let initial_attempts = input.attempts.unwrap_or(0);
     let default_next_retry = match desired_status {
         OfflineMutationStatus::Failed => None,
-        OfflineMutationStatus::Pending | OfflineMutationStatus::Retrying => {
-            Some(input.next_retry_ts.unwrap_or_else(|| {
-                now_ts + next_retry_delay_secs(initial_attempts)
-            }))
-        }
+        OfflineMutationStatus::Pending | OfflineMutationStatus::Retrying => Some(
+            input
+                .next_retry_ts
+                .unwrap_or_else(|| now_ts + next_retry_delay_secs(initial_attempts)),
+        ),
     };
 
     // Delete supersedes earlier non-retrying flag, label, or move mutations on the same message.
@@ -6454,7 +6461,10 @@ pub fn enqueue_offline_mutation(
             ) => {
                 let (added, removed) = coalesce_label_diff(ea, er, ia, ir);
                 if added.is_empty() && removed.is_empty() {
-                    tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
+                    tx.execute(
+                        "DELETE FROM pending_mutations WHERE id = ?1",
+                        [&existing_id],
+                    )?;
                     tx.commit()?;
                     return Ok(None);
                 }
@@ -6473,7 +6483,10 @@ pub fn enqueue_offline_mutation(
             ) => {
                 // Moving back to the original remote folder cancels out the pending move.
                 if existing_folder == to_folder.as_str() {
-                    tx.execute("DELETE FROM pending_mutations WHERE id = ?1", [&existing_id])?;
+                    tx.execute(
+                        "DELETE FROM pending_mutations WHERE id = ?1",
+                        [&existing_id],
+                    )?;
                     tx.commit()?;
                     return Ok(None);
                 }
@@ -6618,7 +6631,10 @@ pub fn list_due_offline_mutations(
     );
     let mut stmt = conn.prepare(&sql)?;
     let items = stmt
-        .query_map(params![now_ts, limit.max(1) as i64], row_to_offline_mutation)?
+        .query_map(
+            params![now_ts, limit.max(1) as i64],
+            row_to_offline_mutation,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(items)
 }
@@ -6770,7 +6786,14 @@ pub fn reschedule_offline_mutation(
                      last_error = ?4,
                      updated_at_ts = MAX(updated_at_ts + 1, ?5)
                  WHERE id = ?1 AND status = 'retrying' AND updated_at_ts = ?6",
-                params![id, i64::from(next_attempts), next_retry, error, now_ts, expected_ts],
+                params![
+                    id,
+                    i64::from(next_attempts),
+                    next_retry,
+                    error,
+                    now_ts,
+                    expected_ts
+                ],
             )?;
         } else {
             conn.execute(
@@ -7015,9 +7038,8 @@ pub fn get_privacy_shield_stats(
         std::collections::HashMap::new();
 
     {
-        let mut stmt = conn.prepare(
-            "SELECT blocked_count, tracker_hosts_json FROM message_tracker_stats",
-        )?;
+        let mut stmt =
+            conn.prepare("SELECT blocked_count, tracker_hosts_json FROM message_tracker_stats")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let blocked_raw: i64 = row.get(0)?;
@@ -7073,7 +7095,8 @@ pub fn get_privacy_shield_stats(
     let mut suspicious_policy_count = 0usize;
     let mut blocked_policy_count = 0usize;
     {
-        let mut stmt = conn.prepare("SELECT level, COUNT(*) FROM domain_policies GROUP BY level")?;
+        let mut stmt =
+            conn.prepare("SELECT level, COUNT(*) FROM domain_policies GROUP BY level")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let level: String = row.get(0)?;
@@ -7419,8 +7442,8 @@ mod tests {
                     list_unsubscribe_url: None,
                     list_unsubscribe_mailto: None,
                     list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                    authentication_results: None,
+                    reply_to: None,
                     raw_size: 64,
                 })
                 .await
@@ -7550,7 +7573,13 @@ mod tests {
             .unwrap();
 
         let now = 1_735_300_000i64;
-        let make_msg = |uid: u32, mid_hdr: &str, thread: &str, from_name: &str, from_addr: &str, subj: &str, body: &str| UpsertMessageInput {
+        let make_msg = |uid: u32,
+                        mid_hdr: &str,
+                        thread: &str,
+                        from_name: &str,
+                        from_addr: &str,
+                        subj: &str,
+                        body: &str| UpsertMessageInput {
             id: MessageId::new(format!("gmail:INBOX:{uid}")),
             account_id: acct.clone(),
             folder_path: FolderPath::new("INBOX"),
@@ -7629,9 +7658,27 @@ mod tests {
         // 1. Historical backfill clears Amazon & GitHub CI, keeps Alex
         let cleared = store.reclassify_historical_needs_reply().await.unwrap();
         assert_eq!(cleared, 2);
-        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:1")).await.unwrap().needs_reply);
-        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:2")).await.unwrap().needs_reply);
-        assert!(store.get_message_summary(MessageId::new("gmail:INBOX:3")).await.unwrap().needs_reply);
+        assert!(
+            !store
+                .get_message_summary(MessageId::new("gmail:INBOX:1"))
+                .await
+                .unwrap()
+                .needs_reply
+        );
+        assert!(
+            !store
+                .get_message_summary(MessageId::new("gmail:INBOX:2"))
+                .await
+                .unwrap()
+                .needs_reply
+        );
+        assert!(
+            store
+                .get_message_summary(MessageId::new("gmail:INBOX:3"))
+                .await
+                .unwrap()
+                .needs_reply
+        );
 
         // 2. Sending a reply clears Alex's needs_reply automatically
         let cleared_ids = store
@@ -7643,7 +7690,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cleared_ids, vec![MessageId::new("gmail:INBOX:3")]);
-        assert!(!store.get_message_summary(MessageId::new("gmail:INBOX:3")).await.unwrap().needs_reply);
+        assert!(
+            !store
+                .get_message_summary(MessageId::new("gmail:INBOX:3"))
+                .await
+                .unwrap()
+                .needs_reply
+        );
 
         // 3. Manual toggle via set_message_flags works cleanly
         let toggled_on = store
@@ -7931,7 +7984,14 @@ mod tests {
 
         // 1 primary, 1 updates, 1 promotions, 1 newsletters, 1 snoozed promo, 1 draft promo
         store
-            .upsert_message(insert(1, "bob@example.com", "Dinner tonight?", "Free at 7?", None, false))
+            .upsert_message(insert(
+                1,
+                "bob@example.com",
+                "Dinner tonight?",
+                "Free at 7?",
+                None,
+                false,
+            ))
             .await
             .unwrap();
         store
@@ -8257,7 +8317,9 @@ mod tests {
         }
 
         let pref_cols: Vec<String> = {
-            let mut stmt = conn.prepare("PRAGMA table_info(sender_preferences)").unwrap();
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(sender_preferences)")
+                .unwrap();
             stmt.query_map([], |r| r.get::<_, String>(1))
                 .unwrap()
                 .collect::<Result<Vec<_>, _>>()
@@ -8530,7 +8592,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_sender_messages_preserves_unrelated_message_on_uid_collision_and_skips_sent_and_localized_folders() {
+    async fn archive_sender_messages_preserves_unrelated_message_on_uid_collision_and_skips_sent_and_localized_folders()
+     {
         let store = Store::open_in_memory().unwrap();
         store.upsert_account(sample_account()).await.unwrap();
         store
@@ -8576,43 +8639,44 @@ mod tests {
             .unwrap();
 
         let now = 1_760_000_000_i64;
-        let mk_msg = |id: &str, folder: &str, uid: u32, msg_hdr: &str, from_addr: &str, subject: &str| {
-            UpsertMessageInput {
-                id: MessageId::new(id),
-                account_id: AccountId::new("work"),
-                folder_path: FolderPath::new(folder),
-                uid: MessageUid(uid),
-                message_id_header: Some(msg_hdr.to_owned()),
-                thread_id: format!("thread-{id}"),
-                in_reply_to: None,
-                references: vec![],
-                subject: subject.to_owned(),
-                from_name: Some("Sender".to_owned()),
-                from_addr: from_addr.to_owned(),
-                to: vec![EmailAddress::new(None, "alice@example.com")],
-                cc: vec![],
-                date_ts: now,
-                snippet: "Body".to_owned(),
-                text_body: "Body".to_owned(),
-                html_body: None,
-                attachments: vec![],
-                is_read: false,
-                is_starred: false,
-                is_draft: false,
-                needs_reply: false,
-                snooze_until_ts: None,
-                follow_up_at_ts: None,
-                otp_code: None,
-                otp_service: None,
-                is_automated: true,
-                list_unsubscribe_url: Some("https://news.example/unsub".to_owned()),
-                list_unsubscribe_mailto: None,
-                list_unsubscribe_post: true,
-                authentication_results: None,
-                reply_to: None,
-                raw_size: 128,
-            }
-        };
+        let mk_msg =
+            |id: &str, folder: &str, uid: u32, msg_hdr: &str, from_addr: &str, subject: &str| {
+                UpsertMessageInput {
+                    id: MessageId::new(id),
+                    account_id: AccountId::new("work"),
+                    folder_path: FolderPath::new(folder),
+                    uid: MessageUid(uid),
+                    message_id_header: Some(msg_hdr.to_owned()),
+                    thread_id: format!("thread-{id}"),
+                    in_reply_to: None,
+                    references: vec![],
+                    subject: subject.to_owned(),
+                    from_name: Some("Sender".to_owned()),
+                    from_addr: from_addr.to_owned(),
+                    to: vec![EmailAddress::new(None, "alice@example.com")],
+                    cc: vec![],
+                    date_ts: now,
+                    snippet: "Body".to_owned(),
+                    text_body: "Body".to_owned(),
+                    html_body: None,
+                    attachments: vec![],
+                    is_read: false,
+                    is_starred: false,
+                    is_draft: false,
+                    needs_reply: false,
+                    snooze_until_ts: None,
+                    follow_up_at_ts: None,
+                    otp_code: None,
+                    otp_service: None,
+                    is_automated: true,
+                    list_unsubscribe_url: Some("https://news.example/unsub".to_owned()),
+                    list_unsubscribe_mailto: None,
+                    list_unsubscribe_post: true,
+                    authentication_results: None,
+                    reply_to: None,
+                    raw_size: 128,
+                }
+            };
 
         // Existing UNRELATED message in Archive ("归档") with UID 42
         store
@@ -8772,7 +8836,10 @@ mod tests {
             plume_core::MailCategory::Primary,
             "subsequent Store::open must skip redundant full-table backfill scan"
         );
-        assert_eq!(store2.backfill_mail_categories_if_needed().await.unwrap(), 0);
+        assert_eq!(
+            store2.backfill_mail_categories_if_needed().await.unwrap(),
+            0
+        );
 
         // Explicit backfill_mail_categories() still runs unconditionally when requested
         let updated = store2.backfill_mail_categories().await.unwrap();
@@ -8796,7 +8863,10 @@ mod tests {
         acct.signature = Some("Best regards,\nAlice".to_owned());
         store.upsert_account(acct).await.unwrap();
 
-        let loaded_cfg = store.get_account_config(AccountId::new("work")).await.unwrap();
+        let loaded_cfg = store
+            .get_account_config(AccountId::new("work"))
+            .await
+            .unwrap();
         assert_eq!(
             loaded_cfg.signature.as_deref(),
             Some("Best regards,\nAlice")
@@ -8804,10 +8874,7 @@ mod tests {
 
         let infos = store.list_account_infos().await.unwrap();
         assert_eq!(infos.len(), 1);
-        assert_eq!(
-            infos[0].signature.as_deref(),
-            Some("Best regards,\nAlice")
-        );
+        assert_eq!(infos[0].signature.as_deref(), Some("Best regards,\nAlice"));
     }
 
     #[tokio::test]
@@ -8865,8 +8932,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 42,
             })
             .await
@@ -8968,10 +9035,7 @@ mod tests {
         edited.hit_count = 0;
         edited.last_hit_ts = None;
         edited.created_at_ts = 0;
-        let saved_edit = store
-            .upsert_mail_rule(edited, 1_750_000_099)
-            .await
-            .unwrap();
+        let saved_edit = store.upsert_mail_rule(edited, 1_750_000_099).await.unwrap();
         assert_eq!(saved_edit.name, "Renamed Low Priority");
         assert_eq!(saved_edit.hit_count, 3);
         assert_eq!(saved_edit.last_hit_ts, Some(1_749_999_000));
@@ -9191,7 +9255,10 @@ mod tests {
         let all_preview = store.preview_mail_rule(saved.clone(), 2).await.unwrap();
         assert_eq!(all_preview.matched_count, 3);
         assert_eq!(all_preview.samples.len(), 2);
-        assert_eq!(all_preview.samples[0].id, MessageId::new("personal:INBOX:3"));
+        assert_eq!(
+            all_preview.samples[0].id,
+            MessageId::new("personal:INBOX:3")
+        );
         assert_eq!(all_preview.samples[1].id, MessageId::new("work:INBOX:2"));
 
         // Account-scoped preview matches only work account (2 messages)
@@ -9242,41 +9309,42 @@ mod tests {
             .await
             .unwrap();
 
-        let mk = |folder: &str, uid: u32, mid: &str, from: &str, subject: &str| UpsertMessageInput {
-            id: MessageId::new(format!("work:{folder}:{uid}")),
-            account_id: AccountId::new("work"),
-            folder_path: FolderPath::new(folder),
-            uid: MessageUid(uid),
-            message_id_header: Some(mid.to_owned()),
-            thread_id: format!("t-run-{uid}"),
-            in_reply_to: None,
-            references: vec![],
-            subject: subject.to_owned(),
-            from_name: Some("CI Bot".to_owned()),
-            from_addr: from.to_owned(),
-            to: vec![EmailAddress::new(None, "alice@example.com")],
-            cc: vec![],
-            date_ts: 1_750_000_000 + i64::from(uid),
-            snippet: "Build notice".to_owned(),
-            text_body: "Build notice".to_owned(),
-            html_body: None,
-            attachments: vec![],
-            is_read: false,
-            is_starred: false,
-            is_draft: false,
-            needs_reply: true,
-            snooze_until_ts: None,
-            follow_up_at_ts: None,
-            otp_code: None,
-            otp_service: None,
-            is_automated: true,
-            list_unsubscribe_url: None,
-            list_unsubscribe_mailto: None,
-            list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
-            raw_size: 100,
-        };
+        let mk =
+            |folder: &str, uid: u32, mid: &str, from: &str, subject: &str| UpsertMessageInput {
+                id: MessageId::new(format!("work:{folder}:{uid}")),
+                account_id: AccountId::new("work"),
+                folder_path: FolderPath::new(folder),
+                uid: MessageUid(uid),
+                message_id_header: Some(mid.to_owned()),
+                thread_id: format!("t-run-{uid}"),
+                in_reply_to: None,
+                references: vec![],
+                subject: subject.to_owned(),
+                from_name: Some("CI Bot".to_owned()),
+                from_addr: from.to_owned(),
+                to: vec![EmailAddress::new(None, "alice@example.com")],
+                cc: vec![],
+                date_ts: 1_750_000_000 + i64::from(uid),
+                snippet: "Build notice".to_owned(),
+                text_body: "Build notice".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: true,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 100,
+            };
 
         // Pre-existing UNRELATED message in [Gmail]/All Mail with UID 42!
         store
@@ -9310,7 +9378,10 @@ mod tests {
             "notifications@github.com",
             "CI Run failed: release",
         );
-        store.upsert_message(manual_msg_input.clone()).await.unwrap();
+        store
+            .upsert_message(manual_msg_input.clone())
+            .await
+            .unwrap();
         store
             .set_message_category(
                 MessageId::new("work:INBOX:43"),
@@ -9434,13 +9505,19 @@ mod tests {
         );
         re_upsert.id = moved_42.id.clone();
         store.upsert_message(re_upsert).await.unwrap();
-        let after_upsert = store.get_message_summary(moved_42.id.clone()).await.unwrap();
+        let after_upsert = store
+            .get_message_summary(moved_42.id.clone())
+            .await
+            .unwrap();
         assert_eq!(after_upsert.category, MailCategory::Newsletters);
         assert_eq!(after_upsert.category_source, "user_rule");
 
         // Backfill also preserves 'user_rule'
         store.backfill_mail_categories().await.unwrap();
-        let after_backfill = store.get_message_summary(moved_42.id.clone()).await.unwrap();
+        let after_backfill = store
+            .get_message_summary(moved_42.id.clone())
+            .await
+            .unwrap();
         assert_eq!(after_backfill.category, MailCategory::Newsletters);
         assert_eq!(after_backfill.category_source, "user_rule");
 
@@ -9460,7 +9537,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn apply_enabled_rules_to_message_respects_priority_category_chaining_and_stop_processing() {
+    async fn apply_enabled_rules_to_message_respects_priority_category_chaining_and_stop_processing()
+     {
         let store = Store::open_in_memory().unwrap();
         store.upsert_account(sample_account()).await.unwrap();
         store
@@ -9522,14 +9600,18 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 128,
             })
             .await
             .unwrap();
         assert_eq!(
-            store.get_message_summary(msg_id.clone()).await.unwrap().category,
+            store
+                .get_message_summary(msg_id.clone())
+                .await
+                .unwrap()
+                .category,
             MailCategory::Updates
         );
 
@@ -9694,14 +9776,46 @@ mod tests {
         assert_eq!(updated.category_source, "user_rule");
 
         // Hit counters updated only on matched rules
-        assert_eq!(store.get_mail_rule("r0-disabled".to_owned()).await.unwrap().hit_count, 0);
-        assert_eq!(store.get_mail_rule("r1-promote".to_owned()).await.unwrap().hit_count, 1);
         assert_eq!(
-            store.get_mail_rule("r1-promote".to_owned()).await.unwrap().last_hit_ts,
+            store
+                .get_mail_rule("r0-disabled".to_owned())
+                .await
+                .unwrap()
+                .hit_count,
+            0
+        );
+        assert_eq!(
+            store
+                .get_mail_rule("r1-promote".to_owned())
+                .await
+                .unwrap()
+                .hit_count,
+            1
+        );
+        assert_eq!(
+            store
+                .get_mail_rule("r1-promote".to_owned())
+                .await
+                .unwrap()
+                .last_hit_ts,
             Some(1_750_100_500)
         );
-        assert_eq!(store.get_mail_rule("r2-star-stop".to_owned()).await.unwrap().hit_count, 1);
-        assert_eq!(store.get_mail_rule("r3-archive".to_owned()).await.unwrap().hit_count, 0);
+        assert_eq!(
+            store
+                .get_mail_rule("r2-star-stop".to_owned())
+                .await
+                .unwrap()
+                .hit_count,
+            1
+        );
+        assert_eq!(
+            store
+                .get_mail_rule("r3-archive".to_owned())
+                .await
+                .unwrap()
+                .hit_count,
+            0
+        );
 
         // A non-Stripe receipt skips r1 & r2 and matches r3 (Archive + MarkRead)
         let msg2_id = MessageId::new("work:INBOX:702");
@@ -9737,8 +9851,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -9756,7 +9870,14 @@ mod tests {
         let msg2_after = store.get_message_summary(msg2_id).await.unwrap();
         assert_eq!(msg2_after.folder_path, FolderPath::new("Archive"));
         assert!(msg2_after.is_read);
-        assert_eq!(store.get_mail_rule("r3-archive".to_owned()).await.unwrap().hit_count, 1);
+        assert_eq!(
+            store
+                .get_mail_rule("r3-archive".to_owned())
+                .await
+                .unwrap()
+                .hit_count,
+            1
+        );
 
         // Missing message returns NotFound
         assert!(matches!(
@@ -9829,8 +9950,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 100,
             })
             .await
@@ -9909,8 +10030,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 100,
             })
             .await
@@ -10022,8 +10143,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -10063,8 +10184,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 64,
             })
             .await
@@ -10200,8 +10321,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 512,
             })
             .await
@@ -10240,8 +10361,8 @@ mod tests {
                 list_unsubscribe_url: Some("https://shop.io/unsub".to_owned()),
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 256,
             })
             .await
@@ -10292,8 +10413,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -10371,8 +10492,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -10411,8 +10532,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -10518,8 +10639,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 1024,
             })
             .await
@@ -10558,8 +10679,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -10598,8 +10719,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 200,
             })
             .await
@@ -10675,8 +10796,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 120,
             })
             .await
@@ -10759,8 +10880,8 @@ mod tests {
                 list_unsubscribe_url: None,
                 list_unsubscribe_mailto: None,
                 list_unsubscribe_post: false,
-            authentication_results: None,
-            reply_to: None,
+                authentication_results: None,
+                reply_to: None,
                 raw_size: 180,
             })
             .await
@@ -10924,12 +11045,18 @@ mod tests {
             .unwrap();
         assert_eq!(detail.security.auth.spf, plume_core::AuthCheckStatus::Fail);
         assert_eq!(detail.security.auth.dkim, plume_core::AuthCheckStatus::None);
-        assert_eq!(detail.security.auth.dmarc, plume_core::AuthCheckStatus::Fail);
+        assert_eq!(
+            detail.security.auth.dmarc,
+            plume_core::AuthCheckStatus::Fail
+        );
         assert_eq!(
             detail.security.reply_to.as_deref(),
             Some("scam.collect@gmail.com")
         );
-        assert_eq!(detail.security.risk_level, plume_core::SecurityRiskLevel::High);
+        assert_eq!(
+            detail.security.risk_level,
+            plume_core::SecurityRiskLevel::High
+        );
         assert_eq!(detail.security.mismatched_links.len(), 1);
         assert_eq!(detail.security.blocked_tracker_count, 1);
         assert_eq!(
@@ -10983,10 +11110,22 @@ mod tests {
             .get_message_detail(clean_id, false, true)
             .await
             .unwrap();
-        assert_eq!(clean_detail.security.auth.spf, plume_core::AuthCheckStatus::Pass);
-        assert_eq!(clean_detail.security.auth.dkim, plume_core::AuthCheckStatus::Pass);
-        assert_eq!(clean_detail.security.auth.dmarc, plume_core::AuthCheckStatus::Pass);
-        assert_eq!(clean_detail.security.risk_level, plume_core::SecurityRiskLevel::None);
+        assert_eq!(
+            clean_detail.security.auth.spf,
+            plume_core::AuthCheckStatus::Pass
+        );
+        assert_eq!(
+            clean_detail.security.auth.dkim,
+            plume_core::AuthCheckStatus::Pass
+        );
+        assert_eq!(
+            clean_detail.security.auth.dmarc,
+            plume_core::AuthCheckStatus::Pass
+        );
+        assert_eq!(
+            clean_detail.security.risk_level,
+            plume_core::SecurityRiskLevel::None
+        );
         assert!(clean_detail.security.signals.is_empty());
         assert_eq!(clean_detail.security.blocked_tracker_count, 0);
     }
@@ -11248,7 +11387,9 @@ mod tests {
                 vec![AttachmentMeta {
                     part_id: "3.1".to_owned(),
                     filename: "draft.docx".to_owned(),
-                    content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_owned(),
+                    content_type:
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                            .to_owned(),
                     size_bytes: 12_000,
                     content_id: None,
                     is_inline: false,
@@ -11313,7 +11454,10 @@ mod tests {
             .await
             .unwrap();
         let names: Vec<&str> = all.iter().map(|a| a.filename.as_str()).collect();
-        assert_eq!(names, vec!["invoice_100%_march.pdf", "assets.zip", "mockup.png"]);
+        assert_eq!(
+            names,
+            vec!["invoice_100%_march.pdf", "assets.zip", "mockup.png"]
+        );
 
         // Category filter
         let pdfs = store
@@ -11474,7 +11618,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upsert_message_persists_attachment_only_body_and_preserves_attachments_json_on_conflict() {
+    async fn upsert_message_persists_attachment_only_body_and_preserves_attachments_json_on_conflict()
+     {
         let store = Store::open_in_memory().unwrap();
         store.upsert_account(sample_account()).await.unwrap();
 
@@ -12035,11 +12180,7 @@ mod tests {
         store.upsert_message(personal_msg).await.unwrap();
 
         let res_personal = store
-            .retrieve_inbox_rag_context(
-                "林知遥".to_owned(),
-                Some(AccountId::new("personal")),
-                5,
-            )
+            .retrieve_inbox_rag_context("林知遥".to_owned(), Some(AccountId::new("personal")), 5)
             .await
             .unwrap();
         assert_eq!(res_personal.len(), 1);
@@ -12050,7 +12191,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retrieve_inbox_rag_context_isolates_entity_queries_expands_billing_and_prefilters_fts() {
+    async fn retrieve_inbox_rag_context_isolates_entity_queries_expands_billing_and_prefilters_fts()
+    {
         let store = Store::open_in_memory().unwrap();
         let now_ts = 1_740_300_000i64;
         store.upsert_account(sample_account()).await.unwrap();
@@ -12119,7 +12261,8 @@ mod tests {
             vec![make_pdf_att("3.1", "CloudOps-Q1-Invoice-2026.pdf")],
         );
         cloudops.is_read = true;
-        cloudops.text_body = "Please review the attached Q1 renewal quote before Friday.".to_owned();
+        cloudops.text_body =
+            "Please review the attached Q1 renewal quote before Friday.".to_owned();
         store.upsert_message(cloudops).await.unwrap();
 
         // A. Entity + attachment intent MUST NOT be polluted by unrelated attachment emails
@@ -12191,7 +12334,8 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_messages_sort_first_and_vip_filter_and_search_work_end_to_end() {
-        let dir = std::env::temp_dir().join(format!("plume-pin-vip-{}", uuid::Uuid::new_v4().simple()));
+        let dir =
+            std::env::temp_dir().join(format!("plume-pin-vip-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(&dir.join("test.db")).unwrap();
         let now = 1_767_000_000i64;
@@ -12531,8 +12675,18 @@ mod tests {
         ));
 
         // Delete
-        assert!(store.delete_reply_template("tpl-meet".to_owned()).await.unwrap());
-        assert!(!store.delete_reply_template("tpl-meet".to_owned()).await.unwrap());
+        assert!(
+            store
+                .delete_reply_template("tpl-meet".to_owned())
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .delete_reply_template("tpl-meet".to_owned())
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -12573,7 +12727,13 @@ mod tests {
             .await
             .unwrap();
 
-        let make_msg = |uid: u32, folder: &str, ts: i64, is_read: bool, is_draft: bool, name: Option<&str>, atts: Vec<AttachmentMeta>| {
+        let make_msg = |uid: u32,
+                        folder: &str,
+                        ts: i64,
+                        is_read: bool,
+                        is_draft: bool,
+                        name: Option<&str>,
+                        atts: Vec<AttachmentMeta>| {
             UpsertMessageInput {
                 id: MessageId::new(format!("work:{folder}:{uid}")),
                 account_id: acct.id.clone(),
@@ -12788,8 +12948,16 @@ mod tests {
         let m2 = MessageId::new("work:INBOX:2");
         let m3 = MessageId::new("work:INBOX:3");
         upsert_message(&mut conn, &mk_msg(1, "thread-a", "Q4 Launch Plan", false)).unwrap();
-        upsert_message(&mut conn, &mk_msg(2, "thread-a", "Re: Q4 Launch Plan", true)).unwrap();
-        upsert_message(&mut conn, &mk_msg(3, "thread-b", "Quarterly Invoice", false)).unwrap();
+        upsert_message(
+            &mut conn,
+            &mk_msg(2, "thread-a", "Re: Q4 Launch Plan", true),
+        )
+        .unwrap();
+        upsert_message(
+            &mut conn,
+            &mk_msg(3, "thread-b", "Quarterly Invoice", false),
+        )
+        .unwrap();
 
         // 2. CRUD: create with auto-UUID, ordering, update preserving created_at_ts
         let l_launch = upsert_label(
@@ -12964,13 +13132,8 @@ mod tests {
         assert_eq!(thread_a[1].labels[0].id, l_launch.id);
 
         // 6. search_messages with `label:` (multi-word, combined with `is:unread`, and by label ID)
-        let search_multi = search_messages(
-            &mut conn,
-            r#"label:"q4 launch" is:unread"#,
-            None,
-            20,
-        )
-        .unwrap();
+        let search_multi =
+            search_messages(&mut conn, r#"label:"q4 launch" is:unread"#, None, 20).unwrap();
         assert_eq!(search_multi.len(), 1);
         assert_eq!(search_multi[0].id, m1);
         assert_eq!(search_multi[0].labels.len(), 2);
@@ -12978,13 +13141,8 @@ mod tests {
         let search_by_id = search_messages(&mut conn, "label:lbl-finance", None, 20).unwrap();
         assert_eq!(search_by_id.len(), 2);
 
-        let search_both = search_messages(
-            &mut conn,
-            r#"label:finance label:"Q4 Launch""#,
-            None,
-            20,
-        )
-        .unwrap();
+        let search_both =
+            search_messages(&mut conn, r#"label:finance label:"Q4 Launch""#, None, 20).unwrap();
         assert_eq!(search_both.len(), 1);
         assert_eq!(search_both[0].id, m1);
 
@@ -13121,11 +13279,19 @@ mod tests {
             },
             1_767_100_010,
         );
-        assert!(dup_err.is_err(), "lowercase Unicode duplicate must be rejected");
+        assert!(
+            dup_err.is_err(),
+            "lowercase Unicode duplicate must be rejected"
+        );
 
         // Attach "Équipe" to message and search with lowercase "label:équipe"
-        set_message_labels(&mut conn, &msg_id, std::slice::from_ref(&equipe.id), 1_767_100_020)
-            .unwrap();
+        set_message_labels(
+            &mut conn,
+            &msg_id,
+            std::slice::from_ref(&equipe.id),
+            1_767_100_020,
+        )
+        .unwrap();
         let found = search_messages(&mut conn, "label:équipe", None, 20).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, msg_id);
@@ -13216,7 +13382,12 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(!store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert!(
+            !store
+                .is_thread_muted("thread-noisy".to_owned())
+                .await
+                .unwrap()
+        );
         assert!(store.list_muted_threads().await.unwrap().is_empty());
 
         // Mute thread-noisy: marks existing unread messages read and hydrates is_muted = true
@@ -13225,7 +13396,12 @@ mod tests {
             .await
             .unwrap();
         assert!(muted);
-        assert!(store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert!(
+            store
+                .is_thread_muted("thread-noisy".to_owned())
+                .await
+                .unwrap()
+        );
         assert_eq!(
             store.list_muted_threads().await.unwrap(),
             vec!["thread-noisy".to_owned()]
@@ -13252,7 +13428,11 @@ mod tests {
 
         let thread = store.get_thread(m1.clone()).await.unwrap();
         assert_eq!(thread.len(), 2);
-        assert!(thread.iter().all(|m| m.is_muted && m.is_read && !m.needs_reply));
+        assert!(
+            thread
+                .iter()
+                .all(|m| m.is_muted && m.is_read && !m.needs_reply)
+        );
 
         let listed = store
             .list_messages(ListMessagesQuery {
@@ -13291,7 +13471,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(found_muted.len(), 2);
-        assert!(found_muted.iter().all(|m| m.thread_id == "thread-noisy" && m.is_muted));
+        assert!(
+            found_muted
+                .iter()
+                .all(|m| m.thread_id == "thread-noisy" && m.is_muted)
+        );
 
         // Unmute clears muted state
         let unmuted = store
@@ -13299,7 +13483,12 @@ mod tests {
             .await
             .unwrap();
         assert!(!unmuted);
-        assert!(!store.is_thread_muted("thread-noisy".to_owned()).await.unwrap());
+        assert!(
+            !store
+                .is_thread_muted("thread-noisy".to_owned())
+                .await
+                .unwrap()
+        );
         assert!(store.list_muted_threads().await.unwrap().is_empty());
 
         let s1_after = store.get_message_summary(m1).await.unwrap();
@@ -13331,7 +13520,10 @@ mod tests {
                 subject: "Bonjour".to_owned(),
                 from_name: Some("Équipe Produit".to_owned()),
                 from_addr: "team@example.com".to_owned(),
-                to: vec![EmailAddress::new(Some("Élodie".to_owned()), "elodie@example.com")],
+                to: vec![EmailAddress::new(
+                    Some("Élodie".to_owned()),
+                    "elodie@example.com",
+                )],
                 cc: vec![],
                 date_ts: 1_767_300_000,
                 snippet: "Mise à jour".to_owned(),
@@ -13539,7 +13731,13 @@ mod tests {
         // Populate AI cache with substantial payload so VACUUM reclaims pages after clear
         let big_ai_payload = "x".repeat(64 * 1024);
         for i in 0..4 {
-            set_ai_cache(&mut conn, &format!("summary:{i}"), "ai.summarize", &big_ai_payload).unwrap();
+            set_ai_cache(
+                &mut conn,
+                &format!("summary:{i}"),
+                "ai.summarize",
+                &big_ai_payload,
+            )
+            .unwrap();
         }
 
         // Create two cached attachment files: one 45 days old, one recent
@@ -13577,7 +13775,8 @@ mod tests {
         assert_eq!(reclaimed_att, 8192);
         assert!(!old_file.exists());
         assert!(fresh_file.exists());
-        let listed_attachments = list_attachments(&mut conn, &ListAttachmentsQuery::default()).unwrap();
+        let listed_attachments =
+            list_attachments(&mut conn, &ListAttachmentsQuery::default()).unwrap();
         assert_eq!(listed_attachments.len(), 1);
         assert_eq!(listed_attachments[0].filename, "Q4-Report.pdf");
 
@@ -13701,7 +13900,11 @@ mod tests {
         assert_eq!(snap.items[0].id, del.id);
 
         // 4. Due selection respects next_retry_ts
-        assert!(list_due_offline_mutations(&mut conn, t0 + 20, 10).unwrap().is_empty());
+        assert!(
+            list_due_offline_mutations(&mut conn, t0 + 20, 10)
+                .unwrap()
+                .is_empty()
+        );
         let due = list_due_offline_mutations(&mut conn, t0 + 25, 10).unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].id, del.id);
@@ -13813,7 +14016,10 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(
-            get_offline_mutation(&mut conn, &m.id).unwrap().unwrap().status,
+            get_offline_mutation(&mut conn, &m.id)
+                .unwrap()
+                .unwrap()
+                .status,
             OfflineMutationStatus::Retrying
         );
 
@@ -13843,7 +14049,9 @@ mod tests {
         // In-flight row still completes cleanly with its expected updated_at_ts, leaving the
         // follow-up pending row intact for sequential replay.
         assert!(complete_offline_mutation(&mut conn, &m.id, Some(claimed.updated_at_ts)).unwrap());
-        let still_there = get_offline_mutation(&mut conn, &followup.id).unwrap().unwrap();
+        let still_there = get_offline_mutation(&mut conn, &followup.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(still_there.status, OfflineMutationStatus::Pending);
         assert_eq!(
             still_there.payload,
@@ -13871,7 +14079,9 @@ mod tests {
                 .unwrap(),
             1
         );
-        let recovered = get_offline_mutation(&mut conn, &followup.id).unwrap().unwrap();
+        let recovered = get_offline_mutation(&mut conn, &followup.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(recovered.status, OfflineMutationStatus::Pending);
 
         // Startup recovery (stale_before_ts = None) recovers any leftover retrying rows.
@@ -13884,7 +14094,10 @@ mod tests {
             1
         );
         assert_eq!(
-            get_offline_mutation(&mut conn, &followup.id).unwrap().unwrap().status,
+            get_offline_mutation(&mut conn, &followup.id)
+                .unwrap()
+                .unwrap()
+                .status,
             OfflineMutationStatus::Pending
         );
     }
@@ -13974,7 +14187,10 @@ mod tests {
             t0 + 15,
         )
         .unwrap();
-        assert!(cancelled_move.is_none(), "move back to original folder must delete row");
+        assert!(
+            cancelled_move.is_none(),
+            "move back to original folder must delete row"
+        );
         assert_eq!(list_offline_mutations(&mut conn).unwrap().total_count, 1);
 
         // 3. SetLabels (+VIP) then (-VIP): cancels out & deletes row.
@@ -14315,12 +14531,10 @@ mod tests {
             .expect("UTF-8 IDN sender must match Punycode Blocked policy");
         assert_eq!(matched_utf8.level, DomainTrustLevel::Blocked);
 
-        let matched_display = resolve_domain_policy_for_sender(
-            &conn,
-            "\"Billing: EU / DE\" <alerts@bücher.de>",
-        )
-        .unwrap()
-        .expect("RFC 5322 display name with ':' and '/' must match policy");
+        let matched_display =
+            resolve_domain_policy_for_sender(&conn, "\"Billing: EU / DE\" <alerts@bücher.de>")
+                .unwrap()
+                .expect("RFC 5322 display name with ':' and '/' must match policy");
         assert_eq!(matched_display.level, DomainTrustLevel::Blocked);
 
         // Tracker stats must not inflate per-host counts when blocked < hosts.len()
@@ -14341,7 +14555,11 @@ mod tests {
 
         let stats = get_privacy_shield_stats(&conn, 10).unwrap();
         assert_eq!(stats.total_trackers_blocked, 2);
-        let sum_host_blocked: u64 = stats.top_tracker_hosts.iter().map(|h| h.blocked_count).sum();
+        let sum_host_blocked: u64 = stats
+            .top_tracker_hosts
+            .iter()
+            .map(|h| h.blocked_count)
+            .sum();
         assert_eq!(
             sum_host_blocked, 2,
             "sum of per-host blocked_count must not exceed total_trackers_blocked"
@@ -14411,17 +14629,15 @@ mod tests {
         assert_eq!(parent_updated.note, "Updated note");
 
         // Exact match wins over parent match
-        let resolved_sub =
-            resolve_domain_policy_for_sender(&conn, "deals@promo.partner.com")
-                .unwrap()
-                .unwrap();
+        let resolved_sub = resolve_domain_policy_for_sender(&conn, "deals@promo.partner.com")
+            .unwrap()
+            .unwrap();
         assert_eq!(resolved_sub.domain, "promo.partner.com");
         assert_eq!(resolved_sub.level, DomainTrustLevel::Blocked);
 
-        let resolved_parent =
-            resolve_domain_policy_for_sender(&conn, "billing@eu.partner.com")
-                .unwrap()
-                .unwrap();
+        let resolved_parent = resolve_domain_policy_for_sender(&conn, "billing@eu.partner.com")
+            .unwrap()
+            .unwrap();
         assert_eq!(resolved_parent.domain, "partner.com");
         assert_eq!(resolved_parent.level, DomainTrustLevel::Trusted);
 
@@ -14437,14 +14653,8 @@ mod tests {
             .is_err()
         );
         assert!(
-            upsert_domain_policy(
-                &mut conn,
-                "co.uk",
-                DomainTrustLevel::Blocked,
-                None,
-                1031
-            )
-            .is_err()
+            upsert_domain_policy(&mut conn, "co.uk", DomainTrustLevel::Blocked, None, 1031)
+                .is_err()
         );
 
         // Filter listing
@@ -14473,15 +14683,7 @@ mod tests {
             2010,
         )
         .unwrap();
-        record_message_tracker_stats(
-            &mut conn,
-            "acc:INBOX:3",
-            "acc",
-            0,
-            &[],
-            2020,
-        )
-        .unwrap();
+        record_message_tracker_stats(&mut conn, "acc:INBOX:3", "acc", 0, &[], 2020).unwrap();
 
         let stats = get_privacy_shield_stats(&conn, 5).unwrap();
         assert_eq!(stats.total_trackers_blocked, 5);

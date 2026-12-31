@@ -459,7 +459,12 @@ mod tests {
     use tokio::net::UnixStream;
     use tokio::sync::{Mutex, broadcast, watch};
 
-    async fn spawn_test_unix_server() -> (Arc<DaemonState>, PathBuf, PathBuf, tokio::task::JoinHandle<()>) {
+    async fn spawn_test_unix_server() -> (
+        Arc<DaemonState>,
+        PathBuf,
+        PathBuf,
+        tokio::task::JoinHandle<()>,
+    ) {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-srv-test-{short}"));
         let uploads_dir = dir.join("uploads");

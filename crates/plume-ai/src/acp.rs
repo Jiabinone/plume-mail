@@ -25,7 +25,8 @@ impl AcpSession {
         sandbox_dir: &Path,
         path_env: &str,
     ) -> Result<(Self, String)> {
-        let canonical_dir = std::fs::canonicalize(sandbox_dir).unwrap_or_else(|_| sandbox_dir.to_path_buf());
+        let canonical_dir =
+            std::fs::canonicalize(sandbox_dir).unwrap_or_else(|_| sandbox_dir.to_path_buf());
         let cwd_str = canonical_dir.to_string_lossy().into_owned();
 
         let mut cmd = Command::new(program);
@@ -128,7 +129,9 @@ impl AcpSession {
 
             // Server -> Client JSON-RPC request (both `id` and `method` present):
             // STRICT SECURITY GUARD: never approve tool permissions or fs/terminal access.
-            if let (Some(srv_id), Some(srv_method)) = (msg.get("id"), msg.get("method").and_then(Value::as_str)) {
+            if let (Some(srv_id), Some(srv_method)) =
+                (msg.get("id"), msg.get("method").and_then(Value::as_str))
+            {
                 self.handle_server_request(srv_id.clone(), srv_method, msg.get("params"))
                     .await?;
                 continue;
@@ -157,7 +160,9 @@ impl AcpSession {
                         .get("message")
                         .and_then(Value::as_str)
                         .unwrap_or("unknown ACP error");
-                    return Err(CoreError::Protocol(format!("ACP {method} error: {message}")));
+                    return Err(CoreError::Protocol(format!(
+                        "ACP {method} error: {message}"
+                    )));
                 }
                 return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
             }
@@ -837,10 +842,7 @@ for line in sys.stdin:
 
     #[tokio::test]
     async fn acp_streaming_forwards_agent_message_chunks_incrementally() {
-        let td = std::env::temp_dir().join(format!(
-            "plume-acp-stream-test-{}",
-            std::process::id()
-        ));
+        let td = std::env::temp_dir().join(format!("plume-acp-stream-test-{}", std::process::id()));
         std::fs::create_dir_all(&td).unwrap();
 
         let args = vec![
@@ -870,7 +872,10 @@ for line in sys.stdin:
         let finished_at = std::time::Instant::now();
 
         let texts: Vec<&str> = received.iter().map(|(_, s)| s.as_str()).collect();
-        assert_eq!(texts, vec!["First line\n", "- Bullet one\n", "- Bullet two"]);
+        assert_eq!(
+            texts,
+            vec!["First line\n", "- Bullet one\n", "- Bullet two"]
+        );
         assert_eq!(reply, "First line\n- Bullet one\n- Bullet two");
         assert!(
             finished_at.duration_since(received[0].0) >= Duration::from_millis(80),

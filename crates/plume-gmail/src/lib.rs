@@ -1,9 +1,6 @@
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use lettre::message::{
-    Attachment, Mailbox, MultiPart, SinglePart,
-    header::ContentType,
-};
+use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use plume_core::{
     AccountConfig, AttachmentMeta, CoreError, DraftRequest, EmailAddress, FetchedMessage,
     FolderInfo, FolderPath, MailBackend, MailSender, MessageFlagsUpdate, MessageUid, Result,
@@ -838,10 +835,9 @@ mod tests {
                         .unwrap_or(0);
                     let body_start = pos + 4;
                     if req_buf.len() >= body_start + content_len {
-                        let body = String::from_utf8_lossy(
-                            &req_buf[body_start..body_start + content_len],
-                        )
-                        .into_owned();
+                        let body =
+                            String::from_utf8_lossy(&req_buf[body_start..body_start + content_len])
+                                .into_owned();
                         *captured_srv.lock().await = body;
                         break;
                     }
@@ -880,13 +876,22 @@ mod tests {
             account_id: AccountId::new("gmail"),
             idempotency_key: "k-gmail-1".to_owned(),
             to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
-            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
-            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            cc: vec![EmailAddress::new(
+                Some("Carol".to_owned()),
+                "carol@example.com",
+            )],
+            bcc: vec![EmailAddress::new(
+                Some("Audit".to_owned()),
+                "audit@example.com",
+            )],
             subject: "季度评审：Plume 附件测试".to_owned(),
             text_body: "Plain body text".to_owned(),
             html_body: Some("<p>HTML body text</p>".to_owned()),
             in_reply_to: Some("<parent-1@example.com>".to_owned()),
-            references: vec!["<root-0@example.com>".to_owned(), "<parent-1@example.com>".to_owned()],
+            references: vec![
+                "<root-0@example.com>".to_owned(),
+                "<parent-1@example.com>".to_owned(),
+            ],
             attachments: vec![plume_core::OutboxAttachmentRef {
                 upload_id: "u1".to_owned(),
                 filename: "deck.pdf".to_owned(),
@@ -938,7 +943,12 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(refs, vec!["root-0@example.com", "parent-1@example.com"]);
         assert!(parsed.body_text(0).unwrap().contains("Plain body text"));
-        assert!(parsed.body_html(0).unwrap().contains("<p>HTML body text</p>"));
+        assert!(
+            parsed
+                .body_html(0)
+                .unwrap()
+                .contains("<p>HTML body text</p>")
+        );
 
         let atts: Vec<_> = parsed.attachments().collect();
         assert_eq!(atts.len(), 1);
@@ -979,10 +989,9 @@ mod tests {
                         .unwrap_or(0);
                     let body_start = pos + 4;
                     if req_buf.len() >= body_start + content_len {
-                        let body = String::from_utf8_lossy(
-                            &req_buf[body_start..body_start + content_len],
-                        )
-                        .into_owned();
+                        let body =
+                            String::from_utf8_lossy(&req_buf[body_start..body_start + content_len])
+                                .into_owned();
                         *captured_srv.lock().await = body;
                         break;
                     }
@@ -1227,10 +1236,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(report.risk_level, plume_core::SecurityRiskLevel::High);
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.kind == plume_core::SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            report
+                .signals
+                .iter()
+                .any(|s| s.kind == plume_core::SecuritySignalKind::DisplayNameSpoof)
+        );
     }
 
     async fn read_http_request(sock: &mut tokio::net::TcpStream) -> (String, String) {
@@ -1256,10 +1267,9 @@ mod tests {
                 let body_start = pos + 4;
                 if req_buf.len() >= body_start + content_len {
                     let first_line = headers_str.lines().next().unwrap_or("").to_owned();
-                    let body = String::from_utf8_lossy(
-                        &req_buf[body_start..body_start + content_len],
-                    )
-                    .into_owned();
+                    let body =
+                        String::from_utf8_lossy(&req_buf[body_start..body_start + content_len])
+                            .into_owned();
                     return (first_line, body);
                 }
             }
@@ -1355,8 +1365,10 @@ mod tests {
 
     #[tokio::test]
     async fn sync_message_labels_resolves_creates_and_modifies_cached_uid() {
-        let captured_create = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
-        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let captured_create =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let captured_modify =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
         let create_srv = captured_create.clone();
         let modify_srv = captured_modify.clone();
 
@@ -1467,7 +1479,8 @@ mod tests {
     #[tokio::test]
     async fn sync_message_labels_falls_back_to_rfc822msgid_lookup() {
         let captured_query = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
-        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let captured_modify =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
         let query_srv = captured_query.clone();
         let modify_srv = captured_modify.clone();
 
@@ -1598,7 +1611,8 @@ mod tests {
     #[tokio::test]
     async fn sync_message_labels_skips_system_labels_and_recovers_on_409_conflict() {
         let created_names = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
-        let captured_modify = std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
+        let captured_modify =
+            std::sync::Arc::new(tokio::sync::Mutex::new(None::<serde_json::Value>));
         let created_srv = created_names.clone();
         let modify_srv = captured_modify.clone();
 

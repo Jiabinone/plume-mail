@@ -34,15 +34,15 @@ use plume_protocol::{
     MessageSearchParams, MessageSetCategoryParams, MessageSetLabelsParams,
     MessagesBatchSetLabelsParams, MessagesListParams, OAuthSessionParams, OAuthSessionStatus,
     OAuthStartParams, OAuthStartResult, OfflineQueueDiscardParams, OfflineQueueRetryParams,
-    OutboxCancelParams, OutboxListParams,
-    ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcRequest, RpcResponse,
-    RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams, SavedSearchDeleteParams,
-    SavedSearchUpsertParams, SecurityDeletePolicyParams, SecurityListPoliciesParams,
-    SecurityPrivacyStatsParams, SecurityUpsertPolicyParams, SenderPrefAddrParams, SenderPrefResult,
-    SenderPrefUpsertParams, SenderProfileParams, SenderVipSetParams, SnoozeSetParams,
-    SubscriptionArchiveSenderParams, SubscriptionArchiveSenderResult,
-    SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult, TempAliasCreateParams,
-    TempAliasIdParams, ThreadMuteParams, TrustSenderParams, UpdateSettingsParams,
+    OutboxCancelParams, OutboxListParams, ReplyTemplateDeleteParams, ReplyTemplateUpsertParams,
+    RpcRequest, RpcResponse, RuleDeleteParams, RulePreviewParams, RuleRunParams, RuleUpsertParams,
+    SavedSearchDeleteParams, SavedSearchUpsertParams, SecurityDeletePolicyParams,
+    SecurityListPoliciesParams, SecurityPrivacyStatsParams, SecurityUpsertPolicyParams,
+    SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams, SenderProfileParams,
+    SenderVipSetParams, SnoozeSetParams, SubscriptionArchiveSenderParams,
+    SubscriptionArchiveSenderResult, SubscriptionUnsubscribeParams, SubscriptionUnsubscribeResult,
+    TempAliasCreateParams, TempAliasIdParams, ThreadMuteParams, TrustSenderParams,
+    UpdateSettingsParams,
 };
 use plume_store::{
     EnqueueOfflineMutationInput, ListAttachmentsQuery, ListMessagesQuery, StoreError,
@@ -107,7 +107,10 @@ fn is_drafts_folder(folders: &[FolderInfo], folder_path: &FolderPath) -> bool {
 pub(crate) fn resolve_special_folder(folders: &[FolderInfo], target: SpecialUse) -> FolderPath {
     match target {
         SpecialUse::Archive => {
-            if let Some(f) = folders.iter().find(|f| f.special_use == SpecialUse::Archive) {
+            if let Some(f) = folders
+                .iter()
+                .find(|f| f.special_use == SpecialUse::Archive)
+            {
                 return f.path.clone();
             }
             if let Some(f) = folders.iter().find(|f| f.special_use == SpecialUse::All) {
@@ -292,8 +295,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     return RpcResponse::err(id, ERR_INTERNAL, e.to_string());
                 }
                 p.config.secret = Some(SecretSource::Vault { key_id: vault_key });
-            } else if let Ok(existing) = state.store.get_account_config(p.config.id.clone()).await
-            {
+            } else if let Ok(existing) = state.store.get_account_config(p.config.id.clone()).await {
                 if p.config.secret.is_none() {
                     // Preserve previously saved encrypted vault credential when editing non-secret fields.
                     p.config.secret = existing.secret;
@@ -505,7 +507,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 SecretValue::new(plain)
             } else {
                 let mut effective_cfg = p.config.clone();
-                if effective_cfg.secret.is_none() && effective_cfg.oauth.is_none()
+                if effective_cfg.secret.is_none()
+                    && effective_cfg.oauth.is_none()
                     && let Ok(existing) = state.store.get_account_config(p.config.id.clone()).await
                 {
                     effective_cfg.secret = existing.secret;
@@ -534,7 +537,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                             id,
                             AccountTestResult {
                                 ok: true,
-                                message: format!("Connected successfully ({} folders)", folders.len()),
+                                message: format!(
+                                    "Connected successfully ({} folders)",
+                                    folders.len()
+                                ),
                                 folders_found: folders.len(),
                             },
                         ),
@@ -783,11 +789,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     resolve_special_folder(&folders, SpecialUse::Inbox)
                 };
                 let allowed_accounts = if let Some(acct_filter) = parsed.account.as_deref() {
-                    let configs = state
-                        .store
-                        .list_account_configs()
-                        .await
-                        .unwrap_or_default();
+                    let configs = state.store.list_account_configs().await.unwrap_or_default();
                     Some(resolve_matching_account_ids(&configs, acct_filter))
                 } else {
                     None
@@ -826,10 +828,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .search_messages(p.query, p.account_id, p.limit)
                 .await
             {
-                Ok(list) => RpcResponse::ok(
-                    id,
-                    serde_json::to_value(list).unwrap_or_else(|_| json!([])),
-                ),
+                Ok(list) => {
+                    RpcResponse::ok(id, serde_json::to_value(list).unwrap_or_else(|_| json!([])))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -1180,7 +1181,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     };
 
                 if !perm_msgs.is_empty() {
-                    let uids: Vec<plume_core::MessageUid> = perm_msgs.iter().map(|m| m.uid).collect();
+                    let uids: Vec<plume_core::MessageUid> =
+                        perm_msgs.iter().map(|m| m.uid).collect();
                     let remote_err = match &backend_res {
                         Some(Ok(backend)) => backend
                             .delete_messages_batch(&folder_path, &uids)
@@ -1604,11 +1606,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
             if p.data_base64.len() > attachments::MAX_ATTACHMENT_BASE64_BYTES {
-                return RpcResponse::err(
-                    id,
-                    ERR_INVALID_PARAMS,
-                    "attachment exceeds 25 MB limit",
-                );
+                return RpcResponse::err(id, ERR_INVALID_PARAMS, "attachment exceeds 25 MB limit");
             }
             let decoded = match B64.decode(p.data_base64.trim()) {
                 Ok(b) => b,
@@ -1643,8 +1641,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             match attachments::delete_uploaded_attachment(&state.uploads_dir, &p.upload_id) {
                 Ok(deleted) => RpcResponse::ok(
                     id,
-                    serde_json::to_value(AttachmentDeleteResult { deleted })
-                        .unwrap_or(Value::Null),
+                    serde_json::to_value(AttachmentDeleteResult { deleted }).unwrap_or(Value::Null),
                 ),
                 Err(e) => RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             }
@@ -1676,7 +1673,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 offset: p.offset,
             };
             match state.store.list_attachments(query).await {
-                Ok(items) => RpcResponse::ok(id, serde_json::to_value(items).unwrap_or(Value::Null)),
+                Ok(items) => {
+                    RpcResponse::ok(id, serde_json::to_value(items).unwrap_or(Value::Null))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -1717,7 +1716,11 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             match build_backend(&cfg, secret) {
                 Ok(backend) => {
                     let primary_res = backend
-                        .fetch_attachment(&detail.summary.folder_path, detail.summary.uid, &p.part_id)
+                        .fetch_attachment(
+                            &detail.summary.folder_path,
+                            detail.summary.uid,
+                            &p.part_id,
+                        )
                         .await;
                     let final_res = match primary_res {
                         Ok(ok) => Ok(ok),
@@ -1728,7 +1731,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                                 .as_deref()
                                 .is_some_and(|s| !s.trim().is_empty()) =>
                         {
-                            let msg_id_hdr = detail.summary.message_id_header.as_deref().unwrap_or("");
+                            let msg_id_hdr =
+                                detail.summary.message_id_header.as_deref().unwrap_or("");
                             let folders = state
                                 .store
                                 .list_folders(Some(detail.summary.account_id.clone()))
@@ -1860,7 +1864,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 }
             }
 
-            let msg_id = MessageId::new(format!("{}:{}:{}", draft.account_id, drafts_folder, uid.0));
+            let msg_id =
+                MessageId::new(format!("{}:{}:{}", draft.account_id, drafts_folder, uid.0));
             if let Some(old_uid) = draft.replace_uid
                 && old_uid != uid
             {
@@ -2173,7 +2178,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     emit_counts(state).await;
                     RpcResponse::ok(
                         id,
-                        serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
+                        serde_json::to_value(SenderPrefResult { preference })
+                            .unwrap_or(Value::Null),
                     )
                 }
                 Err(e) => map_store_err(&id, e),
@@ -2194,7 +2200,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                     emit_counts(state).await;
                     RpcResponse::ok(
                         id,
-                        serde_json::to_value(SenderPrefResult { preference }).unwrap_or(Value::Null),
+                        serde_json::to_value(SenderPrefResult { preference })
+                            .unwrap_or(Value::Null),
                     )
                 }
                 Err(e) => map_store_err(&id, e),
@@ -2345,12 +2352,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
             match state
                 .store
-                .batch_set_message_labels(
-                    p.message_ids,
-                    p.add_label_ids,
-                    p.remove_label_ids,
-                    now,
-                )
+                .batch_set_message_labels(p.message_ids, p.add_label_ids, p.remove_label_ids, now)
                 .await
             {
                 Ok(count) => {
@@ -2375,10 +2377,7 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             {
                 Ok(muted) => {
                     emit_counts(state).await;
-                    RpcResponse::ok(
-                        id,
-                        json!({ "thread_id": p.thread_id, "muted": muted }),
-                    )
+                    RpcResponse::ok(id, json!({ "thread_id": p.thread_id, "muted": muted }))
                 }
                 Err(e) => map_store_err(&id, e),
             }
@@ -2409,7 +2408,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 Err(e) => map_store_err(&id, e),
             }
         }
-        "subscriptions.unsubscribe" => handle_subscriptions_unsubscribe(state, &id, req.params).await,
+        "subscriptions.unsubscribe" => {
+            handle_subscriptions_unsubscribe(state, &id, req.params).await
+        }
         "subscriptions.archive_sender" => {
             handle_subscriptions_archive_sender(state, &id, req.params).await
         }
@@ -2626,7 +2627,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                         } else {
                             let derived_state = match acct.state {
                                 plume_core::AccountSyncState::Syncing => SyncHealthState::Syncing,
-                                plume_core::AccountSyncState::Reconnecting => SyncHealthState::Backoff,
+                                plume_core::AccountSyncState::Reconnecting => {
+                                    SyncHealthState::Backoff
+                                }
                                 plume_core::AccountSyncState::Error => SyncHealthState::Error,
                                 plume_core::AccountSyncState::Disabled => SyncHealthState::Disabled,
                                 plume_core::AccountSyncState::Connected
@@ -2823,7 +2826,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 .compute_storage_breakdown(Some(db_path), Some(cache_dir))
                 .await
             {
-                Ok(stats) => RpcResponse::ok(id, serde_json::to_value(stats).unwrap_or(Value::Null)),
+                Ok(stats) => {
+                    RpcResponse::ok(id, serde_json::to_value(stats).unwrap_or(Value::Null))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }
@@ -2872,7 +2877,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
                 reclaimed_attachment_bytes,
                 cleared_ai_entries,
                 reclaimed_ai_bytes,
-                total_reclaimed_bytes: reclaimed_attachment_bytes.saturating_add(reclaimed_ai_bytes),
+                total_reclaimed_bytes: reclaimed_attachment_bytes
+                    .saturating_add(reclaimed_ai_bytes),
             };
             RpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
         }
@@ -3126,7 +3132,10 @@ async fn handle_ai_summarize_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3235,7 +3244,10 @@ async fn handle_ai_summarize_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3360,7 +3372,10 @@ async fn handle_ai_draft_reply_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3486,7 +3501,10 @@ async fn handle_ai_draft_reply_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3613,7 +3631,10 @@ async fn handle_ai_polish_text_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3669,8 +3690,13 @@ async fn handle_ai_polish_text_stream(
     if state.config.demo_mode {
         let is_cjk = is_cjk_output(None, &p.subject, &p.body);
         let style_key = p.style.trim().to_ascii_lowercase();
-        let (demo_subject, demo_body) =
-            demo_polished_draft(&p.subject, &p.body, &style_key, should_polish_subject, is_cjk);
+        let (demo_subject, demo_body) = demo_polished_draft(
+            &p.subject,
+            &p.body,
+            &style_key,
+            should_polish_subject,
+            is_cjk,
+        );
         let stream_payload = if should_polish_subject && !demo_subject.trim().is_empty() {
             format!("SUBJECT: {demo_subject}\n---\n{demo_body}")
         } else {
@@ -3709,7 +3735,10 @@ async fn handle_ai_polish_text_stream(
             }
             let still_active = {
                 let mut guard = st_bg.active_ai_streams.lock().await;
-                if guard.get(&sid_bg).is_some_and(|entry| entry.run_id == run_id) {
+                if guard
+                    .get(&sid_bg)
+                    .is_some_and(|entry| entry.run_id == run_id)
+                {
                     guard.remove(&sid_bg);
                     true
                 } else {
@@ -3770,7 +3799,9 @@ fn demo_polished_draft(
         } else {
             match style {
                 "professional" => format!("【时间确认】{trimmed_subj}"),
-                "concise" => trimmed_subj.replace("关于", "").replace("的时间确认", "时间确认"),
+                "concise" => trimmed_subj
+                    .replace("关于", "")
+                    .replace("的时间确认", "时间确认"),
                 "polite" => format!("烦请确认：{trimmed_subj}"),
                 _ => trimmed_subj.to_owned(),
             }
@@ -3815,11 +3846,7 @@ fn demo_polished_draft(
     }
 }
 
-async fn handle_ai_cancel_stream(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_ai_cancel_stream(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: AiCancelStreamParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -4528,15 +4555,12 @@ pub async fn resolve_account_secret(
     if let Some(oauth) = &cfg.oauth {
         let provider = plume_oauth::OAuthProviderConfig::by_name(&oauth.provider)
             .map_err(|e| e.to_string())?;
-        let client_secret = oauth
-            .client_secret_key
-            .as_ref()
-            .and_then(|k| {
-                state
-                    .vault
-                    .resolve(&SecretSource::Vault { key_id: k.clone() })
-                    .ok()
-            });
+        let client_secret = oauth.client_secret_key.as_ref().and_then(|k| {
+            state
+                .vault
+                .resolve(&SecretSource::Vault { key_id: k.clone() })
+                .ok()
+        });
         let token = plume_oauth::refresh_if_needed(
             &provider,
             &oauth.client_id,
@@ -4694,8 +4718,7 @@ pub(crate) async fn sync_folder_with_backend(
             m.list_unsubscribe.as_deref(),
             m.list_unsubscribe_post.as_deref(),
         );
-        let has_list_unsubscribe =
-            unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
+        let has_list_unsubscribe = unsub_info.https_url.is_some() || unsub_info.mailto.is_some();
 
         let mut candidate_summary =
             if is_inbox && !is_initial_sync && !effective_is_read && !existed_before {
@@ -4926,9 +4949,7 @@ pub(crate) async fn sync_folder_with_backend(
             }
         }
 
-        if !suppress_new_message
-            && let Some(summary) = candidate_summary
-        {
+        if !suppress_new_message && let Some(summary) = candidate_summary {
             new_inbox_summaries.push(summary);
         }
 
@@ -5510,7 +5531,11 @@ async fn handle_subscriptions_unsubscribe(
 
     if let Some(mid) = p.message_id.clone()
         && let Ok(summary) = state.store.get_message_summary(mid).await
-        && summary.from.address.trim().eq_ignore_ascii_case(&sender_addr)
+        && summary
+            .from
+            .address
+            .trim()
+            .eq_ignore_ascii_case(&sender_addr)
     {
         requested_msg_account = Some((summary.id.clone(), summary.account_id.clone()));
         unsub_url = summary.unsubscribe_url;
@@ -5530,42 +5555,37 @@ async fn handle_subscriptions_unsubscribe(
         one_click = sub.unsubscribe_one_click;
     }
 
-    let (status, target_url, target_mailto) = if one_click
-        && let Some(raw_url) = unsub_url.as_deref()
-    {
-        let validated = match plume_core::unsubscribe::validate_public_https_url(raw_url) {
-            Ok(v) => v,
-            Err(e) => {
-                return RpcResponse::err(
-                    id,
-                    ERR_INVALID_PARAMS,
-                    format!("blocked unsafe unsubscribe URL: {e}"),
-                );
+    let (status, target_url, target_mailto) =
+        if one_click && let Some(raw_url) = unsub_url.as_deref() {
+            let validated = match plume_core::unsubscribe::validate_public_https_url(raw_url) {
+                Ok(v) => v,
+                Err(e) => {
+                    return RpcResponse::err(
+                        id,
+                        ERR_INVALID_PARAMS,
+                        format!("blocked unsafe unsubscribe URL: {e}"),
+                    );
+                }
+            };
+            if !state.config.demo_mode
+                && let Err(e) = perform_ssrf_safe_rfc8058_post(&validated).await
+            {
+                return RpcResponse::err(id, ERR_INTERNAL, e);
             }
-        };
-        if !state.config.demo_mode
-            && let Err(e) = perform_ssrf_safe_rfc8058_post(&validated).await
+            ("unsubscribed_one_click".to_owned(), Some(validated), None)
+        } else if let Some(raw_url) = unsub_url.as_deref()
+            && let Ok(validated) = plume_core::unsubscribe::validate_public_https_url(raw_url)
         {
-            return RpcResponse::err(id, ERR_INTERNAL, e);
-        }
-        (
-            "unsubscribed_one_click".to_owned(),
-            Some(validated),
-            None,
-        )
-    } else if let Some(raw_url) = unsub_url.as_deref()
-        && let Ok(validated) = plume_core::unsubscribe::validate_public_https_url(raw_url)
-    {
-        ("open_url".to_owned(), Some(validated), None)
-    } else if let Some(mailto) = unsub_mailto
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        ("open_mailto".to_owned(), None, Some(mailto.to_owned()))
-    } else {
-        ("muted_locally".to_owned(), None, None)
-    };
+            ("open_url".to_owned(), Some(validated), None)
+        } else if let Some(mailto) = unsub_mailto
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            ("open_mailto".to_owned(), None, Some(mailto.to_owned()))
+        } else {
+            ("muted_locally".to_owned(), None, None)
+        };
 
     let also_route_promotions = status == "muted_locally";
     if let Err(e) = state
@@ -5598,9 +5618,7 @@ async fn handle_subscriptions_unsubscribe(
         }
     }
 
-    if !emitted_update
-        && let Some((mid, aid)) = requested_msg_account
-    {
+    if !emitted_update && let Some((mid, aid)) = requested_msg_account {
         let _ = state.events_tx.send(DaemonEvent::MessageUpdated {
             message_id: mid,
             account_id: aid,
@@ -5672,11 +5690,7 @@ pub async fn emit_counts(state: &Arc<DaemonState>) {
     }
 }
 
-async fn handle_rules_upsert(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_rules_upsert(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let mut p: RuleUpsertParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -5704,11 +5718,7 @@ async fn handle_rules_upsert(
     }
 }
 
-async fn handle_rules_delete(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_rules_delete(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: RuleDeleteParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -5723,11 +5733,7 @@ async fn handle_rules_delete(
     }
 }
 
-async fn handle_rules_preview(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_rules_preview(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let mut p: RulePreviewParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -5822,11 +5828,7 @@ async fn propagate_rule_actions_remote(
     }
 }
 
-async fn handle_rules_run(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_rules_run(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: RuleRunParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -5837,11 +5839,7 @@ async fn handle_rules_run(
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
-    match state
-        .store
-        .apply_mail_rule_to_existing(rule_id, now)
-        .await
-    {
+    match state.store.apply_mail_rule_to_existing(rule_id, now).await {
         Ok(run_res) => {
             propagate_rule_actions_remote(state, &run_res.affected_messages).await;
 
@@ -5879,8 +5877,25 @@ fn extract_ascii_email_or_domain(prompt: &str) -> (Option<String>, Option<String
         c.is_whitespace()
             || matches!(
                 c,
-                ',' | ';' | ':' | '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | '，' | '。'
-                    | '、' | '「' | '」' | '『' | '』' | '（' | '）'
+                ',' | ';'
+                    | ':'
+                    | '"'
+                    | '\''
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '<'
+                    | '>'
+                    | '，'
+                    | '。'
+                    | '、'
+                    | '「'
+                    | '」'
+                    | '『'
+                    | '』'
+                    | '（'
+                    | '）'
             )
     }) {
         let token = raw.trim_matches(|c: char| c == '.' || c == '/' || c == '?');
@@ -5906,9 +5921,9 @@ fn extract_ascii_email_or_domain(prompt: &str) -> (Option<String>, Option<String
             let parts: Vec<&str> = token.split('.').collect();
             if parts.len() >= 2
                 && parts.iter().all(|p| !p.is_empty())
-                && parts
-                    .last()
-                    .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()))
+                && parts.last().is_some_and(|tld| {
+                    tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic())
+                })
             {
                 domain_found = Some(token.to_ascii_lowercase());
             }
@@ -6047,7 +6062,11 @@ fn demo_parse_mail_rule(
     let primary_is_action = is_category_action_target(&lower, &primary_terms);
     let updates_is_action = is_category_action_target(&lower, &updates_terms);
 
-    if !promo_is_action && promo_terms.iter().any(|t| lower.contains(t) || trimmed.contains(t)) {
+    if !promo_is_action
+        && promo_terms
+            .iter()
+            .any(|t| lower.contains(t) || trimmed.contains(t))
+    {
         conditions.push(RuleCondition {
             field: RuleConditionField::Category,
             op: RuleConditionOp::Is,
@@ -6191,11 +6210,7 @@ fn demo_parse_mail_rule(
     (rule, explanation)
 }
 
-async fn handle_ai_parse_rule(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_ai_parse_rule(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: AiParseRuleParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -6281,7 +6296,10 @@ async fn handle_ai_parse_rule(
     )
 }
 
-pub(crate) fn resolve_matching_account_ids(configs: &[AccountConfig], filter: &str) -> Vec<AccountId> {
+pub(crate) fn resolve_matching_account_ids(
+    configs: &[AccountConfig],
+    filter: &str,
+) -> Vec<AccountId> {
     let needle = filter.trim();
     if needle.is_empty() {
         return Vec::new();
@@ -6383,9 +6401,10 @@ pub(crate) fn summary_matches_structured_query(
 
     for req_label in &query.labels {
         let needle = req_label.to_lowercase();
-        let matched = summary.labels.iter().any(|lbl| {
-            lbl.name.to_lowercase() == needle || lbl.id.to_lowercase() == needle
-        });
+        let matched = summary
+            .labels
+            .iter()
+            .any(|lbl| lbl.name.to_lowercase() == needle || lbl.id.to_lowercase() == needle);
         if !matched {
             return false;
         }
@@ -6501,11 +6520,11 @@ fn has_local_account_cue(lower: &str, pos: usize, len: usize) -> bool {
             return true;
         }
     }
-    for post in ["account", "mailbox", "inbox", "里", "中", "账号", "账户", "邮箱"] {
+    for post in [
+        "account", "mailbox", "inbox", "里", "中", "账号", "账户", "邮箱",
+    ] {
         if let Some(rest) = after.strip_prefix(post)
-            && (!post.is_ascii()
-                || rest.is_empty()
-                || !rest.as_bytes()[0].is_ascii_alphanumeric())
+            && (!post.is_ascii() || rest.is_empty() || !rest.as_bytes()[0].is_ascii_alphanumeric())
         {
             return true;
         }
@@ -6515,8 +6534,26 @@ fn has_local_account_cue(lower: &str, pos: usize, len: usize) -> bool {
 
 fn extract_sender_after_from_en(trimmed: &str, lower: &str) -> Option<String> {
     let stop_words = [
-        "last", "this", "yesterday", "today", "with", "in", "about", "on", "before", "after",
-        "and", "or", "the", "my", "all", "emails", "email", "mail", "mails", "messages",
+        "last",
+        "this",
+        "yesterday",
+        "today",
+        "with",
+        "in",
+        "about",
+        "on",
+        "before",
+        "after",
+        "and",
+        "or",
+        "the",
+        "my",
+        "all",
+        "emails",
+        "email",
+        "mail",
+        "mails",
+        "messages",
     ];
     let mut start = 0;
     while let Some(rel) = lower[start..].find("from ") {
@@ -6541,9 +6578,33 @@ fn extract_sender_after_from_en(trimmed: &str, lower: &str) -> Option<String> {
 
 fn extract_recipient_after_to_en(trimmed: &str, lower: &str) -> Option<String> {
     let stop_words = [
-        "read", "reply", "check", "do", "be", "the", "my", "a", "an", "this", "that", "all",
-        "find", "show", "get", "me", "last", "yesterday", "today", "with", "in", "about", "emails",
-        "email", "mail", "mails", "messages",
+        "read",
+        "reply",
+        "check",
+        "do",
+        "be",
+        "the",
+        "my",
+        "a",
+        "an",
+        "this",
+        "that",
+        "all",
+        "find",
+        "show",
+        "get",
+        "me",
+        "last",
+        "yesterday",
+        "today",
+        "with",
+        "in",
+        "about",
+        "emails",
+        "email",
+        "mail",
+        "mails",
+        "messages",
     ];
     for prefix in ["sent to ", "to "] {
         let mut start = 0;
@@ -6570,10 +6631,40 @@ fn extract_recipient_after_to_en(trimmed: &str, lower: &str) -> Option<String> {
 
 fn trim_zh_entity_tail(raw: &str) -> String {
     let stop_markers = [
-        "的", "发来", "发送", "发给", "寄给", "未读", "已读", "星标", "标星", "加星", "带附件",
-        "有附件", "含附件", "附件", "邮件", "合同", "发票", "账单", "验证码", "上周", "今天",
-        "昨天", "本月", "上个月", "促销", "推广", "广告", "订阅", "简报", "主要", "更新", "动态",
-        "里", "中",
+        "的",
+        "发来",
+        "发送",
+        "发给",
+        "寄给",
+        "未读",
+        "已读",
+        "星标",
+        "标星",
+        "加星",
+        "带附件",
+        "有附件",
+        "含附件",
+        "附件",
+        "邮件",
+        "合同",
+        "发票",
+        "账单",
+        "验证码",
+        "上周",
+        "今天",
+        "昨天",
+        "本月",
+        "上个月",
+        "促销",
+        "推广",
+        "广告",
+        "订阅",
+        "简报",
+        "主要",
+        "更新",
+        "动态",
+        "里",
+        "中",
     ];
     let trimmed = raw
         .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '：' | '"' | '\''))
@@ -6597,7 +6688,8 @@ fn trim_zh_entity_tail(raw: &str) -> String {
     // Otherwise slice up to the earliest punctuation/whitespace or ZH stop marker.
     let mut end = trimmed.len();
     for (idx, ch) in trimmed.char_indices() {
-        if ch.is_whitespace() || matches!(ch, ',' | ';' | '，' | '。' | '、' | '?' | '!' | ')' | '）')
+        if ch.is_whitespace()
+            || matches!(ch, ',' | ';' | '，' | '。' | '、' | '?' | '!' | ')' | '）')
         {
             end = end.min(idx);
             break;
@@ -6695,24 +6787,133 @@ fn extract_leftover_keywords(
 
     // Remove known ZH filter/connector phrases.
     for zh_phrase in [
-        "最近一周", "过去一周", "最近30天", "近30天", "最近7天", "近7天", "上个月", "上周", "本月",
-        "今天", "昨天", "未读", "已读", "星标", "标星", "加星", "带附件", "有附件", "含附件",
-        "附件", "促销", "推广", "广告", "订阅", "简报", "资讯", "主要", "聚焦", "动态", "更新",
-        "发来的", "发来", "发送给", "发给", "寄给", "来自", "收件人为", "收件人", "账号", "账户",
-        "邮箱", "邮件", "信息", "消息", "里面", "里的", "关于", "有关", "包含", "帮我", "查找",
-        "搜索", "列出", "所有", "全部", "里", "中", "的",
+        "最近一周",
+        "过去一周",
+        "最近30天",
+        "近30天",
+        "最近7天",
+        "近7天",
+        "上个月",
+        "上周",
+        "本月",
+        "今天",
+        "昨天",
+        "未读",
+        "已读",
+        "星标",
+        "标星",
+        "加星",
+        "带附件",
+        "有附件",
+        "含附件",
+        "附件",
+        "促销",
+        "推广",
+        "广告",
+        "订阅",
+        "简报",
+        "资讯",
+        "主要",
+        "聚焦",
+        "动态",
+        "更新",
+        "发来的",
+        "发来",
+        "发送给",
+        "发给",
+        "寄给",
+        "来自",
+        "收件人为",
+        "收件人",
+        "账号",
+        "账户",
+        "邮箱",
+        "邮件",
+        "信息",
+        "消息",
+        "里面",
+        "里的",
+        "关于",
+        "有关",
+        "包含",
+        "帮我",
+        "查找",
+        "搜索",
+        "列出",
+        "所有",
+        "全部",
+        "里",
+        "中",
+        "的",
     ] {
         residual = residual.replace(zh_phrase, " ");
     }
 
     let en_stopwords = [
-        "unread", "read", "starred", "flagged", "attachment", "attachments", "attached",
-        "promotion", "promotions", "promo", "ads", "newsletter", "newsletters", "primary",
-        "updates", "update", "today", "yesterday", "account", "mailbox", "inbox", "sent", "from",
-        "to", "with", "without", "in", "on", "at", "of", "for", "about", "regarding", "mentioning",
-        "containing", "by", "my", "the", "a", "an", "all", "any", "and", "or", "is", "are", "be",
-        "has", "have", "emails", "email", "mail", "mails", "messages", "message", "files", "file",
-        "please", "show", "find", "search", "list", "get", "me",
+        "unread",
+        "read",
+        "starred",
+        "flagged",
+        "attachment",
+        "attachments",
+        "attached",
+        "promotion",
+        "promotions",
+        "promo",
+        "ads",
+        "newsletter",
+        "newsletters",
+        "primary",
+        "updates",
+        "update",
+        "today",
+        "yesterday",
+        "account",
+        "mailbox",
+        "inbox",
+        "sent",
+        "from",
+        "to",
+        "with",
+        "without",
+        "in",
+        "on",
+        "at",
+        "of",
+        "for",
+        "about",
+        "regarding",
+        "mentioning",
+        "containing",
+        "by",
+        "my",
+        "the",
+        "a",
+        "an",
+        "all",
+        "any",
+        "and",
+        "or",
+        "is",
+        "are",
+        "be",
+        "has",
+        "have",
+        "emails",
+        "email",
+        "mail",
+        "mails",
+        "messages",
+        "message",
+        "files",
+        "file",
+        "please",
+        "show",
+        "find",
+        "search",
+        "list",
+        "get",
+        "me",
     ];
 
     let mut out = Vec::new();
@@ -6896,8 +7097,8 @@ fn demo_parse_search_query(
     }
 
     // 7. Recipient hints (`to <email/name>` or `发给 <email/name>`)
-    if let Some(recipient) = extract_recipient_zh(trimmed)
-        .or_else(|| extract_recipient_after_to_en(trimmed, &lower))
+    if let Some(recipient) =
+        extract_recipient_zh(trimmed).or_else(|| extract_recipient_after_to_en(trimmed, &lower))
         && matched_account_email.as_deref() != Some(recipient.to_ascii_lowercase().as_str())
     {
         consumed_entities.push(recipient.clone());
@@ -6906,12 +7107,8 @@ fn demo_parse_search_query(
 
     // 8. Sender hints
     let (email_opt, domain_opt) = extract_ascii_email_or_domain(trimmed);
-    let already_recipient = |candidate: &str| {
-        parsed
-            .to
-            .iter()
-            .any(|t| t.eq_ignore_ascii_case(candidate))
-    };
+    let already_recipient =
+        |candidate: &str| parsed.to.iter().any(|t| t.eq_ignore_ascii_case(candidate));
     if let Some(email) = email_opt {
         if matched_account_email.as_deref() != Some(email.as_str()) && !already_recipient(&email) {
             consumed_entities.push(email.clone());
@@ -6998,7 +7195,14 @@ fn demo_parse_search_query(
         });
     }
     if parsed.has_attachment == Some(true) {
-        parts.push(if is_cjk { "含附件" } else { "with attachments" }.to_owned());
+        parts.push(
+            if is_cjk {
+                "含附件"
+            } else {
+                "with attachments"
+            }
+            .to_owned(),
+        );
     }
     match parsed.is_read {
         Some(false) => parts.push(if is_cjk { "未读" } else { "unread" }.to_owned()),
@@ -7070,11 +7274,7 @@ fn demo_parse_search_query(
     }
 }
 
-async fn handle_ai_parse_search(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_ai_parse_search(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: AiParseSearchParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -7092,9 +7292,7 @@ async fn handle_ai_parse_search(
         .unwrap_or_else(current_utc_date_string);
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.locale.as_deref());
+    let output_lang = settings.ai.resolved_output_language(p.locale.as_deref());
 
     let account_hints: Vec<(String, String, String)> = state
         .store
@@ -7138,8 +7336,7 @@ async fn handle_ai_parse_search(
     RpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
 }
 
-const AI_NOT_CONFIGURED_MSG: &str =
-    "AI_NOT_CONFIGURED: AI Assistant is disabled. Enable and configure an AI provider in Settings -> AI.";
+const AI_NOT_CONFIGURED_MSG: &str = "AI_NOT_CONFIGURED: AI Assistant is disabled. Enable and configure an AI provider in Settings -> AI.";
 
 fn build_briefing_cache_key(
     settings: &plume_core::AppSettings,
@@ -7191,7 +7388,10 @@ fn build_briefing_cache_key(
         hash ^= b'\n' as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    let lang = locale.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("auto");
+    let lang = locale
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto");
     format!("ai.daily_briefing:{lang}:{window_hours}:{backend_fp}:{hash:016x}")
 }
 
@@ -7205,23 +7405,8 @@ fn is_bill_or_delivery_candidate(c: &RagEmailCandidate) -> bool {
     )
     .to_ascii_lowercase();
     const KEYWORDS: &[&str] = &[
-        "invoice",
-        "receipt",
-        "billing",
-        "quote",
-        "payment",
-        "stripe",
-        "cloudops",
-        "shipping",
-        "delivery",
-        "shipment",
-        "order",
-        "账单",
-        "发票",
-        "收据",
-        "报价",
-        "快递",
-        "物流",
+        "invoice", "receipt", "billing", "quote", "payment", "stripe", "cloudops", "shipping",
+        "delivery", "shipment", "order", "账单", "发票", "收据", "报价", "快递", "物流",
     ];
     KEYWORDS.iter().any(|kw| haystack.contains(kw))
 }
@@ -7278,7 +7463,10 @@ fn build_demo_daily_briefing(
             } else if is_zh {
                 format!("{} 正在等待回复：{}", c.sender_name, short_snippet)
             } else {
-                format!("{} is waiting for a reply: {}", c.sender_name, short_snippet)
+                format!(
+                    "{} is waiting for a reply: {}",
+                    c.sender_name, short_snippet
+                )
             };
             urgent_items.push(BriefingItem {
                 message_id: c.message_id.clone(),
@@ -7456,9 +7644,7 @@ async fn handle_ai_daily_briefing(
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.locale.as_deref());
+    let output_lang = settings.ai.resolved_output_language(p.locale.as_deref());
 
     if !settings.ai.is_configured() && !state.config.demo_mode {
         return RpcResponse::err(id, ERR_INVALID_PARAMS, AI_NOT_CONFIGURED_MSG);
@@ -7529,7 +7715,9 @@ fn build_demo_ask_inbox(
 ) -> AiAskInboxResult {
     let is_zh = match locale.map(str::trim).filter(|s| !s.is_empty()) {
         Some(l) => l.to_ascii_lowercase().starts_with("zh"),
-        None => question.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+        None => question
+            .chars()
+            .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
     };
 
     if candidates.is_empty() {
@@ -7635,11 +7823,7 @@ fn build_demo_ask_inbox(
     }
 }
 
-async fn handle_ai_ask_inbox(
-    state: &Arc<DaemonState>,
-    id: &str,
-    params: Value,
-) -> RpcResponse {
+async fn handle_ai_ask_inbox(state: &Arc<DaemonState>, id: &str, params: Value) -> RpcResponse {
     let p: AiAskInboxParams = match parse_params(params) {
         Ok(v) => v,
         Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
@@ -7650,9 +7834,7 @@ async fn handle_ai_ask_inbox(
     }
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.locale.as_deref());
+    let output_lang = settings.ai.resolved_output_language(p.locale.as_deref());
 
     if !settings.ai.is_configured() && !state.config.demo_mode {
         return RpcResponse::err(id, ERR_INVALID_PARAMS, AI_NOT_CONFIGURED_MSG);
@@ -7736,8 +7918,7 @@ async fn handle_demo_simulate_incoming(
         }
     };
 
-    static NEXT_DEMO_SIM_UID: std::sync::atomic::AtomicU32 =
-        std::sync::atomic::AtomicU32::new(1);
+    static NEXT_DEMO_SIM_UID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let seq = NEXT_DEMO_SIM_UID.fetch_add(1, Ordering::Relaxed);
@@ -7909,19 +8090,17 @@ async fn handle_demo_simulate_incoming(
     }
 
     if let Some(code) = otp_code.clone() {
-        let _ = state
-            .events_tx
-            .send(DaemonEvent::VerificationCodeDetected {
-                record: plume_core::OtpRecord {
-                    message_id: msg_id.clone(),
-                    account_id: account_id.clone(),
-                    code,
-                    service: otp_service,
-                    from,
-                    subject: p.subject,
-                    date_ts: now,
-                },
-            });
+        let _ = state.events_tx.send(DaemonEvent::VerificationCodeDetected {
+            record: plume_core::OtpRecord {
+                message_id: msg_id.clone(),
+                account_id: account_id.clone(),
+                code,
+                service: otp_service,
+                from,
+                subject: p.subject,
+                date_ts: now,
+            },
+        });
     }
 
     if !suppress_new_message {
@@ -8178,7 +8357,11 @@ async fn sync_labels_to_remote_best_effort(
         std::collections::HashMap::new();
 
     for target in targets {
-        let Ok(updated) = state.store.get_message_summary(target.message_id.clone()).await else {
+        let Ok(updated) = state
+            .store
+            .get_message_summary(target.message_id.clone())
+            .await
+        else {
             continue;
         };
         let current_names: Vec<String> = updated.labels.into_iter().map(|l| l.name).collect();
@@ -8426,12 +8609,7 @@ async fn replay_offline_mutation_batch(
                 let fail_now = time::OffsetDateTime::now_utc().unix_timestamp();
                 if let Err(store_err) = state
                     .store
-                    .reschedule_offline_mutation(
-                        claimed.id.clone(),
-                        err,
-                        fail_now,
-                        expected_ts,
-                    )
+                    .reschedule_offline_mutation(claimed.id.clone(), err, fail_now, expected_ts)
                     .await
                 {
                     tracing::warn!(
@@ -8538,7 +8716,8 @@ mod offline_queue_tests {
         let (state, dir) = build_state(true).await;
 
         // 1. Demo mode pre-seeds 2 items (1 pending, 1 failed)
-        let list_resp = dispatch_rpc(&state, RpcRequest::new("offline_queue.list", json!({}))).await;
+        let list_resp =
+            dispatch_rpc(&state, RpcRequest::new("offline_queue.list", json!({}))).await;
         assert!(list_resp.error.is_none());
         let snap: OfflineQueueSnapshot = serde_json::from_value(list_resp.result.unwrap()).unwrap();
         assert_eq!(snap.total_count, 2);
@@ -8555,7 +8734,10 @@ mod offline_queue_tests {
             .clone();
         let retry_pending = dispatch_rpc(
             &state,
-            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": pending_id })),
+            RpcRequest::new(
+                "offline_queue.retry_now",
+                json!({ "mutation_id": pending_id }),
+            ),
         )
         .await;
         assert!(retry_pending.error.is_none());
@@ -8568,7 +8750,10 @@ mod offline_queue_tests {
         let failed_id = after_pending.items[0].id.clone();
         let retry_failed = dispatch_rpc(
             &state,
-            RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": failed_id })),
+            RpcRequest::new(
+                "offline_queue.retry_now",
+                json!({ "mutation_id": failed_id }),
+            ),
         )
         .await;
         assert!(retry_failed.error.is_none());
@@ -8661,7 +8846,9 @@ mod offline_queue_tests {
             RpcRequest::new("offline_queue.retry_now", json!({ "mutation_id": 12345 })),
         )
         .await;
-        let err = bad_resp.error.expect("invalid params must return RPC error");
+        let err = bad_resp
+            .error
+            .expect("invalid params must return RPC error");
         assert_eq!(err.code, ERR_INVALID_PARAMS);
 
         // Queue state must be untouched after invalid params error.
@@ -8888,7 +9075,8 @@ mod offline_queue_tests {
 
         // 1. Hold offline_queue_lock and launch overflow replay: it must wait on the lock
         let lock_guard = state.offline_queue_lock.lock().await;
-        let handle = spawn_overflow_offline_mutation_replay(Arc::clone(&state), overflow_items.clone());
+        let handle =
+            spawn_overflow_offline_mutation_replay(Arc::clone(&state), overflow_items.clone());
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         let snap_while_locked = state.store.list_offline_mutations().await.unwrap();
@@ -9001,7 +9189,12 @@ mod offline_queue_tests {
         let seeded: Vec<plume_core::DomainTrustPolicy> =
             serde_json::from_value(list_resp.result.unwrap()).unwrap();
         assert!(seeded.len() >= 3);
-        assert!(seeded.iter().any(|p| p.domain == "stripe.com" && p.level == plume_core::DomainTrustLevel::Trusted));
+        assert!(
+            seeded
+                .iter()
+                .any(|p| p.domain == "stripe.com"
+                    && p.level == plume_core::DomainTrustLevel::Trusted)
+        );
 
         let stats_resp = dispatch_rpc(
             &state,
@@ -9063,7 +9256,10 @@ mod offline_queue_tests {
                 detail.security.applied_policy,
                 Some(plume_core::DomainTrustLevel::Blocked)
             );
-            assert_eq!(detail.security.risk_level, plume_core::SecurityRiskLevel::High);
+            assert_eq!(
+                detail.security.risk_level,
+                plume_core::SecurityRiskLevel::High
+            );
         }
 
         // 4. Delete policy via RPC
@@ -9089,7 +9285,9 @@ mod serialization_tests {
         where
             S: serde::Serializer,
         {
-            Err(serde::ser::Error::custom("intentional serialization failure"))
+            Err(serde::ser::Error::custom(
+                "intentional serialization failure",
+            ))
         }
     }
 
@@ -9103,7 +9301,11 @@ mod serialization_tests {
         assert!(err.result.is_none());
         let rpc_err = err.error.expect("failing Serialize must produce RpcError");
         assert_eq!(rpc_err.code, ERR_INTERNAL);
-        assert!(rpc_err.message.contains("intentional serialization failure"));
+        assert!(
+            rpc_err
+                .message
+                .contains("intentional serialization failure")
+        );
     }
 }
 

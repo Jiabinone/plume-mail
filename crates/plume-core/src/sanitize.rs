@@ -26,8 +26,10 @@ static IMG_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static IMG_SRC_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\bsrc\s*=\s*(?:"\s*((?:https?:)?//[^"]+?)\s*"|'\s*((?:https?:)?//[^']+?)\s*')"#)
-        .expect("valid img src attr regex")
+    Regex::new(
+        r#"(?i)\bsrc\s*=\s*(?:"\s*((?:https?:)?//[^"]+?)\s*"|'\s*((?:https?:)?//[^']+?)\s*')"#,
+    )
+    .expect("valid img src attr regex")
 });
 
 static ATTR_WIDTH_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -191,8 +193,8 @@ pub fn sanitize_email_html(raw_html: &str, allow_remote: bool) -> SanitizedHtml 
             hosts.insert(h.clone());
         }
 
-        let is_tracker = has_tracking_pixel_dimensions(full_tag)
-            || parsed.as_ref().is_some_and(is_tracker_url);
+        let is_tracker =
+            has_tracking_pixel_dimensions(full_tag) || parsed.as_ref().is_some_and(is_tracker_url);
         if is_tracker {
             blocked_tracker_count += 1;
             if let Some(h) = host {
@@ -278,8 +280,14 @@ mod tests {
         assert!(out.tracker_hosts.contains(&"cdn.example.com".to_owned()));
         assert!(out.tracker_hosts.contains(&"images.company.com".to_owned()));
         assert!(out.tracker_hosts.contains(&"mail.partner.io".to_owned()));
-        assert!(out.tracker_hosts.contains(&"u123.ct.sendgrid.net".to_owned()));
-        assert!(out.tracker_hosts.contains(&"pixel.analytics.example".to_owned()));
+        assert!(
+            out.tracker_hosts
+                .contains(&"u123.ct.sendgrid.net".to_owned())
+        );
+        assert!(
+            out.tracker_hosts
+                .contains(&"pixel.analytics.example".to_owned())
+        );
     }
 
     #[test]
@@ -322,7 +330,10 @@ mod tests {
         assert!(out.html.contains(r#"href="https://example.com/ok""#));
         assert!(out.html.contains(r#"href="mailto:support@example.com""#));
         assert!(out.html.contains(r#"src="cid:inline-logo""#));
-        assert!(out.html.contains(r#"src="data:image/png;base64,iVBORw0KGgo=""#));
+        assert!(
+            out.html
+                .contains(r#"src="data:image/png;base64,iVBORw0KGgo=""#)
+        );
     }
 
     #[test]
@@ -348,12 +359,14 @@ mod tests {
         assert!(out.tracker_hosts.contains(&"beacon.evil.com".to_owned()));
         assert!(!out.html.contains(r#" src=" https://track.evil.com"#));
         assert!(!out.html.contains(r#" src="https://pixel.evil.com"#));
-        assert!(out
-            .html
-            .contains(r#"data-plume-blocked-src="https://track.evil.com/pixel.gif""#));
-        assert!(out
-            .html
-            .contains(r#"data-plume-blocked-src="https://pixel.evil.com/open.gif""#));
+        assert!(
+            out.html
+                .contains(r#"data-plume-blocked-src="https://track.evil.com/pixel.gif""#)
+        );
+        assert!(
+            out.html
+                .contains(r#"data-plume-blocked-src="https://pixel.evil.com/open.gif""#)
+        );
         assert!(!out.html.contains("//beacon.evil.com"));
     }
 }

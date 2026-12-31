@@ -168,7 +168,10 @@ fn eml_dir_export_prevents_path_traversal_and_inspect_verifies_manifest() {
     let dir = std::env::temp_dir().join(format!("plume-eml-test-{}", uuid::Uuid::new_v4()));
     let out_dir = dir.join("export");
 
-    assert_eq!(sanitize_filename_component("../../etc/passwd", 64), "etc_passwd");
+    assert_eq!(
+        sanitize_filename_component("../../etc/passwd", 64),
+        "etc_passwd"
+    );
     assert_eq!(sanitize_filename_component("...", 64), "message");
 
     let msg1 = sample_message(
@@ -219,7 +222,11 @@ fn eml_dir_export_prevents_path_traversal_and_inspect_verifies_manifest() {
     let single_inspect = inspect_archive(&single_path).unwrap();
     assert_eq!(single_inspect.kind, "eml_file");
     assert_eq!(single_inspect.message_count, 1);
-    assert!(single_inspect.valid, "warnings: {:?}", single_inspect.warnings);
+    assert!(
+        single_inspect.valid,
+        "warnings: {:?}",
+        single_inspect.warnings
+    );
 
     // Tamper with one EML file and verify manifest checksum mismatch is flagged
     std::fs::write(&single_path, b"From: a@example.com\r\nSubject: Tampered\r\nDate: Wed, 30 Dec 2026 12:00:00 +0000\r\n\r\nhi").unwrap();
@@ -253,9 +260,24 @@ fn inspect_archive_reports_malformed_mbox_warnings() {
     assert!(!report.valid);
     assert_eq!(report.message_count, 1);
     assert!(report.warnings.iter().any(|w| w.contains("From ")));
-    assert!(report.warnings.iter().any(|w| w.contains("missing From header")));
-    assert!(report.warnings.iter().any(|w| w.contains("missing Subject header")));
-    assert!(report.warnings.iter().any(|w| w.contains("missing Date header")));
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("missing From header"))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("missing Subject header"))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("missing Date header"))
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -361,8 +383,13 @@ fn backup_bundle_verifies_sha256_rejects_tamper_and_excludes_credentials() {
     assert!(round_trip.verify().is_ok());
 
     let mut tampered = round_trip.clone();
-    tampered.trusted_senders.push("evil@attacker.com".to_owned());
-    assert!(tampered.verify().is_err(), "tampered payload must fail verify");
+    tampered
+        .trusted_senders
+        .push("evil@attacker.com".to_owned());
+    assert!(
+        tampered.verify().is_err(),
+        "tampered payload must fail verify"
+    );
 
     let mut bad_version = round_trip;
     bad_version.schema_version = 99;
@@ -582,7 +609,9 @@ async fn mock_rpc_backup_and_restore_dry_run_and_idempotent_apply() {
 
     // 4. Tamper backup file and confirm restore rejects BEFORE any RPC calls
     let mut tampered = bundle.clone();
-    tampered.trusted_senders.push("intruder@evil.com".to_owned());
+    tampered
+        .trusted_senders
+        .push("intruder@evil.com".to_owned());
     std::fs::write(&backup_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
     recorded_methods.lock().await.clear();
     let code = run_cli(base_args(CliCommand::Restore {
@@ -716,7 +745,14 @@ async fn live_demo_daemon_smoke_test_export_inspect_backup_restore() {
     assert_eq!(code, 0);
     let bundle_bytes = std::fs::read(&backup_path).unwrap();
     let bundle_str = String::from_utf8(bundle_bytes).unwrap();
-    for forbidden in ["password", "secret", "oauth", "token", "vault", "master.key"] {
+    for forbidden in [
+        "password",
+        "secret",
+        "oauth",
+        "token",
+        "vault",
+        "master.key",
+    ] {
         assert!(
             !bundle_str.contains(forbidden),
             "demo backup must not expose '{forbidden}'"
@@ -789,17 +825,26 @@ fn inspect_eml_dir_flags_tampered_manifest_sha_count_mismatch_and_unindexed_file
     let inspect = inspect_archive(&out_dir).unwrap();
     assert!(!inspect.valid);
     assert!(
-        inspect.warnings.iter().any(|w| w.contains("manifest sha256 mismatch")),
+        inspect
+            .warnings
+            .iter()
+            .any(|w| w.contains("manifest sha256 mismatch")),
         "expected manifest sha256 mismatch warning, got {:?}",
         inspect.warnings
     );
     assert!(
-        inspect.warnings.iter().any(|w| w.contains("manifest message_count")),
+        inspect
+            .warnings
+            .iter()
+            .any(|w| w.contains("manifest message_count")),
         "expected manifest message_count mismatch warning, got {:?}",
         inspect.warnings
     );
     assert!(
-        inspect.warnings.iter().any(|w| w.contains("unindexed .eml file '9999_extra.eml'")),
+        inspect
+            .warnings
+            .iter()
+            .any(|w| w.contains("unindexed .eml file '9999_extra.eml'")),
         "expected unindexed .eml warning, got {:?}",
         inspect.warnings
     );

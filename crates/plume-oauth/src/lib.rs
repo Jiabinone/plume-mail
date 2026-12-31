@@ -328,7 +328,8 @@ pub async fn accept_loopback_code(
             .map_err(|e| CoreError::Auth(format!("invalid callback url: {e}")))?;
 
         if url.path() == "/favicon.ico" {
-            let not_found = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let not_found =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let _ = sock.write_all(not_found.as_bytes()).await;
             let _ = sock.shutdown().await;
             continue;
@@ -348,9 +349,8 @@ pub async fn accept_loopback_code(
             }
         }
 
-        let ok_html = err_code.is_none()
-            && code.is_some()
-            && state.as_deref() == Some(expected_state);
+        let ok_html =
+            err_code.is_none() && code.is_some() && state.as_deref() == Some(expected_state);
         let response_body = if ok_html {
             "<!doctype html><html><head><meta charset='utf-8'><meta name='color-scheme' content='light dark'><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:48px;text-align:center}h2{margin-bottom:8px}p{opacity:.7}</style></head><body><h2>Plume Mail authorization complete</h2><p>You may close this tab and return to Plume Mail.</p></body></html>"
         } else {
@@ -375,16 +375,20 @@ pub async fn accept_loopback_code(
         if state.as_deref() != Some(expected_state) {
             return Err(CoreError::Auth("oauth state mismatch".to_owned()));
         }
-        return code.ok_or_else(|| {
-            CoreError::Auth("oauth callback missing code parameter".to_owned())
-        });
+        return code
+            .ok_or_else(|| CoreError::Auth("oauth callback missing code parameter".to_owned()));
     }
 }
 
 /// Captures a single OAuth2 redirect callback on a loopback listener (e.g. `127.0.0.1:8765`).
 pub async fn capture_loopback_code(listen_addr: &str, expected_state: &str) -> Result<String> {
     let listener = TcpListener::bind(listen_addr).await?;
-    accept_loopback_code(listener, expected_state, std::time::Duration::from_secs(180)).await
+    accept_loopback_code(
+        listener,
+        expected_state,
+        std::time::Duration::from_secs(180),
+    )
+    .await
 }
 
 pub fn build_http_client(proxy: Option<&str>) -> Result<reqwest::Client> {
@@ -465,8 +469,12 @@ mod tests {
     async fn loopback_listener_rejects_state_mismatch_with_failure_html() {
         let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
         let server = tokio::spawn(async move {
-            accept_loopback_code(listener, "expected-state-123", std::time::Duration::from_secs(5))
-                .await
+            accept_loopback_code(
+                listener,
+                "expected-state-123",
+                std::time::Duration::from_secs(5),
+            )
+            .await
         });
 
         let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -546,8 +554,12 @@ mod tests {
     async fn loopback_listener_times_out_silent_client_read() {
         let (listener, port) = bind_loopback_listener(Some(0)).await.unwrap();
         let server = tokio::spawn(async move {
-            accept_loopback_code(listener, "state-timeout", std::time::Duration::from_millis(150))
-                .await
+            accept_loopback_code(
+                listener,
+                "state-timeout",
+                std::time::Duration::from_millis(150),
+            )
+            .await
         });
 
         // Connect and hold socket open without writing any bytes

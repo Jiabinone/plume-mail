@@ -204,22 +204,16 @@ mod tests {
 
     #[test]
     fn cache_prune_request_validate_rejects_contradictory_flags() {
-        let conflicting_ai: CachePruneRequest = serde_json::from_str(
-            r#"{"ai_cache_only": true, "include_ai_cache": false}"#,
-        )
-        .unwrap();
+        let conflicting_ai: CachePruneRequest =
+            serde_json::from_str(r#"{"ai_cache_only": true, "include_ai_cache": false}"#).unwrap();
         assert!(conflicting_ai.validate().is_err());
 
-        let conflicting_days: CachePruneRequest = serde_json::from_str(
-            r#"{"ai_cache_only": true, "older_than_days": 30}"#,
-        )
-        .unwrap();
+        let conflicting_days: CachePruneRequest =
+            serde_json::from_str(r#"{"ai_cache_only": true, "older_than_days": 30}"#).unwrap();
         assert!(conflicting_days.validate().is_err());
 
-        let ai_only_with_true: CachePruneRequest = serde_json::from_str(
-            r#"{"ai_cache_only": true, "include_ai_cache": true}"#,
-        )
-        .unwrap();
+        let ai_only_with_true: CachePruneRequest =
+            serde_json::from_str(r#"{"ai_cache_only": true, "include_ai_cache": true}"#).unwrap();
         assert!(ai_only_with_true.validate().is_ok());
 
         let ai_only_false_with_days: CachePruneRequest = serde_json::from_str(

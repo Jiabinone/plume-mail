@@ -224,8 +224,9 @@ async fn run_account_worker(
             _ => break,
         };
 
-        let use_idle =
-            cfg.protocol == AccountProtocol::ImapSmtp && settings.imap_idle_enabled && idle_supported;
+        let use_idle = cfg.protocol == AccountProtocol::ImapSmtp
+            && settings.imap_idle_enabled
+            && idle_supported;
 
         if use_idle {
             let secret = match rpc::resolve_account_secret(&state, &cfg).await {

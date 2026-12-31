@@ -492,16 +492,10 @@ impl MailSender for JmapBackend {
                 obj.insert("bcc".to_owned(), serde_json::Value::Array(bcc_arr));
             }
             if let Some(in_reply_to) = &req.in_reply_to {
-                obj.insert(
-                    "inReplyTo".to_owned(),
-                    serde_json::json!([in_reply_to]),
-                );
+                obj.insert("inReplyTo".to_owned(), serde_json::json!([in_reply_to]));
             }
             if !req.references.is_empty() {
-                obj.insert(
-                    "references".to_owned(),
-                    serde_json::json!(req.references),
-                );
+                obj.insert("references".to_owned(), serde_json::json!(req.references));
             }
             if let Some(html) = &req.html_body {
                 body_values.insert("2".to_owned(), serde_json::json!({ "value": html }));
@@ -558,9 +552,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    async fn read_http_request(
-        sock: &mut tokio::net::TcpStream,
-    ) -> (String, String, Vec<u8>) {
+    async fn read_http_request(sock: &mut tokio::net::TcpStream) -> (String, String, Vec<u8>) {
         let mut req_buf = Vec::new();
         let mut chunk = [0u8; 4096];
         loop {
@@ -593,10 +585,8 @@ mod tests {
 
     #[tokio::test]
     async fn send_message_uploads_blobs_and_includes_cc_bcc_threading_and_attachments() {
-        let tmp_path = std::env::temp_dir().join(format!(
-            "plume-jmap-att-{}.pdf",
-            std::process::id()
-        ));
+        let tmp_path =
+            std::env::temp_dir().join(format!("plume-jmap-att-{}.pdf", std::process::id()));
         let att_bytes = b"%PDF-1.7\njmap-blob-payload";
         std::fs::write(&tmp_path, att_bytes).unwrap();
 
@@ -682,8 +672,14 @@ mod tests {
             account_id: AccountId::new("fastmail"),
             idempotency_key: "k-jmap-1".to_owned(),
             to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
-            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
-            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            cc: vec![EmailAddress::new(
+                Some("Carol".to_owned()),
+                "carol@example.com",
+            )],
+            bcc: vec![EmailAddress::new(
+                Some("Audit".to_owned()),
+                "audit@example.com",
+            )],
             subject: "JMAP Specs".to_owned(),
             text_body: "Attached specs.".to_owned(),
             html_body: None,
@@ -710,13 +706,15 @@ mod tests {
         assert_eq!(*uploaded_blob.lock().await, att_bytes);
         assert_eq!(*uploaded_ct.lock().await, "application/pdf");
 
-        let api_json: serde_json::Value =
-            serde_json::from_str(&api_payload.lock().await).unwrap();
+        let api_json: serde_json::Value = serde_json::from_str(&api_payload.lock().await).unwrap();
         let draft = &api_json["methodCalls"][0][1]["create"]["draft1"];
         assert_eq!(draft["to"][0]["email"], "bob@example.com");
         assert_eq!(draft["cc"][0]["email"], "carol@example.com");
         assert_eq!(draft["bcc"][0]["email"], "audit@example.com");
-        assert_eq!(draft["inReplyTo"], serde_json::json!(["<parent-1@example.com>"]));
+        assert_eq!(
+            draft["inReplyTo"],
+            serde_json::json!(["<parent-1@example.com>"])
+        );
         assert_eq!(
             draft["references"],
             serde_json::json!(["<root-0@example.com>", "<parent-1@example.com>"])
@@ -732,10 +730,8 @@ mod tests {
 
     #[tokio::test]
     async fn send_message_with_attachments_fails_cleanly_when_session_lacks_upload_url() {
-        let tmp_path = std::env::temp_dir().join(format!(
-            "plume-jmap-nourl-{}.txt",
-            std::process::id()
-        ));
+        let tmp_path =
+            std::env::temp_dir().join(format!("plume-jmap-nourl-{}.txt", std::process::id()));
         std::fs::write(&tmp_path, b"hello").unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -904,8 +900,7 @@ mod tests {
             .unwrap();
         server.await.unwrap();
 
-        let req_json: serde_json::Value =
-            serde_json::from_str(&api_payload.lock().await).unwrap();
+        let req_json: serde_json::Value = serde_json::from_str(&api_payload.lock().await).unwrap();
         let props = req_json["methodCalls"][1][1]["properties"]
             .as_array()
             .expect("Email/get properties");
@@ -958,8 +953,11 @@ mod tests {
             "https://api.fastmail.com/jmap/session"
         );
         assert!(
-            JmapBackend::new(sample_jmap_account(Some("   "), None), SecretValue::new("tok"))
-                .is_ok()
+            JmapBackend::new(
+                sample_jmap_account(Some("   "), None),
+                SecretValue::new("tok")
+            )
+            .is_ok()
         );
         assert!(
             JmapBackend::new(
@@ -979,8 +977,14 @@ mod tests {
             matches!(err, CoreError::Proxy(_)),
             "expected CoreError::Proxy, got: {err:?}"
         );
-        assert_eq!(JMAP_HTTP_CONNECT_TIMEOUT, std::time::Duration::from_secs(15));
-        assert_eq!(JMAP_HTTP_REQUEST_TIMEOUT, std::time::Duration::from_secs(30));
+        assert_eq!(
+            JMAP_HTTP_CONNECT_TIMEOUT,
+            std::time::Duration::from_secs(15)
+        );
+        assert_eq!(
+            JMAP_HTTP_REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(30)
+        );
     }
 
     #[tokio::test]

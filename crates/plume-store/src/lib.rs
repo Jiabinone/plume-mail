@@ -372,7 +372,14 @@ impl Store {
         now_ts: i64,
     ) -> StoreResult<MessageSummary> {
         self.exec(move |conn| {
-            ops::set_message_category(conn, &message_id, category, &source, apply_to_sender, now_ts)
+            ops::set_message_category(
+                conn,
+                &message_id,
+                category,
+                &source,
+                apply_to_sender,
+                now_ts,
+            )
         })
         .await
     }

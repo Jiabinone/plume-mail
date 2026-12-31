@@ -213,7 +213,13 @@ fn format_message_id(detail: &MessageDetail) -> String {
         .id
         .as_str()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let id_token = if id_token.is_empty() {
         "msg".to_owned()
@@ -259,7 +265,10 @@ fn choose_boundary(detail: &MessageDetail, text: &str, html: &str) -> String {
 /// Synthesizes a standards-compliant RFC 5322 `.eml` representation from a `MessageDetail`.
 pub fn synthesize_eml(detail: &MessageDetail) -> String {
     let mut out = String::new();
-    out.push_str(&format!("From: {}\r\n", format_mailbox(&detail.summary.from)));
+    out.push_str(&format!(
+        "From: {}\r\n",
+        format_mailbox(&detail.summary.from)
+    ));
     if !detail.summary.to.is_empty() {
         out.push_str(&format!(
             "To: {}\r\n",
@@ -445,7 +454,10 @@ pub fn export_mbox_file(details: &[MessageDetail], output: &Path) -> Result<Expo
 }
 
 /// Exports messages into individual RFC 5322 `.eml` files in `output_dir` alongside `manifest.json`.
-pub fn export_eml_dir(details: &[MessageDetail], output_dir: &Path) -> Result<ExportReport, String> {
+pub fn export_eml_dir(
+    details: &[MessageDetail],
+    output_dir: &Path,
+) -> Result<ExportReport, String> {
     std::fs::create_dir_all(output_dir)
         .map_err(|e| format!("create output dir {}: {e}", output_dir.display()))?;
 
@@ -523,8 +535,8 @@ fn compute_manifest_entries_sha(entries: &[ExportedMessageEntry]) -> String {
 
 /// Inspects a local `.mbox` file, `.eml` file, or `.eml` directory without a running daemon.
 pub fn inspect_archive(path: &Path) -> Result<ArchiveInspectionReport, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("cannot access {}: {e}", path.display()))?;
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("cannot access {}: {e}", path.display()))?;
     if meta.is_dir() {
         inspect_eml_dir(path)
     } else if path
@@ -549,7 +561,12 @@ struct InspectAccumulator {
 }
 
 impl InspectAccumulator {
-    fn record_headers(&mut self, label: &str, headers: &BTreeMap<String, String>, has_blank_sep: bool) {
+    fn record_headers(
+        &mut self,
+        label: &str,
+        headers: &BTreeMap<String, String>,
+        has_blank_sep: bool,
+    ) {
         self.message_count += 1;
 
         if !has_blank_sep {
@@ -569,8 +586,7 @@ impl InspectAccumulator {
                 }
             }
             _ => {
-                self.warnings
-                    .push(format!("{label}: missing From header"));
+                self.warnings.push(format!("{label}: missing From header"));
             }
         }
 
@@ -591,8 +607,7 @@ impl InspectAccumulator {
                 }
             }
             _ => {
-                self.warnings
-                    .push(format!("{label}: missing Date header"));
+                self.warnings.push(format!("{label}: missing Date header"));
             }
         }
     }
@@ -619,7 +634,11 @@ impl InspectAccumulator {
             .into_iter()
             .map(|(address, count)| SenderCount { address, count })
             .collect();
-        top_senders.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.address.cmp(&b.address)));
+        top_senders.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| a.address.cmp(&b.address))
+        });
         top_senders.truncate(10);
 
         let valid = self.warnings.is_empty() && self.message_count > 0;
@@ -692,9 +711,8 @@ fn inspect_mbox_file(path: &Path) -> Result<ArchiveInspectionReport, String> {
         if !in_message {
             if !trimmed.is_empty() && !saw_non_from_before_first {
                 saw_non_from_before_first = true;
-                acc.warnings.push(
-                    "missing RFC 4155 'From ' separator before initial content".to_owned(),
-                );
+                acc.warnings
+                    .push("missing RFC 4155 'From ' separator before initial content".to_owned());
             }
             continue;
         }
@@ -836,8 +854,9 @@ fn parse_eml_bytes_into(label: &str, bytes: &[u8], acc: &mut InspectAccumulator)
     for (idx, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim_end_matches('\r');
         if idx == 0 && is_mbox_from_separator(line) {
-            acc.warnings
-                .push(format!("{label}: unexpected MBOX 'From ' line in .eml file"));
+            acc.warnings.push(format!(
+                "{label}: unexpected MBOX 'From ' line in .eml file"
+            ));
             continue;
         }
         if line.is_empty() {
@@ -905,7 +924,8 @@ fn decode_rfc2047(raw: &str) -> String {
         };
         let token = &after_start[..end];
         let mut parts = token.splitn(3, '?');
-        if let (Some(charset), Some(enc), Some(payload)) = (parts.next(), parts.next(), parts.next())
+        if let (Some(charset), Some(enc), Some(payload)) =
+            (parts.next(), parts.next(), parts.next())
             && charset.eq_ignore_ascii_case("utf-8")
         {
             if enc.eq_ignore_ascii_case("b")

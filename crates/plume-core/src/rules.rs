@@ -288,11 +288,7 @@ fn validate_folder_path(raw: &str) -> std::result::Result<(), String> {
     if trimmed.chars().any(|c| c == '\0' || c.is_control()) {
         return Err("move_to_folder path must not contain control characters".to_owned());
     }
-    if trimmed.contains('\\')
-        || trimmed
-            .split('/')
-            .any(|segment| segment == "..")
-    {
+    if trimmed.contains('\\') || trimmed.split('/').any(|segment| segment == "..") {
         return Err("move_to_folder path must not contain path traversal segments".to_owned());
     }
     Ok(())
@@ -462,8 +458,7 @@ pub fn validate_rule(rule: &MailRule) -> std::result::Result<(), String> {
             RuleActionKind::MarkRead | RuleActionKind::Star | RuleActionKind::Archive => {}
             RuleActionKind::MoveToFolder => {
                 let raw = action.value.as_deref().unwrap_or("");
-                validate_folder_path(raw)
-                    .map_err(|e| format!("action #{}: {e}", idx + 1))?;
+                validate_folder_path(raw).map_err(|e| format!("action #{}: {e}", idx + 1))?;
             }
             RuleActionKind::SetCategory => {
                 let raw = action.value.as_deref().unwrap_or("");
@@ -506,9 +501,7 @@ fn match_text_slice(haystacks: &[&str], op: RuleConditionOp, raw_value: &str) ->
         return false;
     }
     match op {
-        RuleConditionOp::Contains => haystacks
-            .iter()
-            .any(|h| h.to_lowercase().contains(&needle)),
+        RuleConditionOp::Contains => haystacks.iter().any(|h| h.to_lowercase().contains(&needle)),
         RuleConditionOp::NotContains => haystacks
             .iter()
             .all(|h| !h.to_lowercase().contains(&needle)),
@@ -740,7 +733,10 @@ mod tests {
                 op: RuleConditionOp::Equals,
                 value: bad.to_owned(),
             }];
-            assert!(validate_rule(&r).is_err(), "expected err for domain {bad:?}");
+            assert!(
+                validate_rule(&r).is_err(),
+                "expected err for domain {bad:?}"
+            );
         }
         for ok in ["@stripe.com", ".stripe.com", "mail.stripe.com"] {
             let mut r = valid_rule();
@@ -769,7 +765,13 @@ mod tests {
         }
 
         // MoveToFolder rejects missing/blank/traversal/control chars
-        for bad in [None, Some(""), Some("   "), Some("../Trash"), Some("A/..\0")] {
+        for bad in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("../Trash"),
+            Some("A/..\0"),
+        ] {
             let mut r = valid_rule();
             r.actions = vec![RuleAction {
                 kind: RuleActionKind::MoveToFolder,
@@ -874,10 +876,7 @@ mod tests {
 
     #[test]
     fn evaluate_rule_handles_all_any_modes_fields_and_operators() {
-        let to = vec![
-            "finance@acme.io".to_owned(),
-            "alice@example.com".to_owned(),
-        ];
+        let to = vec!["finance@acme.io".to_owned(), "alice@example.com".to_owned()];
         let input = sample_input(&to);
 
         // MatchMode::All with multiple conditions across fields

@@ -493,9 +493,10 @@ fn validate_single_email(raw: &str) -> Option<String> {
     if cleaned.is_empty() {
         return None;
     }
-    if cleaned.chars().any(|c| {
-        c.is_whitespace() || c.is_control() || matches!(c, ',' | ';' | '?' | '<' | '>')
-    }) {
+    if cleaned
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, ',' | ';' | '?' | '<' | '>'))
+    {
         return None;
     }
     let (local, domain) = cleaned.split_once('@')?;
@@ -574,13 +575,12 @@ impl VEventBuilder {
             }
         });
 
-        let end_ts = end_parsed
-            .as_ref()
-            .map(|p| p.epoch_secs)
-            .or_else(|| match (start_ts, self.duration_secs) {
+        let end_ts = end_parsed.as_ref().map(|p| p.epoch_secs).or_else(|| {
+            match (start_ts, self.duration_secs) {
                 (Some(s), Some(dur)) if dur > 0 => Some(s.saturating_add(dur)),
                 _ => None,
-            });
+            }
+        });
 
         let timezone = self
             .start_tzid
@@ -625,11 +625,7 @@ impl VEventBuilder {
     }
 }
 
-fn parse_vcalendar_lines(
-    lines: &[String],
-    normalized_raw: &str,
-    out: &mut Vec<CalendarInvite>,
-) {
+fn parse_vcalendar_lines(lines: &[String], normalized_raw: &str, out: &mut Vec<CalendarInvite>) {
     let mut calendar_method: Option<String> = None;
     let mut calendar_tz: Option<String> = None;
     let mut component_stack: Vec<String> = Vec::new();
@@ -653,8 +649,11 @@ fn parse_vcalendar_lines(
             let comp = prop.value.trim().to_ascii_uppercase();
             if comp == "VEVENT"
                 && let Some(builder) = current_event.take()
-                && let Some(invite) =
-                    builder.build(calendar_method.as_deref(), calendar_tz.as_deref(), normalized_raw)
+                && let Some(invite) = builder.build(
+                    calendar_method.as_deref(),
+                    calendar_tz.as_deref(),
+                    normalized_raw,
+                )
             {
                 out.push(invite);
             }
@@ -808,8 +807,11 @@ fn parse_vcalendar_lines(
 
     // Flush a truncated VEVENT if EOF was reached before END:VEVENT.
     if let Some(builder) = current_event.take()
-        && let Some(invite) =
-            builder.build(calendar_method.as_deref(), calendar_tz.as_deref(), normalized_raw)
+        && let Some(invite) = builder.build(
+            calendar_method.as_deref(),
+            calendar_tz.as_deref(),
+            normalized_raw,
+        )
     {
         out.push(invite);
     }
@@ -1016,12 +1018,8 @@ fn known_tz_offset_secs(tzid: &str, year: i32, month: u32, day: u32) -> Option<i
 
     match lower.as_str() {
         "utc" | "gmt" | "etc/utc" | "etc/gmt" | "z" => Some(0),
-        "asia/shanghai"
-        | "asia/chongqing"
-        | "asia/hong_kong"
-        | "asia/taipei"
-        | "asia/singapore"
-        | "cst" => Some(8 * 3600),
+        "asia/shanghai" | "asia/chongqing" | "asia/hong_kong" | "asia/taipei"
+        | "asia/singapore" | "cst" => Some(8 * 3600),
         "asia/tokyo" | "asia/seoul" | "jst" | "kst" => Some(9 * 3600),
         "asia/kolkata" | "asia/calcutta" | "ist" => Some(5 * 3600 + 1800),
         "asia/dubai" => Some(4 * 3600),
@@ -1336,7 +1334,9 @@ mod tests {
         );
         assert_eq!(
             ev.description.as_deref(),
-            Some("议程：\n1. 评审初稿\n2. 确认排期\\里程碑\n会议链接：https://vc.feishu.cn/j/884129300")
+            Some(
+                "议程：\n1. 评审初稿\n2. 确认排期\\里程碑\n会议链接：https://vc.feishu.cn/j/884129300"
+            )
         );
         assert_eq!(
             ev.conference_url.as_deref(),
@@ -1538,7 +1538,9 @@ Thanks!";
         assert!(reply.contains("UID:uid-123INJECTED:bad\r\n"));
         assert!(reply.contains("SUMMARY:Design Review\\, Q2\\; Draft\\nLine 2\r\n"));
         assert!(reply.contains("DTSTART;TZID=\"Asia/Shanghai\":20260515T140000\r\n"));
-        assert!(reply.contains("ATTENDEE;CN=\"Jiabin 'Feng'Test\";PARTSTAT=ACCEPTED:mailto:me@acme.devX-EVIL:1\r\n"));
+        assert!(reply.contains(
+            "ATTENDEE;CN=\"Jiabin 'Feng'Test\";PARTSTAT=ACCEPTED:mailto:me@acme.devX-EVIL:1\r\n"
+        ));
         assert!(reply.contains("COMMENT:Sounds good\\, see you there\\; thanks!\\nBest\r\n"));
 
         // Verify every line separator is strictly CRLF (no bare LF).
@@ -1553,10 +1555,7 @@ Thanks!";
             validate_http_url("https://zoom.us@evil-phish.example/j/123"),
             None
         );
-        assert_eq!(
-            validate_http_url("https://user:pass@zoom.us/j/123"),
-            None
-        );
+        assert_eq!(validate_http_url("https://user:pass@zoom.us/j/123"), None);
         assert_eq!(validate_http_url("https://:pass@zoom.us/j/123"), None);
 
         let phish_ics = "\
@@ -1669,7 +1668,10 @@ END:VCALENDAR";
             CalendarRsvpStatus::Tentative,
             None,
         );
-        assert!(reply.contains("DTSTART;TZID=\"Asia/ShanghaiVALUE=TEXTevilX-BAD1\":20260520T100000\r\n"));
+        assert!(
+            reply
+                .contains("DTSTART;TZID=\"Asia/ShanghaiVALUE=TEXTevilX-BAD1\":20260520T100000\r\n")
+        );
         assert!(!reply.contains("\r\nX-BAD:1"));
     }
 

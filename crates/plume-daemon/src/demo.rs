@@ -2,10 +2,10 @@ use crate::AccountSyncHealthTelemetry;
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
     AttachmentMeta, DomainTrustLevel, EmailAddress, FolderInfo, FolderPath, MailLabel, MailRule,
-    MessageFlagsUpdate, MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
-    OfflineMutationStatus, ReplyTemplate, RuleAction, RuleActionKind, RuleCondition,
-    RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch, SendRequest, SpecialUse,
-    SyncHealthReport, SyncHealthState,
+    MessageFlagsUpdate, MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS,
+    OfflineMutationPayload, OfflineMutationStatus, ReplyTemplate, RuleAction, RuleActionKind,
+    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, SavedSearch, SendRequest,
+    SpecialUse, SyncHealthReport, SyncHealthState,
 };
 use plume_store::{EnqueueOfflineMutationInput, Store, UpsertMessageInput};
 use std::collections::HashMap;
@@ -186,10 +186,7 @@ async fn seed_demo_reply_templates_if_empty(
     Ok(())
 }
 
-async fn seed_demo_labels_if_empty(
-    store: &Store,
-    now: i64,
-) -> Result<(), plume_store::StoreError> {
+async fn seed_demo_labels_if_empty(store: &Store, now: i64) -> Result<(), plume_store::StoreError> {
     if !store.list_labels().await?.is_empty() {
         return Ok(());
     }
@@ -1739,8 +1736,7 @@ fn build_minimal_zip(filename: &str, content: &[u8]) -> Vec<u8> {
 
 fn build_demo_invite_ics() -> Vec<u8> {
     let now_utc = time::OffsetDateTime::now_utc();
-    let shanghai_offset =
-        time::UtcOffset::from_hms(8, 0, 0).unwrap_or(time::UtcOffset::UTC);
+    let shanghai_offset = time::UtcOffset::from_hms(8, 0, 0).unwrap_or(time::UtcOffset::UTC);
     let tomorrow = (now_utc.to_offset(shanghai_offset) + time::Duration::days(1)).date();
     let y = tomorrow.year();
     let m = u8::from(tomorrow.month());
@@ -1843,9 +1839,7 @@ async fn seed_demo_offline_queue_if_empty(
         attempts: Some(2),
         max_attempts: Some(OFFLINE_MUTATION_MAX_ATTEMPTS),
         next_retry_ts: Some(now + 45),
-        last_error: Some(
-            "IMAP connection reset by peer (p99-imap.mail.me.com:993)".to_owned(),
-        ),
+        last_error: Some("IMAP connection reset by peer (p99-imap.mail.me.com:993)".to_owned()),
     };
     store
         .enqueue_offline_mutation(pending_archive, now - 120)
@@ -1901,7 +1895,7 @@ pub fn seed_demo_attachment_cache(attachment_cache_dir: &Path) {
         if std::fs::write(&path, payload).is_ok() {
             let mtime = std::time::UNIX_EPOCH
                 + std::time::Duration::from_secs(
-                    now_ts.saturating_sub(age_days * 86_400).max(0) as u64,
+                    now_ts.saturating_sub(age_days * 86_400).max(0) as u64
                 );
             if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
                 let _ = file.set_modified(mtime);
@@ -2038,10 +2032,7 @@ mod tests {
         seed_demo_security_policies_and_stats_if_empty(&store, now + 60)
             .await
             .expect("idempotent second seed");
-        assert_eq!(
-            store.list_domain_policies(None).await.unwrap().len(),
-            3
-        );
+        assert_eq!(store.list_domain_policies(None).await.unwrap().len(), 3);
     }
 
     #[tokio::test]

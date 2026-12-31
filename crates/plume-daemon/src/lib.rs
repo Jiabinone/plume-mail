@@ -311,7 +311,10 @@ pub async fn run_daemon(
             match st.store.backfill_mail_categories_if_needed().await {
                 Ok(updated) => {
                     if updated > 0 {
-                        tracing::info!(updated, "backfilled historical mail categories in background");
+                        tracing::info!(
+                            updated,
+                            "backfilled historical mail categories in background"
+                        );
                         changed += updated;
                     }
                 }
@@ -458,9 +461,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_cfg = serde_json::json!({
@@ -490,14 +493,20 @@ mod tests {
         // 2. accounts.get returns full IMAP/SMTP + proxy, but never leaks secret
         let get_resp = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("accounts.get", serde_json::json!({ "account_id": "gmail-main" })),
+            RpcRequest::new(
+                "accounts.get",
+                serde_json::json!({ "account_id": "gmail-main" }),
+            ),
         )
         .await;
         assert!(get_resp.error.is_none());
         let fetched = get_resp.result.unwrap();
         assert_eq!(fetched["proxy"], "socks5h://127.0.0.1:7890");
         assert_eq!(fetched["imap"]["host"], "imap.gmail.com");
-        assert!(fetched["secret"].is_null(), "accounts.get must strip secret");
+        assert!(
+            fetched["secret"].is_null(),
+            "accounts.get must strip secret"
+        );
 
         // 3. Update only proxy & color without sending secret_plaintext
         let mut updated_cfg = fetched.clone();
@@ -520,7 +529,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored.proxy.as_deref(), Some("http://127.0.0.1:8888"));
-        let secret_src = stored.secret.expect("existing vault secret must be preserved");
+        let secret_src = stored
+            .secret
+            .expect("existing vault secret must be preserved");
         let resolved = state.vault.resolve(&secret_src).unwrap();
         assert_eq!(resolved.expose(), "super-secret-app-pw");
 
@@ -561,9 +572,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let start_resp = rpc::dispatch_rpc(
@@ -644,9 +655,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("gmail-test");
@@ -755,7 +766,10 @@ mod tests {
 
         let archived_list = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "archive" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "archive" }),
+            ),
         )
         .await;
         let archived_arr = archived_list.result.unwrap();
@@ -765,7 +779,10 @@ mod tests {
         // 2. First delete soft-moves to "[Gmail]/Trash" and appears in SmartFolder::Trash
         let del1 = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.delete", serde_json::json!({ "message_id": "gmail-test:INBOX:102" })),
+            RpcRequest::new(
+                "messages.delete",
+                serde_json::json!({ "message_id": "gmail-test:INBOX:102" }),
+            ),
         )
         .await;
         assert!(del1.error.is_none());
@@ -773,7 +790,10 @@ mod tests {
 
         let trash_list = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "trash" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "trash" }),
+            ),
         )
         .await;
         let trash_arr = trash_list.result.unwrap();
@@ -783,13 +803,19 @@ mod tests {
         // 3. Second delete inside Trash permanently deletes the message
         let del2 = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.delete", serde_json::json!({ "message_id": "gmail-test:INBOX:102" })),
+            RpcRequest::new(
+                "messages.delete",
+                serde_json::json!({ "message_id": "gmail-test:INBOX:102" }),
+            ),
         )
         .await;
         assert!(del2.error.is_none());
         let trash_after = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "trash" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "trash" }),
+            ),
         )
         .await;
         assert_eq!(trash_after.result.unwrap().as_array().unwrap().len(), 0);
@@ -830,9 +856,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let key = "acc1:INBOX:42|ai|zh-Hans";
@@ -929,9 +955,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // Configure AI settings pointing at mock server
@@ -1073,9 +1099,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Missing sender returns { preference: null }
@@ -1108,7 +1134,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(upsert1.error.is_none(), "unexpected error: {:?}", upsert1.error);
+        assert!(
+            upsert1.error.is_none(),
+            "unexpected error: {:?}",
+            upsert1.error
+        );
         let p1 = upsert1.result.unwrap()["preference"].clone();
         assert_eq!(p1["sender_addr"], "news@example.com");
         assert_eq!(p1["auto_translate"], true);
@@ -1316,9 +1346,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let mut settings = state.store.get_settings().await.unwrap();
@@ -1361,7 +1391,9 @@ mod tests {
                 cc: Vec::new(),
                 date_ts: 1_735_276_800,
                 snippet: "Q4 budget is approved.".to_owned(),
-                text_body: "Q4 budget is approved. Please hire two engineers and launch beta in May.".to_owned(),
+                text_body:
+                    "Q4 budget is approved. Please hire two engineers and launch beta in May."
+                        .to_owned(),
                 html_body: None,
                 attachments: Vec::new(),
                 is_read: false,
@@ -1431,7 +1463,9 @@ mod tests {
                     completed_result = Some(result);
                     break;
                 }
-                DaemonEvent::AiStreamError { stream_id, error, .. } if stream_id == "sum-1" => {
+                DaemonEvent::AiStreamError {
+                    stream_id, error, ..
+                } if stream_id == "sum-1" => {
                     panic!("unexpected stream error: {error}");
                 }
                 _ => {}
@@ -1546,9 +1580,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let mut settings = state.store.get_settings().await.unwrap();
@@ -1736,9 +1770,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let msgs = state
@@ -1836,9 +1870,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Seed translation fields
@@ -1958,9 +1992,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let msgs = state
@@ -2065,9 +2099,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("work");
@@ -2141,7 +2175,10 @@ mod tests {
 
         let fu_list = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "follow_up" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "follow_up" }),
+            ),
         )
         .await;
         assert_eq!(fu_list.result.unwrap().as_array().unwrap().len(), 1);
@@ -2180,7 +2217,10 @@ mod tests {
 
         let fu_after = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "follow_up" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "follow_up" }),
+            ),
         )
         .await;
         assert_eq!(fu_after.result.unwrap().as_array().unwrap().len(), 0);
@@ -2196,7 +2236,10 @@ mod tests {
         .await;
         let dismiss_resp = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("followup.dismiss", serde_json::json!({ "message_id": "work:Sent:10" })),
+            RpcRequest::new(
+                "followup.dismiss",
+                serde_json::json!({ "message_id": "work:Sent:10" }),
+            ),
         )
         .await;
         assert!(dismiss_resp.error.is_none());
@@ -2238,9 +2281,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("qq-test");
@@ -2334,7 +2377,10 @@ mod tests {
         // 1. SmartFolder::Drafts and smart_folder_counts must EXCLUDE the ghost draft in Deleted Messages
         let drafts_before = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "drafts" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "drafts" }),
+            ),
         )
         .await;
         let ids_before: Vec<String> = drafts_before
@@ -2354,7 +2400,10 @@ mod tests {
         // 2. Deleting a draft via messages.delete permanently removes it (not soft-moved to Trash)
         let del_single = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.delete", serde_json::json!({ "message_id": "qq-test:Drafts:6" })),
+            RpcRequest::new(
+                "messages.delete",
+                serde_json::json!({ "message_id": "qq-test:Drafts:6" }),
+            ),
         )
         .await;
         assert!(del_single.error.is_none());
@@ -2386,7 +2435,10 @@ mod tests {
 
         let drafts_after = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "drafts" })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "drafts" }),
+            ),
         )
         .await;
         assert_eq!(drafts_after.result.unwrap().as_array().unwrap().len(), 0);
@@ -2473,9 +2525,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Empty body + include_subject=false -> ERR_INVALID_PARAMS
@@ -2657,9 +2709,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         let mut demo_rx = demo_state.events_tx.subscribe();
         let demo_start = rpc::dispatch_rpc(
@@ -2733,9 +2785,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("rem-evt");
@@ -2875,9 +2927,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
         demo::seed_demo_data(&state.store).await.unwrap();
         let mut settings = state.store.get_settings().await.unwrap();
@@ -2904,7 +2956,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(send_resp.error.is_none(), "send.enqueue failed: {:?}", send_resp.error);
+        assert!(
+            send_resp.error.is_none(),
+            "send.enqueue failed: {:?}",
+            send_resp.error
+        );
 
         // Execute one outbox tick in demo mode
         scheduler::process_outbox_tick(&state).await;
@@ -2918,7 +2974,10 @@ mod tests {
 
         let follow_ups = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("messages.list", serde_json::json!({ "smart_folder": "follow_up", "limit": 50 })),
+            RpcRequest::new(
+                "messages.list",
+                serde_json::json!({ "smart_folder": "follow_up", "limit": 50 }),
+            ),
         )
         .await
         .result
@@ -2971,9 +3030,9 @@ mod tests {
             started_at: Instant::now(),
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         demo::seed_demo_data(&state.store).await.unwrap();
@@ -2984,9 +3043,17 @@ mod tests {
             .result
             .unwrap();
         let promo_count = status["smart_counts"]["inbox_promotions"].as_u64().unwrap();
-        let news_count = status["smart_counts"]["inbox_newsletters"].as_u64().unwrap();
-        assert!(promo_count >= 2, "expected >=2 demo promotions, got {promo_count}");
-        assert!(news_count >= 1, "expected >=1 demo newsletters, got {news_count}");
+        let news_count = status["smart_counts"]["inbox_newsletters"]
+            .as_u64()
+            .unwrap();
+        assert!(
+            promo_count >= 2,
+            "expected >=2 demo promotions, got {promo_count}"
+        );
+        assert!(
+            news_count >= 1,
+            "expected >=1 demo newsletters, got {news_count}"
+        );
 
         // Focused filter returns only primary + updates (including OTPs and CI)
         let focused = rpc::dispatch_rpc(
@@ -3072,9 +3139,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("triage-acct");
@@ -3277,9 +3344,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Set default_category + auto_translate
@@ -3414,9 +3481,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("ai-cls");
@@ -3510,7 +3577,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(ok_resp.error.is_none(), "unexpected error: {:?}", ok_resp.error);
+        assert!(
+            ok_resp.error.is_none(),
+            "unexpected error: {:?}",
+            ok_resp.error
+        );
         let val = ok_resp.result.unwrap();
         assert_eq!(val["category"], "promotions");
         assert_eq!(val["reason"], "Cold B2B sales pitch offering a discount.");
@@ -3530,7 +3601,10 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(saw_updated, "expected MessageUpdated event after AI classify");
+        assert!(
+            saw_updated,
+            "expected MessageUpdated event after AI classify"
+        );
         assert!(saw_counts, "expected CountsUpdated event after AI classify");
 
         // 3. Demo mode (AI disabled) provides realistic bilingual classification & reason
@@ -3565,9 +3639,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let promo_msgs = demo_state
@@ -3598,13 +3672,19 @@ mod tests {
             ),
         )
         .await;
-        assert!(demo_zh.error.is_none(), "unexpected error: {:?}", demo_zh.error);
+        assert!(
+            demo_zh.error.is_none(),
+            "unexpected error: {:?}",
+            demo_zh.error
+        );
         let zh_val = demo_zh.result.unwrap();
         assert_eq!(zh_val["category"], "promotions");
         assert_eq!(zh_val["message"]["category_source"], "ai");
         let zh_reason = zh_val["reason"].as_str().unwrap();
         assert!(
-            zh_reason.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            zh_reason
+                .chars()
+                .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
             "expected Chinese demo reason, got: {zh_reason}"
         );
 
@@ -3625,7 +3705,9 @@ mod tests {
         let en_reason = en_val["reason"].as_str().unwrap();
         assert!(!en_reason.is_empty());
         assert!(
-            !en_reason.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            !en_reason
+                .chars()
+                .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
             "expected English demo reason, got: {en_reason}"
         );
 
@@ -3687,9 +3769,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("html-only");
@@ -3708,7 +3790,8 @@ mod tests {
         )
         .await;
 
-        let html_snippet = "Limited-time flash sale! Shop now with promo code SAVE40. Unsubscribe anytime.";
+        let html_snippet =
+            "Limited-time flash sale! Shop now with promo code SAVE40. Unsubscribe anytime.";
         state
             .store
             .upsert_message(plume_store::UpsertMessageInput {
@@ -3761,7 +3844,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(demo_resp.error.is_none(), "unexpected error: {:?}", demo_resp.error);
+        assert!(
+            demo_resp.error.is_none(),
+            "unexpected error: {:?}",
+            demo_resp.error
+        );
         assert_eq!(demo_resp.result.unwrap()["category"], "promotions");
 
         // 2. Enabled AI path: must pass snippet fallback in the prompt body to AiClient
@@ -3783,7 +3870,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(ai_resp.error.is_none(), "unexpected error: {:?}", ai_resp.error);
+        assert!(
+            ai_resp.error.is_none(),
+            "unexpected error: {:?}",
+            ai_resp.error
+        );
         let req_text = captured_req.lock().await.clone();
         assert!(
             req_text.contains("SAVE40"),
@@ -3826,9 +3917,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Mark sender unsubscribed
@@ -4001,9 +4092,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("ssrf-acct");
@@ -4131,9 +4222,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("sub-acct");
@@ -4356,7 +4447,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(pref4.unsubscribed_at_ts.is_some());
-        assert_eq!(pref4.default_category, Some(plume_core::MailCategory::Promotions));
+        assert_eq!(
+            pref4.default_category,
+            Some(plume_core::MailCategory::Promotions)
+        );
 
         // 6. subscriptions.archive_sender archives remaining messages from weblink@digest.example
         let arch = rpc::dispatch_rpc(
@@ -4429,9 +4523,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Empty store returns clean empty digest
@@ -4440,7 +4534,11 @@ mod tests {
             RpcRequest::new("ai.digest_subscriptions", serde_json::json!({})),
         )
         .await;
-        assert!(empty_resp.error.is_none(), "unexpected error: {:?}", empty_resp.error);
+        assert!(
+            empty_resp.error.is_none(),
+            "unexpected error: {:?}",
+            empty_resp.error
+        );
         let empty_v = empty_resp.result.unwrap();
         assert_eq!(empty_v["items"].as_array().unwrap().len(), 0);
         assert!(empty_v["generated_at_ts"].as_i64().unwrap() > 0);
@@ -4548,7 +4646,9 @@ mod tests {
             RpcRequest::new("ai.digest_subscriptions", serde_json::json!({})),
         )
         .await;
-        let err = disabled_resp.error.expect("expected error when AI disabled");
+        let err = disabled_resp
+            .error
+            .expect("expected error when AI disabled");
         assert_eq!(err.code, plume_protocol::ERR_INVALID_PARAMS);
 
         // 3. Enabled AI calls mock endpoint and returns structured digest
@@ -4567,7 +4667,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(ai_resp.error.is_none(), "unexpected error: {:?}", ai_resp.error);
+        assert!(
+            ai_resp.error.is_none(),
+            "unexpected error: {:?}",
+            ai_resp.error
+        );
         let ai_v = ai_resp.result.unwrap();
         assert_eq!(ai_v["headline"], "Top 2 Unread Subscriptions");
         let ai_items = ai_v["items"].as_array().unwrap();
@@ -4608,9 +4712,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let demo_zh = rpc::dispatch_rpc(
@@ -4621,15 +4725,24 @@ mod tests {
             ),
         )
         .await;
-        assert!(demo_zh.error.is_none(), "unexpected error: {:?}", demo_zh.error);
+        assert!(
+            demo_zh.error.is_none(),
+            "unexpected error: {:?}",
+            demo_zh.error
+        );
         let zh_v = demo_zh.result.unwrap();
         let zh_headline = zh_v["headline"].as_str().unwrap();
         assert!(
-            zh_headline.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+            zh_headline
+                .chars()
+                .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
             "expected Chinese demo headline, got: {zh_headline}"
         );
         let zh_items = zh_v["items"].as_array().unwrap();
-        assert!(!zh_items.is_empty(), "demo mode should have unread subscription items");
+        assert!(
+            !zh_items.is_empty(),
+            "demo mode should have unread subscription items"
+        );
         // Verify first message_id really exists in demo store
         let first_id = plume_core::MessageId::new(zh_items[0]["message_id"].as_str().unwrap());
         assert!(demo_state.store.get_message_summary(first_id).await.is_ok());
@@ -4647,7 +4760,9 @@ mod tests {
         let en_headline = en_v["headline"].as_str().unwrap();
         assert!(
             !en_headline.is_empty()
-                && !en_headline.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
+                && !en_headline
+                    .chars()
+                    .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)),
             "expected English demo headline, got: {en_headline}"
         );
 
@@ -4688,9 +4803,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let acct_id = plume_core::AccountId::new("sub-acct");
@@ -4879,7 +4994,10 @@ mod tests {
                 saw_counts_after_upsert = true;
             }
         }
-        assert!(saw_counts_after_upsert, "sender_prefs.upsert must emit CountsUpdated");
+        assert!(
+            saw_counts_after_upsert,
+            "sender_prefs.upsert must emit CountsUpdated"
+        );
 
         let del_resp = rpc::dispatch_rpc(
             &state,
@@ -4896,7 +5014,10 @@ mod tests {
                 saw_counts_after_delete = true;
             }
         }
-        assert!(saw_counts_after_delete, "sender_prefs.delete must emit CountsUpdated");
+        assert!(
+            saw_counts_after_delete,
+            "sender_prefs.delete must emit CountsUpdated"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4914,7 +5035,10 @@ mod tests {
         {
             let _dead_listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         }
-        assert!(sock.exists(), "stale socket file should exist before daemon starts");
+        assert!(
+            sock.exists(),
+            "stale socket file should exist before daemon starts"
+        );
 
         // Seed a DB without the one-time backfill marker
         {
@@ -5078,21 +5202,23 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // Demo seed sets a realistic signature on at least one account
-        let list_resp = rpc::dispatch_rpc(&state, RpcRequest::new("accounts.list", serde_json::json!({}))).await;
+        let list_resp = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.list", serde_json::json!({})),
+        )
+        .await;
         assert!(list_resp.error.is_none());
         let accounts = list_resp.result.unwrap();
         assert!(
-            accounts
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|a| a["signature"].as_str().is_some_and(|s| !s.trim().is_empty())),
+            accounts.as_array().unwrap().iter().any(|a| a["signature"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty())),
             "demo accounts should include at least one non-empty signature"
         );
 
@@ -5116,13 +5242,20 @@ mod tests {
 
         let get_resp = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("accounts.get", serde_json::json!({ "account_id": "sig-test" })),
+            RpcRequest::new(
+                "accounts.get",
+                serde_json::json!({ "account_id": "sig-test" }),
+            ),
         )
         .await;
         assert!(get_resp.error.is_none());
         assert_eq!(get_resp.result.unwrap()["signature"], "Cheers,\nTester");
 
-        let list2 = rpc::dispatch_rpc(&state, RpcRequest::new("accounts.list", serde_json::json!({}))).await;
+        let list2 = rpc::dispatch_rpc(
+            &state,
+            RpcRequest::new("accounts.list", serde_json::json!({})),
+        )
+        .await;
         let found = list2
             .result
             .unwrap()
@@ -5172,9 +5305,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Valid upload with traversal/control chars in filename gets sanitized
@@ -5191,7 +5324,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(up_resp.error.is_none(), "expected ok, got {:?}", up_resp.error);
+        assert!(
+            up_resp.error.is_none(),
+            "expected ok, got {:?}",
+            up_resp.error
+        );
         let up = up_resp.result.unwrap();
         let upload_id = up["upload_id"].as_str().unwrap().to_owned();
         assert_eq!(up["filename"], "report.pdf");
@@ -5216,7 +5353,10 @@ mod tests {
         )
         .await;
         assert!(big_resp.error.is_some());
-        assert_eq!(big_resp.error.unwrap().code, plume_protocol::ERR_INVALID_PARAMS);
+        assert_eq!(
+            big_resp.error.unwrap().code,
+            plume_protocol::ERR_INVALID_PARAMS
+        );
 
         // 3. Invalid base64 is rejected
         let bad_b64 = rpc::dispatch_rpc(
@@ -5232,7 +5372,10 @@ mod tests {
         )
         .await;
         assert!(bad_b64.error.is_some());
-        assert_eq!(bad_b64.error.unwrap().code, plume_protocol::ERR_INVALID_PARAMS);
+        assert_eq!(
+            bad_b64.error.unwrap().code,
+            plume_protocol::ERR_INVALID_PARAMS
+        );
 
         // 4. Path traversal in attachments.delete is rejected and never touches outside file
         let outside = dir.join("outside.txt");
@@ -5246,7 +5389,10 @@ mod tests {
         )
         .await;
         assert!(trav_resp.error.is_some());
-        assert_eq!(trav_resp.error.unwrap().code, plume_protocol::ERR_INVALID_PARAMS);
+        assert_eq!(
+            trav_resp.error.unwrap().code,
+            plume_protocol::ERR_INVALID_PARAMS
+        );
         assert!(outside.exists());
 
         // 5. Valid attachments.delete removes the uploaded file
@@ -5313,9 +5459,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let outside_secret = dir.join("secret.txt");
@@ -5457,7 +5603,10 @@ mod tests {
         )
         .await;
         assert_eq!(
-            oversized.error.expect("combined > 25 MB must be rejected").code,
+            oversized
+                .error
+                .expect("combined > 25 MB must be rejected")
+                .code,
             plume_protocol::ERR_INVALID_PARAMS
         );
 
@@ -5588,9 +5737,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5670,9 +5819,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5745,9 +5894,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let up_sched = rpc::dispatch_rpc(
@@ -5873,14 +6022,19 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. rules.list exposes the 2 seeded demo rules
-        let list_resp = rpc::dispatch_rpc(&state, RpcRequest::new("rules.list", serde_json::json!({}))).await;
-        assert!(list_resp.error.is_none(), "rules.list failed: {:?}", list_resp.error);
+        let list_resp =
+            rpc::dispatch_rpc(&state, RpcRequest::new("rules.list", serde_json::json!({}))).await;
+        assert!(
+            list_resp.error.is_none(),
+            "rules.list failed: {:?}",
+            list_resp.error
+        );
         let seeded: Vec<plume_core::MailRule> =
             serde_json::from_value(list_resp.result.unwrap()).unwrap();
         assert_eq!(seeded.len(), 2);
@@ -5954,7 +6108,11 @@ mod tests {
             RpcRequest::new("rules.upsert", serde_json::json!({ "rule": draft_rule })),
         )
         .await;
-        assert!(upsert_resp.error.is_none(), "rules.upsert failed: {:?}", upsert_resp.error);
+        assert!(
+            upsert_resp.error.is_none(),
+            "rules.upsert failed: {:?}",
+            upsert_resp.error
+        );
         let saved: plume_core::MailRule =
             serde_json::from_value(upsert_resp.result.unwrap()).unwrap();
         assert!(!saved.id.is_empty());
@@ -5970,7 +6128,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(preview_resp.error.is_none(), "rules.preview failed: {:?}", preview_resp.error);
+        assert!(
+            preview_resp.error.is_none(),
+            "rules.preview failed: {:?}",
+            preview_resp.error
+        );
         let preview: plume_core::RulePreviewResult =
             serde_json::from_value(preview_resp.result.unwrap()).unwrap();
         assert_eq!(preview.matched_count, 1);
@@ -5983,7 +6145,10 @@ mod tests {
             .await
             .unwrap();
         assert!(!before_detail.summary.is_read, "preview must be read-only");
-        assert!(!before_detail.summary.is_starred, "preview must be read-only");
+        assert!(
+            !before_detail.summary.is_starred,
+            "preview must be read-only"
+        );
 
         // Drain any prior events
         while events_rx.try_recv().is_ok() {}
@@ -5994,11 +6159,18 @@ mod tests {
             RpcRequest::new("rules.run", serde_json::json!({ "rule_id": saved.id })),
         )
         .await;
-        assert!(run_resp.error.is_none(), "rules.run failed: {:?}", run_resp.error);
+        assert!(
+            run_resp.error.is_none(),
+            "rules.run failed: {:?}",
+            run_resp.error
+        );
         let run_res: plume_core::RuleRunResult =
             serde_json::from_value(run_resp.result.unwrap()).unwrap();
         assert_eq!(run_res.matched_count, 1);
-        assert_eq!(run_res.affected_message_ids, vec![MessageId::new("gmail:INBOX:102")]);
+        assert_eq!(
+            run_res.affected_message_ids,
+            vec![MessageId::new("gmail:INBOX:102")]
+        );
         assert_eq!(run_res.affected_account_ids, vec![AccountId::new("gmail")]);
 
         let after_detail = state
@@ -6008,7 +6180,10 @@ mod tests {
             .unwrap();
         assert!(after_detail.summary.is_read);
         assert!(after_detail.summary.is_starred);
-        assert_eq!(after_detail.summary.category, plume_core::MailCategory::Primary);
+        assert_eq!(
+            after_detail.summary.category,
+            plume_core::MailCategory::Primary
+        );
         assert_eq!(after_detail.summary.category_source, "user_rule");
 
         let refreshed_rule = state.store.get_mail_rule(saved.id.clone()).await.unwrap();
@@ -6088,9 +6263,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 0. Empty prompt rejected
@@ -6116,13 +6291,29 @@ mod tests {
             ),
         )
         .await;
-        assert!(zh_resp.error.is_none(), "zh ai.parse_rule failed: {:?}", zh_resp.error);
+        assert!(
+            zh_resp.error.is_none(),
+            "zh ai.parse_rule failed: {:?}",
+            zh_resp.error
+        );
         let zh_res: plume_protocol::AiParseRuleResult =
             serde_json::from_value(zh_resp.result.unwrap()).unwrap();
         assert!(plume_core::validate_rule(&zh_res.rule).is_ok());
         assert!(!zh_res.explanation.is_empty());
-        assert!(zh_res.rule.actions.iter().any(|a| a.kind == plume_core::RuleActionKind::MarkRead));
-        assert!(zh_res.rule.actions.iter().any(|a| a.kind == plume_core::RuleActionKind::Archive));
+        assert!(
+            zh_res
+                .rule
+                .actions
+                .iter()
+                .any(|a| a.kind == plume_core::RuleActionKind::MarkRead)
+        );
+        assert!(
+            zh_res
+                .rule
+                .actions
+                .iter()
+                .any(|a| a.kind == plume_core::RuleActionKind::Archive)
+        );
         assert_eq!(zh_res.preview.matched_count, 1);
         assert_eq!(zh_res.preview.samples[0].id.as_str(), "gmail:INBOX:104");
 
@@ -6138,7 +6329,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(en_resp.error.is_none(), "en ai.parse_rule failed: {:?}", en_resp.error);
+        assert!(
+            en_resp.error.is_none(),
+            "en ai.parse_rule failed: {:?}",
+            en_resp.error
+        );
         let en_res: plume_protocol::AiParseRuleResult =
             serde_json::from_value(en_resp.result.unwrap()).unwrap();
         assert!(plume_core::validate_rule(&en_res.rule).is_ok());
@@ -6146,7 +6341,13 @@ mod tests {
         assert!(en_res.rule.conditions.iter().any(|c| {
             c.field == plume_core::RuleConditionField::HasAttachment && c.value == "true"
         }));
-        assert!(en_res.rule.actions.iter().any(|a| a.kind == plume_core::RuleActionKind::Star));
+        assert!(
+            en_res
+                .rule
+                .actions
+                .iter()
+                .any(|a| a.kind == plume_core::RuleActionKind::Star)
+        );
         assert_eq!(en_res.preview.matched_count, 2);
         assert_eq!(en_res.preview.samples[0].id.as_str(), "work:INBOX:201");
 
@@ -6279,9 +6480,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Real mode without AI enabled returns ERR_INVALID_PARAMS
@@ -6337,7 +6538,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(resp.error.is_none(), "real ai.parse_rule failed: {:?}", resp.error);
+        assert!(
+            resp.error.is_none(),
+            "real ai.parse_rule failed: {:?}",
+            resp.error
+        );
         let parsed: plume_protocol::AiParseRuleResult =
             serde_json::from_value(resp.result.unwrap()).unwrap();
         assert_eq!(parsed.rule.name, "Stripe Invoices");
@@ -6353,7 +6558,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn demo_simulate_incoming_applies_enabled_rules_and_suppresses_notification_when_archived_or_read() {
+    async fn demo_simulate_incoming_applies_enabled_rules_and_suppresses_notification_when_archived_or_read()
+     {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-sim-rules-{short}"));
         let uploads_dir = dir.join("uploads");
@@ -6387,9 +6593,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         while events_rx.try_recv().is_ok() {}
@@ -6417,7 +6623,10 @@ mod tests {
             .get_message_detail(msg1_id.clone(), false, true)
             .await
             .unwrap();
-        assert!(msg1.summary.is_starred, "enabled GitHub rule must star incoming alert");
+        assert!(
+            msg1.summary.is_starred,
+            "enabled GitHub rule must star incoming alert"
+        );
         assert_eq!(msg1.summary.category, plume_core::MailCategory::Primary);
         assert_eq!(msg1.summary.category_source, "user_rule");
 
@@ -6443,12 +6652,18 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(saw_msg1_updated, "matched incoming rule must emit MessageUpdated");
+        assert!(
+            saw_msg1_updated,
+            "matched incoming rule must emit MessageUpdated"
+        );
         assert!(
             saw_msg1_new_starred,
             "non-suppressed NewMessage must reflect rule changes (is_starred=true)"
         );
-        assert!(saw_counts1, "demo.simulate_incoming must emit CountsUpdated");
+        assert!(
+            saw_counts1,
+            "demo.simulate_incoming must emit CountsUpdated"
+        );
 
         // 2. Add an enabled auto-archive + mark_read rule and verify NewMessage is suppressed
         let archive_rule = plume_core::MailRule {
@@ -6511,7 +6726,11 @@ mod tests {
             .await
             .unwrap();
         assert!(msg2.summary.is_read, "rule must mark incoming message read");
-        assert_eq!(msg2.summary.folder_path.as_str(), "Archive", "rule must archive incoming message");
+        assert_eq!(
+            msg2.summary.folder_path.as_str(),
+            "Archive",
+            "rule must archive incoming message"
+        );
 
         let ci_rule = state
             .store
@@ -6535,7 +6754,10 @@ mod tests {
                 _ => {}
             }
         }
-        assert!(saw_msg2_updated, "archived/read rule match must emit MessageUpdated");
+        assert!(
+            saw_msg2_updated,
+            "archived/read rule match must emit MessageUpdated"
+        );
         assert!(
             !saw_msg2_new,
             "NewMessage notification MUST be suppressed when rule marks read or archives"
@@ -6546,7 +6768,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_folder_applies_rules_only_to_new_messages_propagates_remote_and_never_retriggers_existing() {
+    async fn sync_folder_applies_rules_only_to_new_messages_propagates_remote_and_never_retriggers_existing()
+     {
         type FlagCall = (String, u32, Option<bool>, Option<bool>);
         struct RecordingBackend {
             delta: plume_core::SyncDelta,
@@ -6800,9 +7023,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let make_msg = |uid: u32, subject: &str| plume_core::FetchedMessage {
@@ -6952,7 +7175,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn demo_parse_mail_rule_avoids_read_substring_false_positives_and_sim_incoming_uses_unique_headers() {
+    async fn demo_parse_mail_rule_avoids_read_substring_false_positives_and_sim_incoming_uses_unique_headers()
+     {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-rules-nb-{short}"));
         let uploads_dir = dir.join("uploads");
@@ -6985,9 +7209,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Prompt containing "thread" and "already" must NOT falsely trigger MarkRead
@@ -7002,7 +7226,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(resp.error.is_none(), "ai.parse_rule failed: {:?}", resp.error);
+        assert!(
+            resp.error.is_none(),
+            "ai.parse_rule failed: {:?}",
+            resp.error
+        );
         let parsed: plume_protocol::AiParseRuleResult =
             serde_json::from_value(resp.result.unwrap()).unwrap();
         assert!(
@@ -7092,13 +7320,21 @@ mod tests {
             RpcRequest::new("rules.preview", serde_json::json!({ "rule": loose_rule })),
         )
         .await;
-        assert!(pv_resp.error.is_none(), "rules.preview failed: {:?}", pv_resp.error);
+        assert!(
+            pv_resp.error.is_none(),
+            "rules.preview failed: {:?}",
+            pv_resp.error
+        );
         let up_resp = rpc::dispatch_rpc(
             &state,
             RpcRequest::new("rules.upsert", serde_json::json!({ "rule": loose_rule })),
         )
         .await;
-        assert!(up_resp.error.is_none(), "rules.upsert failed: {:?}", up_resp.error);
+        assert!(
+            up_resp.error.is_none(),
+            "rules.upsert failed: {:?}",
+            up_resp.error
+        );
         let saved_norm: plume_core::MailRule =
             serde_json::from_value(up_resp.result.unwrap()).unwrap();
         assert_eq!(saved_norm.name, "Loose RPC Rule");
@@ -7185,9 +7421,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Blank query returns ERR_INVALID_PARAMS
@@ -7214,7 +7450,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(zh_resp.error.is_none(), "zh ai.parse_search failed: {:?}", zh_resp.error);
+        assert!(
+            zh_resp.error.is_none(),
+            "zh ai.parse_search failed: {:?}",
+            zh_resp.error
+        );
         let zh: plume_protocol::AiParseSearchResult =
             serde_json::from_value(zh_resp.result.unwrap()).unwrap();
         assert_eq!(zh.parsed.from, vec!["github"]);
@@ -7241,7 +7481,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(en_resp.error.is_none(), "en ai.parse_search failed: {:?}", en_resp.error);
+        assert!(
+            en_resp.error.is_none(),
+            "en ai.parse_search failed: {:?}",
+            en_resp.error
+        );
         let en: plume_protocol::AiParseSearchResult =
             serde_json::from_value(en_resp.result.unwrap()).unwrap();
         assert_eq!(en.parsed.from, vec!["studio"]);
@@ -7268,7 +7512,10 @@ mod tests {
         assert!(yest_resp.error.is_none());
         let yest: plume_protocol::AiParseSearchResult =
             serde_json::from_value(yest_resp.result.unwrap()).unwrap();
-        assert_eq!(yest.parsed.category, Some(plume_core::MailCategory::Promotions));
+        assert_eq!(
+            yest.parsed.category,
+            Some(plume_core::MailCategory::Promotions)
+        );
         assert_eq!(yest.parsed.after_date.as_deref(), Some("2026-02-28"));
         assert_eq!(yest.parsed.before_date.as_deref(), Some("2026-02-28"));
 
@@ -7290,7 +7537,10 @@ mod tests {
             serde_json::from_value(acct_resp.result.unwrap()).unwrap();
         assert_eq!(acct.parsed.account.as_deref(), Some("Personal Gmail"));
         assert_eq!(acct.parsed.is_starred, Some(true));
-        assert_eq!(acct.structured_query, r#"is:starred account:"Personal Gmail""#);
+        assert_eq!(
+            acct.structured_query,
+            r#"is:starred account:"Personal Gmail""#
+        );
 
         let search_resp = rpc::dispatch_rpc(
             &state,
@@ -7303,7 +7553,10 @@ mod tests {
         assert!(search_resp.error.is_none());
         let hits: Vec<plume_core::MessageSummary> =
             serde_json::from_value(search_resp.result.unwrap()).unwrap();
-        assert!(hits.iter().all(|m| m.account_id.as_str() == "gmail" && m.is_starred));
+        assert!(
+            hits.iter()
+                .all(|m| m.account_id.as_str() == "gmail" && m.is_starred)
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7344,9 +7597,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in non-demo mode returns clear ERR_INVALID_PARAMS
@@ -7358,7 +7611,9 @@ mod tests {
             ),
         )
         .await;
-        let err = err_resp.error.expect("expected error when AI is unconfigured");
+        let err = err_resp
+            .error
+            .expect("expected error when AI is unconfigured");
         assert_eq!(err.code, plume_protocol::ERR_INVALID_PARAMS);
         assert!(err.message.contains("AI"));
 
@@ -7421,7 +7676,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(ok_resp.error.is_none(), "real ai.parse_search failed: {:?}", ok_resp.error);
+        assert!(
+            ok_resp.error.is_none(),
+            "real ai.parse_search failed: {:?}",
+            ok_resp.error
+        );
         let parsed: plume_protocol::AiParseSearchResult =
             serde_json::from_value(ok_resp.result.unwrap()).unwrap();
         assert_eq!(
@@ -7431,7 +7690,10 @@ mod tests {
         let reqs = captured.lock().await;
         assert_eq!(reqs.len(), 1);
         assert!(reqs[0].contains("Work Mail"));
-        assert!(!reqs[0].contains("top-secret-pw"), "never leak secrets to AI");
+        assert!(
+            !reqs[0].contains("top-secret-pw"),
+            "never leak secrets to AI"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7446,8 +7708,14 @@ mod tests {
             message_id_header: None,
             thread_id: "t-7".to_owned(),
             subject: "Weekly Invoice".to_owned(),
-            from: plume_core::EmailAddress::new(Some("GitHub Billing".to_owned()), "billing@github.com"),
-            to: vec![plume_core::EmailAddress::new(Some("Jiabin".to_owned()), "me@gmail.com")],
+            from: plume_core::EmailAddress::new(
+                Some("GitHub Billing".to_owned()),
+                "billing@github.com",
+            ),
+            to: vec![plume_core::EmailAddress::new(
+                Some("Jiabin".to_owned()),
+                "me@gmail.com",
+            )],
             date_ts: 1_773_532_800, // 2026-03-15T00:00:00Z
             snippet: "Invoice attached".to_owned(),
             is_read: false,
@@ -7474,47 +7742,69 @@ mod tests {
             "from:github to:me@gmail.com has:attachment is:unread is:starred category:primary after:2026-03-01 before:2026-03-31 account:gmail",
         );
         let allowed = Some(vec![AccountId::new("gmail")]);
-        assert!(rpc::summary_matches_structured_query(&summary, &q_match, allowed.as_deref()));
+        assert!(rpc::summary_matches_structured_query(
+            &summary,
+            &q_match,
+            allowed.as_deref()
+        ));
 
         let wrong_acct = Some(vec![AccountId::new("work")]);
-        assert!(!rpc::summary_matches_structured_query(&summary, &q_match, wrong_acct.as_deref()));
+        assert!(!rpc::summary_matches_structured_query(
+            &summary,
+            &q_match,
+            wrong_acct.as_deref()
+        ));
 
         let empty_acct: Option<Vec<AccountId>> = Some(vec![]);
-        assert!(!rpc::summary_matches_structured_query(&summary, &q_match, empty_acct.as_deref()));
+        assert!(!rpc::summary_matches_structured_query(
+            &summary,
+            &q_match,
+            empty_acct.as_deref()
+        ));
 
         let wrong_cat = plume_core::parse_search_query("category:promotions");
-        assert!(!rpc::summary_matches_structured_query(&summary, &wrong_cat, None));
+        assert!(!rpc::summary_matches_structured_query(
+            &summary, &wrong_cat, None
+        ));
 
         let wrong_date = plume_core::parse_search_query("after:2026-03-16");
-        assert!(!rpc::summary_matches_structured_query(&summary, &wrong_date, None));
+        assert!(!rpc::summary_matches_structured_query(
+            &summary,
+            &wrong_date,
+            None
+        ));
 
         let q_muted = plume_core::parse_search_query("is:muted");
-        assert!(!rpc::summary_matches_structured_query(&summary, &q_muted, None));
+        assert!(!rpc::summary_matches_structured_query(
+            &summary, &q_muted, None
+        ));
         let mut muted_summary = summary;
         muted_summary.is_muted = true;
-        assert!(rpc::summary_matches_structured_query(&muted_summary, &q_muted, None));
+        assert!(rpc::summary_matches_structured_query(
+            &muted_summary,
+            &q_muted,
+            None
+        ));
     }
 
     #[test]
     fn resolve_matching_account_ids_handles_case_insensitive_id_and_unicode_display_name() {
-        let configs = vec![
-            plume_core::AccountConfig {
-                id: AccountId::new("work"),
-                display_name: "Équipe Paris".to_owned(),
-                email: plume_core::EmailAddress::new(None, "me@work.example"),
-                color: plume_core::AccountColor::Blue,
-                protocol: plume_core::AccountProtocol::ImapSmtp,
-                enabled: true,
-                sync_on_start: false,
-                proxy: None,
-                imap: None,
-                smtp: None,
-                jmap_session_url: None,
-                oauth: None,
-                secret: None,
-                signature: None,
-            },
-        ];
+        let configs = vec![plume_core::AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Équipe Paris".to_owned(),
+            email: plume_core::EmailAddress::new(None, "me@work.example"),
+            color: plume_core::AccountColor::Blue,
+            protocol: plume_core::AccountProtocol::ImapSmtp,
+            enabled: true,
+            sync_on_start: false,
+            proxy: None,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        }];
 
         assert_eq!(
             rpc::resolve_matching_account_ids(&configs, "WORK"),
@@ -7531,7 +7821,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ai_parse_search_demo_mode_preserves_keywords_zh_senders_recipients_and_guards_account() {
+    async fn ai_parse_search_demo_mode_preserves_keywords_zh_senders_recipients_and_guards_account()
+    {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let dir = PathBuf::from(format!("/tmp/plume-ai-search-demo2-{short}"));
         let uploads_dir = dir.join("uploads");
@@ -7565,9 +7856,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let run = |query: &str, locale: &str| {
@@ -7587,7 +7878,11 @@ mod tests {
                     ),
                 )
                 .await;
-                assert!(resp.error.is_none(), "error for `{query}`: {:?}", resp.error);
+                assert!(
+                    resp.error.is_none(),
+                    "error for `{query}`: {:?}",
+                    resp.error
+                );
                 serde_json::from_value::<plume_protocol::AiParseSearchResult>(resp.result.unwrap())
                     .unwrap()
             }
@@ -7613,8 +7908,20 @@ mod tests {
         // 4. "emails about work in March" must NOT false-trigger account:work
         let about_work = run("emails about work in March", "en").await;
         assert_eq!(about_work.parsed.account, None);
-        assert!(about_work.parsed.text_terms.iter().any(|t| t.eq_ignore_ascii_case("work")));
-        assert!(about_work.parsed.text_terms.iter().any(|t| t.eq_ignore_ascii_case("March")));
+        assert!(
+            about_work
+                .parsed
+                .text_terms
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("work"))
+        );
+        assert!(
+            about_work
+                .parsed
+                .text_terms
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case("March"))
+        );
 
         // 5. "to <email>" routes to `to:` instead of `from:`
         let en_to = run("emails sent to alice@example.com about invoice", "en").await;
@@ -7631,7 +7938,10 @@ mod tests {
         // 7. Explicit account phrasing still triggers account:
         let explicit_acct = run("starred emails in work account", "en").await;
         assert_eq!(explicit_acct.parsed.is_starred, Some(true));
-        assert_eq!(explicit_acct.parsed.account.as_deref(), Some("Work AliMail"));
+        assert_eq!(
+            explicit_acct.parsed.account.as_deref(),
+            Some("Work AliMail")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7671,9 +7981,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Safe authenticated demo email (gmail:INBOX:101)
@@ -7689,7 +7999,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(safe_resp.error.is_none(), "safe read error: {:?}", safe_resp.error);
+        assert!(
+            safe_resp.error.is_none(),
+            "safe read error: {:?}",
+            safe_resp.error
+        );
         let safe_val = safe_resp.result.unwrap();
         assert_eq!(safe_val["security"]["risk_level"], "none");
         assert_eq!(safe_val["security"]["auth"]["spf"], "pass");
@@ -7788,9 +8102,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. status reports smart_counts.attachments == 7 (includes demo invite.ics)
@@ -7823,10 +8137,7 @@ mod tests {
         ] {
             let resp = rpc::dispatch_rpc(
                 &state,
-                RpcRequest::new(
-                    "attachments.list",
-                    serde_json::json!({ "category": cat }),
-                ),
+                RpcRequest::new("attachments.list", serde_json::json!({ "category": cat })),
             )
             .await;
             assert!(resp.error.is_none(), "category={cat} err={:?}", resp.error);
@@ -7856,21 +8167,22 @@ mod tests {
         // 5. Query filter ("Stripe")
         let stripe_resp = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new(
-                "attachments.list",
-                serde_json::json!({ "query": "Stripe" }),
-            ),
+            RpcRequest::new("attachments.list", serde_json::json!({ "query": "Stripe" })),
         )
         .await;
         let stripe_items: Vec<plume_protocol::IndexedAttachmentItem> =
             serde_json::from_value(stripe_resp.result.unwrap()).unwrap();
         assert!(!stripe_items.is_empty());
-        assert!(stripe_items
-            .iter()
-            .any(|i| i.filename == "Stripe-Receipt-2026-12.pdf"));
-        assert!(stripe_items
-            .iter()
-            .all(|i| i.message_id.as_str() == "gmail:INBOX:110"));
+        assert!(
+            stripe_items
+                .iter()
+                .any(|i| i.filename == "Stripe-Receipt-2026-12.pdf")
+        );
+        assert!(
+            stripe_items
+                .iter()
+                .all(|i| i.message_id.as_str() == "gmail:INBOX:110")
+        );
 
         // 6. Invalid category returns ERR_INVALID_PARAMS
         let bad_resp = rpc::dispatch_rpc(
@@ -7933,8 +8245,14 @@ mod tests {
         let png_dl: plume_protocol::AttachmentDownloadResult =
             serde_json::from_value(png_resp.result.unwrap()).unwrap();
         let png_bytes = B64.decode(&png_dl.data_base64).unwrap();
-        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "PNG signature missing");
-        assert!(png_bytes.windows(4).any(|w| w == b"IEND"), "PNG IEND missing");
+        assert!(
+            png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "PNG signature missing"
+        );
+        assert!(
+            png_bytes.windows(4).any(|w| w == b"IEND"),
+            "PNG IEND missing"
+        );
 
         let zip_resp = rpc::dispatch_rpc(
             &state,
@@ -7950,8 +8268,14 @@ mod tests {
         let zip_dl: plume_protocol::AttachmentDownloadResult =
             serde_json::from_value(zip_resp.result.unwrap()).unwrap();
         let zip_bytes = B64.decode(&zip_dl.data_base64).unwrap();
-        assert!(zip_bytes.starts_with(b"PK\x03\x04"), "ZIP local header missing");
-        assert!(zip_bytes.windows(4).any(|w| w == b"PK\x05\x06"), "ZIP EOCD missing");
+        assert!(
+            zip_bytes.starts_with(b"PK\x03\x04"),
+            "ZIP local header missing"
+        );
+        assert!(
+            zip_bytes.windows(4).any(|w| w == b"PK\x05\x06"),
+            "ZIP EOCD missing"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -7991,36 +8315,45 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. ZH demo briefing (default window_hours = 48)
         let zh_resp = rpc::dispatch_rpc(
             &state,
-            RpcRequest::new("ai.daily_briefing", serde_json::json!({ "locale": "zh-Hans" })),
+            RpcRequest::new(
+                "ai.daily_briefing",
+                serde_json::json!({ "locale": "zh-Hans" }),
+            ),
         )
         .await;
-        assert!(zh_resp.error.is_none(), "zh briefing failed: {:?}", zh_resp.error);
+        assert!(
+            zh_resp.error.is_none(),
+            "zh briefing failed: {:?}",
+            zh_resp.error
+        );
         let zh: plume_protocol::AiDailyBriefingResult =
             serde_json::from_value(zh_resp.result.unwrap()).unwrap();
         assert_eq!(zh.window_hours, 48);
         assert!(zh.analyzed_count > 0);
         assert!(!zh.headline.is_empty());
         assert!(
-            zh.sections
-                .iter()
-                .any(|s| s.kind == plume_protocol::BriefingSectionKind::UrgentReplies
-                    && s.items.iter().any(|i| i.message_id.as_str() == "work:INBOX:201")),
+            zh.sections.iter().any(|s| s.kind
+                == plume_protocol::BriefingSectionKind::UrgentReplies
+                && s.items
+                    .iter()
+                    .any(|i| i.message_id.as_str() == "work:INBOX:201")),
             "expected 林知遥 urgent reply in ZH briefing: {:?}",
             zh.sections
         );
         assert!(
-            zh.sections
-                .iter()
-                .any(|s| s.kind == plume_protocol::BriefingSectionKind::BillsAndDeliveries
-                    && s.items.iter().any(|i| i.message_id.as_str() == "gmail:INBOX:110")),
+            zh.sections.iter().any(|s| s.kind
+                == plume_protocol::BriefingSectionKind::BillsAndDeliveries
+                && s.items
+                    .iter()
+                    .any(|i| i.message_id.as_str() == "gmail:INBOX:110")),
             "expected Stripe receipt in ZH bills section: {:?}",
             zh.sections
         );
@@ -8060,16 +8393,21 @@ mod tests {
             ),
         )
         .await;
-        assert!(en_resp.error.is_none(), "en briefing failed: {:?}", en_resp.error);
+        assert!(
+            en_resp.error.is_none(),
+            "en briefing failed: {:?}",
+            en_resp.error
+        );
         let en: plume_protocol::AiDailyBriefingResult =
             serde_json::from_value(en_resp.result.unwrap()).unwrap();
         assert_eq!(en.window_hours, 72);
         assert!(en.analyzed_count > 0);
         assert!(!en.sections.is_empty());
-        assert!(en
-            .sections
-            .iter()
-            .any(|s| s.title.contains("Urgent") || s.title.contains("Bills")));
+        assert!(
+            en.sections
+                .iter()
+                .any(|s| s.title.contains("Urgent") || s.title.contains("Bills"))
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -8112,9 +8450,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in real mode -> ERR_INVALID_PARAMS with AI_NOT_CONFIGURED prefix
@@ -8172,7 +8510,10 @@ mod tests {
             serde_json::from_value(r1.result.unwrap()).unwrap();
         assert_eq!(b1.headline, "First briefing");
         assert_eq!(b1.sections[0].items.len(), 1);
-        assert_eq!(b1.sections[0].items[0].message_id.as_str(), "work:INBOX:201");
+        assert_eq!(
+            b1.sections[0].items[0].message_id.as_str(),
+            "work:INBOX:201"
+        );
         assert_eq!(call_count.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // Second call without force_refresh -> served from ai_cache (server still at 1)
@@ -8240,9 +8581,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Blank question returns ERR_INVALID_PARAMS
@@ -8268,7 +8609,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(zh_resp.error.is_none(), "zh ask_inbox failed: {:?}", zh_resp.error);
+        assert!(
+            zh_resp.error.is_none(),
+            "zh ask_inbox failed: {:?}",
+            zh_resp.error
+        );
         let zh: plume_protocol::AiAskInboxResult =
             serde_json::from_value(zh_resp.result.unwrap()).unwrap();
         assert!(zh.retrieved_count > 0);
@@ -8278,7 +8623,9 @@ mod tests {
             zh.answer
         );
         assert!(
-            zh.citations.iter().any(|c| c.message_id.as_str() == "work:INBOX:201"),
+            zh.citations
+                .iter()
+                .any(|c| c.message_id.as_str() == "work:INBOX:201"),
             "expected citation work:INBOX:201, got: {:?}",
             zh.citations
         );
@@ -8291,7 +8638,11 @@ mod tests {
                 ),
             )
             .await;
-            assert!(read_resp.error.is_none(), "citation unreadable: {:?}", read_resp.error);
+            assert!(
+                read_resp.error.is_none(),
+                "citation unreadable: {:?}",
+                read_resp.error
+            );
         }
 
         // 3. EN question about bills/invoices scoped to gmail account
@@ -8307,7 +8658,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(en_resp.error.is_none(), "en ask_inbox failed: {:?}", en_resp.error);
+        assert!(
+            en_resp.error.is_none(),
+            "en ask_inbox failed: {:?}",
+            en_resp.error
+        );
         let en: plume_protocol::AiAskInboxResult =
             serde_json::from_value(en_resp.result.unwrap()).unwrap();
         assert!(en.retrieved_count > 0);
@@ -8316,8 +8671,16 @@ mod tests {
             "expected grounded EN answer mentioning Stripe & Stripe-Receipt-2026-12.pdf, got: {}",
             en.answer
         );
-        assert!(en.citations.iter().any(|c| c.message_id.as_str() == "gmail:INBOX:110"));
-        assert!(en.citations.iter().all(|c| c.message_id.as_str().starts_with("gmail:")));
+        assert!(
+            en.citations
+                .iter()
+                .any(|c| c.message_id.as_str() == "gmail:INBOX:110")
+        );
+        assert!(
+            en.citations
+                .iter()
+                .all(|c| c.message_id.as_str().starts_with("gmail:"))
+        );
 
         // 4. Regression (Blocker 1): "林知遥发了什么附件？" MUST cite ONLY 林知遥's emails (201/200),
         // never Stripe (gmail:INBOX:110) or CloudOps Billing (work:INBOX:203).
@@ -8411,9 +8774,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Unconfigured AI in real mode -> AI_NOT_CONFIGURED
@@ -8466,7 +8829,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(ok_resp.error.is_none(), "real ask_inbox failed: {:?}", ok_resp.error);
+        assert!(
+            ok_resp.error.is_none(),
+            "real ask_inbox failed: {:?}",
+            ok_resp.error
+        );
         let res: plume_protocol::AiAskInboxResult =
             serde_json::from_value(ok_resp.result.unwrap()).unwrap();
         assert!(res.answer.contains("$49.00"));
@@ -8515,9 +8882,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let call_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -8647,9 +9014,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. Saved searches: seeded 2 demo views, upsert new, delete
@@ -8851,9 +9218,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         // 1. labels.list returns 4 seeded demo labels
@@ -8866,10 +9233,26 @@ mod tests {
         let labels: Vec<plume_core::MailLabel> =
             serde_json::from_value(list_resp.result.unwrap()).unwrap();
         assert_eq!(labels.len(), 4);
-        assert!(labels.iter().any(|l| l.id == "demo-label-project" && l.name == "重要项目"));
-        assert!(labels.iter().any(|l| l.id == "demo-label-followup" && l.name == "待办跟进"));
-        assert!(labels.iter().any(|l| l.id == "demo-label-finance" && l.name == "财务报销"));
-        assert!(labels.iter().any(|l| l.id == "demo-label-client" && l.name == "客户沟通"));
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.id == "demo-label-project" && l.name == "重要项目")
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.id == "demo-label-followup" && l.name == "待办跟进")
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.id == "demo-label-finance" && l.name == "财务报销")
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.id == "demo-label-client" && l.name == "客户沟通")
+        );
 
         // 2. labels.upsert creates a new label, then updates it
         let upsert_resp = rpc::dispatch_rpc(
@@ -8887,7 +9270,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(upsert_resp.error.is_none(), "upsert err: {:?}", upsert_resp.error);
+        assert!(
+            upsert_resp.error.is_none(),
+            "upsert err: {:?}",
+            upsert_resp.error
+        );
         let created_lbl: plume_core::MailLabel =
             serde_json::from_value(upsert_resp.result.unwrap()).unwrap();
         assert_eq!(created_lbl.id, "custom-release");
@@ -8906,7 +9293,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(set_resp.error.is_none(), "set_labels err: {:?}", set_resp.error);
+        assert!(
+            set_resp.error.is_none(),
+            "set_labels err: {:?}",
+            set_resp.error
+        );
         let attached: Vec<plume_core::MailLabel> =
             serde_json::from_value(set_resp.result.unwrap()).unwrap();
         assert_eq!(attached.len(), 2);
@@ -8924,7 +9315,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(batch_resp.error.is_none(), "batch err: {:?}", batch_resp.error);
+        assert!(
+            batch_resp.error.is_none(),
+            "batch err: {:?}",
+            batch_resp.error
+        );
         assert_eq!(batch_resp.result.unwrap()["updated"], 2);
 
         // 5. messages.list with label_id filters to exact messages
@@ -8999,7 +9394,11 @@ mod tests {
             ),
         )
         .await;
-        assert!(cal_resp.error.is_none(), "cal read err: {:?}", cal_resp.error);
+        assert!(
+            cal_resp.error.is_none(),
+            "cal read err: {:?}",
+            cal_resp.error
+        );
         let cal_detail: plume_core::MessageDetail =
             serde_json::from_value(cal_resp.result.unwrap()).unwrap();
         assert_eq!(cal_detail.calendar_invites.len(), 1);
@@ -9073,9 +9472,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let target_msg = state
@@ -9122,10 +9521,8 @@ mod tests {
         assert!(list_resp.error.is_none());
         let listed: Vec<plume_core::MessageSummary> =
             serde_json::from_value(list_resp.result.unwrap()).unwrap();
-        let thread_msgs: Vec<&plume_core::MessageSummary> = listed
-            .iter()
-            .filter(|m| m.thread_id == thread_id)
-            .collect();
+        let thread_msgs: Vec<&plume_core::MessageSummary> =
+            listed.iter().filter(|m| m.thread_id == thread_id).collect();
         assert!(!thread_msgs.is_empty());
         assert!(thread_msgs.iter().all(|m| m.is_muted && m.is_read));
 
@@ -9171,8 +9568,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(incoming.thread_id, thread_id);
-        assert!(incoming.is_read, "incoming message on muted thread must be marked read");
-        assert!(incoming.is_muted, "incoming message on muted thread must hydrate is_muted");
+        assert!(
+            incoming.is_read,
+            "incoming message on muted thread must be marked read"
+        );
+        assert!(
+            incoming.is_muted,
+            "incoming message on muted thread must hydrate is_muted"
+        );
 
         let mut emitted_new_message = false;
         while let Ok(ev) = events_rx.try_recv() {
@@ -9443,9 +9846,9 @@ mod tests {
             webhook_secret: None,
             oauth_sessions: Mutex::new(HashMap::new()),
             active_ai_streams: Mutex::new(HashMap::new()),
-        label_sync_locks: std::sync::Mutex::new(HashMap::new()),
-        offline_queue_lock: Mutex::new(()),
-        sync_health: std::sync::Mutex::new(HashMap::new()),
+            label_sync_locks: std::sync::Mutex::new(HashMap::new()),
+            offline_queue_lock: Mutex::new(()),
+            sync_health: std::sync::Mutex::new(HashMap::new()),
         });
 
         let backend = StubSyncBackend {
@@ -9533,8 +9936,7 @@ mod tests {
             .unwrap();
         assert!(m21.is_read, "muted thread reply must be stored as read");
         assert!(m21.is_muted, "muted thread reply must hydrate is_muted");
-        let m21_label_names: HashSet<&str> =
-            m21.labels.iter().map(|l| l.name.as_str()).collect();
+        let m21_label_names: HashSet<&str> = m21.labels.iter().map(|l| l.name.as_str()).collect();
         assert!(m21_label_names.contains("Q4 Launch"));
         assert!(m21_label_names.contains("重要项目"));
 
@@ -9544,8 +9946,7 @@ mod tests {
             .get_message_summary(MessageId::new("work:INBOX:22"))
             .await
             .unwrap();
-        let m22_label_names: HashSet<&str> =
-            m22.labels.iter().map(|l| l.name.as_str()).collect();
+        let m22_label_names: HashSet<&str> = m22.labels.iter().map(|l| l.name.as_str()).collect();
         assert!(
             m22_label_names.contains("LocalOnly"),
             "additive merge must preserve existing local labels"
@@ -9626,21 +10027,37 @@ mod tests {
         let report: plume_core::SyncHealthReport =
             serde_json::from_value(health_resp.result.unwrap()).unwrap();
         assert_eq!(report.accounts.len(), 3);
-        assert!(report.accounts.iter().any(|a| a.state == SyncHealthState::Idle && a.idle_active));
-        assert!(report.accounts.iter().any(|a| a.state == SyncHealthState::Backoff && a.last_error.is_some()));
+        assert!(
+            report
+                .accounts
+                .iter()
+                .any(|a| a.state == SyncHealthState::Idle && a.idle_active)
+        );
+        assert!(
+            report
+                .accounts
+                .iter()
+                .any(|a| a.state == SyncHealthState::Backoff && a.last_error.is_some())
+        );
 
         // Retrying the backing-off demo account recovers it to Healthy
         let retry_resp = rpc::dispatch_rpc(
             &demo_state,
-            RpcRequest::new("accounts.sync_now", serde_json::json!({ "account_id": "icloud" })),
+            RpcRequest::new(
+                "accounts.sync_now",
+                serde_json::json!({ "account_id": "icloud" }),
+            ),
         )
         .await;
         assert!(retry_resp.error.is_none());
         let health_after_retry: plume_core::SyncHealthReport = serde_json::from_value(
-            rpc::dispatch_rpc(&demo_state, RpcRequest::new("sync.health", serde_json::json!({})))
-                .await
-                .result
-                .unwrap(),
+            rpc::dispatch_rpc(
+                &demo_state,
+                RpcRequest::new("sync.health", serde_json::json!({})),
+            )
+            .await
+            .result
+            .unwrap(),
         )
         .unwrap();
         let icloud = health_after_retry
@@ -9777,10 +10194,13 @@ mod tests {
         // 2. Live recovery to Healthy or Idle must NOT leak stale SQLite last_error
         state.record_sync_success(&acct_id, 1_767_100_000);
         let healthy_report: plume_core::SyncHealthReport = serde_json::from_value(
-            rpc::dispatch_rpc(&state, RpcRequest::new("sync.health", serde_json::json!({})))
-                .await
-                .result
-                .unwrap(),
+            rpc::dispatch_rpc(
+                &state,
+                RpcRequest::new("sync.health", serde_json::json!({})),
+            )
+            .await
+            .result
+            .unwrap(),
         )
         .unwrap();
         let entry = healthy_report
@@ -9793,10 +10213,13 @@ mod tests {
 
         state.record_sync_idle(&acct_id);
         let idle_report: plume_core::SyncHealthReport = serde_json::from_value(
-            rpc::dispatch_rpc(&state, RpcRequest::new("sync.health", serde_json::json!({})))
-                .await
-                .result
-                .unwrap(),
+            rpc::dispatch_rpc(
+                &state,
+                RpcRequest::new("sync.health", serde_json::json!({})),
+            )
+            .await
+            .result
+            .unwrap(),
         )
         .unwrap();
         let entry = idle_report
@@ -9864,8 +10287,14 @@ mod tests {
         );
 
         // 6. Attachment cache account_id path segment sanitization
-        assert_eq!(rpc::sanitize_cache_path_segment("work-main"), Some("work-main"));
-        assert_eq!(rpc::sanitize_cache_path_segment("user@example.com"), Some("user@example.com"));
+        assert_eq!(
+            rpc::sanitize_cache_path_segment("work-main"),
+            Some("work-main")
+        );
+        assert_eq!(
+            rpc::sanitize_cache_path_segment("user@example.com"),
+            Some("user@example.com")
+        );
         assert_eq!(rpc::sanitize_cache_path_segment(""), None);
         assert_eq!(rpc::sanitize_cache_path_segment("."), None);
         assert_eq!(rpc::sanitize_cache_path_segment(".."), None);
@@ -9959,10 +10388,13 @@ mod tests {
             );
 
             let report: plume_core::SyncHealthReport = serde_json::from_value(
-                rpc::dispatch_rpc(&state, RpcRequest::new("sync.health", serde_json::json!({})))
-                    .await
-                    .result
-                    .unwrap(),
+                rpc::dispatch_rpc(
+                    &state,
+                    RpcRequest::new("sync.health", serde_json::json!({})),
+                )
+                .await
+                .result
+                .unwrap(),
             )
             .unwrap();
 

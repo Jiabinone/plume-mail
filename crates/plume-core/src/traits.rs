@@ -78,7 +78,12 @@ pub trait MailBackend: Send + Sync {
         message_id_header: &str,
         part_id: &str,
     ) -> Result<(AttachmentMeta, Vec<u8>)> {
-        let _ = (preferred_folder, fallback_folders, message_id_header, part_id);
+        let _ = (
+            preferred_folder,
+            fallback_folders,
+            message_id_header,
+            part_id,
+        );
         Err(crate::error::CoreError::NotFound(
             "message not found on remote server".to_owned(),
         ))

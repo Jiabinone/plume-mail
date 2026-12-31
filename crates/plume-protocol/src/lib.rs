@@ -768,18 +768,17 @@ pub use plume_core::{
     BriefingSection, BriefingSection as ProtoBriefingSection, BriefingSectionKind,
     BriefingSectionKind as ProtoBriefingSectionKind, BriefingUrgency,
     BriefingUrgency as ProtoBriefingUrgency, DraftRequest as ProtoDraftRequest,
-    OfflineMutationItem, OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus,
-    OfflineQueueSnapshot as ProtoOfflineQueueSnapshot,
     EmailAddress as ProtoEmailAddress, FolderInfo as ProtoFolderInfo, InboxCitation,
     InboxCitation as ProtoInboxCitation, IndexedAttachmentItem,
     IndexedAttachmentItem as ProtoIndexedAttachmentItem, MailCategory as ProtoMailCategory,
     MailLabel as ProtoMailLabel, MailRule as ProtoMailRule, MessageDetail as ProtoMessageDetail,
-    ProviderPreset as ProtoProviderPreset, RagEmailCandidate,
-    RagEmailCandidate as ProtoRagEmailCandidate, ReplyTemplate as ProtoReplyTemplate,
-    RulePreviewResult as ProtoRulePreviewResult, RuleRunResult as ProtoRuleRunResult,
-    SavedSearch as ProtoSavedSearch, SendRequest as ProtoSendRequest, SenderProfile,
-    SenderProfile as ProtoSenderProfile, StructuredSearchQuery,
-    StructuredSearchQuery as ProtoStructuredSearchQuery,
+    OfflineMutationItem, OfflineMutationKind, OfflineMutationPayload, OfflineMutationStatus,
+    OfflineQueueSnapshot as ProtoOfflineQueueSnapshot, ProviderPreset as ProtoProviderPreset,
+    RagEmailCandidate, RagEmailCandidate as ProtoRagEmailCandidate,
+    ReplyTemplate as ProtoReplyTemplate, RulePreviewResult as ProtoRulePreviewResult,
+    RuleRunResult as ProtoRuleRunResult, SavedSearch as ProtoSavedSearch,
+    SendRequest as ProtoSendRequest, SenderProfile, SenderProfile as ProtoSenderProfile,
+    StructuredSearchQuery, StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
 };
 
@@ -848,7 +847,8 @@ mod tests {
 
     #[test]
     fn sync_progress_legacy_and_enriched_roundtrip() {
-        let legacy_json = r#"{"type":"sync_progress","account_id":"acc-1","folder":"INBOX","synced":3}"#;
+        let legacy_json =
+            r#"{"type":"sync_progress","account_id":"acc-1","folder":"INBOX","synced":3}"#;
         let legacy: DaemonEvent = serde_json::from_str(legacy_json).unwrap();
         match legacy {
             DaemonEvent::SyncProgress {
@@ -1090,7 +1090,10 @@ mod tests {
             "archive_existing": true
         }))
         .unwrap();
-        assert_eq!(unsub_full.message_id.as_ref().map(|m| m.0.as_str()), Some("acc:INBOX:9"));
+        assert_eq!(
+            unsub_full.message_id.as_ref().map(|m| m.0.as_str()),
+            Some("acc:INBOX:9")
+        );
         assert!(unsub_full.archive_existing);
 
         // SubscriptionUnsubscribeResult roundtrip
@@ -1225,7 +1228,10 @@ mod tests {
             "target_language": "en"
         }))
         .unwrap();
-        assert_eq!(ai_full.account_id.as_ref().map(AccountId::as_str), Some("work"));
+        assert_eq!(
+            ai_full.account_id.as_ref().map(AccountId::as_str),
+            Some("work")
+        );
         assert_eq!(ai_full.target_language.as_deref(), Some("en"));
 
         let parse_res = AiParseRuleResult {
@@ -1241,7 +1247,10 @@ mod tests {
         assert_eq!(parse_val["preview"]["matched_count"], 2);
         let parse_back: AiParseRuleResult = serde_json::from_value(parse_val).unwrap();
         assert_eq!(parse_back.rule, rule);
-        assert_eq!(parse_back.explanation, "Matches Stripe invoices and stars them.");
+        assert_eq!(
+            parse_back.explanation,
+            "Matches Stripe invoices and stars them."
+        );
         assert_eq!(parse_back.preview.matched_count, 2);
     }
 
@@ -1293,8 +1302,7 @@ mod tests {
 
     #[test]
     fn attachments_list_params_and_indexed_item_roundtrip() {
-        let min: AttachmentsListParams =
-            serde_json::from_value(serde_json::json!({})).unwrap();
+        let min: AttachmentsListParams = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(min.category.is_none());
         assert!(min.account_id.is_none());
         assert!(min.query.is_none());
@@ -1472,8 +1480,7 @@ mod tests {
         assert_eq!(batch_full.add_label_ids, vec!["lbl-finance"]);
         assert_eq!(batch_full.remove_label_ids, vec!["lbl-old"]);
 
-        let list_min: MessagesListParams =
-            serde_json::from_value(serde_json::json!({})).unwrap();
+        let list_min: MessagesListParams = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(list_min.label_id.is_none());
 
         let list_lbl: MessagesListParams = serde_json::from_value(serde_json::json!({

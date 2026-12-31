@@ -180,22 +180,18 @@ fn parse_leading_resinfo_method_result(segment: &str) -> Option<(String, String)
     if after_eq.is_empty() {
         return None;
     }
-    let result_end = after_eq
-        .find(char::is_whitespace)
-        .unwrap_or(after_eq.len());
+    let result_end = after_eq.find(char::is_whitespace).unwrap_or(after_eq.len());
     let result_clean = after_eq[..result_end].trim_matches(|c: char| !c.is_ascii_alphanumeric());
     if result_clean.is_empty() {
         return None;
     }
-    let method_base = method_raw
-        .split_once('/')
-        .map_or(method_raw, |(m, ver)| {
-            if !ver.is_empty() && ver.chars().all(|c| c.is_ascii_digit()) {
-                m
-            } else {
-                method_raw
-            }
-        });
+    let method_base = method_raw.split_once('/').map_or(method_raw, |(m, ver)| {
+        if !ver.is_empty() && ver.chars().all(|c| c.is_ascii_digit()) {
+            m
+        } else {
+            method_raw
+        }
+    });
     Some((method_base.to_ascii_lowercase(), result_clean.to_owned()))
 }
 
@@ -489,8 +485,7 @@ static EMBEDDED_EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</a>"#)
-        .expect("valid anchor regex")
+    Regex::new(r#"(?is)<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</a>"#).expect("valid anchor regex")
 });
 
 static HREF_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -508,7 +503,12 @@ static HTML_TAG_RE: LazyLock<Regex> =
 fn strip_zero_width(input: &str) -> String {
     input
         .chars()
-        .filter(|&c| !matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}' | '\u{00AD}'))
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}' | '\u{00AD}'
+            )
+        })
         .collect()
 }
 
@@ -624,7 +624,12 @@ const BRAND_RULES: &[BrandRule] = &[
         display_label: "Aliyun",
         ascii_tokens: &["aliyun"],
         cjk_tokens: &["阿里云"],
-        allowed_domains: &["aliyun.com", "alibabacloud.com", "alibaba.com", "alibaba-inc.com"],
+        allowed_domains: &[
+            "aliyun.com",
+            "alibabacloud.com",
+            "alibaba.com",
+            "alibaba-inc.com",
+        ],
     },
     BrandRule {
         display_label: "CMB",
@@ -772,11 +777,7 @@ fn email_domain(addr: &str) -> Option<String> {
         .trim_end_matches('.')
         .trim_end_matches('>')
         .to_lowercase();
-    if clean.is_empty() {
-        None
-    } else {
-        Some(clean)
-    }
+    if clean.is_empty() { None } else { Some(clean) }
 }
 
 /// Computes the registrable domain (eTLD+1) for a hostname with awareness of common
@@ -979,8 +980,7 @@ pub fn analyze_message_security(input: &SecurityAnalysisInput<'_>) -> MessageSec
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .or(parsed_from_name);
-    let from_norm =
-        parsed_from_addr.unwrap_or_else(|| input.from_addr.trim().to_lowercase());
+    let from_norm = parsed_from_addr.unwrap_or_else(|| input.from_addr.trim().to_lowercase());
     let from_domain = email_domain(&from_norm);
     let from_reg = from_domain.as_deref().map(registrable_domain);
 
@@ -1100,9 +1100,7 @@ pub fn analyze_message_security(input: &SecurityAnalysisInput<'_>) -> MessageSec
             signals.push(SecuritySignal {
                 kind: SecuritySignalKind::ReplyToMismatch,
                 severity,
-                detail: format!(
-                    "Replies go to '{reply_addr}' ({reply_reg}) instead of '{from_r}'"
-                ),
+                detail: format!("Replies go to '{reply_addr}' ({reply_reg}) instead of '{from_r}'"),
             });
         }
     }
@@ -1180,7 +1178,9 @@ pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
         return Err("Domain cannot be empty".to_owned());
     }
     if trimmed.contains("://") {
-        return Err("Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned());
+        return Err(
+            "Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned(),
+        );
     }
 
     let host_candidate = if trimmed.contains('@') {
@@ -1208,7 +1208,9 @@ pub fn normalize_policy_domain(raw: &str) -> Result<String, String> {
         || host_candidate.contains('*')
         || host_candidate.contains(':')
     {
-        return Err("Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned());
+        return Err(
+            "Enter a bare domain name without schemes, paths, ports, or wildcards".to_owned(),
+        );
     }
 
     let stripped = host_candidate.trim().trim_matches('.');
@@ -1362,7 +1364,10 @@ pub fn apply_domain_trust_policy(
         }
         DomainTrustLevel::Suspicious => {
             let detail = if policy.note.trim().is_empty() {
-                format!("Domain '{}' is marked suspicious by local policy", policy.domain)
+                format!(
+                    "Domain '{}' is marked suspicious by local policy",
+                    policy.domain
+                )
             } else {
                 format!(
                     "Domain '{}' is marked suspicious by local policy: {}",
@@ -1427,20 +1432,25 @@ mod tests {
         assert_eq!(err_res.dkim, AuthCheckStatus::Neutral);
         assert_eq!(err_res.dmarc, AuthCheckStatus::Fail);
 
-        assert_eq!(parse_authentication_results(None), EmailAuthResults::default());
+        assert_eq!(
+            parse_authentication_results(None),
+            EmailAuthResults::default()
+        );
     }
 
     #[test]
     fn authentication_results_blocks_quoted_forging_lower_mta_forging_and_handles_cfws() {
         // 1. Quoted ptype.property value containing fake dkim=pass / dmarc=pass must NOT forge pass
-        let quoted_forge = r#"mx.google.com; spf=fail smtp.mailfrom="x dkim=pass dmarc=pass "@attacker.com"#;
+        let quoted_forge =
+            r#"mx.google.com; spf=fail smtp.mailfrom="x dkim=pass dmarc=pass "@attacker.com"#;
         let res_quoted = parse_authentication_results(Some(quoted_forge));
         assert_eq!(res_quoted.spf, AuthCheckStatus::Fail);
         assert_eq!(res_quoted.dkim, AuthCheckStatus::None);
         assert_eq!(res_quoted.dmarc, AuthCheckStatus::None);
 
         // Quoted semicolon inside property value must NOT split into a fake resinfo segment
-        let quoted_semi = r#"mx.google.com; spf=fail smtp.mailfrom="x; dkim=pass; dmarc=pass"@attacker.com"#;
+        let quoted_semi =
+            r#"mx.google.com; spf=fail smtp.mailfrom="x; dkim=pass; dmarc=pass"@attacker.com"#;
         let res_semi = parse_authentication_results(Some(quoted_semi));
         assert_eq!(res_semi.spf, AuthCheckStatus::Fail);
         assert_eq!(res_semi.dkim, AuthCheckStatus::None);
@@ -1487,10 +1497,13 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(dmarc_fail.risk_level, SecurityRiskLevel::High);
-        assert!(dmarc_fail
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DmarcFail && s.severity == SecurityRiskLevel::High));
+        assert!(
+            dmarc_fail
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DmarcFail
+                    && s.severity == SecurityRiskLevel::High)
+        );
 
         let both_fail = analyze_message_security(&SecurityAnalysisInput {
             auth: EmailAuthResults {
@@ -1513,10 +1526,13 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(single_spf.risk_level, SecurityRiskLevel::Caution);
-        assert!(single_spf
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::SpfFail && s.severity == SecurityRiskLevel::Caution));
+        assert!(
+            single_spf
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::SpfFail
+                    && s.severity == SecurityRiskLevel::Caution)
+        );
     }
 
     #[test]
@@ -1527,10 +1543,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(email_spoof.risk_level, SecurityRiskLevel::High);
-        assert!(email_spoof
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            email_spoof
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof)
+        );
 
         let brand_spoof = analyze_message_security(&SecurityAnalysisInput {
             from_name: Some("PayPal Security"),
@@ -1538,10 +1556,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(brand_spoof.risk_level, SecurityRiskLevel::High);
-        assert!(brand_spoof
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            brand_spoof
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof)
+        );
 
         let zh_brand_spoof = analyze_message_security(&SecurityAnalysisInput {
             from_name: Some("支付宝官方客服"),
@@ -1588,10 +1608,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(fallback_spoof.risk_level, SecurityRiskLevel::High);
-        assert!(fallback_spoof
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            fallback_spoof
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof)
+        );
 
         // 2. Zero-width characters hiding brand or email in display_name
         let zw_brand = analyze_message_security(&SecurityAnalysisInput {
@@ -1600,10 +1622,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(zw_brand.risk_level, SecurityRiskLevel::High);
-        assert!(zw_brand
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            zw_brand
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof)
+        );
 
         // 3. Second embedded email in display_name must not be masked by first matching sender
         let second_email = analyze_message_security(&SecurityAnalysisInput {
@@ -1612,10 +1636,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(second_email.risk_level, SecurityRiskLevel::High);
-        assert!(second_email
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof));
+        assert!(
+            second_email
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DisplayNameSpoof)
+        );
     }
 
     #[test]
@@ -1638,11 +1664,13 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(diff_corp.risk_level, SecurityRiskLevel::Caution);
-        assert!(diff_corp
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch
-                && s.severity == SecurityRiskLevel::Caution));
+        assert!(
+            diff_corp
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch
+                    && s.severity == SecurityRiskLevel::Caution)
+        );
 
         // Freemail Reply-To from corporate From -> High
         let freemail_escalated = analyze_message_security(&SecurityAnalysisInput {
@@ -1651,11 +1679,13 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(freemail_escalated.risk_level, SecurityRiskLevel::High);
-        assert!(freemail_escalated
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch
-                && s.severity == SecurityRiskLevel::High));
+        assert!(
+            freemail_escalated
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch
+                    && s.severity == SecurityRiskLevel::High)
+        );
     }
 
     #[test]
@@ -1665,11 +1695,13 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(punycode_sender.risk_level, SecurityRiskLevel::High);
-        assert!(punycode_sender
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph
-                && s.severity == SecurityRiskLevel::High));
+        assert!(
+            punycode_sender
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph
+                    && s.severity == SecurityRiskLevel::High)
+        );
 
         // Cyrillic 'а' (U+0430) mixed with Latin "pple"
         let homograph_reply = analyze_message_security(&SecurityAnalysisInput {
@@ -1678,10 +1710,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(homograph_reply.risk_level, SecurityRiskLevel::High);
-        assert!(homograph_reply
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph));
+        assert!(
+            homograph_reply
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph)
+        );
 
         // Punycode link in HTML body
         let punycode_link = analyze_message_security(&SecurityAnalysisInput {
@@ -1690,10 +1724,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(punycode_link.risk_level, SecurityRiskLevel::High);
-        assert!(punycode_link
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph));
+        assert!(
+            punycode_link
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph)
+        );
 
         // Whole-script Cyrillic label ("аррӏе") + Latin TLD (".com")
         let whole_cyrillic = "\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}.com";
@@ -1715,10 +1751,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(whole_script_sender.risk_level, SecurityRiskLevel::High);
-        assert!(whole_script_sender
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph));
+        assert!(
+            whole_script_sender
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph)
+        );
     }
 
     #[test]
@@ -1737,15 +1775,20 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(report.risk_level, SecurityRiskLevel::High);
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::MismatchedLinks
-                && s.severity == SecurityRiskLevel::High));
+        assert!(
+            report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::MismatchedLinks
+                    && s.severity == SecurityRiskLevel::High)
+        );
         assert_eq!(report.mismatched_links.len(), 2);
         assert_eq!(report.mismatched_links[0].display_host, "www.paypal.com");
         assert_eq!(report.mismatched_links[0].target_host, "evil-phish.example");
-        assert_eq!(report.mismatched_links[0].href, "https://evil-phish.example/login");
+        assert_eq!(
+            report.mismatched_links[0].href,
+            "https://evil-phish.example/login"
+        );
         assert_eq!(report.mismatched_links[1].display_host, "apple.com");
         assert_eq!(report.mismatched_links[1].target_host, "steal.example");
     }
@@ -1915,10 +1958,7 @@ mod tests {
             domain_lookup_candidates("mail.corp.com.cn"),
             vec!["mail.corp.com.cn", "corp.com.cn"]
         );
-        assert_eq!(
-            domain_lookup_candidates("stripe.com"),
-            vec!["stripe.com"]
-        );
+        assert_eq!(domain_lookup_candidates("stripe.com"), vec!["stripe.com"]);
     }
 
     #[test]
@@ -1935,10 +1975,12 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(report.risk_level, SecurityRiskLevel::Caution);
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch));
+        assert!(
+            report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::ReplyToMismatch)
+        );
 
         let trusted = DomainTrustPolicy {
             domain: "partner.com".to_owned(),
@@ -1976,10 +2018,12 @@ mod tests {
         });
         apply_domain_trust_policy(&mut dmarc_report, Some(&trusted));
         assert_eq!(dmarc_report.risk_level, SecurityRiskLevel::High);
-        assert!(dmarc_report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DmarcFail));
+        assert!(
+            dmarc_report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DmarcFail)
+        );
 
         // 2. Single SPF fail must NEVER be suppressed
         let mut spf_report = analyze_message_security(&SecurityAnalysisInput {
@@ -1993,10 +2037,12 @@ mod tests {
         });
         apply_domain_trust_policy(&mut spf_report, Some(&trusted));
         assert_eq!(spf_report.risk_level, SecurityRiskLevel::Caution);
-        assert!(spf_report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::SpfFail));
+        assert!(
+            spf_report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::SpfFail)
+        );
 
         // 3. Single DKIM fail must NEVER be suppressed
         let mut dkim_report = analyze_message_security(&SecurityAnalysisInput {
@@ -2010,10 +2056,12 @@ mod tests {
         });
         apply_domain_trust_policy(&mut dkim_report, Some(&trusted));
         assert_eq!(dkim_report.risk_level, SecurityRiskLevel::Caution);
-        assert!(dkim_report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DkimFail));
+        assert!(
+            dkim_report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DkimFail)
+        );
 
         // 4. Punycode / homograph must NEVER be suppressed
         let mut idn_report = analyze_message_security(&SecurityAnalysisInput {
@@ -2023,10 +2071,12 @@ mod tests {
         });
         apply_domain_trust_policy(&mut idn_report, Some(&trusted));
         assert_eq!(idn_report.risk_level, SecurityRiskLevel::High);
-        assert!(idn_report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph));
+        assert!(
+            idn_report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::PunycodeOrHomograph)
+        );
 
         // 5. Deceptive mismatched link must NEVER be suppressed
         let mut link_report = analyze_message_security(&SecurityAnalysisInput {
@@ -2036,10 +2086,12 @@ mod tests {
         });
         apply_domain_trust_policy(&mut link_report, Some(&trusted));
         assert_eq!(link_report.risk_level, SecurityRiskLevel::High);
-        assert!(link_report
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::MismatchedLinks));
+        assert!(
+            link_report
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::MismatchedLinks)
+        );
     }
 
     #[test]
@@ -2065,10 +2117,12 @@ mod tests {
         apply_domain_trust_policy(&mut clean, Some(&suspicious));
         assert_eq!(clean.risk_level, SecurityRiskLevel::Caution);
         assert_eq!(clean.applied_policy, Some(DomainTrustLevel::Suspicious));
-        assert!(clean
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious));
+        assert!(
+            clean
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious)
+        );
 
         let blocked = DomainTrustPolicy {
             domain: "sketchy.example".to_owned(),
@@ -2080,14 +2134,18 @@ mod tests {
         apply_domain_trust_policy(&mut clean, Some(&blocked));
         assert_eq!(clean.risk_level, SecurityRiskLevel::High);
         assert_eq!(clean.applied_policy, Some(DomainTrustLevel::Blocked));
-        assert!(!clean
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious));
-        assert!(clean
-            .signals
-            .iter()
-            .any(|s| s.kind == SecuritySignalKind::DomainPolicyBlocked));
+        assert!(
+            !clean
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DomainPolicySuspicious)
+        );
+        assert!(
+            clean
+                .signals
+                .iter()
+                .any(|s| s.kind == SecuritySignalKind::DomainPolicyBlocked)
+        );
     }
 
     #[test]

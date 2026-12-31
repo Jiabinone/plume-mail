@@ -89,7 +89,10 @@ pub fn validate_upload_id(upload_id: &str) -> Result<&str, String> {
 
 /// Resolve an existing regular file strictly inside `uploads_dir` for `upload_id`.
 /// Rejects path traversal, symlinks escaping `uploads_dir`, non-regular files, and missing files.
-pub fn resolve_existing_upload_path(uploads_dir: &Path, upload_id: &str) -> Result<PathBuf, String> {
+pub fn resolve_existing_upload_path(
+    uploads_dir: &Path,
+    upload_id: &str,
+) -> Result<PathBuf, String> {
     let id = validate_upload_id(upload_id)?;
     let canon_dir = std::fs::canonicalize(uploads_dir)
         .map_err(|e| format!("uploads directory unavailable: {e}"))?;
@@ -97,9 +100,7 @@ pub fn resolve_existing_upload_path(uploads_dir: &Path, upload_id: &str) -> Resu
     let sym_meta = std::fs::symlink_metadata(&candidate)
         .map_err(|_| format!("uploaded attachment '{id}' not found"))?;
     if !sym_meta.file_type().is_file() {
-        return Err(format!(
-            "uploaded attachment '{id}' is not a regular file"
-        ));
+        return Err(format!("uploaded attachment '{id}' is not a regular file"));
     }
     let canon_file = std::fs::canonicalize(&candidate)
         .map_err(|e| format!("cannot resolve attachment '{id}': {e}"))?;
@@ -184,7 +185,10 @@ pub fn validate_and_resolve_send_attachments(
         let meta = std::fs::metadata(&resolved)
             .map_err(|e| format!("stat attachment '{}': {e}", att.upload_id))?;
         if !meta.is_file() {
-            return Err(format!("attachment '{}' is not a regular file", att.upload_id));
+            return Err(format!(
+                "attachment '{}' is not a regular file",
+                att.upload_id
+            ));
         }
         total_bytes = total_bytes.saturating_add(meta.len());
         if total_bytes > MAX_ATTACHMENT_BYTES as u64 {
@@ -240,10 +244,7 @@ mod tests {
             sanitize_attachment_filename("report\"injected.pdf"),
             "reportinjected.pdf"
         );
-        assert_eq!(
-            sanitize_attachment_filename("\"\""),
-            "attachment.bin"
-        );
+        assert_eq!(sanitize_attachment_filename("\"\""), "attachment.bin");
         assert_eq!(
             sanitize_attachment_filename("../../evil/\"a\"b\r\n.txt"),
             "ab.txt"

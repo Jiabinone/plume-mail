@@ -182,7 +182,9 @@ fn has_billing_hint(text: &str) -> bool {
     const CJK_HINTS: &[&str] = &["发票", "账单", "收据", "报销", "行程单"];
 
     let lower = text.to_lowercase();
-    ASCII_HINTS.iter().any(|hint| contains_ascii_word(&lower, hint))
+    ASCII_HINTS
+        .iter()
+        .any(|hint| contains_ascii_word(&lower, hint))
         || CJK_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
@@ -342,7 +344,11 @@ mod tests {
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
-            classify_attachment("2026-04-invoice.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Monthly summary"),
+            classify_attachment(
+                "2026-04-invoice.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "Monthly summary"
+            ),
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
@@ -384,7 +390,11 @@ mod tests {
     #[test]
     fn classifies_documents_archives_and_other() {
         assert_eq!(
-            classify_attachment("spec.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Spec"),
+            classify_attachment(
+                "spec.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Spec"
+            ),
             AttachmentCategory::Documents
         );
         assert_eq!(
@@ -431,11 +441,19 @@ mod tests {
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
-            classify_attachment("Q4_billing_summary.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Summary"),
+            classify_attachment(
+                "Q4_billing_summary.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "Summary"
+            ),
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
-            classify_attachment("reimbursement_form.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Travel"),
+            classify_attachment(
+                "reimbursement_form.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Travel"
+            ),
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
@@ -449,7 +467,11 @@ mod tests {
             AttachmentCategory::PdfInvoice
         );
         assert_eq!(
-            classify_attachment("summary.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "本月账单汇总"),
+            classify_attachment(
+                "summary.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "本月账单汇总"
+            ),
             AttachmentCategory::PdfInvoice
         );
     }
@@ -481,9 +503,6 @@ mod tests {
             "invoice.pdf",
             "application/pdf"
         ));
-        assert!(!is_non_user_attachment_meta(
-            "invite.ics",
-            "text/calendar"
-        ));
+        assert!(!is_non_user_attachment_meta("invite.ics", "text/calendar"));
     }
 }

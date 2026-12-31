@@ -588,7 +588,8 @@ mod tests {
 
     #[test]
     fn parses_quoted_operator_values_with_spaces() {
-        let q = parse_search_query(r#"from:"Cloud Weekly" account:"Personal Gmail" to:"Bob Smith""#);
+        let q =
+            parse_search_query(r#"from:"Cloud Weekly" account:"Personal Gmail" to:"Bob Smith""#);
         assert_eq!(q.from, vec!["Cloud Weekly"]);
         assert_eq!(q.account.as_deref(), Some("Personal Gmail"));
         assert_eq!(q.to, vec!["Bob Smith"]);
@@ -812,7 +813,10 @@ mod tests {
         assert!(q.has_structured_filters());
 
         let serialized = q.to_query_string();
-        assert_eq!(serialized, r#"is:unread label:finance label:"Q4 Launch" invoice"#);
+        assert_eq!(
+            serialized,
+            r#"is:unread label:finance label:"Q4 Launch" invoice"#
+        );
         let reparsed = parse_search_query(&serialized);
         assert_eq!(reparsed, q);
 
@@ -832,7 +836,11 @@ mod tests {
 
         // Normalization trims and drops blank label entries.
         let mut dirty = StructuredSearchQuery {
-            labels: vec!["  VIP  ".to_owned(), "   ".to_owned(), "重要客户".to_owned()],
+            labels: vec![
+                "  VIP  ".to_owned(),
+                "   ".to_owned(),
+                "重要客户".to_owned(),
+            ],
             ..Default::default()
         };
         dirty.normalize();

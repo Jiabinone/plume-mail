@@ -384,9 +384,7 @@ impl MailBackend for GraphBackend {
 impl MailSender for GraphBackend {
     async fn send_message(&self, req: &SendRequest) -> Result<Vec<u8>> {
         let url = format!("{}/sendMail", self.base_url);
-        let map_recip = |a: &EmailAddress| {
-            serde_json::json!({ "emailAddress": { "address": a.address, "name": a.name } })
-        };
+        let map_recip = |a: &EmailAddress| serde_json::json!({ "emailAddress": { "address": a.address, "name": a.name } });
         let to_recips: Vec<_> = req.to.iter().map(map_recip).collect();
         let cc_recips: Vec<_> = req.cc.iter().map(map_recip).collect();
         let bcc_recips: Vec<_> = req.bcc.iter().map(map_recip).collect();
@@ -402,10 +400,16 @@ impl MailSender for GraphBackend {
 
         if let Some(obj) = message.as_object_mut() {
             if !cc_recips.is_empty() {
-                obj.insert("ccRecipients".to_owned(), serde_json::Value::Array(cc_recips));
+                obj.insert(
+                    "ccRecipients".to_owned(),
+                    serde_json::Value::Array(cc_recips),
+                );
             }
             if !bcc_recips.is_empty() {
-                obj.insert("bccRecipients".to_owned(), serde_json::Value::Array(bcc_recips));
+                obj.insert(
+                    "bccRecipients".to_owned(),
+                    serde_json::Value::Array(bcc_recips),
+                );
             }
             if !req.attachments.is_empty() {
                 let mut atts = Vec::with_capacity(req.attachments.len());
@@ -457,10 +461,8 @@ mod tests {
 
     #[tokio::test]
     async fn send_message_includes_cc_bcc_and_file_attachments_in_graph_payload() {
-        let tmp_path = std::env::temp_dir().join(format!(
-            "plume-graph-att-{}.bin",
-            std::process::id()
-        ));
+        let tmp_path =
+            std::env::temp_dir().join(format!("plume-graph-att-{}.bin", std::process::id()));
         let att_bytes = b"\x89PNG\r\n\x1a\ngraph-bytes";
         std::fs::write(&tmp_path, att_bytes).unwrap();
 
@@ -491,10 +493,9 @@ mod tests {
                         .unwrap_or(0);
                     let body_start = pos + 4;
                     if req_buf.len() >= body_start + content_len {
-                        let body = String::from_utf8_lossy(
-                            &req_buf[body_start..body_start + content_len],
-                        )
-                        .into_owned();
+                        let body =
+                            String::from_utf8_lossy(&req_buf[body_start..body_start + content_len])
+                                .into_owned();
                         *captured_srv.lock().await = body;
                         break;
                     }
@@ -528,8 +529,14 @@ mod tests {
             account_id: AccountId::new("outlook"),
             idempotency_key: "k-graph-1".to_owned(),
             to: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
-            cc: vec![EmailAddress::new(Some("Carol".to_owned()), "carol@example.com")],
-            bcc: vec![EmailAddress::new(Some("Audit".to_owned()), "audit@example.com")],
+            cc: vec![EmailAddress::new(
+                Some("Carol".to_owned()),
+                "carol@example.com",
+            )],
+            bcc: vec![EmailAddress::new(
+                Some("Audit".to_owned()),
+                "audit@example.com",
+            )],
             subject: "Graph Test".to_owned(),
             text_body: "Hello Graph".to_owned(),
             html_body: None,
@@ -550,12 +557,20 @@ mod tests {
         backend.send_message(&req).await.unwrap();
         server.await.unwrap();
 
-        let payload: serde_json::Value =
-            serde_json::from_str(&captured.lock().await).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&captured.lock().await).unwrap();
         let msg = &payload["message"];
-        assert_eq!(msg["toRecipients"][0]["emailAddress"]["address"], "bob@example.com");
-        assert_eq!(msg["ccRecipients"][0]["emailAddress"]["address"], "carol@example.com");
-        assert_eq!(msg["bccRecipients"][0]["emailAddress"]["address"], "audit@example.com");
+        assert_eq!(
+            msg["toRecipients"][0]["emailAddress"]["address"],
+            "bob@example.com"
+        );
+        assert_eq!(
+            msg["ccRecipients"][0]["emailAddress"]["address"],
+            "carol@example.com"
+        );
+        assert_eq!(
+            msg["bccRecipients"][0]["emailAddress"]["address"],
+            "audit@example.com"
+        );
 
         let atts = msg["attachments"].as_array().expect("attachments array");
         assert_eq!(atts.len(), 1);

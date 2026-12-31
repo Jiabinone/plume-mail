@@ -144,7 +144,8 @@ mod tests {
             date: None,
             my_name: None,
         };
-        let rendered = render_template_body("Hello {{sender_name}}, re: {{subject}} [{{date}}]", &ctx);
+        let rendered =
+            render_template_body("Hello {{sender_name}}, re: {{subject}} [{{date}}]", &ctx);
         assert_eq!(rendered, "Hello alex.chen, re: 周末徒步确认 []");
     }
 

@@ -1,10 +1,11 @@
 use plume_core::{
-    AccountId, DomainTrustLevel, FolderPath, MailLabel, MailRule, MessageId, MessageUid,
-    OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload, OfflineMutationStatus, ReplyTemplate,
+    AccountId, DomainTrustLevel, EmailAddress, FolderPath, MailCategory, MailLabel, MailRule,
+    MessageId, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
+    OfflineMutationStatus, ReplyTemplate, RetentionAction, RetentionPolicy, RetentionScope,
     RuleAction, RuleActionKind, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
-    SavedSearch,
+    SavedSearch, ScreenerDecision,
 };
-use plume_store::{EnqueueOfflineMutationInput, Store};
+use plume_store::{EnqueueOfflineMutationInput, Store, UpsertMessageInput};
 
 pub(super) async fn seed_demo_rules_if_empty(
     store: &Store,
@@ -343,6 +344,38 @@ pub(super) async fn seed_demo_security_policies_and_stats_if_empty(
         }
     }
 
+    seed_demo_screener_if_empty(store, now).await?;
+
+    Ok(())
+}
+
+pub(super) async fn seed_demo_screener_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_screener_decisions(10).await?.is_empty() {
+        return Ok(());
+    }
+
+    let decisions = [
+        (
+            "billing@stripe.com",
+            "Stripe Billing",
+            ScreenerDecision::ApprovedPrimary,
+            now - 5_400,
+        ),
+        (
+            "deals@flashpromo.example",
+            "FlashPromo Daily",
+            ScreenerDecision::ScreenedOut,
+            now - 2_700,
+        ),
+    ];
+    for (addr, name, decision, ts) in decisions {
+        store
+            .apply_screener_decision(addr.to_owned(), name.to_owned(), decision, Some(ts))
+            .await?;
+    }
     Ok(())
 }
 
@@ -429,6 +462,277 @@ pub(super) async fn seed_demo_offline_queue_if_empty(
     store
         .enqueue_offline_mutation(failed_star, now - 420)
         .await?;
+
+    Ok(())
+}
+
+/// Seeds 3 realistic inbox retention policies plus aged OTP/promotion/newsletter demo messages
+/// so dry-run preview immediately displays realistic matched messages in `--demo` mode.
+pub(super) async fn seed_demo_retention_policies_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_retention_policies().await?.is_empty() {
+        return Ok(());
+    }
+
+    let aged_messages: Vec<(UpsertMessageInput, Option<MailCategory>)> = vec![
+        (
+            UpsertMessageInput {
+                id: MessageId::new("gmail:INBOX:191"),
+                account_id: AccountId::new("gmail"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(191),
+                message_id_header: Some("<demo-ret-otp-191@github.com>".to_owned()),
+                thread_id: "thread-demo-ret-otp-191".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "[GitHub] Sudo verification code: 739204".to_owned(),
+                from_name: Some("GitHub".to_owned()),
+                from_addr: "noreply@github.com".to_owned(),
+                to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+                cc: vec![],
+                date_ts: now - 3 * 86_400,
+                snippet: "Your GitHub sudo verification code is 739204 (expired).".to_owned(),
+                text_body: "Your GitHub sudo verification code is 739204. This code expired after 15 minutes.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: Some("739204".to_owned()),
+                otp_service: Some("GitHub".to_owned()),
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 980,
+            },
+            None,
+        ),
+        (
+            UpsertMessageInput {
+                id: MessageId::new("gmail:INBOX:192"),
+                account_id: AccountId::new("gmail"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(192),
+                message_id_header: Some("<demo-ret-otp-192@signin.aws.amazon.com>".to_owned()),
+                thread_id: "thread-demo-ret-otp-192".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "AWS Console sign-in code: 518490".to_owned(),
+                from_name: Some("Amazon Web Services".to_owned()),
+                from_addr: "no-reply@signin.aws.amazon.com".to_owned(),
+                to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+                cc: vec![],
+                date_ts: now - 5 * 86_400,
+                snippet: "Use one-time verification code 518490 to sign in to AWS.".to_owned(),
+                text_body: "Use one-time verification code 518490 to sign in to AWS Console.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: false,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: Some("518490".to_owned()),
+                otp_service: Some("AWS".to_owned()),
+                is_automated: true,
+                list_unsubscribe_url: None,
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: false,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 1020,
+            },
+            None,
+        ),
+        (
+            UpsertMessageInput {
+                id: MessageId::new("gmail:INBOX:193"),
+                account_id: AccountId::new("gmail"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(193),
+                message_id_header: Some("<demo-ret-promo-193@store.example>".to_owned()),
+                thread_id: "thread-demo-ret-promo-193".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Weekend Flash Sale — 30% Off Desk Accessories".to_owned(),
+                from_name: Some("Atelier Goods".to_owned()),
+                from_addr: "offers@store.example".to_owned(),
+                to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+                cc: vec![],
+                date_ts: now - 10 * 86_400,
+                snippet: "Limited-time studio desk accessories sale ends Sunday midnight.".to_owned(),
+                text_body: "Enjoy 30% off desk accessories this weekend only.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://store.example/unsubscribe".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: true,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 1450,
+            },
+            Some(MailCategory::Promotions),
+        ),
+        (
+            UpsertMessageInput {
+                id: MessageId::new("gmail:INBOX:194"),
+                account_id: AccountId::new("gmail"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(194),
+                message_id_header: Some("<demo-ret-promo-194@cloudgear.example>".to_owned()),
+                thread_id: "thread-demo-ret-promo-194".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Member Exclusive: Early Access to Fall Collection".to_owned(),
+                from_name: Some("CloudGear Shop".to_owned()),
+                from_addr: "promo@cloudgear.example".to_owned(),
+                to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+                cc: vec![],
+                date_ts: now - 16 * 86_400,
+                snippet: "Save up to 25% on travel tech pouches and USB-C hubs.".to_owned(),
+                text_body: "Early access to the fall collection is now open for members.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://cloudgear.example/unsubscribe".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: true,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 1380,
+            },
+            Some(MailCategory::Promotions),
+        ),
+        (
+            UpsertMessageInput {
+                id: MessageId::new("gmail:INBOX:195"),
+                account_id: AccountId::new("gmail"),
+                folder_path: FolderPath::new("INBOX"),
+                uid: MessageUid(195),
+                message_id_header: Some("<demo-ret-news-195@rustdigest.example>".to_owned()),
+                thread_id: "thread-demo-ret-news-195".to_owned(),
+                in_reply_to: None,
+                references: vec![],
+                subject: "Systems Digest #108 — SQLite WAL Internals & Async I/O".to_owned(),
+                from_name: Some("Systems Digest".to_owned()),
+                from_addr: "editor@rustdigest.example".to_owned(),
+                to: vec![EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com")],
+                cc: vec![],
+                date_ts: now - 21 * 86_400,
+                snippet: "Deep dive on write-ahead logging, lock-free queues, and Swift/Rust FFI.".to_owned(),
+                text_body: "Systems Digest #108: deep dive on SQLite WAL internals and async I/O.".to_owned(),
+                html_body: None,
+                attachments: vec![],
+                is_read: true,
+                is_starred: false,
+                is_draft: false,
+                needs_reply: false,
+                snooze_until_ts: None,
+                follow_up_at_ts: None,
+                otp_code: None,
+                otp_service: None,
+                is_automated: true,
+                list_unsubscribe_url: Some("https://rustdigest.example/unsubscribe".to_owned()),
+                list_unsubscribe_mailto: None,
+                list_unsubscribe_post: true,
+                authentication_results: None,
+                reply_to: None,
+                raw_size: 1620,
+            },
+            Some(MailCategory::Newsletters),
+        ),
+    ];
+
+    for (msg, cat) in aged_messages {
+        let mid = msg.id.clone();
+        store.upsert_message(msg).await?;
+        if let Some(category) = cat {
+            let _ = store
+                .set_message_category(mid, category, "rule".to_owned(), false, now)
+                .await;
+        }
+    }
+
+    let policies = vec![
+        RetentionPolicy {
+            id: "demo-retention-otp".to_owned(),
+            name: "Expired OTP & Verification Codes".to_owned(),
+            enabled: true,
+            scope: RetentionScope::Otp,
+            older_than_days: 1,
+            only_if_read: false,
+            exclude_starred: true,
+            exclude_pinned: true,
+            exclude_vip: true,
+            action: RetentionAction::Trash,
+            last_run_ts: None,
+            last_matched_count: 0,
+            created_at_ts: now - 7_200,
+            updated_at_ts: now - 7_200,
+        },
+        RetentionPolicy {
+            id: "demo-retention-promotions".to_owned(),
+            name: "Read Promotions".to_owned(),
+            enabled: true,
+            scope: RetentionScope::Promotions,
+            older_than_days: 7,
+            only_if_read: true,
+            exclude_starred: true,
+            exclude_pinned: true,
+            exclude_vip: true,
+            action: RetentionAction::Archive,
+            last_run_ts: None,
+            last_matched_count: 0,
+            created_at_ts: now - 5_400,
+            updated_at_ts: now - 5_400,
+        },
+        RetentionPolicy {
+            id: "demo-retention-newsletters".to_owned(),
+            name: "Read Newsletters".to_owned(),
+            enabled: false,
+            scope: RetentionScope::Newsletters,
+            older_than_days: 14,
+            only_if_read: true,
+            exclude_starred: true,
+            exclude_pinned: true,
+            exclude_vip: true,
+            action: RetentionAction::Archive,
+            last_run_ts: None,
+            last_matched_count: 0,
+            created_at_ts: now - 3_600,
+            updated_at_ts: now - 3_600,
+        },
+    ];
+
+    for policy in policies {
+        store.upsert_retention_policy_at(policy, now).await?;
+    }
 
     Ok(())
 }

@@ -624,6 +624,7 @@ extension AppStore {
     }
 
     func updateDockBadge(_ unread: UInt64) {
-        NSApplication.shared.dockTile.badgeLabel = unread > 0 ? "\(unread)" : nil
+        let shouldHide = FocusModeController.shared.shouldHideUnreadBadges
+        NSApplication.shared.dockTile.badgeLabel = (!shouldHide && unread > 0) ? "\(unread)" : nil
     }
 }

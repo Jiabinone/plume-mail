@@ -19,6 +19,7 @@ extension MessageListView {
                     .foregroundStyle(palette.inkPrimary)
                     .focused($isSearchFocused)
                     .onSubmit {
+                        store.recordCurrentSearchHistory(store.searchText)
                         Task { await store.loadMessages() }
                     }
                     .onChange(of: store.searchText) { oldValue, newValue in
@@ -36,6 +37,8 @@ extension MessageListView {
                     aiSearchParseButton
                     saveViewBookmarkButton
                 }
+
+                SearchHistoryPopoverButton(store: store)
 
                 if !store.searchText.isEmpty {
                     PlumeIconButton(
@@ -105,6 +108,8 @@ extension MessageListView {
                 unreadFilterPill
 
                 quickFilterMenuButton
+
+                inboxInsightsButton
 
                 Spacer(minLength: PlumeMetrics.space1)
 
@@ -329,6 +334,29 @@ extension MessageListView {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var inboxInsightsButton: some View {
+        let helpText = InboxInsightsL10n.string("insights.toolbar.help", localeCode: store.effectiveLocaleCode)
+        return Button {
+            showInsightsSheet = true
+        } label: {
+            Image(systemName: "chart.bar.xaxis")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 24, height: 22)
+                .background(Capsule().fill(palette.surfaceSubtle))
+                .overlay(
+                    Capsule().strokeBorder(
+                        palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+                )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     private var unreadFilterPill: some View {

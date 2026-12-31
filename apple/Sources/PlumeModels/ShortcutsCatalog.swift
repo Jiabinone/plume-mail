@@ -48,6 +48,11 @@ public enum ShortcutsCatalog {
                 entries: [
                     entry("shortcuts.item.command_palette", keys: ["⌘K"]),
                     entry("shortcuts.item.next_prev", keys: ["J", "K"]),
+                    ShortcutEntry(
+                        id: "shortcuts.item.goto_chords",
+                        title: GoToChordL10n.string("shortcuts.item.goto_chords", localeCode: localeCode),
+                        keys: ["G", "…"]
+                    ),
                     entry("shortcuts.item.smart_folders", keys: ["⌘1…5"]),
                     entry("shortcuts.item.split_tabs", keys: ["⌃1…6"]),
                     entry("shortcuts.item.cheatsheet", keys: ["?", "⌘/"]),

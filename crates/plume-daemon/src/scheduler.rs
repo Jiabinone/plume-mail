@@ -24,10 +24,15 @@ pub(crate) fn create_scheduler_intervals() -> (tokio::time::Interval, tokio::tim
     )
 }
 
+pub(crate) const RETENTION_SWEEP_TICK_SECS: u64 = 1800;
+pub(crate) const RETENTION_MIN_INTERVAL_SECS: i64 = 21_600;
+
 pub fn spawn_scheduler(state: Arc<DaemonState>) {
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let (mut fast_tick, mut slow_tick) = create_scheduler_intervals();
+        let mut retention_tick =
+            create_skip_interval(Duration::from_secs(RETENTION_SWEEP_TICK_SECS));
         loop {
             tokio::select! {
                 _ = shutdown_rx.changed() => {
@@ -41,9 +46,40 @@ pub fn spawn_scheduler(state: Arc<DaemonState>) {
                 _ = slow_tick.tick() => {
                     process_maintenance_tick(&state).await;
                 }
+                _ = retention_tick.tick() => {
+                    process_retention_sweep_tick(&state).await;
+                }
             }
         }
     });
+}
+
+pub(crate) async fn process_retention_sweep_tick(state: &Arc<DaemonState>) -> u64 {
+    if state.config.demo_mode {
+        return 0;
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let results = match state
+        .store
+        .execute_due_retention_policies(now, RETENTION_MIN_INTERVAL_SECS)
+        .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to execute due retention policies");
+            return 0;
+        }
+    };
+    let total_affected: u64 = results.iter().map(|r| r.affected_count).sum();
+    if total_affected > 0 {
+        tracing::info!(
+            policies_run = results.len(),
+            total_affected,
+            "background inbox retention sweep completed"
+        );
+        rpc::emit_counts(state).await;
+    }
+    total_affected
 }
 
 pub(crate) async fn process_outbox_tick(state: &Arc<DaemonState>) {

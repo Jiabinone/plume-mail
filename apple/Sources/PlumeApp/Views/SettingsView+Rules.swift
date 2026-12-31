@@ -8,6 +8,7 @@ struct RulesSettingsTab: View {
     @Environment(\.plumePalette) private var palette
     @State private var aiPrompt: String = ""
     @State private var pendingDeleteRule: MailRule? = nil
+    @State private var pendingImportPreview: MailRuleImportPreview? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,6 +20,37 @@ struct RulesSettingsTab: View {
                         .foregroundStyle(palette.inkPrimary)
 
                     Spacer(minLength: PlumeMetrics.space2)
+
+                    Button {
+                        if let preview = RulePortabilityFilePanel.previewImport(store: store) {
+                            pendingImportPreview = preview
+                        }
+                    } label: {
+                        Label(
+                            RuleTemplatesAndPortabilityL10n.string(
+                                "rules.portability.import_button",
+                                localeCode: store.effectiveLocaleCode
+                            ),
+                            systemImage: "square.and.arrow.down"
+                        )
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                    .focusEffectDisabled()
+
+                    Button {
+                        RulePortabilityFilePanel.exportRules(store: store)
+                    } label: {
+                        Label(
+                            RuleTemplatesAndPortabilityL10n.string(
+                                "rules.portability.export_button",
+                                localeCode: store.effectiveLocaleCode
+                            ),
+                            systemImage: "square.and.arrow.up"
+                        )
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                    .focusEffectDisabled()
+                    .disabled(store.mailRules.isEmpty)
 
                     Button {
                         store.openNewRuleEditor()
@@ -88,6 +120,9 @@ struct RulesSettingsTab: View {
                     }
                 }
 
+                // Curated Rule Templates Gallery
+                RuleTemplatesGalleryView(store: store)
+
                 // Saved Rules List Card
                 SettingsSectionCard(
                     title: store.lf("rules.list.section", Int64(store.mailRules.count))
@@ -103,6 +138,9 @@ struct RulesSettingsTab: View {
                         }
                     }
                 }
+
+                // Auto-Expiry & Inbox Retention Policies Card
+                RetentionPoliciesView(store: store)
             }
 
             SettingsFooterBar {
@@ -125,6 +163,12 @@ struct RulesSettingsTab: View {
             MailRuleEditorSheet(
                 store: store,
                 session: session
+            )
+        }
+        .sheet(item: $pendingImportPreview) { preview in
+            RuleImportPreviewSheet(
+                store: store,
+                preview: preview
             )
         }
         .alert(

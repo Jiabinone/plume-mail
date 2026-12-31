@@ -237,6 +237,29 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>0.1.1</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLName</key>
+            <string>com.plume.mail.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>plume</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>com.plume.mail.mailto</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>mailto</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleVersion</key>
     <string>2</string>
     <key>LSMinimumSystemVersion</key>
@@ -245,6 +268,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 Plume Contributors. Licensed under the MIT License.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Plume Mail exports action items extracted from your emails to Apple Reminders when you click Export to Reminders.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Plume Mail exports action items extracted from your emails to Apple Reminders when you click Export to Reminders.</string>
 </dict>
 </plist>
 PLIST

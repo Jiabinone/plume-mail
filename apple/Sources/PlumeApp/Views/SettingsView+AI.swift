@@ -162,6 +162,9 @@ struct AiSettingsTab: View {
                     )
                 }
 
+                // Native MCP Server Setup
+                McpAgentSetupCardView(store: store)
+
                 // AI Assistant Configuration
                 SettingsSectionCard(
                     title: store.l("settings.tab.ai"),

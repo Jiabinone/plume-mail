@@ -2,7 +2,7 @@
   <img src="docs/assets/app-icon.png" width="96" height="96" alt="Plume App Icon" />
   <h1>Plume Mail</h1>
   <p>
-    <strong>Local-first native macOS email client (SwiftUI + Rust daemon) with Split Inbox 2.0, Markdown Rich Compose &amp; Draft Recovery, Offline Sync Queue, Local Entity Cards, Menu Bar Triage, Domain Privacy Center, FTS5 RAG Briefing, MBOX/EML Backup &amp; AI Agent CLI.</strong>
+    <strong>Local-first native macOS email client (SwiftUI + Rust daemon) with Split Inbox 2.0, Sender Screener, <code>G</code> Chords, Spotlight Search, Local Inbox Insights, Action Checklist + Apple Reminders, Read-Aloud TTS, MCP Server 2.0 (<code>plume mcp</code>) &amp; AI Agent CLI.</strong>
   </p>
   <p>
     <strong>English</strong> · <a href="README_zh.md">简体中文</a>
@@ -84,11 +84,11 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 | --- | --- | --- | --- |
 | **Native Footprint** | Pure SwiftUI + Rust daemon, zero third-party Swift deps | Heavy Chromium runtime | Browser tab overhead |
 | **Multi-Protocol Sync** | IMAP/SMTP, Gmail REST API, Microsoft Graph, JMAP | Usually IMAP only | Single provider |
-| **Split Inbox & Triage** | 6-way Split Inbox (`Primary/VIP/Updates/Digests/Promos/All`), Pins, Rules | Basic or paid add-on | Provider-locked |
+| **Split Inbox & Triage** | 6-way Split Inbox (`Primary/VIP/Updates/Digests/Promos/All`), Sender Screener, Focus Mode, Retention Policies, Rules | Basic or paid add-on | Provider-locked |
 | **Local AI & RAG** | FTS5 RAG Daily Briefing & Cited Q&A, streaming summary/reply/polish | Cloud-heavy / none | Cloud-only |
 | **Security & Privacy** | SPF/DKIM/DMARC shield, link mismatch guard, dual-layer tracker blocking | Basic image blocking | Server-side |
 | **Per-Account Proxy** | Independent `http://`, `socks5://`, `socks5h://` per account | Global or unsupported | Browser-wide only |
-| **AI Agent Automation** | `--json` CLI + `SKILL.md` with zero credential exposure | None | Cookie / OAuth scraping |
+| **AI Agent Automation** | Native MCP Server (`plume mcp`) + `--json` CLI + `SKILL.md` with zero credential exposure | None | Cookie / OAuth scraping |
 | **Self-Hosted Remote Mode** | Docker daemon (`HTTP JSON-RPC + SSE`) + native Mac client | Local only | SaaS only |
 
 ---
@@ -97,26 +97,36 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 
 ### Smart Inbox, Triage & Productivity
 - **Split Inbox 2.0 & VIP Senders**: Six-way adaptive category bar (**Primary / VIP / Updates / Digests / Promos / All**) with `⌃1`–`⌃6` shortcuts, deterministic zero-token local classification, remembered per-sender routing, on-demand AI re-classification, and per-tab batch actions (*Archive All Promos*, *Mark All Read*).
+- **First-Time Sender Screener**: HEY-style consent gatekeeper for unknown first-time senders with a compact inbox banner, Pending/Reviewed queue, one-click reset, and `Y` / `F` / `N` keyboard triage (*Approve to Inbox / Route to Feed / Screen Out*).
+- **Focus Mode, Quiet Hours & VIP/OTP Break-Through**: Toolbar Focus Mode toggle and scheduled Quiet Hours that hold routine desktop notifications in a review queue while allowing VIP senders and OTP verification codes to break through.
+- **Auto-Expiry & Inbox Retention Policies**: Configurable inbox hygiene sweeps (e.g., expired OTPs, old read promotions, digests, or updates) with read-only dry-run preview, starred/pinned/VIP safety guardrails, and policy management in **Settings → Rules**.
+- **Bilingual Natural-Language Smart Snooze (`h`)**: Press `h` to open a natural-language snooze palette supporting English and Chinese phrases (*"tomorrow morning"*, *"next Monday 9am"*, *"下周一上午9点"*, *"2小时后"*) with live timestamp preview and customizable preset hours.
+- **`plume://` Deep Links, `mailto:` Handler & Rich Reference Copy (`⇧⌘C`)**: Open messages, searches, views, or compose windows via `plume://` URLs and standard `mailto:` links, and copy deep links, Markdown links, or task-list references from the message header.
 - **Pinned Emails & Interactive Thread Timeline**: Pin critical emails to a dedicated section above *Today*, and expand/step through multi-message conversations inline without losing context.
 - **Sender Dossier Popover**: Click any sender's avatar or name to inspect message/unread/attachment metrics, recent correspondence, VIP status, remote-image trust, and 1-click sender filtering or rule creation.
-- **Search 2.0 & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH & Unicode case-insensitive matching) with structured operators (`from:`, `to:`, `label:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `is:muted`, `category:`, `after:`, `before:`, `account:`), editable chips, AI natural-language query parsing, and custom Sidebar Saved Views.
+- **Search 2.0, Recent History & Saved Smart Views**: Instant SQLite FTS5 `trigram` search (fast EN/ZH & Unicode case-insensitive matching) with structured operators (`from:`, `to:`, `label:`, `has:attachment`, `is:unread`, `is:starred`, `is:vip`, `is:pinned`, `is:muted`, `category:`, `after:`, `before:`, `account:`), editable chips, a recent search history popover with 7 quick operator chips, AI natural-language query parsing, and editable Sidebar Saved Views.
+- **macOS Spotlight (`⌘Space`) Integration**: Native CoreSpotlight indexing with privacy controls in **Settings → General** so you can find and open emails directly from macOS Spotlight.
 - **Custom Color Labels & IMAP/Gmail Sync**: Multi-label organization with 10 Atelier colors, sidebar counts, bulk labeling, `label:` filtering, and bidirectional protocol sync via RFC 3501 IMAP keywords (`$plume_*`) and Gmail user labels.
 - **Calendar `.ics` Invite Cards & RSVP**: Local Rust RFC 5545 parser renders structured meeting cards with timezone-aware schedules, conference link phishing guard, 1-click **Add to Calendar** / **Export `.ics`**, and Accept/Tentative/Decline RSVP replies attaching `METHOD:REPLY` `.ics`.
-- **Inline Quick Reply Bar, Markdown Rich Compose & Draft Recovery**: Docked bottom quick reply bar with Reply/Reply All toggle, `/shortcut` template expansion (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`), and `⌘↩` undo-send outbox queueing; standalone Compose adds **Markdown Rich Compose** (formatting toolbar & sandboxed live HTML preview), keyboard-first **Frequent Contact Autocomplete**, **Crash-Safe Offline Draft Recovery** (with remote conflict detection), attachments, Bcc, per-account signatures, and Scheduled Send.
-- **Triage Undo (`⌘Z`), Inbox Zero Flow & Contextual `⌘K` Commands**: 25-step LIFO undo stack for single and batch triage actions (Archive, Delete, Read/Unread, Star, Mute) without hijacking text-editing undo, daily Inbox Zero completion flow, and contextual selected-message & Settings actions in the `⌘K` Command Palette.
+- **Inline Quick Reply Bar, Smart Reply Chips & Markdown Rich Compose**: Docked bottom quick reply bar with zero-latency EN/ZH intent-aware **Smart Reply Chips** (1-click expand-and-fill, auto-suppressed on OTP/automated mail), Reply/Reply All toggle, `/shortcut` template expansion (`{{sender_name}}`, `{{subject}}`, `{{date}}`, `{{my_name}}`), and `⌘↩` undo-send outbox queueing; standalone Compose adds **Markdown Rich Compose** (formatting toolbar & sandboxed live HTML preview), keyboard-first **Frequent Contact Autocomplete**, **Crash-Safe Offline Draft Recovery** (with remote conflict detection), attachments, Bcc, per-account signatures, and Scheduled Send.
+- **Email Action Checklist & Apple Reminders Bridge**: Zero-latency EN/ZH action-item extraction card in the reader with due-date hints, Markdown checklist export (`plume://` deep links), and 1-click sync to native **Apple Reminders** via EventKit.
+- **`G` Two-Key Go-To Chords, Live `⌘K` Command Palette & Customizable Swipe Triage**: Gmail/Superhuman-style `G` + key chords covering 13 views & Settings with a floating keycap HUD; live `⌘K` Command Palette with `>` / `#` / `@` scope filters, instant FTS5 email jump, label/view jump, and MRU history; 25-step Triage Undo (`⌘Z`); and customizable left/right trackpad swipe gestures with full-swipe protection in **Settings → General**.
+- **Local Inbox Insights Dashboard**: Single-pass SQLite analytics modal (7d / 30d / 90d) displaying KPI cards, daily volume chart, category breakdown, 24-hour local arrival strip, and clickable Top Senders drill-down (`from:<sender>`).
+- **Contacts & VIP Directory (+ vCard / CSV Portability)**: Native Contacts & VIP manager in **Settings → Accounts** with inline add/edit/VIP/pin controls, quick compose/filter, and RFC 6350 `.vcf` / RFC 4180 `.csv` import/export.
 - **Menu Bar Quick Triage & Interactive Notifications**: Segmented `MenuBarExtra` popover (*Unread / VIP / Needs Reply*) with inline hover actions (Read / Archive / Star) and Mark All Read, plus interactive macOS Notification Center actions that triage in the background without stealing focus.
 - **Local Structured Entity Cards**: Zero-token local extraction cards in the reader for **bills/invoices, parcel tracking, and flight/train itineraries** with 1-click copy and collapse controls.
 - **Offline Mutation Queue, Storage Manager & Sync Health Diagnostics**: Failed remote mutations (flags, moves, deletes, labels) queue locally in SQLite with capped exponential-backoff auto-replay and a sidebar pending-sync indicator; **Settings → Connection** provides live per-account sync health diagnostics, queue retry/discard controls, metadata-preserving attachment/AI cache pruning, and SQLite `VACUUM`.
 - **Thread Muting (`⇧⌘M`)**: Silence noisy discussion threads so future replies are automatically marked read and suppress desktop notifications, filterable anytime via `is:muted`.
 - **Native Print (`⌘P`), Multi-Format Export & Reader Preferences**: Print or export emails to light-paper PDF (with remote-tracker blocking), YAML-frontmatter Markdown, or RFC 5322 `.eml`, alongside persistent reading zoom (`85%`–`140%`), Standard/Wide reading width, and configurable mark-as-read delay.
-- **Smart Mail Rules Engine**: Multi-condition/action automation with dry-run preview, hit stats, and natural-language AI rule generation (non-destructive by design).
-- **Subscription Hub & One-Click Unsubscribe**: Aggregates newsletters and promotions with read-rate analytics, inactive-sender recommendations, RFC 8058 one-click unsubscribe, and AI Newsletter Digest.
-- **Attachments & Receipts Hub**: Cross-account SQLite attachment index grouped by *PDF & Invoices*, *Images*, *Documents*, and *Archives*, with embedded native macOS `QLPreviewView` QuickLook sheet.
+- **Smart Mail Rules Engine, Templates Gallery & JSON Portability**: Multi-condition/action automation with dry-run preview, hit stats, natural-language AI rule generation, 6 curated non-destructive rule templates, and versioned JSON import/export with deduplication.
+- **Subscription Hub & Bulk Cleanup Workbench**: Aggregates newsletters and promotions with search, noise-frequency sorting, read-health meters, multi-select bulk archive / silent RFC 8058 unsubscribe, 1-click auto-archive rule creation, and AI Newsletter Digest.
+- **Attachments & Receipts Hub + Safety Guard**: Cross-account SQLite attachment index grouped by *PDF & Invoices*, *Images*, *Documents*, and *Archives*, with embedded native macOS `QLPreviewView` QuickLook sheet plus offline attachment risk inspection, caution/high-risk badges, and high-risk open confirmation guards.
 - **OTP Verification Code Assistant, Snooze & Follow-up**: Automatic EN/ZH verification code extraction (with 1-click / auto-copy and `MenuBarExtra` quick access), Snooze wakeups, and reply tracking.
 
 ### Local-First AI, Reader & Security
 - **Daily Inbox Briefing & Ask Your Inbox (Local FTS5 RAG)**: Generates structured daily briefings and answers natural-language questions over your mailbox with clickable citations jumping straight to source emails — zero external vector DB required.
 - **Streaming AI & Offline Bilingual Translation**: OpenAI-compatible & local CLI AI backends for streaming summaries, action-item extraction, draft replies, and writing polish; native macOS offline Translation framework with Original / Translated / Bilingual modes and per-sender auto-translate memory.
+- **Smart Reader Outline, Reading Time & Native Read-Aloud TTS**: Zero-dependency EN/ZH reading-time estimate and interactive heading outline popover for long emails with smooth anchor scrolling (`allowsContentJavaScript=false`), paired with a pure Apple `AVFoundation` **Read-Aloud TTS Player** featuring quote/signature stripping and automatic EN/ZH voice selection.
 - **HTML Dark Reader 2.0**: Hue-preserving contrast lift for dark-navy commercial typography, light gradient neutralization, and automatic Atelier Light Paper for baked-graphic HTML emails (with per-sender override memory).
 - **Phishing Shield, Domain Trust Policies & Privacy Control Center**: Evaluates SPF/DKIM/DMARC authentication headers, display-name spoofing, `Reply-To` domain mismatches, Punycode/IDN homographs, and mismatched HTML link targets with an interactive confirmation guard; supports 1-click per-domain trust rules (*Trusted / Suspicious / Blocked*), aggregated Tracker Shield analytics in **Settings → Privacy**, `ammonia` HTML sanitization, and `WKContentRuleList` remote-tracker blocking.
 
@@ -131,7 +141,8 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 
 | Shortcut | Action |
 | --- | --- |
-| `⌘K` | Open Command Palette (0ms, with contextual message & Settings commands) |
+| `⌘K` | Open Live Command Palette (`>` commands, `#` labels/views, `@` messages/senders, MRU) |
+| `g` then `i`/`r`/`f`/`z`/`o`/`s`/`c`/`d`/`t`/`a`/`u`/`m`/`,` | Two-key Go-To chords with floating keycap HUD (Inbox, Needs Reply, Follow-ups, Snoozed, OTP, Starred, Scheduled, Drafts, Sent, Attachments, Subscriptions, Temp Mail, Settings) |
 | `?` / `⌘/` | Toggle Keyboard Shortcuts Cheat Sheet (0ms) |
 | `⌃1` – `⌃6` | Switch Split Inbox tab (*Primary / VIP / Updates / Digests / Promos / All*) |
 | `⌘1` – `⌘5` | Jump to Smart Views (*Unified Inbox / Needs Reply / OTP / Starred / Temp Mail*) |
@@ -141,33 +152,52 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 | `⌘E` / `⌘U` / `⇧⌘L` / `⇧⌘M` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Mute Thread / Delete |
 | `⌘Z` | Undo last triage action (Archive / Delete / Read / Star / Mute, up to 25 steps) |
 | `⌘=` / `⌘-` / `⌘0` / `⌘P` | Zoom In / Zoom Out / Reset Reader Zoom / Print Message |
-| `t` / `s` / `h` | Cycle Translation / AI Summarize / Snooze |
+| `⇧⌘C` | Copy message reference / `plume://` deep link |
+| `t` / `s` / `h` | Cycle Translation / AI Summarize / Natural-Language Smart Snooze |
+| `Y` / `F` / `N` *(in Screener)* | Approve to Inbox / Route to Feed / Screen Out first-time sender |
 
 ---
 
-## AI Agent-First Email (`plume --json` & Agent Skill)
+## AI Agent-First Email (`plume mcp`, `plume --json` & Agent Skill)
 
-AI agents (Claude Code, Gemini, Codex, OpenClaw, etc.) can triage, search, extract OTPs, draft, and send emails **without ever touching your passwords or OAuth tokens**:
+AI agents (Claude Desktop, Cursor, Antigravity, Windsurf, Zed, Claude Code, Codex, etc.) can triage, search, extract OTPs, draft, and send emails **without ever touching your passwords or OAuth tokens**:
 
 - **Zero Credential Exposure**: Credentials remain encrypted inside `plume-daemon`'s vault; agents communicate solely over `Unix Domain Socket (0600)` or Bearer-authenticated HTTP JSON-RPC.
-- **Idempotent Delivery & Undo Protection**: `plume send` enforces `--idempotency-key` and supports `--undo-secs` so retries never duplicate messages.
+- **Native MCP Server 2.0 (`plume mcp`)**: Built-in JSON-RPC 2.0 stdio server with tiered permissions — **read-only by default** (tools including `plume_read_thread`, `plume_list_labels`, `plume_list_attachments`, `plume_daily_briefing`; resources `plume://status`, `plume://inbox/recent`, `plume://otps/recent`, `plume://labels`, `plume://briefing/daily`; and 4 native MCP prompts `morning_briefing`, `inbox_zero_triage`, `draft_reply`, `extract_action_items`), opt-in `--allow-triage` (adds `plume_apply_label`, `plume_save_draft` without sending, plus flag/move/snooze/follow-up), and opt-in `--allow-send` (enforcing `idempotency_key` and `undo_secs >= 5`). Generate ready-to-paste configs via `--print-config` or one-click copy in **Settings → AI**.
+- **Idempotent Delivery, Diagnostics & Safe Batch Triage**: `plume send` enforces `--idempotency-key` and `--undo-secs`; `plume doctor [--strict]` runs an 8-point environment, vault, daemon, sync, and SQLite health check; `plume batch` previews changes with `--dry-run` and guards deletions with `--yes`.
 
 ```bash
-# Status & smart-folder counts
-plume --json status
+# Start native MCP 2.0 stdio server (read-only by default; opt-in --allow-triage / --allow-send)
+plume mcp
+plume mcp --allow-triage --print-config claude   # also supports: cursor, generic
 
-# List inbox, run structured Search 2.0, or extract OTP codes
+# Full-stack diagnostics, status & local inbox insights
+plume doctor --strict
+plume --json status
+plume --json insights --days 30
+
+# List inbox, inspect threads, run structured Search 2.0, or extract OTP codes
 plume --json list --smart unified_inbox --limit 20
+plume --json thread <message_id>
 plume --json search "is:vip has:attachment invoice"
 plume --json otp
+
+# Manage drafts, labels, rules, human-friendly snooze/follow-up, and safe batch triage
+plume --json drafts save --account work --to bob@example.com --subject "Update" --body "Draft..."
+plume --json labels list
+plume --json rules list
+plume --json snooze <message_id> --until "tomorrow 9am"
+plume --json followup <message_id> --in 2d
+plume --json batch archive --query "category:promotions is:read" --dry-run
 
 # Idempotent send with a 5-second undo window
 plume --json send --account work --idempotency-key "req-2026-001" \
   --to bob@example.com --subject "Hello" --body "Hi!" --undo-secs 5
 plume --json cancel-send <outbox_id>
 
-# Stream real-time mail & OTP events (NDJSON)
-plume watch
+# Stream real-time mail & OTP events with filters, wait modes, and local command hooks
+plume watch --event new_message,otp_detected --from github --once --timeout-secs 60
+plume watch --event otp_detected --exec 'jq -r .code | pbcopy'
 
 # Batch export to portable MBOX or EML (+ manifest.json) and inspect archives offline
 plume --json export --format mbox --smart unified_inbox --output ./inbox.mbox
@@ -244,7 +274,7 @@ Then open `Plume Mail.app` → **Settings → Connection**, switch to **Remote S
 
 - [Architecture Overview](docs/architecture.md) — Engine internals, security invariants, and two-phase outbox state machine.
 - [Email Provider Setup Guide](docs/provider-setup.md) — IMAP/SMTP/JMAP/OAuth2 setup for supported providers.
-- [Feature Specs](docs/specs/) — Detailed SDD specifications for Split Inbox 2.0, Search 2.0, Phishing Shield, Domain Trust Policy, Markdown Rich Compose, Offline Mutation Queue, Storage & Sync Health, Menu Bar Triage, Local Entity Cards, MBOX/EML Backup, Attachments Hub, FTS5 RAG Briefing, and more.
+- [Feature Specs](docs/specs/) — Detailed SDD specifications for Split Inbox 2.0, First-Time Sender Screener, Focus Mode & Quiet Hours, `plume://` Deep Links, Auto-Expiry Retention, Native MCP Server (`plume mcp`), Natural-Language Smart Snooze, Search 2.0, Phishing Shield, Markdown Rich Compose, Offline Mutation Queue, Menu Bar Triage, Local Entity Cards, MBOX/EML Backup, Attachments Hub, FTS5 RAG Briefing, and more.
 - [AI Agent Skill Reference](skills/plume/SKILL.md) — Guardrails, CLI commands, and HTTP JSON-RPC examples.
 - [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
 

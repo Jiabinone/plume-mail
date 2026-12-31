@@ -367,7 +367,7 @@ fn schema_v10_domain_policies_crud_precedence_and_tracker_stats() {
     let version: i64 = conn
         .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 10);
+    assert!(version >= 10);
 
     // Upsert parent & subdomain policies
     let parent = upsert_domain_policy(

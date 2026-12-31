@@ -1,6 +1,9 @@
+import Darwin
 import Foundation
 import Testing
 import PlumeModels
+import PlumeClient
+@testable import PlumeApp
 
 @Test func syncHealthReportDecodesAllStates() throws {
     let json = """
@@ -322,4 +325,260 @@ import PlumeModels
         DiagnosticsStateResolver.resolveStorage(breakdown: breakdown, isLoading: false, error: nil)
             == .loaded
     )
+}
+
+private final class DiagnosticsTestRpcServer: @unchecked Sendable {
+    let socketPath: String
+    private let listenFd: Int32
+    private let stopLock = NSLock()
+    private var stopped = false
+    private let handler: @Sendable (String, String) -> Data
+
+    init(label: String, handler: @escaping @Sendable (String, String) -> Data) throws {
+        self.socketPath = "/tmp/plume-diag-\(label)-\(UUID().uuidString.prefix(8)).sock"
+        self.handler = handler
+        unlink(socketPath)
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw PlumeClientError.connectionFailed("socket() failed: errno \(errno)")
+        }
+        var noSigPipe: Int32 = 1
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(socketPath.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (i, b) in bytes.enumerated() { buf[i] = b }
+            buf[bytes.count] = 0
+        }
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bindRes == 0, Darwin.listen(fd, 64) == 0 else {
+            Darwin.close(fd)
+            throw PlumeClientError.connectionFailed("bind/listen failed: errno \(errno)")
+        }
+        self.listenFd = fd
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.acceptLoop()
+        }
+    }
+
+    private func isStopped() -> Bool {
+        stopLock.lock()
+        defer { stopLock.unlock() }
+        return stopped
+    }
+
+    private func acceptLoop() {
+        while !isStopped() {
+            var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
+            let res = Darwin.poll(&pfd, 1, 50)
+            if res <= 0 { continue }
+            let clientFd = Darwin.accept(listenFd, nil, nil)
+            if clientFd < 0 { continue }
+            var noSigPipe: Int32 = 1
+            _ = Darwin.setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.handleClient(clientFd)
+            }
+        }
+    }
+
+    private func handleClient(_ fd: Int32) {
+        defer { Darwin.close(fd) }
+        var raw = Data()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(fd, &buf, buf.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return
+            }
+            if n == 0 { break }
+            raw.append(contentsOf: buf[0..<n])
+            if let nl = raw.firstIndex(of: 0x0A) {
+                raw = Data(raw.prefix(upTo: nl))
+                break
+            }
+        }
+        guard !raw.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let id = json["id"] as? String,
+              let method = json["method"] as? String
+        else { return }
+        if method == "events.subscribe" {
+            let ack = Data("{\"id\":\"\(id)\",\"result\":{\"subscribed\":true}}\n".utf8)
+            _ = ack.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, ack.count) }
+            while !isStopped() {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            return
+        }
+        var resp = handler(method, id)
+        resp.append(0x0A)
+        _ = resp.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, resp.count) }
+    }
+
+    func stop() {
+        stopLock.lock()
+        stopped = true
+        stopLock.unlock()
+        Darwin.shutdown(listenFd, SHUT_RDWR)
+        Darwin.close(listenFd)
+        unlink(socketPath)
+    }
+}
+
+private func makeDiagnosticsMockPayload(method: String, reqId: String) -> Data {
+    switch method {
+    case "status":
+        return Data(#"{"id":"\#(reqId)","result":{"version":"0.1.1-test","pid":1,"uptime_secs":12,"demo_mode":false,"socket_path":null,"http_listen":null,"account_count":1,"total_unread":0,"smart_counts":{"unified_inbox":0,"needs_reply":0,"follow_up":0,"snoozed":0,"verification_codes":0,"starred":0,"scheduled":0,"drafts":0,"temp_mail":0,"subscriptions":0,"attachments":0,"inbox_primary":0,"inbox_vip":0,"inbox_updates":0,"inbox_promotions":0}}}"#.utf8)
+    case "get_settings":
+        let data = (try? JSONEncoder().encode(AppSettings())) ?? Data("{}".utf8)
+        let body = String(data: data, encoding: .utf8) ?? "{}"
+        return Data("{\"id\":\"\(reqId)\",\"result\":\(body)}".utf8)
+    case "offline_queue.list":
+        return Data("{\"id\":\"\(reqId)\",\"result\":{\"pending_count\":0,\"failed_count\":0,\"items\":[]}}".utf8)
+    case "sync.health":
+        return Data(#"{"id":"\#(reqId)","result":{"generated_at_ts":1767000000,"accounts":[{"account_id":"gmail","display_name":"Personal Gmail","email":"user@gmail.com","protocol":"imap_smtp","state":"idle","idle_active":true,"last_sync_ts":1766999900,"consecutive_errors":0,"backoff_secs":null,"next_retry_ts":null,"last_error":null}]}}"#.utf8)
+    case "storage.stats":
+        return Data(#"{"id":"\#(reqId)","result":{"db_bytes":2048,"wal_bytes":512,"total_disk_bytes":4096,"message_count":12,"cached_body_count":12,"cached_body_bytes":1024,"cached_attachment_count":1,"cached_attachment_bytes":512,"ai_cache_count":1,"ai_cache_bytes":256,"metadata_and_index_bytes":2304,"accounts":[]}}"#.utf8)
+    default:
+        return Data("{\"id\":\"\(reqId)\",\"result\":[]}".utf8)
+    }
+}
+
+@MainActor
+private func makeDiagnosticsTestStore(socketPath: String) async -> AppStore {
+    setenv("PLUME_NO_HOTKEY", "1", 1)
+    let store = AppStore()
+    await store.client.updateConfig(.localSocket(path: socketPath))
+    store.isConnected = true
+    store.markAsReadDelay = .manual
+    return store
+}
+
+@Test @MainActor func applyConnectionSettingsReloadsSyncHealthAndStorageDiagnostics() async throws {
+    let defaults = UserDefaults.standard
+    let savedMode = defaults.object(forKey: "plume.connectionMode")
+    let savedSocket = defaults.object(forKey: "plume.localSocketPath")
+    let savedURL = defaults.object(forKey: "plume.remoteBaseURL")
+    let savedToken = defaults.object(forKey: "plume.remoteToken")
+    defer {
+        for (key, val) in [
+            ("plume.connectionMode", savedMode),
+            ("plume.localSocketPath", savedSocket),
+            ("plume.remoteBaseURL", savedURL),
+            ("plume.remoteToken", savedToken),
+        ] {
+            if let val { defaults.set(val, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+    }
+
+    let server = try DiagnosticsTestRpcServer(label: "apply-reconnect") { method, reqId in
+        makeDiagnosticsMockPayload(method: method, reqId: reqId)
+    }
+    defer { server.stop() }
+
+    let store = await makeDiagnosticsTestStore(socketPath: server.socketPath)
+    defer { store.disconnect() }
+    store.connectionMode = "local"
+    store.localSocketPath = server.socketPath
+
+    await store.applyConnectionSettings()
+
+    #expect(store.isConnected == true)
+    #expect(store.isLoadingDiagnostics == false)
+    #expect(store.diagnosticsError == nil)
+    #expect(store.syncHealthReport?.accounts.count == 1)
+    #expect(store.storageBreakdown?.totalDiskBytes == 4096)
+}
+
+private final class DiagnosticsTestGate: @unchecked Sendable {
+    private let cond = NSCondition()
+    private var entered = false
+    private var released = false
+
+    func enterAndWait(timeout: TimeInterval = 2.0) {
+        cond.lock()
+        entered = true
+        cond.broadcast()
+        let deadline = Date().addingTimeInterval(timeout)
+        while !released && Date() < deadline {
+            cond.wait(until: deadline)
+        }
+        cond.unlock()
+    }
+
+    func waitUntilEntered(timeout: TimeInterval = 2.0) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.cond.lock()
+                let deadline = Date().addingTimeInterval(timeout)
+                while !self.entered && Date() < deadline {
+                    self.cond.wait(until: deadline)
+                }
+                self.cond.unlock()
+                cont.resume()
+            }
+        }
+    }
+
+    func release() {
+        cond.lock()
+        released = true
+        cond.broadcast()
+        cond.unlock()
+    }
+}
+
+@Test @MainActor func refreshDiagnosticsForceSupersedesStaleInFlightCallAfterDisconnect() async throws {
+    let gate = DiagnosticsTestGate()
+
+    let slowServer = try DiagnosticsTestRpcServer(label: "stale-diag") { method, reqId in
+        if method == "sync.health" {
+            gate.enterAndWait()
+        }
+        return makeDiagnosticsMockPayload(method: method, reqId: reqId)
+    }
+    defer {
+        gate.release()
+        slowServer.stop()
+    }
+
+    let fastServer = try DiagnosticsTestRpcServer(label: "fresh-diag") { method, reqId in
+        if method == "storage.stats" {
+            return Data(#"{"id":"\#(reqId)","result":{"db_bytes":4096,"wal_bytes":0,"total_disk_bytes":8192,"message_count":20,"cached_body_count":20,"cached_body_bytes":2048,"cached_attachment_count":2,"cached_attachment_bytes":1024,"ai_cache_count":1,"ai_cache_bytes":512,"metadata_and_index_bytes":4608,"accounts":[]}}"#.utf8)
+        }
+        return makeDiagnosticsMockPayload(method: method, reqId: reqId)
+    }
+    defer { fastServer.stop() }
+
+    let store = await makeDiagnosticsTestStore(socketPath: slowServer.socketPath)
+    defer { store.disconnect() }
+
+    let staleTask = Task { @MainActor in
+        await store.refreshDiagnostics()
+    }
+    await gate.waitUntilEntered()
+
+    // Disconnect invalidates the stale in-flight call and switches to the fresh server.
+    store.disconnect()
+    #expect(store.isLoadingDiagnostics == false)
+    await store.client.updateConfig(.localSocket(path: fastServer.socketPath))
+
+    await store.refreshDiagnostics(force: true)
+    #expect(store.isLoadingDiagnostics == false)
+    #expect(store.diagnosticsError == nil)
+    #expect(store.storageBreakdown?.totalDiskBytes == 8192)
+
+    // Releasing the stale call must NOT clobber the fresh diagnostics or loading flag.
+    gate.release()
+    await staleTask.value
+
+    #expect(store.isLoadingDiagnostics == false)
+    #expect(store.storageBreakdown?.totalDiskBytes == 8192)
 }

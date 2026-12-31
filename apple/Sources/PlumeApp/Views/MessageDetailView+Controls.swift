@@ -6,23 +6,79 @@ extension MessageDetailView {
     // MARK: - Attachments Strip
 
     func attachmentsStrip(_ detail: MessageDetail) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: PlumeMetrics.space2) {
-                ForEach(detail.attachments) { att in
-                    let key = "\(detail.summary.id):\(att.partId)"
-                    AttachmentChipButton(
-                        filename: att.filename,
-                        sizeText: ByteCountFormatter.string(fromByteCount: Int64(att.sizeBytes), countStyle: .file),
-                        isDownloading: store.downloadingAttachmentKeys.contains(key),
-                        helpText: store.l("detail.attachment_open_help")
-                    ) {
-                        Task { await store.downloadAndPreviewAttachment(messageId: detail.summary.id, partId: att.partId) }
+        MessageAttachmentsStripView(detail: detail, store: store)
+    }
+}
+
+private struct MessageAttachmentsStripView: View {
+    let detail: MessageDetail
+    @Bindable var store: AppStore
+    @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
+
+    var body: some View {
+        AttachmentFlowLayout(
+            horizontalSpacing: PlumeMetrics.space2,
+            verticalSpacing: PlumeMetrics.space2
+        ) {
+            ForEach(detail.attachments) { att in
+                let key = "\(detail.summary.id):\(att.partId)"
+                let report = AttachmentSafetyAnalyzer.assess(
+                    filename: att.filename,
+                    contentType: att.contentType,
+                    sizeBytes: att.sizeBytes
+                )
+                let helpText = resolvedHelpText(for: report)
+
+                AttachmentChipButton(
+                    filename: report.sanitizedDisplayName,
+                    sizeText: AttachmentSizeFormatter.format(bytes: att.sizeBytes, locale: store.effectiveLocale),
+                    isDownloading: store.downloadingAttachmentKeys.contains(key),
+                    safetyReport: report,
+                    localeCode: store.effectiveLocaleCode,
+                    helpText: helpText
+                ) {
+                    if report.requiresConfirmation {
+                        pendingRiskRequest = AttachmentRiskConfirmationRequest(report: report) {
+                            Task {
+                                await store.downloadAndPreviewAttachment(
+                                    messageId: detail.summary.id,
+                                    partId: att.partId
+                                )
+                            }
+                        }
+                    } else {
+                        Task {
+                            await store.downloadAndPreviewAttachment(
+                                messageId: detail.summary.id,
+                                partId: att.partId
+                            )
+                        }
                     }
                 }
             }
-            .padding(.horizontal, PlumeMetrics.space6)
-            .padding(.vertical, 2)
         }
+        .padding(.horizontal, PlumeMetrics.space6)
+        .padding(.vertical, 2)
+        .attachmentRiskConfirmationAlert(
+            request: $pendingRiskRequest,
+            localeCode: store.effectiveLocaleCode
+        )
+    }
+
+    private func resolvedHelpText(for report: AttachmentSafetyReport) -> String {
+        let baseHelp = store.l("detail.attachment_open_help")
+        guard report.level != .safe else { return baseHelp }
+        let locale = store.effectiveLocaleCode
+        let summary = report.findings
+            .map { $0.reason.localizedTitle(localeCode: locale) }
+            .joined(separator: "; ")
+        return AttachmentSafetyL10n.format(
+            "attachment_safety.tooltip.with_risk",
+            localeCode: locale,
+            report.level.localizedTitle(localeCode: locale),
+            summary,
+            baseHelp
+        )
     }
 }
 
@@ -276,12 +332,30 @@ struct AttachmentChipButton: View {
     let filename: String
     let sizeText: String
     let isDownloading: Bool
+    let safetyReport: AttachmentSafetyReport
+    let localeCode: String
     let helpText: String
     let action: () -> Void
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
+
+    private var iconTint: Color {
+        switch safetyReport.level {
+        case .safe: palette.accentPrimary
+        case .caution: palette.accentWarning
+        case .highRisk: palette.accentDanger
+        }
+    }
+
+    private var iconSoftBackground: Color {
+        switch safetyReport.level {
+        case .safe: palette.accentPrimarySoft
+        case .caution: palette.accentWarningSoft
+        case .highRisk: palette.accentDangerSoft
+        }
+    }
 
     private var fileIcon: String {
         let ext = (filename as NSString).pathExtension.lowercased()
@@ -311,7 +385,7 @@ struct AttachmentChipButton: View {
             HStack(spacing: 8) {
                 ZStack {
                     PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(palette.accentPrimarySoft)
+                        .fill(iconSoftBackground)
                         .frame(width: 28, height: 28)
 
                     if isDownloading {
@@ -321,16 +395,25 @@ struct AttachmentChipButton: View {
                     } else {
                         Image(systemName: fileIcon)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(palette.accentPrimary)
+                            .foregroundStyle(iconTint)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text(filename)
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(filename)
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+
+                        if safetyReport.level != .safe {
+                            AttachmentSafetyBadge(
+                                level: safetyReport.level,
+                                localeCode: localeCode
+                            )
+                        }
+                    }
                     Text(sizeText)
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
@@ -339,7 +422,7 @@ struct AttachmentChipButton: View {
                 if !isDownloading {
                     Image(systemName: "arrow.down.circle")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(isHovered ? palette.accentPrimary : palette.inkTertiary)
+                        .foregroundStyle(isHovered ? iconTint : palette.inkTertiary)
                         .padding(.leading, 2)
                 }
             }
@@ -349,7 +432,17 @@ struct AttachmentChipButton: View {
                 shape.fill(isHovered && !isDownloading ? palette.surfaceCardElevated : palette.surfaceCard)
             )
             .overlay {
-                if isHovered && !isDownloading {
+                if safetyReport.level == .highRisk {
+                    shape.strokeBorder(
+                        palette.accentDanger.opacity(isHovered ? 0.55 : 0.34),
+                        lineWidth: 1
+                    )
+                } else if safetyReport.level == .caution {
+                    shape.strokeBorder(
+                        palette.accentWarning.opacity(isHovered ? 0.48 : 0.28),
+                        lineWidth: 1
+                    )
+                } else if isHovered && !isDownloading {
                     shape.strokeBorder(palette.borderStrong, lineWidth: 1)
                 } else if palette.isDark {
                     shape.strokeBorder(palette.specularRimGradient, lineWidth: 1)

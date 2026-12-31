@@ -266,6 +266,18 @@ final class AppStore {
     var isLoadingSubscriptionDigest: Bool = false
     var subscriptionDigestError: String? = nil
 
+    // First-Time Sender Screener
+    var showScreenerSheet: Bool = false
+    var screenerCandidates: [ScreenerCandidate] = []
+    var screenerDecisions: [ScreenerDecisionRecord] = []
+    var screenerSummary: ScreenerSummary = .zero
+    var screenerActiveTab: ScreenerSheetTab = .pending
+    var isLoadingScreener: Bool = false
+    var busyScreenerSenders: Set<String> = []
+    var screenerError: String? = nil
+    var screenerFeedback: String? = nil
+    var screenerPendingCount: Int { Int(screenerSummary.pendingCount) }
+
     // Attachments & Receipts Hub
     var indexedAttachments: [IndexedAttachmentItem] = []
     var selectedAttachmentId: String? = nil

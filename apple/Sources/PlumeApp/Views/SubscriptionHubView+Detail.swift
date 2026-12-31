@@ -7,6 +7,7 @@ struct SubscriptionHubDetailView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDigestExpanded: Bool = true
+    @State private var creatingRuleForAddr: String? = nil
 
     private var selectedSender: SubscriptionSenderSummary? {
         guard let addr = store.selectedSubscriptionSender else { return nil }
@@ -294,6 +295,7 @@ struct SubscriptionHubDetailView: View {
                     HStack(spacing: PlumeMetrics.space2 + 2) {
                         senderPrimaryActions(sender, isThisSenderBusy: isThisSenderBusy, isAnyBusy: isAnyBusy)
                         archiveHistoryButton(sender, isAnyBusy: isAnyBusy)
+                        autoArchiveRuleButton(sender, isAnyBusy: isAnyBusy)
                         Spacer(minLength: 0)
                     }
                     VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
@@ -301,7 +303,11 @@ struct SubscriptionHubDetailView: View {
                             senderPrimaryActions(sender, isThisSenderBusy: isThisSenderBusy, isAnyBusy: isAnyBusy)
                             Spacer(minLength: 0)
                         }
-                        archiveHistoryButton(sender, isAnyBusy: isAnyBusy)
+                        HStack(spacing: PlumeMetrics.space2 + 2) {
+                            archiveHistoryButton(sender, isAnyBusy: isAnyBusy)
+                            autoArchiveRuleButton(sender, isAnyBusy: isAnyBusy)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
             }
@@ -431,6 +437,59 @@ struct SubscriptionHubDetailView: View {
         .buttonStyle(PlumePressButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
         .disabled(isAnyBusy)
+    }
+
+    @ViewBuilder
+    private func autoArchiveRuleButton(_ sender: SubscriptionSenderSummary, isAnyBusy: Bool) -> some View {
+        let locale = store.effectiveLocaleCode
+        let hasRule = store.hasAutoArchiveRuleForSubscriptionSender(sender)
+        let isCreating = creatingRuleForAddr?.lowercased() == sender.senderAddr.lowercased()
+
+        Button {
+            guard creatingRuleForAddr == nil else { return }
+            creatingRuleForAddr = sender.senderAddr
+            Task {
+                defer { creatingRuleForAddr = nil }
+                await store.createAutoArchiveRuleForSubscriptionSender(sender)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if isCreating {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.75)
+                        .frame(width: 12, height: 12)
+                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.creating", localeCode: locale))
+                } else if hasRule {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.exists_badge", localeCode: locale))
+                } else {
+                    Image(systemName: "tray.full")
+                        .font(.system(size: 11.5, weight: .medium))
+                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.button", localeCode: locale))
+                }
+            }
+            .plumeFont(PlumeTypography.callout)
+            .fontWeight(.medium)
+            .foregroundStyle(hasRule ? palette.accentSuccess : palette.inkSecondary)
+            .padding(.horizontal, PlumeMetrics.space3)
+            .padding(.vertical, 7)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                    .fill(hasRule ? palette.accentSuccessSoft : Color.clear)
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                    .strokeBorder(
+                        hasRule ? palette.accentSuccess.opacity(palette.isDark ? 0.35 : 0.22) : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(isAnyBusy || isCreating)
     }
 
     private func latestEmailCard(_ sender: SubscriptionSenderSummary) -> some View {

@@ -9,7 +9,8 @@ extension MessageListView {
         let density = store.effectiveListDensity
         let bulkMode = isBulkSelecting
 
-        return List(selection: $store.selectedMessageIds) {
+        return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
+            List(selection: $store.selectedMessageIds) {
             ForEach(sections) { section in
                 PlumeDateDivider(
                     group: section.group,
@@ -40,6 +41,8 @@ extension MessageListView {
                         store.isMessageInTrash($0) || store.isMessageInArchive($0)
                     }
                     let contextShouldMarkRead = contextTargets.contains { !$0.isRead }
+                    let trailingActions = swipeActions(for: .trailing, message: msg, config: swipeConfig)
+                    let leadingActions = swipeActions(for: .leading, message: msg, config: swipeConfig)
 
                     MessageRowView(
                         message: msg,
@@ -76,42 +79,25 @@ extension MessageListView {
                     .listRowSeparator(.hidden)
                     .listRowBackground(palette.canvasList)
                     .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        if msgInTrashOrArchive {
-                            Button {
-                                Task { await store.moveToInbox(msg) }
-                            } label: {
-                                Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
-                            }
-                            .tint(palette.accentPrimary)
-                        } else {
-                            Button {
-                                Task { await store.archiveMessage(msg) }
-                            } label: {
-                                Label(store.l("action.archive"), systemImage: "archivebox")
-                            }
-                            .tint(palette.accentAi)
-                        }
-
-                        Button(role: .destructive) {
-                            Task { await store.deleteMessage(msg) }
-                        } label: {
-                            Label(
-                                store.l(msgInTrash ? "action.delete_permanently" : "action.delete"),
-                                systemImage: "trash"
+                    .swipeActions(edge: .trailing, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
+                        ForEach(trailingActions) { action in
+                            swipeActionButton(
+                                action,
+                                message: msg,
+                                isInTrash: msgInTrash,
+                                isInTrashOrArchive: msgInTrashOrArchive
                             )
                         }
                     }
-                    .swipeActions(edge: .leading) {
-                        Button {
-                            Task { await store.toggleRead(msg) }
-                        } label: {
-                            Label(
-                                msg.isRead ? store.l("action.unread") : store.l("action.read"),
-                                systemImage: msg.isRead ? "envelope.badge" : "envelope.open"
+                    .swipeActions(edge: .leading, allowsFullSwipe: swipeConfig.allowsFullSwipe) {
+                        ForEach(leadingActions) { action in
+                            swipeActionButton(
+                                action,
+                                message: msg,
+                                isInTrash: msgInTrash,
+                                isInTrashOrArchive: msgInTrashOrArchive
                             )
                         }
-                        .tint(palette.accentPrimary)
                     }
                     .contextMenu {
                         if contextTargets.count == 1 {
@@ -307,6 +293,115 @@ extension MessageListView {
         .onChange(of: store.selectedMessageIds) { _, newIds in
             store.syncSelectionFromMultiSelect(newIds)
         }
+        }
+    }
+
+    // MARK: - Dynamic Swipe Action Helpers
+
+    private func swipeActions(
+        for edge: SwipeTriageEdge,
+        message: MessageSummary,
+        config: SwipeTriageConfiguration
+    ) -> [SwipeTriageAction] {
+        config.resolvedActions(for: edge).filter { action in
+            !(action == .snooze && message.isDraft)
+        }
+    }
+
+    @ViewBuilder
+    private func swipeActionButton(
+        _ action: SwipeTriageAction,
+        message: MessageSummary,
+        isInTrash: Bool,
+        isInTrashOrArchive: Bool
+    ) -> some View {
+        switch action {
+        case .archive:
+            if isInTrashOrArchive {
+                Button {
+                    Task { await store.moveToInbox(message) }
+                } label: {
+                    Label(store.l("action.move_to_inbox"), systemImage: "tray.and.arrow.down")
+                }
+                .tint(palette.accentPrimary)
+            } else {
+                Button {
+                    Task { await store.archiveMessage(message) }
+                } label: {
+                    Label(store.l("action.archive"), systemImage: "archivebox")
+                }
+                .tint(palette.accentAi)
+            }
+        case .delete:
+            Button(role: .destructive) {
+                Task { await store.deleteMessage(message) }
+            } label: {
+                Label(
+                    store.l(isInTrash ? "action.delete_permanently" : "action.delete"),
+                    systemImage: "trash"
+                )
+            }
+        case .toggleRead:
+            Button {
+                Task { await store.toggleRead(message) }
+            } label: {
+                Label(
+                    message.isRead ? store.l("action.unread") : store.l("action.read"),
+                    systemImage: message.isRead ? "envelope.badge" : "envelope.open"
+                )
+            }
+            .tint(palette.accentPrimary)
+        case .toggleStar:
+            Button {
+                Task { await store.toggleStar(message) }
+            } label: {
+                Label(
+                    store.l(message.isStarred ? "action.remove_star" : "action.star"),
+                    systemImage: message.isStarred ? "star.slash" : "star.fill"
+                )
+            }
+            .tint(palette.accentStar)
+        case .togglePin:
+            Button {
+                Task { await store.togglePin(message) }
+            } label: {
+                Label(
+                    store.l(message.isPinned ? "action.unpin" : "action.pin"),
+                    systemImage: message.isPinned ? "pin.slash" : "pin.fill"
+                )
+            }
+            .tint(palette.accentPrimary)
+        case .snooze:
+            Button {
+                guard !message.isDraft else { return }
+                SmartSnoozeController.shared.open(for: [message])
+            } label: {
+                Label(store.l("action.snooze"), systemImage: "clock")
+            }
+            .tint(palette.accentWarning)
+        case .toggleNeedsReply:
+            Button {
+                Task { await store.toggleNeedsReply(message) }
+            } label: {
+                Label(
+                    store.l(message.needsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"),
+                    systemImage: message.needsReply ? "checkmark.circle" : "arrowshape.turn.up.left.circle"
+                )
+            }
+            .tint(palette.accentWarning)
+        case .muteThread:
+            Button {
+                Task { await store.toggleThreadMute(for: message) }
+            } label: {
+                Label(
+                    store.l(message.isMuted ? "action.unmute_thread" : "action.mute_thread"),
+                    systemImage: message.isMuted ? "bell" : "bell.slash"
+                )
+            }
+            .tint(palette.inkSecondary)
+        case .none:
+            EmptyView()
+        }
     }
 
     // MARK: - Floating Multi-Select Bulk-Action Bar
@@ -420,5 +515,34 @@ extension MessageListView {
                 }
             }
         }
+    }
+}
+
+private struct SwipeTriageListContainer<Content: View>: View {
+    let isDemoMode: Bool
+    @ViewBuilder var content: (SwipeTriageConfiguration) -> Content
+
+    @State private var config: SwipeTriageConfiguration
+
+    init(
+        isDemoMode: Bool,
+        @ViewBuilder content: @escaping (SwipeTriageConfiguration) -> Content
+    ) {
+        self.isDemoMode = isDemoMode
+        self.content = content
+        self._config = State(initialValue: SwipeTriagePreferences.load(isDemoMode: isDemoMode))
+    }
+
+    var body: some View {
+        content(config)
+            .onAppear {
+                config = SwipeTriagePreferences.load(isDemoMode: isDemoMode)
+            }
+            .onChange(of: isDemoMode) { _, newValue in
+                config = SwipeTriagePreferences.load(isDemoMode: newValue)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .plumeSwipeTriageConfigDidChange)) { _ in
+                config = SwipeTriagePreferences.load(isDemoMode: isDemoMode)
+            }
     }
 }

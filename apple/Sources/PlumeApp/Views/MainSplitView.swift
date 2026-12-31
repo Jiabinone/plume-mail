@@ -9,6 +9,10 @@ struct MainSplitView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyDownMonitor: Any? = nil
+    @State private var showFocusPopover: Bool = false
+    @State private var focusController = FocusModeController.shared
+    @State private var snoozeController = SmartSnoozeController.shared
+    @State private var goToChordController = GoToChordController()
 
     var body: some View {
         ZStack {
@@ -53,6 +57,8 @@ struct MainSplitView: View {
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
+                        focusToolbarButton
+
                         PlumeIconButton(
                             systemImage: "sparkles.rectangle.stack",
                             isActive: store.showBriefingSheet,
@@ -91,7 +97,27 @@ struct MainSplitView: View {
                     }
                 }
             }
-            .disabled(store.showCommandPalette || store.showShortcutsSheet)
+            .disabled(store.showCommandPalette || store.showShortcutsSheet || snoozeController.isPresented)
+
+            if goToChordController.isArmed {
+                VStack {
+                    Spacer()
+                    GoToChordHudView(
+                        localeCode: store.effectiveLocaleCode,
+                        onSelectTarget: { target in
+                            goToChordController.cancel()
+                            executeGoToChordTarget(target)
+                        },
+                        onCancel: {
+                            goToChordController.cancel()
+                        }
+                    )
+                    .padding(.horizontal, PlumeMetrics.space4)
+                    .padding(.bottom, PlumeMetrics.space4)
+                }
+                .transition(PlumeMotion.scaleRevealTransition(anchor: .bottom, reduceMotion: reduceMotion))
+                .zIndex(5)
+            }
 
             // Command Palette Modal Overlay — strictly 0ms open/close, no transition
             if store.showCommandPalette {
@@ -123,8 +149,27 @@ struct MainSplitView: View {
                         .padding(PlumeMetrics.space5)
                 }
             }
+
+            // Smart Snooze Palette Modal Overlay — strictly 0ms open/close, no transition
+            if snoozeController.isPresented {
+                ZStack {
+                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            PlumeMotion.perform(PlumeMotion.keyboard) {
+                                snoozeController.dismiss()
+                            }
+                        }
+                    VStack {
+                        SmartSnoozePaletteView(store: store, controller: snoozeController)
+                            .padding(.top, 52)
+                        Spacer()
+                    }
+                }
+            }
         }
         .frame(minWidth: 960, minHeight: 620)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: goToChordController.isArmed)
         .sheet(
             isPresented: $store.showBriefingSheet,
             onDismiss: {
@@ -175,6 +220,13 @@ struct MainSplitView: View {
                 }
             }
             await store.bootstrap()
+            focusController.configureDemoModeIfNeeded(
+                isDemo: store.isDemoMode || store.launchDemoMode,
+                localeCode: store.effectiveLocaleCode
+            )
+            snoozeController.configureDemoModeIfNeeded(
+                isDemo: store.isDemoMode || store.launchDemoMode
+            )
             if store.launchOpenShortcuts {
                 store.launchOpenShortcuts = false
                 store.showShortcutsSheet = true
@@ -230,13 +282,25 @@ struct MainSplitView: View {
             installKeyboardMonitorIfNeeded()
         }
         .onDisappear {
+            goToChordController.cancel()
             removeKeyboardMonitor()
+        }
+    }
+
+    private func executeGoToChordTarget(_ target: GoToChordTarget) {
+        switch target {
+        case .smartFolder(let folder):
+            store.selection = .smart(folder)
+        case .openSettings:
+            openSettings()
         }
     }
 
     private func installKeyboardMonitorIfNeeded() {
         guard keyDownMonitor == nil else { return }
         let appStore = store
+        let chordController = goToChordController
+        let openSettingsAction = openSettings
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let isQuestionMark = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 && event.characters == "?"
@@ -249,31 +313,71 @@ struct MainSplitView: View {
                 : nil
             let isNavKey = keyChar == "j" || keyChar == "k"
             let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
-            guard isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ else {
+            let isArmed = chordController.isArmed
+            let isGoToTrigger = keyChar == "g"
+            guard isArmed || isGoToTrigger || isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ else {
+                return event
+            }
+            if SmartSnoozeController.shared.isPresented {
+                chordController.cancel()
+                if isEscape {
+                    PlumeMotion.perform(PlumeMotion.keyboard) {
+                        SmartSnoozeController.shared.dismiss()
+                    }
+                    return nil
+                }
                 return event
             }
             guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm, !appStore.showBriefingSheet else {
+                chordController.cancel()
                 return event
             }
             guard let keyWindow = NSApp.keyWindow,
                   keyWindow.parent == nil,
                   keyWindow.sheetParent == nil,
                   keyWindow.attachedSheet == nil else {
+                chordController.cancel()
                 return event
             }
             guard let rawId = keyWindow.identifier?.rawValue,
                   rawId == "main" || rawId.hasPrefix("main-") else {
+                chordController.cancel()
                 return event
             }
             if let responder = keyWindow.firstResponder,
                responder is NSText || responder is NSTextView || responder is NSTextField {
+                chordController.cancel()
                 return event
             }
             if isQuestionMark {
+                chordController.cancel()
                 PlumeMotion.perform(PlumeMotion.keyboard) {
                     appStore.showShortcutsSheet.toggle()
                 }
                 return nil
+            }
+            if !appStore.showShortcutsSheet, isArmed || isGoToTrigger {
+                let rawCharacters = event.charactersIgnoringModifiers ?? event.characters ?? ""
+                switch chordController.handleKeyDown(
+                    characters: rawCharacters,
+                    keyCode: event.keyCode,
+                    modifiers: event.modifierFlags
+                ) {
+                case .armed:
+                    return nil
+                case .navigate(let target):
+                    switch target {
+                    case .smartFolder(let folder):
+                        appStore.selection = .smart(folder)
+                    case .openSettings:
+                        openSettingsAction()
+                    }
+                    return nil
+                case .cancelled(let consumeEvent):
+                    if consumeEvent { return nil }
+                case .ignored:
+                    break
+                }
             }
             if isEscape {
                 return appStore.handleEscapeShortcut() ? nil : event
@@ -298,6 +402,14 @@ struct MainSplitView: View {
                 appStore.selectNextMessage(delta: keyChar == "j" ? 1 : -1)
                 return nil
             }
+            if keyChar == "h" {
+                let targets = appStore.selectedMessages.filter { !$0.isDraft }
+                guard !targets.isEmpty else { return event }
+                PlumeMotion.perform(PlumeMotion.keyboard) {
+                    SmartSnoozeController.shared.open(for: targets)
+                }
+                return nil
+            }
             guard appStore.selectedDetail != nil else { return event }
             if keyChar == "t" {
                 appStore.handleTranslateCycleShortcut()
@@ -305,10 +417,6 @@ struct MainSplitView: View {
             }
             if keyChar == "s" {
                 appStore.triggerAiSummarizeShortcut()
-                return nil
-            }
-            if keyChar == "h" {
-                appStore.triggerSnoozeShortcut()
                 return nil
             }
             return event
@@ -319,6 +427,51 @@ struct MainSplitView: View {
         if let monitor = keyDownMonitor {
             NSEvent.removeMonitor(monitor)
             keyDownMonitor = nil
+        }
+    }
+
+    @ViewBuilder
+    private var focusToolbarButton: some View {
+        let _ = focusController.clockTick
+        let isActive = focusController.isActive()
+        let heldCount = focusController.heldNotifications.count
+        let localeCode = store.effectiveLocaleCode
+        let helpText = isActive
+            ? FocusModeL10n.format("focus.toolbar.help_active", localeCode: localeCode, Int64(heldCount))
+            : FocusModeL10n.string("focus.toolbar.help_off", localeCode: localeCode)
+
+        PlumeIconButton(
+            systemImage: isActive ? "moon.fill" : "moon",
+            isActive: isActive || showFocusPopover,
+            activeTint: palette.accentPrimary,
+            size: PlumeMetrics.iconButtonSize,
+            iconSize: 13,
+            helpText: helpText,
+            accessibilityLabelText: FocusModeL10n.string("focus.title", localeCode: localeCode)
+        ) {
+            showFocusPopover.toggle()
+        }
+        .overlay(alignment: .topTrailing) {
+            if isActive && heldCount > 0 {
+                Text(heldCount > 99 ? "99+" : "\(heldCount)")
+                    .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(palette.inkOnAccent)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(palette.accentPrimary))
+                    .offset(x: 4, y: -3)
+                    .allowsHitTesting(false)
+            }
+        }
+        .popover(isPresented: $showFocusPopover, arrowEdge: .bottom) {
+            FocusModePopoverView(
+                controller: focusController,
+                localeCode: localeCode
+            ) { messageId in
+                showFocusPopover = false
+                store.openMessageInInbox(id: messageId)
+            }
+            .environment(\.plumePalette, palette)
         }
     }
 

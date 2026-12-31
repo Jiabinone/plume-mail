@@ -11,9 +11,9 @@ pub use attachments::{demo_attachment_bytes, seed_demo_attachment_cache};
 use crate::AccountSyncHealthTelemetry;
 use fixtures::{
     seed_demo_ai_cache_if_empty, seed_demo_labels_if_empty, seed_demo_offline_queue_if_empty,
-    seed_demo_reply_templates_if_empty, seed_demo_rules_if_empty,
-    seed_demo_saved_searches_if_empty, seed_demo_security_policies_and_stats_if_empty,
-    seed_demo_vip_senders_if_empty,
+    seed_demo_reply_templates_if_empty, seed_demo_retention_policies_if_empty,
+    seed_demo_rules_if_empty, seed_demo_saved_searches_if_empty,
+    seed_demo_security_policies_and_stats_if_empty, seed_demo_vip_senders_if_empty,
 };
 use messages::build_primary_demo_messages;
 use messages_extra::build_secondary_demo_messages;
@@ -37,6 +37,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_ai_cache_if_empty(store).await?;
         seed_demo_offline_queue_if_empty(store, now).await?;
         seed_demo_security_policies_and_stats_if_empty(store, now).await?;
+        seed_demo_retention_policies_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -220,6 +221,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_ai_cache_if_empty(store).await?;
     seed_demo_offline_queue_if_empty(store, now).await?;
     seed_demo_security_policies_and_stats_if_empty(store, now).await?;
+    seed_demo_retention_policies_if_empty(store, now).await?;
 
     Ok(())
 }

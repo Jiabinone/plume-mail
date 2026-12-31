@@ -306,6 +306,37 @@ CREATE TABLE IF NOT EXISTS message_tracker_stats (
 
 CREATE INDEX IF NOT EXISTS idx_message_tracker_stats_scanned
     ON message_tracker_stats(scanned_at_ts DESC);
+
+CREATE TABLE IF NOT EXISTS sender_screener_decisions (
+    sender_address TEXT PRIMARY KEY,
+    decision TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    decided_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sender_screener_decision
+    ON sender_screener_decisions(decision, decided_at DESC);
+
+CREATE TABLE IF NOT EXISTS retention_policies (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    scope_kind TEXT NOT NULL,
+    scope_value TEXT NOT NULL DEFAULT '',
+    older_than_days INTEGER NOT NULL,
+    only_if_read INTEGER NOT NULL DEFAULT 1,
+    exclude_starred INTEGER NOT NULL DEFAULT 1,
+    exclude_pinned INTEGER NOT NULL DEFAULT 1,
+    exclude_vip INTEGER NOT NULL DEFAULT 1,
+    action TEXT NOT NULL,
+    last_run_ts INTEGER,
+    last_matched_count INTEGER NOT NULL DEFAULT 0,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_retention_policies_enabled
+    ON retention_policies(enabled, updated_at_ts DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -474,6 +505,14 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (10)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (11)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (12)",
         [],
     )?;
 

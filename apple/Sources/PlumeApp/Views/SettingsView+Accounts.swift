@@ -10,6 +10,7 @@ struct AccountsSettingsTab: View {
     @State private var editingAccount: AccountInfo? = nil
     @State private var pendingDeleteAccount: AccountInfo? = nil
     @State private var deletingAccountIds: Set<String> = []
+    @State private var showContactsDirectory: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -88,6 +89,8 @@ struct AccountsSettingsTab: View {
                             accountRow(acct)
                         }
                     }
+
+                    ContactsDirectorySettingsCard(store: store, showSheet: $showContactsDirectory)
                 }
             }
         }
@@ -113,6 +116,10 @@ struct AccountsSettingsTab: View {
             }
         } message: { acct in
             Text(store.lf("settings.accounts.delete_confirm.message", acct.email.address))
+        }
+        .sheet(isPresented: $showContactsDirectory) {
+            ContactsDirectorySheetView(store: store)
+                .plumeThemeScope()
         }
     }
 

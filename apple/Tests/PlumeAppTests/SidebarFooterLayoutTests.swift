@@ -33,12 +33,11 @@ struct SidebarFooterLayoutTests {
 
         let hairlineToken = ".fill(palette.borderSubtle)"
         let syncBarToken = "SidebarSyncActivityBar(store: store)"
-        let reduceTransparencyToken = "if reduceTransparency {\n                palette.canvasSidebar"
-        let materialToken = "Rectangle().fill(.ultraThinMaterial)"
+        let backdropToken = ".background(palette.canvasSidebar)"
 
         guard let hairlineRange = footer.range(of: hairlineToken),
               let syncBarRange = footer.range(of: syncBarToken),
-              let backdropRange = footer.range(of: materialToken)
+              let backdropRange = footer.range(of: backdropToken)
         else {
             Issue.record("Missing expected tokens in sidebarFooter: \(footer)")
             return
@@ -49,17 +48,17 @@ struct SidebarFooterLayoutTests {
         // Unified backdrop must enclose the entire sidebarFooter after the engine-status row (outside the HStack).
         #expect(syncBarRange.lowerBound < backdropRange.lowerBound)
         #expect(footer.contains("palette.canvasSidebar"))
-        #expect(footer.contains("reduceTransparency"))
         #expect(footer.contains(".clipShape(Rectangle())") || footer.contains(".clipped()"))
         // Ensure no duplicate divider sits between SidebarSyncActivityBar and the engine status row.
         let afterSyncBar = footer[syncBarRange.upperBound...]
         #expect(!afterSyncBar.contains(hairlineToken))
-        #expect(footer.contains(reduceTransparencyToken) || footer.contains("if reduceTransparency"))
     }
 
     @Test func sidebarScrollContentHasBottomBreathingRoomAboveDockedFooter() throws {
         let source = try Self.viewSource(named: "SidebarView.swift")
-        #expect(source.contains(".safeAreaInset(edge: .bottom, spacing: 0)"))
+        #expect(!source.contains(".safeAreaInset(edge: .bottom, spacing: 0)"))
+        #expect(source.contains("VStack(spacing: 0)"))
+        #expect(source.contains(".clipped()"))
         #expect(source.contains(".padding(.bottom, PlumeMetrics.space3)"))
     }
 

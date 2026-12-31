@@ -11,6 +11,7 @@ struct EmailWebView: NSViewRepresentable {
     var zoomLevel: Double = 1.0
     var maxContentWidth: CGFloat? = nil
     var mismatchedLinks: [MismatchedLink] = []
+    var scrollToOutlineAnchor: (anchorId: String, nonce: Int)? = nil
     var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
 
     private static let blockRemoteRuleJSON = """
@@ -65,6 +66,7 @@ struct EmailWebView: NSViewRepresentable {
 
         if contentChanged || appearanceChanged {
             let allowRemoteChanged = context.coordinator.lastAllowRemote != allowRemote
+            context.coordinator.outlineHighlightTask?.cancel()
             context.coordinator.lastHTML = html
             context.coordinator.lastAllowRemote = allowRemote
             context.coordinator.lastForceLightPaper = forceLightPaper
@@ -77,6 +79,17 @@ struct EmailWebView: NSViewRepresentable {
                 context.coordinator.loadGeneration += 1
                 loadWrappedHTML(into: webView, isDark: isDark)
             }
+        }
+
+        if let target = scrollToOutlineAnchor,
+           context.coordinator.lastScrollOutlineNonce != target.nonce {
+            context.coordinator.lastScrollOutlineNonce = target.nonce
+            scrollToOutlineAnchorIfNeeded(
+                anchorId: target.anchorId,
+                in: webView,
+                coordinator: context.coordinator,
+                reduceMotion: context.environment.accessibilityReduceMotion
+            )
         }
     }
 
@@ -131,6 +144,49 @@ struct EmailWebView: NSViewRepresentable {
         webView.loadHTMLString(buildWrappedHTML(isDark: isDark), baseURL: nil)
     }
 
+    @MainActor
+    private func scrollToOutlineAnchorIfNeeded(
+        anchorId: String,
+        in webView: WKWebView,
+        coordinator: Coordinator,
+        reduceMotion: Bool
+    ) {
+        guard let anchorIndex = ReaderOutlineExtractor.anchorIndex(from: anchorId) else { return }
+        let safeAnchor = "\(ReaderOutlineExtractor.anchorPrefix)\(anchorIndex)"
+        let behavior = reduceMotion ? "auto" : "smooth"
+        let script = """
+        (function() {
+          var target = document.querySelector('[data-plume-outline="\(safeAnchor)"]');
+          if (!target) { return false; }
+          var active = document.querySelectorAll('.plume-outline-focus');
+          for (var i = 0; i < active.length; i++) {
+            active[i].classList.remove('plume-outline-focus');
+          }
+          target.scrollIntoView({ behavior: '\(behavior)', block: 'start' });
+          target.classList.add('plume-outline-focus');
+          return true;
+        })();
+        """
+        coordinator.outlineHighlightTask?.cancel()
+        let generation = coordinator.loadGeneration
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { _ in
+            coordinator.outlineHighlightTask?.cancel()
+            coordinator.outlineHighlightTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled, coordinator.loadGeneration == generation else { return }
+                let clearScript = """
+                (function() {
+                  var active = document.querySelectorAll('.plume-outline-focus');
+                  for (var i = 0; i < active.length; i++) {
+                    active[i].classList.remove('plume-outline-focus');
+                  }
+                })();
+                """
+                webView.evaluateJavaScript(clearScript, in: nil, in: .defaultClient) { _ in }
+            }
+        }
+    }
+
     private func buildWrappedHTML(isDark: Bool) -> String {
         let blockedImageCSS = allowRemote
             ? ""
@@ -149,9 +205,12 @@ struct EmailWebView: NSViewRepresentable {
         let hrColor = renderDark ? "rgba(255, 255, 255, 0.12)" : "rgba(22, 23, 28, 0.10)"
         let biBorder = renderDark ? "rgba(107, 138, 255, 0.72)" : "rgba(59, 91, 219, 0.68)"
         let biBg = renderDark ? "rgba(107, 138, 255, 0.11)" : "rgba(59, 91, 219, 0.065)"
+        let outlineFocusBg = renderDark ? "rgba(107, 138, 255, 0.16)" : "rgba(59, 91, 219, 0.10)"
+        let outlineFocusBorder = renderDark ? "rgba(107, 138, 255, 0.85)" : "rgba(59, 91, 219, 0.72)"
 
         let outerBodyPadding = useLightPaperFrame ? "16px 24px 28px 24px" : "18px 26px 34px 26px"
-        let effectiveHTML = renderDark ? EmailDarkModeAdapter.adaptHTMLForDarkMode(html) : html
+        let anchoredHTML = ReaderOutlineExtractor.injectOutlineAnchors(into: html)
+        let effectiveHTML = renderDark ? EmailDarkModeAdapter.adaptHTMLForDarkMode(anchoredHTML) : anchoredHTML
         let innerContent = useLightPaperFrame
             ? "<div class=\"plume-paper-frame\">\(effectiveHTML)</div>"
             : effectiveHTML
@@ -293,6 +352,20 @@ struct EmailWebView: NSViewRepresentable {
             font-size: 0.92em;
             color: inherit;
           }
+          [data-plume-outline] {
+            scroll-margin-top: 18px;
+            border-radius: 6px;
+            transition: background-color 0.28s ease, box-shadow 0.28s ease;
+          }
+          .plume-outline-focus {
+            background-color: \(outlineFocusBg);
+            box-shadow: 0 0 0 5px \(outlineFocusBg), inset 3px 0 0 \(outlineFocusBorder);
+          }
+          @media (prefers-reduced-motion: reduce) {
+            [data-plume-outline] {
+              transition: none;
+            }
+          }
         </style>
         </head>
         <body>\(bodyContent)</body>
@@ -308,6 +381,8 @@ struct EmailWebView: NSViewRepresentable {
         var lastIsDark: Bool = false
         var lastMaxContentWidth: CGFloat? = nil
         var loadGeneration: Int = 0
+        var lastScrollOutlineNonce: Int? = nil
+        var outlineHighlightTask: Task<Void, Never>? = nil
         var mismatchedLinks: [MismatchedLink] = []
         var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
 

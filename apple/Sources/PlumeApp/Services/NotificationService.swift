@@ -135,7 +135,28 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func notifyOtp(code: String, service: String?, subject: String, localeCode: String = AppLanguage.system.resolveLocaleCode()) {
+    func notifyOtp(
+        code: String,
+        service: String?,
+        subject: String,
+        messageId: String? = nil,
+        localeCode: String = AppLanguage.system.resolveLocaleCode()
+    ) {
+        let decision = FocusModeController.shared.shouldDeliverNotification(isVip: false, isOtp: true)
+        if case .hold = decision {
+            let resolvedSender: String
+            if let trimmed = service?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                resolvedSender = trimmed
+            } else {
+                resolvedSender = L10n.string("otp.title", localeCode: localeCode)
+            }
+            FocusModeController.shared.recordHeldNotification(
+                messageId: messageId ?? "otp-\(code)",
+                senderName: resolvedSender,
+                subject: subject
+            )
+            return
+        }
         guard isAppBundle else { return }
         let content = UNMutableNotificationContent()
         content.title = service.map { L10n.format("otp.banner_service", localeCode: localeCode, $0) }
@@ -160,7 +181,23 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func notifyNewMail(messageId: String, from: String, subject: String, snippet: String) {
+    func notifyNewMail(
+        messageId: String,
+        from: String,
+        subject: String,
+        snippet: String,
+        isVip: Bool = false,
+        isOtp: Bool = false
+    ) {
+        let decision = FocusModeController.shared.shouldDeliverNotification(isVip: isVip, isOtp: isOtp)
+        if case .hold = decision {
+            FocusModeController.shared.recordHeldNotification(
+                messageId: messageId,
+                senderName: from,
+                subject: subject
+            )
+            return
+        }
         guard isAppBundle else { return }
         let content = UNMutableNotificationContent()
         content.title = from
@@ -179,12 +216,25 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         subject: String?,
         localeCode: String = AppLanguage.system.resolveLocaleCode()
     ) {
+        let title = L10n.string("notification.snooze_expired.title", localeCode: localeCode)
+        let resolvedSubject: String
+        if let trimmed = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            resolvedSubject = trimmed
+        } else {
+            resolvedSubject = L10n.string("common.no_subject", localeCode: localeCode)
+        }
+        let decision = FocusModeController.shared.shouldDeliverNotification(isVip: false, isOtp: false)
+        if case .hold = decision {
+            FocusModeController.shared.recordHeldNotification(
+                messageId: messageId,
+                senderName: title,
+                subject: resolvedSubject
+            )
+            return
+        }
         guard isAppBundle else { return }
         let content = UNMutableNotificationContent()
-        content.title = L10n.string("notification.snooze_expired.title", localeCode: localeCode)
-        let resolvedSubject = (subject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? subject!
-            : L10n.string("common.no_subject", localeCode: localeCode)
+        content.title = title
         content.body = resolvedSubject
         content.sound = .default
         content.categoryIdentifier = NotificationCategoryIdentifier.reminder
@@ -199,12 +249,23 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         subject: String,
         localeCode: String = AppLanguage.system.resolveLocaleCode()
     ) {
+        let title = L10n.string("notification.follow_up_due.title", localeCode: localeCode)
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedSubject = trimmedSubject.isEmpty
+            ? L10n.string("common.no_subject", localeCode: localeCode)
+            : trimmedSubject
+        let decision = FocusModeController.shared.shouldDeliverNotification(isVip: false, isOtp: false)
+        if case .hold = decision {
+            FocusModeController.shared.recordHeldNotification(
+                messageId: messageId,
+                senderName: title,
+                subject: resolvedSubject
+            )
+            return
+        }
         guard isAppBundle else { return }
         let content = UNMutableNotificationContent()
-        content.title = L10n.string("notification.follow_up_due.title", localeCode: localeCode)
-        let resolvedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? L10n.string("common.no_subject", localeCode: localeCode)
-            : subject
+        content.title = title
         content.body = L10n.format("notification.follow_up_due.body", localeCode: localeCode, resolvedSubject)
         content.sound = .default
         content.categoryIdentifier = NotificationCategoryIdentifier.reminder

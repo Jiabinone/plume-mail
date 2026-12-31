@@ -106,6 +106,7 @@ struct GeneralSettingsTab: View {
     @State private var isSendingTestNotification: Bool = false
     @State private var testFeedbackTask: Task<Void, Never>? = nil
     @State private var accessibilityGranted: Bool = false
+    @State private var focusController = FocusModeController.shared
 
     private var isNotificationAuthorized: Bool {
         notificationAuthStatus == .authorized || notificationAuthStatus == .provisional
@@ -344,6 +345,12 @@ struct GeneralSettingsTab: View {
                     }
                 }
 
+                // Trackpad Swipe Gestures
+                SwipeGestureSettingsSectionView(
+                    localeCode: store.effectiveLocaleCode,
+                    isDemoMode: store.isDemoMode || store.launchDemoMode
+                )
+
                 // OTP & Notifications
                 SettingsSectionCard(
                     title: store.l("settings.otp.section"),
@@ -497,6 +504,12 @@ struct GeneralSettingsTab: View {
                     testFeedbackTask = nil
                 }
 
+                // Focus & Quiet Hours
+                focusAndQuietHoursSectionCard
+
+                // macOS Spotlight Search
+                SpotlightSettingsSectionView(store: store)
+
                 // Sync
                 SettingsSectionCard(
                     title: store.l("settings.sync.section"),
@@ -557,6 +570,59 @@ struct GeneralSettingsTab: View {
                     .foregroundStyle(palette.inkTertiary)
                 Spacer()
             }
+        }
+    }
+
+    @ViewBuilder
+    private var focusAndQuietHoursSectionCard: some View {
+        let localeCode = store.effectiveLocaleCode
+        let _ = focusController.clockTick
+        let statusText = focusController.remainingSummary(localeCode: localeCode)
+            ?? FocusModeL10n.string("focus.status.off", localeCode: localeCode)
+        let isSessionActive = focusController.activeSession?.isActive() == true
+        let isFocusActive = focusController.isActive()
+
+        SettingsSectionCard(
+            title: FocusModeL10n.string("focus.settings.section", localeCode: localeCode),
+            footer: FocusModeL10n.string("focus.settings.footer", localeCode: localeCode),
+            headerAccessory: {
+                Button(
+                    FocusModeL10n.string(
+                        isSessionActive ? "focus.action.end" : "focus.settings.start_25m",
+                        localeCode: localeCode
+                    )
+                ) {
+                    if isSessionActive {
+                        focusController.endSession()
+                    } else {
+                        focusController.startSession(.minutes25)
+                    }
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.accentPrimary)
+            }
+        ) {
+            SettingsControlRow(label: FocusModeL10n.string("focus.settings.status_row", localeCode: localeCode)) {
+                HStack(spacing: 6) {
+                    Image(systemName: isFocusActive ? "moon.fill" : "moon")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isFocusActive ? palette.accentPrimary : palette.inkTertiary)
+                    Text(statusText)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(isFocusActive ? .semibold : .regular)
+                        .foregroundStyle(isFocusActive ? palette.accentPrimary : palette.inkSecondary)
+                }
+            }
+
+            SettingsRowDivider()
+
+            FocusQuietScheduleControls(
+                controller: focusController,
+                localeCode: localeCode,
+                useSettingsRows: true
+            )
         }
     }
 }

@@ -1,3 +1,5 @@
+use crate::batch_and_drafts::{BatchCommandArgs, DraftsAction, resolve_target_timestamp};
+use crate::workflow_cmds::{LabelsAction, RulesAction};
 use clap::{Parser, Subcommand, ValueEnum};
 use plume_core::{
     AccountId, AliasId, EmailAddress, FolderPath, MessageFlagsUpdate, MessageId, OutboxId,
@@ -127,11 +129,17 @@ pub enum CliCommand {
     },
     /// Delete a message
     Delete { message_id: String },
-    /// Snooze a message until a future unix timestamp (or cancel with --cancel)
+    /// Snooze a message until a future time or unix timestamp (or cancel with --cancel)
     Snooze {
         message_id: String,
         #[arg(long)]
         until_ts: Option<i64>,
+        /// Relative duration (e.g. 30m, 2h, 1h30m, 3d, 1w)
+        #[arg(long = "in")]
+        in_spec: Option<String>,
+        /// Natural or RFC 3339 target time (e.g. tonight, tomorrow 9am, 2026-05-01T09:00:00Z)
+        #[arg(long)]
+        until: Option<String>,
         #[arg(long)]
         cancel: bool,
     },
@@ -140,6 +148,12 @@ pub enum CliCommand {
         message_id: String,
         #[arg(long)]
         at_ts: Option<i64>,
+        /// Relative duration (e.g. 30m, 2h, 1h30m, 3d, 1w)
+        #[arg(long = "in")]
+        in_spec: Option<String>,
+        /// Natural or RFC 3339 reminder time (e.g. tomorrow, next week, 2026-05-01T09:00:00Z)
+        #[arg(long)]
+        at: Option<String>,
         #[arg(long)]
         dismiss: bool,
     },
@@ -161,7 +175,38 @@ pub enum CliCommand {
         account: String,
     },
     /// Stream real-time daemon events as NDJSON
-    Watch,
+    Watch {
+        /// Filter by event type (repeatable or comma-separated, e.g. new_message,otp_detected)
+        #[arg(long)]
+        event: Vec<String>,
+        /// Filter by account ID
+        #[arg(long)]
+        account: Option<String>,
+        /// Filter by sender address or display name (case-insensitive substring)
+        #[arg(long)]
+        from: Option<String>,
+        /// Filter by subject, snippet, OTP code, or payload text (case-insensitive substring)
+        #[arg(long)]
+        contains: Option<String>,
+        /// Exit with status 0 after matching the first event (equivalent to --limit 1)
+        #[arg(long)]
+        once: bool,
+        /// Exit with status 0 after matching N events
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Maximum seconds to wait before exiting with status 124
+        #[arg(long)]
+        timeout_secs: Option<u64>,
+        /// Local shell command to run for each matched event (event JSON piped to stdin)
+        #[arg(long)]
+        exec: Option<String>,
+        /// Timeout in seconds for each --exec hook invocation
+        #[arg(long, default_value_t = 15)]
+        exec_timeout_secs: u64,
+        /// Suppress printing matched events to stdout
+        #[arg(long)]
+        quiet: bool,
+    },
     /// OAuth2 headless authorization helper
     Auth {
         #[arg(long)]
@@ -211,6 +256,65 @@ pub enum CliCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Run native MCP (Model Context Protocol) JSON-RPC 2.0 stdio server for AI agents
+    Mcp {
+        /// Enable Tier 1 triage tools (flag, move, snooze, follow-up)
+        #[arg(long)]
+        allow_triage: bool,
+        /// Enable Tier 2 send tool (requires idempotency_key and undo_secs >= 5)
+        #[arg(long)]
+        allow_send: bool,
+        /// Maximum body characters returned by plume_read_message
+        #[arg(long, default_value_t = 8000)]
+        max_body_chars: usize,
+        /// Print ready-to-paste mcpServers JSON configuration and exit
+        #[arg(long, value_enum)]
+        print_config: Option<McpClientTarget>,
+    },
+    /// Run full-stack environment, permission, daemon, sync, and storage diagnostics
+    Doctor {
+        /// Treat warnings as non-zero exit code (exit 2 on warn, 1 on fail)
+        #[arg(long)]
+        strict: bool,
+        /// Override local Plume data directory (defaults to PLUME_HOME or ~/.plume)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+    },
+    /// Show the full chronological message thread containing a message
+    Thread { message_id: String },
+    /// Manage custom color labels and message label assignments
+    Labels {
+        #[command(subcommand)]
+        action: LabelsAction,
+    },
+    /// List and retroactively run smart mail rules
+    Rules {
+        #[command(subcommand)]
+        action: RulesAction,
+    },
+    /// Show local inbox activity, triage, and top sender insights
+    Insights {
+        /// Lookback window in days (1..=365; daemon maps to 7, 30, or 90)
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+        /// Optional account ID filter
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// List or safely save email drafts without sending
+    Drafts {
+        #[command(subcommand)]
+        action: DraftsAction,
+    },
+    /// Safely preview and execute batch triage actions on messages
+    Batch(BatchCommandArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum McpClientTarget {
+    Claude,
+    Cursor,
+    Generic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -273,6 +377,7 @@ pub enum ExitCode {
     NotFound = 5,
     DaemonUnreachable = 6,
     RemoteError = 7,
+    Timeout = 124,
 }
 
 pub(crate) fn rpc_req<T: Serialize>(method: &str, params: T) -> Result<RpcRequest, String> {
@@ -282,6 +387,13 @@ pub(crate) fn rpc_req<T: Serialize>(method: &str, params: T) -> Result<RpcReques
 }
 
 pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> {
+    build_rpc_request_with_now(cmd, time::OffsetDateTime::now_utc().unix_timestamp())
+}
+
+pub(crate) fn build_rpc_request_with_now(
+    cmd: &CliCommand,
+    now_ts: i64,
+) -> Result<RpcRequest, String> {
     Ok(match cmd {
         CliCommand::Ping => RpcRequest::new("ping", json!({})),
         CliCommand::Status => RpcRequest::new("status", json!({})),
@@ -426,9 +538,16 @@ pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> 
         CliCommand::Snooze {
             message_id,
             until_ts,
+            in_spec,
+            until,
             cancel,
         } => {
             if *cancel {
+                if until_ts.is_some() || in_spec.is_some() || until.is_some() {
+                    return Err(
+                        "cannot combine --cancel with --until-ts, --in, or --until".to_owned()
+                    );
+                }
                 rpc_req(
                     "snooze.cancel",
                     MessageIdParams {
@@ -436,7 +555,12 @@ pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> 
                     },
                 )?
             } else {
-                let ts = until_ts.ok_or_else(|| "provide --until-ts or --cancel".to_owned())?;
+                let ts = resolve_target_timestamp(
+                    *until_ts,
+                    in_spec.as_deref(),
+                    until.as_deref(),
+                    now_ts,
+                )?;
                 rpc_req(
                     "snooze.set",
                     SnoozeSetParams {
@@ -449,9 +573,14 @@ pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> 
         CliCommand::Followup {
             message_id,
             at_ts,
+            in_spec,
+            at,
             dismiss,
         } => {
             if *dismiss {
+                if at_ts.is_some() || in_spec.is_some() || at.is_some() {
+                    return Err("cannot combine --dismiss with --at-ts, --in, or --at".to_owned());
+                }
                 rpc_req(
                     "followup.dismiss",
                     MessageIdParams {
@@ -459,7 +588,8 @@ pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> 
                     },
                 )?
             } else {
-                let ts = at_ts.ok_or_else(|| "provide --at-ts or --dismiss".to_owned())?;
+                let ts =
+                    resolve_target_timestamp(*at_ts, in_spec.as_deref(), at.as_deref(), now_ts)?;
                 rpc_req(
                     "followup.set",
                     FollowUpSetParams {
@@ -546,11 +676,19 @@ pub(crate) fn build_rpc_request(cmd: &CliCommand) -> Result<RpcRequest, String> 
                 account_id: AccountId::new(account),
             },
         )?,
-        CliCommand::Watch
+        CliCommand::Watch { .. }
         | CliCommand::Auth { .. }
         | CliCommand::Export { .. }
         | CliCommand::Archive { .. }
         | CliCommand::Backup { .. }
-        | CliCommand::Restore { .. } => unreachable!(),
+        | CliCommand::Restore { .. }
+        | CliCommand::Mcp { .. }
+        | CliCommand::Doctor { .. }
+        | CliCommand::Thread { .. }
+        | CliCommand::Labels { .. }
+        | CliCommand::Rules { .. }
+        | CliCommand::Insights { .. }
+        | CliCommand::Drafts { .. }
+        | CliCommand::Batch(_) => unreachable!(),
     })
 }

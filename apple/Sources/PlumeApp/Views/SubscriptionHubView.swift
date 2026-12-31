@@ -8,19 +8,46 @@ struct SubscriptionHubListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @State private var searchQuery: String = ""
+    @State private var sortOption: SubscriptionSortOption = .recent
+    @State private var isMultiSelectMode: Bool = false
+    @State private var selectedBulkSenders: Set<String> = []
+    @State private var showBulkUnsubscribeConfirm: Bool = false
+
+    private var isBulkProcessing: Bool {
+        store.isUnsubscribingSender == "__bulk__"
+    }
+
+    private var hasActiveSearch: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var inactiveCount: Int {
         store.subscriptions.filter { $0.isInactive && !$0.isUnsubscribed }.count
     }
 
     private var filteredSubscriptions: [SubscriptionSenderSummary] {
-        switch store.subscriptionFilter {
-        case .all:
-            return store.subscriptions
-        case .inactive:
-            return store.subscriptions.filter { $0.isInactive && !$0.isUnsubscribed }
-        case .unsubscribed:
-            return store.subscriptions.filter { $0.isUnsubscribed }
-        }
+        SubscriptionHubFilterEngine.filterAndSort(
+            store.subscriptions,
+            filter: store.subscriptionFilter,
+            query: searchQuery,
+            sort: sortOption
+        )
+    }
+
+    private var inactiveSelectableInFiltered: Set<String> {
+        SubscriptionHubFilterEngine.inactiveSelectableAddresses(in: filteredSubscriptions)
+    }
+
+    private var bulkStats: SubscriptionBulkSelectionStats {
+        SubscriptionHubFilterEngine.selectionStats(
+            for: store.subscriptions,
+            selectedAddresses: selectedBulkSenders
+        )
+    }
+
+    private var selectedBulkSenderModels: [SubscriptionSenderSummary] {
+        store.subscriptions.filter { selectedBulkSenders.contains($0.senderAddr) }
     }
 
     var body: some View {
@@ -45,16 +72,59 @@ struct SubscriptionHubListView: View {
                 )
             } else if filteredSubscriptions.isEmpty {
                 SubscriptionHubEmptyState(
-                    icon: "line.3.horizontal.decrease.circle",
-                    title: store.l("subscriptions.empty_filter.title"),
-                    subtitle: store.l("subscriptions.empty_list.subtitle")
+                    icon: hasActiveSearch ? "magnifyingglass" : "line.3.horizontal.decrease.circle",
+                    title: hasActiveSearch
+                        ? SubscriptionBulkCleanupL10n.string(
+                            "subs_bulk.empty_search.title",
+                            localeCode: store.effectiveLocaleCode
+                        )
+                        : store.l("subscriptions.empty_filter.title"),
+                    subtitle: hasActiveSearch
+                        ? SubscriptionBulkCleanupL10n.string(
+                            "subs_bulk.empty_search.subtitle",
+                            localeCode: store.effectiveLocaleCode
+                        )
+                        : store.l("subscriptions.empty_list.subtitle")
                 )
+            } else if isMultiSelectMode {
+                List {
+                    ForEach(filteredSubscriptions) { sender in
+                        let isChecked = selectedBulkSenders.contains(sender.senderAddr)
+                        Button {
+                            toggleBulkSelection(sender.senderAddr)
+                        } label: {
+                            SubscriptionSenderRowView(
+                                sender: sender,
+                                isSelected: isChecked,
+                                isMultiSelectMode: true,
+                                isBulkChecked: isChecked,
+                                store: store
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            SubscriptionBulkCleanupL10n.formatted(
+                                "subs_bulk.row.select_toggle",
+                                localeCode: store.effectiveLocaleCode,
+                                sender.displayName
+                            )
+                        )
+                        .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.canvasList)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(palette.canvasList)
             } else {
                 List(selection: $store.selectedSubscriptionSender) {
                     ForEach(filteredSubscriptions) { sender in
                         SubscriptionSenderRowView(
                             sender: sender,
                             isSelected: store.selectedSubscriptionSender == sender.senderAddr,
+                            isMultiSelectMode: false,
+                            isBulkChecked: false,
                             store: store
                         )
                         .tag(sender.senderAddr)
@@ -67,16 +137,117 @@ struct SubscriptionHubListView: View {
                 .scrollContentBackground(.hidden)
                 .background(palette.canvasList)
             }
+
+            if isMultiSelectMode {
+                SubscriptionBulkActionBar(
+                    stats: bulkStats,
+                    inactiveSelectableCount: inactiveSelectableInFiltered.count,
+                    isProcessing: isBulkProcessing,
+                    localeCode: store.effectiveLocaleCode,
+                    onSelectInactive: {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            selectedBulkSenders.formUnion(inactiveSelectableInFiltered)
+                        }
+                    },
+                    onClearSelection: {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            selectedBulkSenders.removeAll()
+                        }
+                    },
+                    onBatchArchive: {
+                        let addrs = Array(selectedBulkSenders)
+                        Task {
+                            let result = await store.batchArchiveSubscriptionSenders(addrs)
+                            if result.failedCount == 0 && result.processedCount > 0 {
+                                selectedBulkSenders.removeAll()
+                            }
+                        }
+                    },
+                    onRequestBatchUnsubscribe: {
+                        showBulkUnsubscribeConfirm = true
+                    }
+                )
+                .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            }
         }
         .background(palette.canvasList)
         .navigationTitle(SmartFolder.subscriptions.localizedTitle(localeCode: store.effectiveLocaleCode))
-        .onChange(of: store.subscriptionFilter) { _, _ in
-            if let sel = store.selectedSubscriptionSender,
-               !filteredSubscriptions.contains(where: { $0.senderAddr == sel }) {
-                store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
-            } else if store.selectedSubscriptionSender == nil {
-                store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
+        .alert(
+            SubscriptionBulkCleanupL10n.formatted(
+                "subs_bulk.confirm.title",
+                localeCode: store.effectiveLocaleCode,
+                Int64(bulkStats.selectedCount)
+            ),
+            isPresented: $showBulkUnsubscribeConfirm
+        ) {
+            Button(
+                SubscriptionBulkCleanupL10n.string(
+                    "subs_bulk.confirm.confirm_btn",
+                    localeCode: store.effectiveLocaleCode
+                ),
+                role: .destructive
+            ) {
+                let targets = selectedBulkSenderModels
+                Task {
+                    let result = await store.batchUnsubscribeSubscriptionSenders(
+                        targets,
+                        archiveExisting: true
+                    )
+                    if result.failedCount == 0 && result.processedCount > 0 {
+                        selectedBulkSenders.removeAll()
+                    }
+                }
             }
+            Button(
+                SubscriptionBulkCleanupL10n.string(
+                    "subs_bulk.confirm.cancel_btn",
+                    localeCode: store.effectiveLocaleCode
+                ),
+                role: .cancel
+            ) {}
+        } message: {
+            Text(
+                SubscriptionBulkCleanupL10n.formatted(
+                    "subs_bulk.confirm.message",
+                    localeCode: store.effectiveLocaleCode,
+                    Int64(bulkStats.selectedCount),
+                    Int64(bulkStats.totalMessageCount)
+                )
+            )
+        }
+        .onChange(of: store.subscriptionFilter) { _, _ in
+            syncSelectedSenderWithFilteredList()
+        }
+        .onChange(of: searchQuery) { _, _ in
+            syncSelectedSenderWithFilteredList()
+        }
+        .onChange(of: sortOption) { _, _ in
+            syncSelectedSenderWithFilteredList()
+        }
+        .onChange(of: store.subscriptions) { _, updated in
+            let validAddrs = Set(updated.map(\.senderAddr))
+            selectedBulkSenders.formIntersection(validAddrs)
+            syncSelectedSenderWithFilteredList()
+        }
+    }
+
+    private func toggleBulkSelection(_ senderAddr: String) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            if selectedBulkSenders.contains(senderAddr) {
+                selectedBulkSenders.remove(senderAddr)
+            } else {
+                selectedBulkSenders.insert(senderAddr)
+            }
+            store.selectedSubscriptionSender = senderAddr
+        }
+    }
+
+    private func syncSelectedSenderWithFilteredList() {
+        if let sel = store.selectedSubscriptionSender,
+           !filteredSubscriptions.contains(where: { $0.senderAddr == sel }) {
+            store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
+        } else if store.selectedSubscriptionSender == nil {
+            store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
         }
     }
 
@@ -147,6 +318,22 @@ struct SubscriptionHubListView: View {
                 }
                 Spacer(minLength: 0)
             }
+
+            SubscriptionHubSearchAndSortToolbar(
+                searchQuery: $searchQuery,
+                sortOption: $sortOption,
+                isMultiSelectMode: $isMultiSelectMode,
+                localeCode: store.effectiveLocaleCode,
+                isDisabled: store.subscriptions.isEmpty || isBulkProcessing,
+                onToggleMultiSelect: {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        isMultiSelectMode.toggle()
+                        if !isMultiSelectMode {
+                            selectedBulkSenders.removeAll()
+                        }
+                    }
+                }
+            )
         }
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
@@ -200,6 +387,8 @@ struct SubscriptionHubListView: View {
 private struct SubscriptionSenderRowView: View {
     let sender: SubscriptionSenderSummary
     let isSelected: Bool
+    let isMultiSelectMode: Bool
+    let isBulkChecked: Bool
     let store: AppStore
 
     @Environment(\.plumePalette) private var palette
@@ -221,6 +410,14 @@ private struct SubscriptionSenderRowView: View {
     var body: some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
         HStack(alignment: .top, spacing: PlumeMetrics.space2 + 2) {
+            if isMultiSelectMode {
+                Image(systemName: isBulkChecked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isBulkChecked ? palette.accentPrimary : palette.inkTertiary)
+                    .padding(.top, 7)
+                    .transition(.opacity)
+            }
+
             PlumeAvatarBadge(
                 monogram: avatarMonogram,
                 color: avatarColor,
@@ -260,10 +457,12 @@ private struct SubscriptionSenderRowView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text(store.lf("subscriptions.row.recent_30d", Int64(sender.recent30dCount)))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
                     Text("·")
                         .plumeFont(PlumeTypography.timestamp)
@@ -272,20 +471,34 @@ private struct SubscriptionSenderRowView: View {
                     Text(store.lf("subscriptions.row.read_rate", Int64(sender.readRatePct)))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(sender.isInactive && !sender.isUnsubscribed ? palette.accentWarning : palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                    if sender.unsubscribeOneClick && !sender.isUnsubscribed {
-                        Spacer(minLength: 4)
-                        HStack(spacing: 2.5) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 8.5, weight: .bold))
-                            Text(store.l("subscriptions.badge.one_click"))
-                                .plumeFont(PlumeTypography.timestamp)
-                                .fontWeight(.medium)
-                        }
-                        .foregroundStyle(palette.accentPrimary)
+                    if sender.unreadCount > 0 {
+                        Text("·")
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.inkTertiary)
+                        Text(
+                            SubscriptionBulkCleanupL10n.formatted(
+                                "subs_bulk.row.unread_count",
+                                localeCode: store.effectiveLocaleCode,
+                                Int64(sender.unreadCount)
+                            )
+                        )
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     }
+
+                    Spacer(minLength: 0)
                 }
+
+                SubscriptionReadHealthBar(
+                    sender: sender,
+                    localeCode: store.effectiveLocaleCode
+                )
+                .padding(.top, 1)
             }
         }
         .padding(.horizontal, PlumeMetrics.space3)

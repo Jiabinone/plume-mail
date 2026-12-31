@@ -6,6 +6,7 @@ import SwiftUI
 struct AttachmentsHubDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
 
     private var selectedItem: IndexedAttachmentItem? {
         guard let id = store.selectedAttachmentId else { return nil }
@@ -35,6 +36,10 @@ struct AttachmentsHubDetailView: View {
         .sheet(item: $store.quickLookSession) { session in
             AttachmentQuickLookSheet(session: session, store: store)
         }
+        .attachmentRiskConfirmationAlert(
+            request: $pendingRiskRequest,
+            localeCode: store.effectiveLocaleCode
+        )
     }
 
     private func attachmentStudioCard(_ item: IndexedAttachmentItem) -> some View {
@@ -42,6 +47,11 @@ struct AttachmentsHubDetailView: View {
         let tint = categoryTint(item.category)
         let softBg = categorySoftBackground(item.category)
         let account = store.accounts.first(where: { $0.id == item.accountId })
+        let safetyReport = AttachmentSafetyAnalyzer.assess(
+            filename: item.filename,
+            contentType: item.contentType,
+            sizeBytes: item.sizeBytes
+        )
 
         return PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -67,7 +77,7 @@ struct AttachmentsHubDetailView: View {
                     .frame(width: 48, height: 48)
 
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(item.filename)
+                        Text(safetyReport.sanitizedDisplayName)
                             .plumeFont(PlumeTypography.cardTitle)
                             .foregroundStyle(palette.inkPrimary)
                             .textSelection(.enabled)
@@ -109,7 +119,7 @@ struct AttachmentsHubDetailView: View {
                 HStack(spacing: PlumeMetrics.space3) {
                     metadataPill(
                         label: store.l("attachments.stat.size"),
-                        value: item.formattedSize,
+                        value: item.formattedSize(locale: store.effectiveLocale),
                         monospaced: true
                     )
                     metadataPill(
@@ -124,6 +134,11 @@ struct AttachmentsHubDetailView: View {
                     )
                 }
 
+                AttachmentSafetyBannerView(
+                    report: safetyReport,
+                    localeCode: store.effectiveLocaleCode
+                )
+
                 Rectangle()
                     .fill(palette.borderSubtle)
                     .frame(height: 1)
@@ -131,7 +146,13 @@ struct AttachmentsHubDetailView: View {
                 // Wrapping Action Bar — zero clipping on narrow detail widths
                 AttachmentFlowLayout(horizontalSpacing: PlumeMetrics.space2, verticalSpacing: PlumeMetrics.space2) {
                     Button {
-                        Task { await store.quickLookAttachment(item) }
+                        if safetyReport.requiresConfirmation {
+                            pendingRiskRequest = AttachmentRiskConfirmationRequest(report: safetyReport) {
+                                Task { await store.quickLookAttachment(item) }
+                            }
+                        } else {
+                            Task { await store.quickLookAttachment(item) }
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             if isBusy {
@@ -411,6 +432,15 @@ private struct AttachmentQuickLookSheet: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.plumePalette) private var palette
+    @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
+
+    private var safetyReport: AttachmentSafetyReport {
+        AttachmentSafetyAnalyzer.assess(
+            filename: session.item.filename,
+            contentType: session.item.contentType,
+            sizeBytes: session.item.sizeBytes
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -425,13 +455,13 @@ private struct AttachmentQuickLookSheet: View {
                 .frame(width: 28, height: 28)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.item.filename)
+                    Text(safetyReport.sanitizedDisplayName)
                         .plumeFont(PlumeTypography.callout)
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     Text(
-                        "\(session.item.category.localizedTitle(localeCode: store.effectiveLocaleCode)) · \(ByteCountFormatter.string(fromByteCount: Int64(session.item.sizeBytes), countStyle: .file))"
+                        "\(session.item.category.localizedTitle(localeCode: store.effectiveLocaleCode)) · \(session.item.formattedSize(locale: store.effectiveLocale))"
                     )
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkSecondary)
@@ -442,7 +472,13 @@ private struct AttachmentQuickLookSheet: View {
 
                 HStack(spacing: PlumeMetrics.space2) {
                     Button {
-                        NSWorkspace.shared.open(session.fileURL)
+                        if safetyReport.requiresConfirmation {
+                            pendingRiskRequest = AttachmentRiskConfirmationRequest(report: safetyReport) {
+                                NSWorkspace.shared.open(session.fileURL)
+                            }
+                        } else {
+                            NSWorkspace.shared.open(session.fileURL)
+                        }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.up.forward.app")
@@ -598,5 +634,9 @@ private struct AttachmentQuickLookSheet: View {
             store.quickLookSession = nil
             dismiss()
         }
+        .attachmentRiskConfirmationAlert(
+            request: $pendingRiskRequest,
+            localeCode: store.effectiveLocaleCode
+        )
     }
 }

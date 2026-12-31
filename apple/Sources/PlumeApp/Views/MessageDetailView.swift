@@ -42,6 +42,14 @@ struct MessageDetailView: View {
     @State var structuredCardsEnabled: Bool = StructuredEntityPreferences.isEnabled()
     @State var structuredCardsCollapsed: Bool = StructuredEntityPreferences.isCollapsed()
     @State var cachedStructuredEntities: (messageId: String, entities: [StructuredEntity])? = nil
+    @State var showReaderOutlinePopover: Bool = false
+    @State var outlineScrollTarget: (anchorId: String, nonce: Int)? = nil
+    @State var readAloudService = EmailReadAloudService()
+    @State var actionTasksStore: EmailActionTaskStore? = nil
+    @State var cachedActionTasks: CachedActionTasksState? = nil
+    @State var actionTasksCollapsed: Bool = false
+    @State var isExportingActionTasks: Bool = false
+    @State var actionTaskExportFeedback: RemindersExportResult? = nil
 
     var isSenderHeaderHovered: Bool {
         isAvatarHovered || isSenderNameHovered
@@ -84,14 +92,27 @@ struct MessageDetailView: View {
             pendingSuspiciousLink = nil
             showSenderDossier = false
             showLabelPicker = false
+            showReaderOutlinePopover = false
+            outlineScrollTarget = nil
+            readAloudService.stop()
             refreshStructuredEntities(for: store.selectedDetail)
+            refreshActionTasks(for: store.selectedDetail)
             consumeLaunchOpenDossierIfNeeded()
+        }
+        .onDisappear {
+            readAloudService.stop()
         }
         .onAppear {
             structuredCardsEnabled = StructuredEntityPreferences.isEnabled()
             structuredCardsCollapsed = StructuredEntityPreferences.isCollapsed()
+            readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
             refreshStructuredEntities(for: store.selectedDetail)
+            refreshActionTasks(for: store.selectedDetail)
             consumeLaunchOpenDossierIfNeeded()
+        }
+        .onChange(of: store.isDemoMode) { _, _ in
+            readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
+            refreshActionTasks(for: store.selectedDetail)
         }
         .onChange(of: store.launchOpenDossier) { _, _ in
             consumeLaunchOpenDossierIfNeeded()
@@ -259,6 +280,7 @@ struct MessageDetailView: View {
                 ? translation.bilingualHtml
                 : translation.translatedHtml
         }()
+        let baseHtmlBody = effectiveHtmlBody(for: detail)
         let showingHtmlBody: Bool = {
             if let renderedHtml = activeTranslatedHtml, !renderedHtml.isEmpty {
                 return true
@@ -266,14 +288,14 @@ struct MessageDetailView: View {
             if activeTranslation != nil && store.translationDisplayMode != .original {
                 return false
             }
-            if let html = detail.sanitizedHtml, !html.isEmpty {
+            if let html = baseHtmlBody, !html.isEmpty {
                 return true
             }
             return false
         }()
         let effectiveHtmlForPaper: String? = (activeTranslatedHtml?.isEmpty == false)
             ? activeTranslatedHtml
-            : detail.sanitizedHtml
+            : baseHtmlBody
         let autoRecommendedLightPaper = EmailDarkModeAdapter.recommendsLightPaper(html: effectiveHtmlForPaper)
         let effectiveForceLightPaper: Bool = {
             if manualLightPaperOverride?.messageId == detail.summary.id {
@@ -307,11 +329,22 @@ struct MessageDetailView: View {
             // 2. Editorial Subject & Sender Header
             detailHeader(detail)
 
+            readerOutlineStrip(
+                detail,
+                showingHtmlBody: showingHtmlBody,
+                effectiveHtml: effectiveHtmlForPaper
+            )
+
+            if readAloudService.isActive(for: detail.summary.id) {
+                readAloudPlayerBar(detail)
+            }
+
             // 3. Cohesive Atelier Cards Stack (Security, OTP, Triage, Snooze, Follow-up, Calendar, Smart Entities, Privacy, Translation, AI, Attachments)
             let showSecurityBanner = detail.security.riskLevel != .none
             let showTriageBanner = !isDraftDetail(detail)
                 && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
             let showAiCard = shouldShowAiResultCard
+            let showActionTasks = shouldShowActionTasksCard(for: detail)
             let hasCards = showSecurityBanner
                 || detail.summary.otpCode != nil
                 || showTriageBanner
@@ -319,6 +352,7 @@ struct MessageDetailView: View {
                 || detail.summary.followUpAtTs != nil
                 || !detail.calendarInvites.isEmpty
                 || showStructuredCards
+                || showActionTasks
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                 || (store.showTranslationBar && store.translationError != nil)
                 || showAiCard
@@ -384,6 +418,10 @@ struct MessageDetailView: View {
                         .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                     }
 
+                    if showActionTasks {
+                        actionTasksCardSection(detail)
+                    }
+
                     if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
                         privacyBanner(detail)
                             .padding(.horizontal, PlumeMetrics.space6)
@@ -411,6 +449,7 @@ struct MessageDetailView: View {
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showActionTasks)
             }
 
             // Hairline separator between editorial header/cards and body canvas
@@ -442,6 +481,7 @@ struct MessageDetailView: View {
                     zoomLevel: store.readerZoom,
                     maxContentWidth: store.readerWidthMode.maxContentWidth,
                     mismatchedLinks: detail.security.mismatchedLinks,
+                    scrollToOutlineAnchor: outlineScrollTarget,
                     onInterceptSuspiciousLink: { warning in
                         pendingSuspiciousLink = warning
                     }
@@ -456,7 +496,7 @@ struct MessageDetailView: View {
                     translatedBodyView(translation: translation)
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 }
-            } else if let html = detail.sanitizedHtml, !html.isEmpty {
+            } else if let html = baseHtmlBody, !html.isEmpty {
                 EmailWebView(
                     html: html,
                     allowRemote: detail.remoteAllowed,
@@ -464,6 +504,7 @@ struct MessageDetailView: View {
                     zoomLevel: store.readerZoom,
                     maxContentWidth: store.readerWidthMode.maxContentWidth,
                     mismatchedLinks: detail.security.mismatchedLinks,
+                    scrollToOutlineAnchor: outlineScrollTarget,
                     onInterceptSuspiciousLink: { warning in
                         pendingSuspiciousLink = warning
                     }
@@ -497,6 +538,10 @@ struct MessageDetailView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(palette.canvasDetail)
+        .animation(
+            PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion),
+            value: readAloudService.isActive(for: detail.summary.id)
+        )
     }
 
 

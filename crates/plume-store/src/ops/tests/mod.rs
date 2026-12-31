@@ -5,12 +5,15 @@ use plume_core::{
 };
 
 mod attachments;
+mod insights_tests;
 mod labels_and_threads;
 mod messages_and_outbox;
 mod productivity;
 mod rag;
+mod retention_tests;
 mod rules_apply;
 mod rules_crud_and_preview;
+mod screener_tests;
 mod search;
 mod security_and_privacy;
 mod storage_and_offline_queue;

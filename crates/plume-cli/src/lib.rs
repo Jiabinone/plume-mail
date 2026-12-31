@@ -2,22 +2,37 @@
 
 pub mod archive;
 pub mod backup;
+pub mod batch_and_drafts;
 mod commands;
+pub mod doctor;
 mod export_backup;
+pub mod mcp;
 mod rpc_client;
+pub mod watch;
+pub mod workflow_cmds;
 
 #[cfg(test)]
+mod batch_and_drafts_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod watch_tests;
+#[cfg(test)]
+mod workflow_cmds_tests;
 
+pub use batch_and_drafts::{BatchAction, BatchArgs, BatchCommandArgs, DraftsAction};
 pub use commands::{
-    AiAction, ArchiveAction, CliArgs, CliCommand, ExitCode, ExportFormat, TempMailAction,
+    AiAction, ArchiveAction, CliArgs, CliCommand, ExitCode, ExportFormat, McpClientTarget,
+    TempMailAction,
 };
+pub use workflow_cmds::{LabelsAction, RulesAction};
 
 use commands::build_rpc_request;
 use export_backup::{run_backup, run_export, run_restore};
-use rpc_client::{run_oauth_authorize, run_watch, send_rpc};
+use rpc_client::{run_oauth_authorize, send_rpc};
 use serde::Serialize;
 use serde_json::{Value, json};
+use watch::{WatchOptions, run_watch};
 
 pub async fn run_cli(args: CliArgs) -> i32 {
     match &args.command {
@@ -27,7 +42,33 @@ pub async fn run_cli(args: CliArgs) -> i32 {
             token_file,
             listen,
         } => return run_oauth_authorize(provider, client_id, token_file, listen).await,
-        CliCommand::Watch => return run_watch(&args).await,
+        CliCommand::Watch {
+            event,
+            account,
+            from,
+            contains,
+            once,
+            limit,
+            timeout_secs,
+            exec,
+            exec_timeout_secs,
+            quiet,
+        } => {
+            let opts = WatchOptions {
+                event: event.clone(),
+                account: account.clone(),
+                from: from.clone(),
+                contains: contains.clone(),
+                once: *once,
+                limit: *limit,
+                timeout_secs: *timeout_secs,
+                exec: exec.clone(),
+                exec_timeout_secs: *exec_timeout_secs,
+                quiet: *quiet,
+                max_concurrent_hooks: watch::DEFAULT_MAX_CONCURRENT_HOOKS,
+            };
+            return run_watch(&args, &opts).await;
+        }
         CliCommand::Archive { action } => return run_archive(args.json, action),
         CliCommand::Export {
             format,
@@ -57,6 +98,42 @@ pub async fn run_cli(args: CliArgs) -> i32 {
         CliCommand::Backup { output } => return run_backup(&args, output).await,
         CliCommand::Restore { input, dry_run } => {
             return run_restore(&args, input, *dry_run).await;
+        }
+        CliCommand::Mcp {
+            allow_triage,
+            allow_send,
+            max_body_chars,
+            print_config,
+        } => {
+            return mcp::run_mcp(
+                &args,
+                *allow_triage,
+                *allow_send,
+                *max_body_chars,
+                *print_config,
+            )
+            .await;
+        }
+        CliCommand::Doctor { strict, data_dir } => {
+            return doctor::run_doctor(&args, *strict, data_dir.as_deref()).await;
+        }
+        CliCommand::Thread { message_id } => {
+            return workflow_cmds::run_thread(&args, message_id).await;
+        }
+        CliCommand::Labels { action } => {
+            return workflow_cmds::run_labels(&args, action).await;
+        }
+        CliCommand::Rules { action } => {
+            return workflow_cmds::run_rules(&args, action).await;
+        }
+        CliCommand::Insights { days, account } => {
+            return workflow_cmds::run_insights(&args, *days, account.as_deref()).await;
+        }
+        CliCommand::Drafts { action } => {
+            return batch_and_drafts::run_drafts(&args, action).await;
+        }
+        CliCommand::Batch(batch) => {
+            return batch_and_drafts::run_batch(&args, batch).await;
         }
         _ => {}
     }

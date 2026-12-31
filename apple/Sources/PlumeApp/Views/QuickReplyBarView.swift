@@ -125,6 +125,19 @@ struct QuickReplyBarView: View {
         !isSending && QuickReplyHelper.canSend(body: draftText, to: activePlan.to)
     }
 
+    private var smartReplyChips: [SmartReplyChip] {
+        SmartReplyChipEngine.suggestions(
+            for: detail,
+            selfEmail: selfEmail,
+            fallbackLocaleCode: store.effectiveLocaleCode
+        )
+    }
+
+    private var shouldShowSmartReplyChips: Bool {
+        !smartReplyChips.isEmpty
+            && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var templateContext: ReplyTemplateRenderer.Context {
         ReplyTemplateRenderer.Context(
             senderName: detail.summary.from.name,
@@ -159,8 +172,13 @@ struct QuickReplyBarView: View {
                     expandedComposer
                         .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
                 } else {
-                    collapsedBar
-                        .transition(.opacity)
+                    VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                        if shouldShowSmartReplyChips {
+                            smartReplyStrip
+                        }
+                        collapsedBar
+                    }
+                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, PlumeMetrics.space4)
@@ -314,6 +332,8 @@ struct QuickReplyBarView: View {
             if let slashMatch = pendingSlashMatch {
                 slashHintChip(token: slashMatch.token, template: slashMatch.template)
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+            } else if shouldShowSmartReplyChips {
+                smartReplyStrip
             }
 
             bottomActionBar
@@ -576,6 +596,21 @@ struct QuickReplyBarView: View {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             isExpanded = false
         }
+    }
+
+    private var smartReplyStrip: some View {
+        QuickReplySmartChipsView(
+            chips: smartReplyChips,
+            localeCode: store.effectiveLocaleCode
+        ) { chip in
+            insertSmartReplyChip(chip)
+        }
+        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+    }
+
+    private func insertSmartReplyChip(_ chip: SmartReplyChip) {
+        draftBinding.wrappedValue = chip.body
+        expandAndFocus(consumeLaunchFlag: false)
     }
 
     private func insertTemplate(_ template: ReplyTemplate) {

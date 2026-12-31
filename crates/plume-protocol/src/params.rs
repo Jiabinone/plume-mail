@@ -1,7 +1,7 @@
 use plume_core::{
     AccountConfig, AccountId, AiConfig, AliasId, AppSettings, DomainTrustLevel, FolderPath,
     MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId, OutboxId, ReplyTemplate,
-    SavedSearch, SenderPreference, SmartFolder,
+    SavedSearch, ScreenerDecision, SenderPreference, SmartFolder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -478,6 +478,25 @@ pub struct SecurityDeletePolicyParams {
 pub struct SecurityPrivacyStatsParams {
     #[serde(default)]
     pub top_limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenerListParams {
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenerDecideParams {
+    pub sender_address: String,
+    #[serde(default)]
+    pub display_name: String,
+    pub decision: ScreenerDecision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenerResetParams {
+    pub sender_address: String,
 }
 
 fn default_limit() -> usize {

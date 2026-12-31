@@ -1,5 +1,6 @@
 pub mod ops;
 pub mod schema;
+mod store_insights;
 mod store_productivity;
 
 use plume_core::{
@@ -7,7 +8,8 @@ use plume_core::{
     FolderInfo, FolderPath, IndexedAttachmentItem, MailCategory, MessageDetail, MessageFlagsUpdate,
     MessageId, MessageSummary, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
     OfflineMutationStatus, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate,
-    SendRequest, SmartFolder,
+    RetentionPolicy, RetentionPreview, RetentionRunResult, ScreenerCandidate, ScreenerDecision,
+    ScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary, SendRequest, SmartFolder,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -579,5 +581,100 @@ impl Store {
         &self,
     ) -> StoreResult<std::collections::HashSet<String>> {
         self.exec(ops::list_pending_outbox_upload_ids).await
+    }
+
+    pub async fn list_pending_screener_candidates(
+        &self,
+        limit: usize,
+    ) -> StoreResult<Vec<ScreenerCandidate>> {
+        self.exec(move |conn| ops::list_pending_screener_candidates(conn, limit))
+            .await
+    }
+
+    pub async fn list_screener_decisions(
+        &self,
+        limit: usize,
+    ) -> StoreResult<Vec<ScreenerDecisionRecord>> {
+        self.exec(move |conn| ops::list_screener_decisions(conn, limit))
+            .await
+    }
+
+    pub async fn screener_summary(&self) -> StoreResult<ScreenerSummary> {
+        self.exec(|conn| ops::screener_summary(conn)).await
+    }
+
+    pub async fn apply_screener_decision(
+        &self,
+        sender_address: String,
+        display_name: String,
+        decision: ScreenerDecision,
+        now_ts: Option<i64>,
+    ) -> StoreResult<ScreenerDecisionResult> {
+        self.exec(move |conn| {
+            ops::apply_screener_decision(conn, &sender_address, &display_name, decision, now_ts)
+        })
+        .await
+    }
+
+    pub async fn reset_screener_decision(
+        &self,
+        sender_address: String,
+    ) -> StoreResult<(bool, ScreenerSummary)> {
+        self.exec(move |conn| ops::reset_screener_decision(conn, &sender_address))
+            .await
+    }
+
+    pub async fn list_retention_policies(&self) -> StoreResult<Vec<RetentionPolicy>> {
+        self.exec(|conn| ops::list_retention_policies(conn)).await
+    }
+
+    pub async fn upsert_retention_policy(
+        &self,
+        policy: RetentionPolicy,
+    ) -> StoreResult<RetentionPolicy> {
+        self.exec(move |conn| ops::upsert_retention_policy(conn, &policy, None))
+            .await
+    }
+
+    pub async fn upsert_retention_policy_at(
+        &self,
+        policy: RetentionPolicy,
+        now_ts: i64,
+    ) -> StoreResult<RetentionPolicy> {
+        self.exec(move |conn| ops::upsert_retention_policy(conn, &policy, Some(now_ts)))
+            .await
+    }
+
+    pub async fn delete_retention_policy(&self, policy_id: String) -> StoreResult<bool> {
+        self.exec(move |conn| ops::delete_retention_policy(conn, &policy_id))
+            .await
+    }
+
+    pub async fn preview_retention_policy(
+        &self,
+        policy_id: String,
+        now_ts: i64,
+        sample_limit: usize,
+    ) -> StoreResult<RetentionPreview> {
+        self.exec(move |conn| ops::preview_retention_policy(conn, &policy_id, now_ts, sample_limit))
+            .await
+    }
+
+    pub async fn execute_retention_policy(
+        &self,
+        policy_id: String,
+        now_ts: i64,
+    ) -> StoreResult<RetentionRunResult> {
+        self.exec(move |conn| ops::execute_retention_policy(conn, &policy_id, now_ts))
+            .await
+    }
+
+    pub async fn execute_due_retention_policies(
+        &self,
+        now_ts: i64,
+        min_interval_secs: i64,
+    ) -> StoreResult<Vec<RetentionRunResult>> {
+        self.exec(move |conn| ops::execute_due_retention_policies(conn, now_ts, min_interval_secs))
+            .await
     }
 }

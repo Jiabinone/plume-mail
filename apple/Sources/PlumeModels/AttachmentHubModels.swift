@@ -119,8 +119,16 @@ public struct IndexedAttachmentItem: Codable, Sendable, Identifiable, Equatable,
         Date(timeIntervalSince1970: TimeInterval(messageDateTs))
     }
 
+    public func formattedSize(locale: Locale) -> String {
+        AttachmentSizeFormatter.format(bytes: sizeBytes, locale: locale)
+    }
+
+    public func formattedSize(localeCode: String) -> String {
+        AttachmentSizeFormatter.format(bytes: sizeBytes, localeCode: localeCode)
+    }
+
     public var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: Int64(min(sizeBytes, UInt64(Int64.max))), countStyle: .file)
+        formattedSize(locale: .current)
     }
 
     public var iconSystemName: String {

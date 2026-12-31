@@ -54,21 +54,26 @@ extension AppStore {
                     code: record.code,
                     service: record.service,
                     subject: record.subject,
+                    messageId: record.messageId,
                     localeCode: effectiveLocaleCode
                 )
             }
         case .newMessage(let msg):
             if settings.notificationsEnabled && msg.otpCode == nil {
+                let isVipSender = msg.isVip || isSenderVip(address: msg.from.address)
                 NotificationService.shared.notifyNewMail(
                     messageId: msg.id,
                     from: msg.from.displayLabel,
                     subject: msg.subject,
-                    snippet: msg.snippet
+                    snippet: msg.snippet,
+                    isVip: isVipSender,
+                    isOtp: false
                 )
             }
             Task {
                 await refreshCounts()
                 await loadMessages()
+                await loadScreenerPending()
             }
         case .outboxUpdated(let item):
             if case .smart(.scheduled) = selection, !isPendingOutboxStatus(item.status) {

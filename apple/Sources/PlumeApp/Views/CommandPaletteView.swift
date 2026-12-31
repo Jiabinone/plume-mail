@@ -10,15 +10,22 @@ struct CommandPaletteView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State var query: String = ""
+    @State var liveSearchResults: [MessageSummary] = []
+    @State var isSearchingMessages: Bool = false
+    @State var liveSearchTask: Task<Void, Never>? = nil
+    @State var recentCommandIds: [String] = []
     @State private var selectedIndex: Int = 0
     @State private var hoveredId: String? = nil
     @State private var shouldScrollToSelection: Bool = false
     @FocusState private var searchFocused: Bool
 
     enum PaletteGroup {
+        case recent
         case selection
         case action
+        case labelOrView
         case view
+        case message
     }
 
     struct PaletteItem: Identifiable {
@@ -28,19 +35,53 @@ struct CommandPaletteView: View {
         let subtitle: String
         let searchKeywords: String
         let icon: String
+        let iconTintColorName: String?
+        let trailingMeta: String?
+        let isUnreadIndicator: Bool
         let shortcut: String?
         let action: @MainActor () -> Void
+
+        init(
+            id: String,
+            group: PaletteGroup,
+            title: String,
+            subtitle: String,
+            searchKeywords: String,
+            icon: String,
+            iconTintColorName: String? = nil,
+            trailingMeta: String? = nil,
+            isUnreadIndicator: Bool = false,
+            shortcut: String?,
+            action: @escaping @MainActor () -> Void
+        ) {
+            self.id = id
+            self.group = group
+            self.title = title
+            self.subtitle = subtitle
+            self.searchKeywords = searchKeywords
+            self.icon = icon
+            self.iconTintColorName = iconTintColorName
+            self.trailingMeta = trailingMeta
+            self.isUnreadIndicator = isUnreadIndicator
+            self.shortcut = shortcut
+            self.action = action
+        }
+    }
+
+    private struct PaletteSectionEntry: Identifiable {
+        let id: String
+        let title: String
+        let entries: [(offset: Int, element: PaletteItem)]
     }
 
     var body: some View {
+        let localeCode = store.effectiveLocaleCode
+        let parsed = parsedQuery
         let items = filteredItems
-        let selectionItems = items.enumerated().filter { $0.element.group == .selection }
-        let actionItems = items.enumerated().filter { $0.element.group == .action }
-        let viewItems = items.enumerated().filter { $0.element.group == .view }
-        let sectionCount = (selectionItems.isEmpty ? 0 : 1) + (actionItems.isEmpty ? 0 : 1) + (viewItems.isEmpty ? 0 : 1)
+        let sections = groupedSections(from: items, localeCode: localeCode)
         let computedHeight: CGFloat = items.isEmpty
-            ? 84
-            : min(348, CGFloat(items.count) * 48 + CGFloat(sectionCount) * 24 + 8)
+            ? 96
+            : min(352, CGFloat(items.count) * 48 + CGFloat(sections.count) * 24 + 8)
 
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -89,15 +130,27 @@ struct CommandPaletteView: View {
                     .fill(palette.borderSubtle)
                     .frame(height: 1)
 
+                // Scope Prefix Chips Strip
+                scopeChipStrip(activeScope: parsed.scope, localeCode: localeCode)
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
                 // Results List (0ms filtering & navigation)
                 if items.isEmpty {
                     VStack(spacing: PlumeMetrics.space2) {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: parsed.scope == .messages ? "envelope" : "magnifyingglass")
                             .font(.system(size: 18, weight: .regular))
                             .foregroundStyle(palette.inkTertiary)
-                        Text(store.l("palette.empty"))
+                        Text(emptyStateMessage(for: parsed, localeCode: localeCode))
                             .plumeFont(PlumeTypography.callout)
                             .foregroundStyle(palette.inkSecondary)
+                        if parsed.scope == .all {
+                            Text(CommandPaletteJumpL10n.string("palette.live.hint", localeCode: localeCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkTertiary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: computedHeight)
@@ -105,25 +158,10 @@ struct CommandPaletteView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 2) {
-                                if !selectionItems.isEmpty {
-                                    sectionHeader(selectionSectionTitle)
-                                    ForEach(selectionItems, id: \.element.id) { entry in
-                                        paletteRow(item: entry.element, index: entry.offset)
-                                    }
-                                }
-
-                                if !actionItems.isEmpty {
-                                    sectionHeader(store.l("palette.section.actions"))
-                                        .padding(.top, selectionItems.isEmpty ? 0 : PlumeMetrics.space2)
-                                    ForEach(actionItems, id: \.element.id) { entry in
-                                        paletteRow(item: entry.element, index: entry.offset)
-                                    }
-                                }
-
-                                if !viewItems.isEmpty {
-                                    sectionHeader(store.l("palette.section.views"))
-                                        .padding(.top, (selectionItems.isEmpty && actionItems.isEmpty) ? 0 : PlumeMetrics.space2)
-                                    ForEach(viewItems, id: \.element.id) { entry in
+                                ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIdx, section in
+                                    sectionHeader(section.title)
+                                        .padding(.top, sectionIdx == 0 ? 0 : PlumeMetrics.space2)
+                                    ForEach(section.entries, id: \.element.id) { entry in
                                         paletteRow(item: entry.element, index: entry.offset)
                                     }
                                 }
@@ -160,20 +198,32 @@ struct CommandPaletteView: View {
                 .background(palette.surfaceSubtle.opacity(0.6))
             }
         }
-        .frame(width: 500)
+        .frame(width: 520)
         .onAppear {
+            loadRecentCommandIds()
             shouldScrollToSelection = false
             selectedIndex = 0
             searchFocused = true
+        }
+        .onDisappear {
+            cancelLiveMessageSearch()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
             searchFocused = true
         }
-        .onChange(of: query) { _, _ in
+        .onChange(of: query) { _, newValue in
             shouldScrollToSelection = false
             selectedIndex = 0
+            scheduleLiveMessageSearch(for: newValue)
+        }
+        .onChange(of: items.count) { _, newCount in
+            if newCount == 0 {
+                selectedIndex = 0
+            } else if selectedIndex >= newCount {
+                selectedIndex = newCount - 1
+            }
         }
         .onKeyPress(.downArrow) {
             guard !items.isEmpty else { return .ignored }
@@ -197,6 +247,83 @@ struct CommandPaletteView: View {
         }
     }
 
+    private func groupedSections(
+        from items: [PaletteItem],
+        localeCode: String
+    ) -> [PaletteSectionEntry] {
+        let indexed = Array(items.enumerated())
+        let groupSpecs: [(group: PaletteGroup, id: String, title: String)] = [
+            (.recent, "recent", CommandPaletteJumpL10n.string("palette.section.recent", localeCode: localeCode)),
+            (.selection, "selection", selectionSectionTitle),
+            (.action, "action", store.l("palette.section.actions")),
+            (.labelOrView, "labelOrView", CommandPaletteJumpL10n.string("palette.section.labels_views", localeCode: localeCode)),
+            (.view, "view", store.l("palette.section.views")),
+            (.message, "message", CommandPaletteJumpL10n.string("palette.section.messages", localeCode: localeCode)),
+        ]
+        return groupSpecs.compactMap { spec in
+            let entries = indexed.filter { $0.element.group == spec.group }
+            guard !entries.isEmpty else { return nil }
+            return PaletteSectionEntry(id: spec.id, title: spec.title, entries: entries)
+        }
+    }
+
+    @ViewBuilder
+    private func scopeChipStrip(activeScope: CommandPaletteScope, localeCode: String) -> some View {
+        let chips: [(scope: CommandPaletteScope, key: String)] = [
+            (.all, "palette.scope.all"),
+            (.commands, "palette.scope.commands"),
+            (.labelsAndViews, "palette.scope.labels"),
+            (.messages, "palette.scope.messages"),
+        ]
+        HStack(spacing: 6) {
+            ForEach(chips, id: \.scope) { chip in
+                let isActive = activeScope == chip.scope
+                Button {
+                    let targetScope: CommandPaletteScope =
+                        (isActive && chip.scope != .all) ? .all : chip.scope
+                    query = CommandPaletteParsedQuery.applyingScope(targetScope, to: query)
+                    searchFocused = true
+                } label: {
+                    Text(CommandPaletteJumpL10n.string(chip.key, localeCode: localeCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(isActive ? .semibold : .medium)
+                        .foregroundStyle(isActive ? palette.accentPrimary : palette.inkSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(isActive ? palette.accentPrimarySoft : palette.surfaceSubtle)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isActive
+                                    ? palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.25)
+                                    : palette.borderSubtle,
+                                lineWidth: 0.75
+                            )
+                        )
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97, pressedOpacity: 0.9))
+                .focusEffectDisabled()
+            }
+
+            Spacer(minLength: PlumeMetrics.space2)
+
+            if isSearchingMessages {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(CommandPaletteJumpL10n.string("palette.live.searching", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, PlumeMetrics.space4)
+        .padding(.vertical, 6)
+        .background(palette.surfaceSubtle.opacity(0.45))
+    }
+
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .plumeFont(PlumeTypography.sectionHeader)
@@ -211,9 +338,10 @@ struct CommandPaletteView: View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredId == item.id
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let customTint = item.iconTintColorName.map { plumeLabelColor($0, palette: palette) }
 
         Button {
-            store.recordCommandPaletteUse(commandId: item.id)
+            recordCommandExecution(item)
             closePalette()
             item.action()
         } label: {
@@ -228,17 +356,32 @@ struct CommandPaletteView: View {
                                 : palette.borderSubtle,
                             lineWidth: 1
                         )
-                    Image(systemName: item.icon)
-                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkSecondary)
+                    if item.id.hasPrefix("label-"), let swatch = customTint {
+                        Circle()
+                            .fill(swatch)
+                            .frame(width: 10, height: 10)
+                    } else {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(
+                                customTint ?? (isSelected ? palette.accentPrimary : palette.inkSecondary)
+                            )
+                    }
                 }
                 .frame(width: 26, height: 26)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title)
-                        .plumeFont(isSelected ? PlumeTypography.rowSenderUnread : PlumeTypography.rowSenderRead)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        if item.isUnreadIndicator {
+                            Circle()
+                                .fill(palette.accentPrimary)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(item.title)
+                            .plumeFont(isSelected ? PlumeTypography.rowSenderUnread : PlumeTypography.rowSenderRead)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
+                    }
                     Text(item.subtitle)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
@@ -248,6 +391,12 @@ struct CommandPaletteView: View {
                 Spacer(minLength: PlumeMetrics.space2)
 
                 HStack(spacing: 6) {
+                    if let meta = item.trailingMeta {
+                        Text(meta)
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.inkTertiary)
+                            .lineLimit(1)
+                    }
                     if let shortcut = item.shortcut {
                         PlumeKeycapBadge(text: shortcut, prominent: isSelected)
                     }
@@ -294,7 +443,7 @@ struct CommandPaletteView: View {
     private func executeSelected(from items: [PaletteItem]) {
         guard items.indices.contains(selectedIndex) else { return }
         let target = items[selectedIndex]
-        store.recordCommandPaletteUse(commandId: target.id)
+        recordCommandExecution(target)
         closePalette()
         target.action()
     }

@@ -1,4 +1,5 @@
 import AppKit
+import CoreSpotlight
 import PlumeModels
 import SwiftUI
 
@@ -29,6 +30,39 @@ struct PlumeMailApp: App {
                 .environment(\.locale, store.effectiveLocale)
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
+                .onOpenURL { url in
+                    DeepLinkRouter.handle(
+                        url,
+                        store: store,
+                        openComposeWindow: { openWindow(id: "compose") },
+                        openMainWindow: { openWindow(id: "main") }
+                    )
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let identifier = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                          let messageId = SpotlightSearchableRecord.parseMessageId(fromUniqueIdentifier: identifier) else {
+                        return
+                    }
+                    store.showCommandPalette = false
+                    store.showShortcutsSheet = false
+                    store.showBriefingSheet = false
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
+                    Task { @MainActor in
+                        await store.openMessageById(messageId)
+                        if store.selectedDetail?.summary.id != messageId,
+                           store.statusError == nil,
+                           store.actionError == nil {
+                            store.showError(
+                                SpotlightIndexingL10n.string(
+                                    "spotlight.error.open_failed",
+                                    localeCode: store.effectiveLocaleCode
+                                )
+                            )
+                        }
+                    }
+                }
+                .modifier(SpotlightIndexSyncModifier(store: store))
         }
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1200, height: 740)
@@ -143,10 +177,25 @@ struct PlumeMailApp: App {
 
                 Button(store.l("menu.snooze")) {
                     guard !isEditingTextInput else { return }
-                    store.triggerSnoozeShortcut()
+                    let selectedNonDrafts = store.selectedMessages.filter { !$0.isDraft }
+                    let targets: [MessageSummary]
+                    if !selectedNonDrafts.isEmpty {
+                        targets = selectedNonDrafts
+                    } else if let summary = store.selectedDetail?.summary, !summary.isDraft {
+                        targets = [summary]
+                    } else {
+                        targets = []
+                    }
+                    guard !targets.isEmpty else { return }
+                    PlumeMotion.perform(PlumeMotion.keyboard, reduceMotion: store.shouldReduceMotion) {
+                        SmartSnoozeController.shared.open(for: targets)
+                    }
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-                .disabled(store.selectedDetail == nil || store.selectedDetail?.summary.isDraft == true)
+                .disabled(
+                    store.selectedMessages.filter({ !$0.isDraft }).isEmpty
+                        && (store.selectedDetail == nil || store.selectedDetail?.summary.isDraft == true)
+                )
 
                 Button(store.l("menu.delete")) {
                     if isEditingTextInput {
@@ -192,6 +241,21 @@ struct PlumeMailApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(store.selectedDetail == nil || (store.aiLoading && !store.isStreamingSummary))
+
+                Divider()
+
+                Button(DeepLinkL10n.string("deeplink.menu.copy_deep_link", localeCode: store.effectiveLocaleCode)) {
+                    guard !isEditingTextInput, let summary = store.selectedDetail?.summary else { return }
+                    DeepLinkCopyService.copy(.deepLink, for: summary, store: store)
+                }
+                .disabled(store.selectedDetail == nil)
+
+                Button(DeepLinkL10n.string("deeplink.menu.copy_markdown_link", localeCode: store.effectiveLocaleCode)) {
+                    guard !isEditingTextInput, let summary = store.selectedDetail?.summary else { return }
+                    DeepLinkCopyService.copy(.markdownLink, for: summary, store: store)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(store.selectedDetail == nil)
 
                 Divider()
 
@@ -346,10 +410,11 @@ struct PlumeMailApp: App {
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
         } label: {
+            let visibleUnread = FocusModeController.shared.shouldHideUnreadBadges ? 0 : store.totalUnread
             HStack(spacing: 3) {
-                Image(systemName: store.totalUnread > 0 ? "envelope.badge.fill" : "envelope.fill")
-                if store.totalUnread > 0 {
-                    Text(store.totalUnread > 99 ? "99+" : "\(store.totalUnread)")
+                Image(systemName: visibleUnread > 0 ? "envelope.badge.fill" : "envelope.fill")
+                if visibleUnread > 0 {
+                    Text(visibleUnread > 99 ? "99+" : "\(visibleUnread)")
                         .font(.callout.monospacedDigit())
                 }
             }

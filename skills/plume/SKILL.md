@@ -72,6 +72,28 @@ plume --json restore --input ./plume-config.json --dry-run
 plume --json restore --input ./plume-config.json
 ```
 
+## Native MCP Server (`plume mcp`)
+
+Plume includes a built-in **Model Context Protocol (MCP)** JSON-RPC 2.0 stdio server so Claude Desktop, Cursor, Antigravity, Windsurf, and Zed can connect directly without shell wrappers or credential exposure.
+
+### Permission Tiers
+- **Tier 0 — Read-Only (Default)**: `plume mcp` exposes read-only tools (`plume_status`, `plume_list_accounts`, `plume_list_folders`, `plume_list_messages`, `plume_read_message`, `plume_search_messages`, `plume_list_otps`) and resources (`plume://status`, `plume://inbox/recent`, `plume://otps/recent`). Remote images stay blocked and message bodies are safely truncated (`--max-body-chars`, default `8000`).
+- **Tier 1 — Triage (`--allow-triage`)**: Opt-in flag enabling `plume_flag_message`, `plume_move_message`, `plume_snooze_message`, and `plume_followup_message`.
+- **Tier 2 — Send (`--allow-send`)**: Opt-in flag enabling `plume_send_message`, which strictly requires a non-empty `idempotency_key`, non-empty `to`, and enforces a minimum `undo_secs >= 5` safety window.
+
+```bash
+# Start read-only MCP stdio server (local Unix socket or remote --url)
+plume mcp
+
+# Enable opt-in triage and send guardrails
+plume mcp --allow-triage --allow-send
+
+# Print ready-to-paste mcpServers JSON for Claude Desktop, Cursor, or Generic MCP clients
+plume mcp --print-config claude
+plume mcp --allow-triage --print-config cursor
+plume --url https://mail.example.com --token-file ~/.plume/api.token mcp --print-config generic
+```
+
 ## Remote HTTP Mode (`curl`)
 
 ```bash

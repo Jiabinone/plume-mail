@@ -1,6 +1,7 @@
 use plume_core::{
     AiModelInfo, AiSummaryResult, MailCategory, MailRule, MessageId, MessageSummary, MessageUid,
-    RulePreviewResult, SenderPreference,
+    RulePreviewResult, ScreenerCandidate, ScreenerDecisionRecord, ScreenerSummary,
+    SenderPreference,
 };
 use serde::{Deserialize, Serialize};
 
@@ -152,4 +153,29 @@ pub struct AiListModelsResult {
 pub struct DraftSavedResult {
     pub uid: MessageUid,
     pub message_id: MessageId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenerListPendingResult {
+    pub candidates: Vec<ScreenerCandidate>,
+    pub summary: ScreenerSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenerListDecisionsResult {
+    pub decisions: Vec<ScreenerDecisionRecord>,
+    pub summary: ScreenerSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenerDecideResult {
+    pub record: ScreenerDecisionRecord,
+    pub affected_messages: u64,
+    pub summary: ScreenerSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenerResetResult {
+    pub removed: bool,
+    pub summary: ScreenerSummary,
 }

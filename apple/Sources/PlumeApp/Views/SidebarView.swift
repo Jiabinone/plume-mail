@@ -40,94 +40,97 @@ struct SidebarView: View {
     ]
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 2) {
-                // Section 1: Focus (flat custom clickable header, zero AppKit Section disclosure triangles)
-                collapsibleSectionHeader(
-                    key: "focus",
-                    title: store.l("sidebar.section.focus"),
-                    isExpanded: $focusExpanded,
-                    topPadding: 0
-                )
-                if focusExpanded {
-                    ForEach(focusFolders) { sf in
-                        smartFolderRow(sf)
-                    }
-                }
-
-                // Section 1.5: Saved Smart Views
-                if !store.savedSearches.isEmpty {
+        VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 2) {
+                    // Section 1: Focus (flat custom clickable header, zero AppKit Section disclosure triangles)
                     collapsibleSectionHeader(
-                        key: "saved_views",
-                        title: store.l("sidebar.section.saved_views"),
-                        isExpanded: $savedViewsExpanded
+                        key: "focus",
+                        title: store.l("sidebar.section.focus"),
+                        isExpanded: $focusExpanded,
+                        topPadding: 0
                     )
-                    if savedViewsExpanded {
-                        ForEach(store.savedSearches) { saved in
-                            savedViewRow(saved)
+                    if focusExpanded {
+                        ForEach(focusFolders) { sf in
+                            smartFolderRow(sf)
+                        }
+                    }
+
+                    // Section 1.5: Saved Smart Views
+                    if !store.savedSearches.isEmpty {
+                        collapsibleSectionHeader(
+                            key: "saved_views",
+                            title: store.l("sidebar.section.saved_views"),
+                            isExpanded: $savedViewsExpanded
+                        )
+                        if savedViewsExpanded {
+                            ForEach(store.savedSearches) { saved in
+                                savedViewRow(saved)
+                            }
+                        }
+                    }
+
+                    // Section 1.75: Custom Color Labels
+                    labelsSectionHeader
+                    if labelsExpanded {
+                        ForEach(store.labels) { label in
+                            labelRow(label)
+                        }
+                    }
+
+                    // Section 2: Smart Tools
+                    collapsibleSectionHeader(
+                        key: "tools",
+                        title: store.l("sidebar.section.tools"),
+                        isExpanded: $toolsExpanded
+                    )
+                    if toolsExpanded {
+                        ForEach(toolFolders) { sf in
+                            smartFolderRow(sf)
+                        }
+                    }
+
+                    // Section 3: Mailboxes
+                    collapsibleSectionHeader(
+                        key: "mailboxes",
+                        title: store.l("sidebar.section.mailboxes"),
+                        isExpanded: $mailboxesExpanded
+                    )
+                    if mailboxesExpanded {
+                        ForEach(mailboxFolders) { sf in
+                            smartFolderRow(sf)
+                        }
+                    }
+
+                    // Section 4: Accounts (with independent Sync All and Add Account buttons)
+                    accountsSectionHeader
+
+                    if accountsExpanded {
+                        ForEach(store.accounts) { acct in
+                            accountSection(for: acct)
                         }
                     }
                 }
-
-                // Section 1.75: Custom Color Labels
-                labelsSectionHeader
-                if labelsExpanded {
-                    ForEach(store.labels) { label in
-                        labelRow(label)
-                    }
-                }
-
-                // Section 2: Smart Tools
-                collapsibleSectionHeader(
-                    key: "tools",
-                    title: store.l("sidebar.section.tools"),
-                    isExpanded: $toolsExpanded
-                )
-                if toolsExpanded {
-                    ForEach(toolFolders) { sf in
-                        smartFolderRow(sf)
-                    }
-                }
-
-                // Section 3: Mailboxes
-                collapsibleSectionHeader(
-                    key: "mailboxes",
-                    title: store.l("sidebar.section.mailboxes"),
-                    isExpanded: $mailboxesExpanded
-                )
-                if mailboxesExpanded {
-                    ForEach(mailboxFolders) { sf in
-                        smartFolderRow(sf)
-                    }
-                }
-
-                // Section 4: Accounts (with independent Sync All and Add Account buttons)
-                accountsSectionHeader
-
-                if accountsExpanded {
-                    ForEach(store.accounts) { acct in
-                        accountSection(for: acct)
-                    }
-                }
+                .padding(.horizontal, PlumeMetrics.space2)
+                // Single exact titlebar clearance (52pt toolbar + 4pt breathing room)
+                // matching the middle column's search bar alignment without double inset.
+                .padding(.top, 56)
+                .padding(.bottom, PlumeMetrics.space3)
             }
-            .padding(.horizontal, PlumeMetrics.space2)
-            // Single exact titlebar clearance (52pt toolbar + 4pt breathing room)
-            // matching the middle column's search bar alignment without double inset.
-            .padding(.top, 56)
-            .padding(.bottom, PlumeMetrics.space3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .scrollIndicators(.automatic)
+            .scrollContentBackground(.hidden)
+
+            sidebarFooter
         }
         .ignoresSafeArea(.container, edges: .top)
-        .scrollIndicators(.automatic)
-        .scrollContentBackground(.hidden)
         .background {
             if reduceTransparency {
                 palette.canvasSidebar.ignoresSafeArea()
             } else {
                 Color.clear
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            sidebarFooter
         }
         .onChange(of: store.selection) { _, _ in
             if store.consumeSuppressedSelectionReload() {
@@ -139,6 +142,9 @@ struct SidebarView: View {
         .onChange(of: store.labelPopoverTriggerNonce) { _, _ in
             labelsExpanded = true
             showLabelPopover = true
+        }
+        .onChange(of: FocusModeController.shared.shouldHideUnreadBadges) { _, _ in
+            store.updateDockBadge(store.totalUnread)
         }
         .alert(
             store.l("settings.accounts.delete_confirm.title"),
@@ -391,13 +397,7 @@ struct SidebarView: View {
             .padding(.horizontal, PlumeMetrics.space3)
             .padding(.vertical, PlumeMetrics.space2)
         }
-        .background {
-            if reduceTransparency {
-                palette.canvasSidebar
-            } else {
-                Rectangle().fill(.ultraThinMaterial)
-            }
-        }
+        .background(palette.canvasSidebar)
         .clipShape(Rectangle())
     }
 
@@ -415,19 +415,20 @@ struct SidebarView: View {
     }
 
     func count(for sf: SmartFolder) -> UInt64? {
+        let hideUnread = FocusModeController.shared.shouldHideUnreadBadges
         switch sf {
-        case .unifiedInbox: store.smartCounts.unifiedInbox
-        case .needsReply: store.smartCounts.needsReply
-        case .followUp: store.smartCounts.followUp
-        case .snoozed: store.smartCounts.snoozed
-        case .verificationCodes: store.smartCounts.verificationCodes
-        case .starred: store.smartCounts.starred
-        case .scheduled: store.smartCounts.scheduled
-        case .drafts: store.smartCounts.drafts
-        case .subscriptions: UInt64(max(0, store.smartCounts.subscriptions))
-        case .attachments: store.smartCounts.attachments
-        case .tempMail: store.smartCounts.tempMail
-        default: nil
+        case .unifiedInbox: return hideUnread ? nil : store.smartCounts.unifiedInbox
+        case .needsReply: return store.smartCounts.needsReply
+        case .followUp: return store.smartCounts.followUp
+        case .snoozed: return store.smartCounts.snoozed
+        case .verificationCodes: return store.smartCounts.verificationCodes
+        case .starred: return store.smartCounts.starred
+        case .scheduled: return store.smartCounts.scheduled
+        case .drafts: return store.smartCounts.drafts
+        case .subscriptions: return UInt64(max(0, store.smartCounts.subscriptions))
+        case .attachments: return store.smartCounts.attachments
+        case .tempMail: return store.smartCounts.tempMail
+        default: return nil
         }
     }
 
@@ -468,12 +469,16 @@ struct SidebarView: View {
     }
 
     func folderBadgeCount(_ folder: FolderInfo) -> UInt64 {
+        let hideUnread = FocusModeController.shared.shouldHideUnreadBadges
         switch folder.specialUse {
         case .inbox, .all:
-            return folder.unreadCount
+            return hideUnread ? 0 : folder.unreadCount
         case .flagged, .drafts, .junk, .trash, .archive, .sent:
             return folder.totalCount
         case .custom:
+            if hideUnread {
+                return 0
+            }
             return folder.unreadCount > 0 ? folder.unreadCount : folder.totalCount
         }
     }

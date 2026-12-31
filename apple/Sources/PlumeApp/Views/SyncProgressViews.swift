@@ -23,7 +23,7 @@ struct SidebarSyncActivityBar: View {
     var body: some View {
         let hasContent = store.offlineQueue.totalCount > 0 || store.syncActivity != nil
 
-        VStack(spacing: PlumeMetrics.space2) {
+        VStack(spacing: 6) {
             if store.offlineQueue.totalCount > 0 {
                 offlineQueueIndicator(for: store.offlineQueue)
             }
@@ -31,7 +31,7 @@ struct SidebarSyncActivityBar: View {
             if let activity = store.syncActivity {
                 PlumeGlassCard(
                     cornerRadius: PlumeMetrics.radiusMd,
-                    padding: EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10),
+                    padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10),
                     elevation: .card,
                     tint: tintColor(for: activity.phase),
                     borderColor: borderColor(for: activity.phase)
@@ -172,11 +172,12 @@ struct SidebarSyncActivityBar: View {
                         }
                     }
                 }
-                .padding(.horizontal, PlumeMetrics.space2)
                 .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
         }
-        .padding(.top, hasContent ? PlumeMetrics.space2 : 0)
+        .padding(.horizontal, hasContent ? PlumeMetrics.space2 : 0)
+        .padding(.top, hasContent ? 6 : 0)
+        .padding(.bottom, hasContent ? 2 : 0)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.syncActivity)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.offlineQueue.totalCount)
     }
@@ -192,7 +193,7 @@ struct SidebarSyncActivityBar: View {
 
             PlumeGlassCard(
                 cornerRadius: PlumeMetrics.radiusMd,
-                padding: EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10),
+                padding: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10),
                 elevation: .card,
                 tint: accent,
                 borderColor: accent.opacity(palette.isDark ? 0.42 : 0.30)
@@ -293,7 +294,6 @@ struct SidebarSyncActivityBar: View {
                 }
             }
             .help(presentation.fullSummary)
-            .padding(.horizontal, PlumeMetrics.space2)
             .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
         }
     }

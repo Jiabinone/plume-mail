@@ -15,6 +15,11 @@ struct StorageAndSyncHealthView: View {
         .task {
             await store.refreshDiagnostics()
         }
+        .onChange(of: store.isConnected) { _, connected in
+            if connected, store.syncHealthReport == nil || store.storageBreakdown == nil {
+                Task { await store.refreshDiagnostics() }
+            }
+        }
     }
 
     // MARK: - Sync Health Diagnostics Card

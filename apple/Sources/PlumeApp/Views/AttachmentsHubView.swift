@@ -317,6 +317,11 @@ private struct AttachmentRowView: View {
 
     var body: some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        let safetyReport = AttachmentSafetyAnalyzer.assess(
+            filename: item.filename,
+            contentType: item.contentType,
+            sizeBytes: item.sizeBytes
+        )
         HStack(alignment: .top, spacing: PlumeMetrics.space2 + 2) {
             ZStack {
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
@@ -329,12 +334,22 @@ private struct AttachmentRowView: View {
             .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 3.5) {
-                Text(item.filename)
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: 5) {
+                    Text(safetyReport.sanitizedDisplayName)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if safetyReport.level != .safe {
+                        AttachmentSafetyBadge(
+                            level: safetyReport.level,
+                            localeCode: store.effectiveLocaleCode
+                        )
+                        .layoutPriority(1)
+                    }
+                }
 
                 if !item.subject.isEmpty {
                     Text(item.subject)
@@ -357,7 +372,7 @@ private struct AttachmentRowView: View {
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
 
-                    Text(item.formattedSize)
+                    Text(AttachmentSizeFormatter.format(bytes: item.sizeBytes, locale: store.effectiveLocale))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
                         .monospacedDigit()

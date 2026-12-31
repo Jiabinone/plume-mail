@@ -52,6 +52,8 @@ extension AppStore {
         loadMessageDetailGeneration += 1
         diagnosticsGeneration += 1
         offlineQueueGeneration += 1
+        isLoadingDiagnostics = false
+        isLoadingOfflineQueue = false
         offlineQueue = .empty
         offlineQueueError = nil
         syncHealthReport = nil
@@ -233,12 +235,20 @@ extension AppStore {
         appliedRemoteToken = remoteToken
 
         disconnect()
+        isLoadingDiagnostics = true
         if connectionMode == "remote", let url = URL(string: remoteBaseURL) {
             await client.updateConfig(.remoteHTTP(baseURL: url, token: remoteToken))
         } else {
             await client.updateConfig(.localSocket(path: localSocketPath))
+            await launcher.ensureLocalDaemonRunning(socketPath: localSocketPath, demoMode: launchDemoMode)
         }
         await refreshAll()
+        if isConnected {
+            await refreshDiagnostics(force: true)
+        } else {
+            isLoadingDiagnostics = false
+            diagnosticsError = statusError
+        }
         if launchDemoSyncing {
             let demoAcct = accounts.first
             if let aid = demoAcct?.id {
@@ -259,13 +269,20 @@ extension AppStore {
 
     // MARK: - Sync Health & Local Storage Diagnostics Actions
 
-    func refreshDiagnostics() async {
-        guard !isLoadingDiagnostics else { return }
-        isLoadingDiagnostics = true
-        diagnosticsError = nil
-        defer { isLoadingDiagnostics = false }
+    func refreshDiagnostics(force: Bool = false) async {
+        if !force {
+            guard !isLoadingDiagnostics else { return }
+        }
+        diagnosticsGeneration += 1
         let diagGeneration = diagnosticsGeneration
         let queueGeneration = offlineQueueGeneration
+        isLoadingDiagnostics = true
+        diagnosticsError = nil
+        defer {
+            if diagnosticsGeneration == diagGeneration {
+                isLoadingDiagnostics = false
+            }
+        }
         async let healthTask = client.syncHealth()
         async let statsTask = client.storageStats()
         async let queueTask = client.offlineQueueList()
@@ -493,6 +510,9 @@ extension AppStore {
         await refreshAll()
         if isConnected {
             startEventLoop()
+            if syncHealthReport == nil || storageBreakdown == nil {
+                await refreshDiagnostics(force: true)
+            }
         }
     }
 

@@ -12,59 +12,22 @@ extension SidebarView {
     func savedViewRow(_ saved: SavedSearch) -> some View {
         let isSelected = store.activeSavedSearchId == saved.id && !store.searchText.isEmpty
         let isHovered = hoveredSavedViewId == saved.id
-        let tint = savedViewTint(for: saved.color)
 
-        Button {
-            store.applySavedSearch(saved)
-        } label: {
-            HStack(spacing: PlumeMetrics.space2) {
-                Image(systemName: saved.icon)
-                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(tint)
-                    .frame(width: 20)
-
-                Text(saved.name)
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(isSelected ? .semibold : .regular)
-                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
-                    .lineLimit(1)
-
-                Spacer(minLength: PlumeMetrics.space1)
+        SavedViewSidebarRow(
+            saved: saved,
+            store: store,
+            isSelected: isSelected,
+            isHovered: isHovered,
+            appearsActive: appearsActive,
+            tint: savedViewTint(for: saved.color),
+            onHoverChanged: { hovering in
+                hoveredSavedViewId = hovering ? saved.id : (hoveredSavedViewId == saved.id ? nil : hoveredSavedViewId)
             }
-            .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
-            .overlay(sidebarRowBorder(isSelected: isSelected))
-            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
-            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
-        .focusEffectDisabled()
-        .help(saved.query)
-        .onHover { hovering in
-            hoveredSavedViewId = hovering ? saved.id : (hoveredSavedViewId == saved.id ? nil : hoveredSavedViewId)
-        }
-        .contextMenu {
-            Button(role: .destructive) {
-                Task { await store.deleteSavedSearch(id: saved.id) }
-            } label: {
-                Label(store.l("saved_views.action.delete"), systemImage: "trash")
-            }
-        }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        )
     }
 
     private func savedViewTint(for color: String) -> Color {
-        switch color.lowercased() {
-        case "indigo": palette.accentPrimary
-        case "blue": .blue
-        case "teal": palette.accentOtp
-        case "purple": palette.accentAi
-        case "amber": palette.accentStar
-        case "green": palette.accentSuccess
-        default: palette.accentPrimary
-        }
+        plumeSavedViewTintColor(for: color, palette: palette)
     }
 
     @ViewBuilder
@@ -243,7 +206,7 @@ extension SidebarView {
                             .foregroundStyle(palette.accentPrimary)
                             .transition(.opacity)
                     }
-                    if acct.unreadCount > 0 {
+                    if acct.unreadCount > 0 && !FocusModeController.shared.shouldHideUnreadBadges {
                         SidebarBadge(count: acct.unreadCount, style: .plain, isSelected: false)
                     }
                     Image(systemName: "chevron.right")
@@ -441,5 +404,115 @@ struct SidebarBadge: View {
                 )
                 .foregroundStyle(palette.accentOtp)
         }
+    }
+}
+
+private struct SavedViewSidebarRow: View {
+    let saved: SavedSearch
+    @Bindable var store: AppStore
+    let isSelected: Bool
+    let isHovered: Bool
+    let appearsActive: Bool
+    let tint: Color
+    let onHoverChanged: (Bool) -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var editingSavedView: SavedSearch? = nil
+
+    private var localeCode: String {
+        store.effectiveLocaleCode
+    }
+
+    var body: some View {
+        Button {
+            store.applySavedSearch(saved)
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: saved.icon)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(tint)
+                    .frame(width: 20)
+
+                Text(saved.name)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: PlumeMetrics.space1)
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(rowBackground)
+            .overlay(rowBorder)
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .help(saved.query)
+        .onHover(perform: onHoverChanged)
+        .contextMenu {
+            Button {
+                editingSavedView = saved
+            } label: {
+                Label(
+                    SearchHistoryL10n.string("saved_views.action.edit", localeCode: localeCode),
+                    systemImage: "pencil"
+                )
+            }
+
+            Button {
+                Task { await store.duplicateSavedSearchView(saved) }
+            } label: {
+                Label(
+                    SearchHistoryL10n.string("saved_views.action.duplicate", localeCode: localeCode),
+                    systemImage: "plus.square.on.square"
+                )
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                Task { await store.deleteSavedSearch(id: saved.id) }
+            } label: {
+                Label(store.l("saved_views.action.delete"), systemImage: "trash")
+            }
+        }
+        .sheet(item: $editingSavedView) { target in
+            SavedViewEditorSheet(store: store, savedSearch: target)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var rowBackground: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+        let fill: Color = {
+            if isSelected {
+                return appearsActive ? palette.surfaceSelection : palette.surfaceSelection.opacity(0.65)
+            }
+            if isHovered {
+                return palette.surfaceHover
+            }
+            return .clear
+        }()
+        return shape.fill(fill)
+    }
+
+    private var rowBorder: some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+        let stroke: Color = {
+            guard isSelected else { return .clear }
+            if !appearsActive {
+                return palette.borderSubtle
+            }
+            if palette.isDark || palette.increasedContrast {
+                return palette.surfaceSelectionBorder
+            }
+            return palette.surfaceSelectionBorder.opacity(0.55)
+        }()
+        return shape.strokeBorder(stroke, lineWidth: 1)
     }
 }

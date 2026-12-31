@@ -597,27 +597,14 @@ extension CommandPaletteView {
                 }
             )
         }
-        for saved in store.savedSearches {
-            viewCommands.append(
-                PaletteItem(
-                    id: "saved-view-\(saved.id)",
-                    group: .view,
-                    title: saved.name,
-                    subtitle: store.lf("palette.saved_view.subtitle", saved.query),
-                    searchKeywords: "saved view search \(saved.name) \(saved.query) 视图 搜索 保存",
-                    icon: saved.icon,
-                    shortcut: nil
-                ) {
-                    store.applySavedSearch(saved)
-                }
-            )
-        }
 
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = CommandPaletteParsedQuery.parse(query)
+        let term = parsed.term
         let recents = store.commandPaletteRecentsStore
+        let labelAndViewCommands = buildLabelAndSavedViewItems(localeCode: localeCode)
 
         func rankGroup(_ groupItems: [PaletteItem], applyMruWhenEmpty: Bool) -> [PaletteItem] {
-            if trimmedQuery.isEmpty && !applyMruWhenEmpty {
+            if term.isEmpty && !applyMruWhenEmpty {
                 return groupItems
             }
             let candidates = groupItems.map {
@@ -630,14 +617,53 @@ extension CommandPaletteView {
             }
             let indices = CommandPaletteRanking.rankedIndices(
                 candidates: candidates,
-                query: trimmedQuery,
+                query: term,
                 recents: recents
             )
             return indices.map { groupItems[$0] }
         }
 
-        return rankGroup(selectionCommands, applyMruWhenEmpty: false)
-            + rankGroup(actionCommands, applyMruWhenEmpty: true)
-            + rankGroup(viewCommands, applyMruWhenEmpty: true)
+        switch parsed.scope {
+        case .commands:
+            if term.isEmpty {
+                let recentItems = buildRecentCommandItems(from: selectionCommands + actionCommands)
+                let recentIdSet = Set(recentItems.map(\.id))
+                let remainingSelections = selectionCommands.filter { !recentIdSet.contains($0.id) }
+                let remainingActions = actionCommands.filter { !recentIdSet.contains($0.id) }
+                return recentItems
+                    + rankGroup(remainingSelections, applyMruWhenEmpty: false)
+                    + rankGroup(remainingActions, applyMruWhenEmpty: true)
+            }
+            return rankGroup(selectionCommands, applyMruWhenEmpty: false)
+                + rankGroup(actionCommands, applyMruWhenEmpty: true)
+
+        case .labelsAndViews:
+            if term.isEmpty {
+                return labelAndViewCommands
+            }
+            return rankGroup(labelAndViewCommands, applyMruWhenEmpty: false)
+
+        case .messages:
+            return buildLiveMessageItems(term: term, localeCode: localeCode)
+
+        case .all:
+            let messageItems = buildLiveMessageItems(term: term, localeCode: localeCode)
+            if term.isEmpty {
+                let recentItems = buildRecentCommandItems(from: selectionCommands + actionCommands)
+                let recentIdSet = Set(recentItems.map(\.id))
+                let remainingSelections = selectionCommands.filter { !recentIdSet.contains($0.id) }
+                let remainingActions = actionCommands.filter { !recentIdSet.contains($0.id) }
+                return recentItems
+                    + rankGroup(remainingSelections, applyMruWhenEmpty: false)
+                    + rankGroup(remainingActions, applyMruWhenEmpty: true)
+                    + labelAndViewCommands
+                    + rankGroup(viewCommands, applyMruWhenEmpty: true)
+            }
+            return rankGroup(selectionCommands, applyMruWhenEmpty: false)
+                + rankGroup(actionCommands, applyMruWhenEmpty: true)
+                + rankGroup(labelAndViewCommands, applyMruWhenEmpty: false)
+                + rankGroup(viewCommands, applyMruWhenEmpty: true)
+                + messageItems
+        }
     }
 }

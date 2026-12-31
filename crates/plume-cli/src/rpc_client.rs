@@ -1,12 +1,12 @@
 use plume_protocol::{RpcRequest, RpcResponse};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::PathBuf;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::commands::{CliArgs, ExitCode};
 
-fn default_socket_path() -> PathBuf {
+pub(crate) fn default_socket_path() -> PathBuf {
     if let Ok(custom) = std::env::var("PLUME_HOME")
         && !custom.trim().is_empty()
     {
@@ -40,7 +40,6 @@ pub(crate) const HTTP_RPC_CONNECT_TIMEOUT: std::time::Duration = std::time::Dura
 pub(crate) const HTTP_RPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 #[cfg(unix)]
 pub(crate) const UNIX_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-#[cfg(unix)]
 pub(crate) const MAX_UNIX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) fn build_http_rpc_client() -> Result<reqwest::Client, (i32, String)> {
@@ -57,7 +56,7 @@ pub(crate) fn build_http_rpc_client() -> Result<reqwest::Client, (i32, String)> 
 }
 
 #[cfg(unix)]
-enum BoundedLine {
+pub(crate) enum BoundedLine {
     Line(String),
     TooLong,
     InvalidUtf8,
@@ -65,7 +64,7 @@ enum BoundedLine {
 }
 
 #[cfg(unix)]
-async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
+pub(crate) async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     max_bytes: usize,
 ) -> std::io::Result<BoundedLine> {
@@ -244,7 +243,7 @@ pub(crate) async fn send_rpc(
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 pub(crate) async fn run_unix_watch_with_limit<W, E>(
     sock_path: &std::path::Path,
     max_bytes: usize,
@@ -260,7 +259,7 @@ where
         return ExitCode::DaemonUnreachable as i32;
     };
     let (r, mut w) = stream.into_split();
-    let sub = RpcRequest::new("events.subscribe", json!({}));
+    let sub = RpcRequest::new("events.subscribe", serde_json::json!({}));
     let Ok(payload) = serde_json::to_string(&sub) else {
         let _ = writeln!(err, "error: failed to serialize subscribe request");
         return ExitCode::RemoteError as i32;
@@ -296,24 +295,6 @@ where
             }
         }
     }
-}
-
-pub(crate) async fn run_watch(args: &CliArgs) -> i32 {
-    #[cfg(unix)]
-    if args.url.is_none() {
-        let sock_path = args.socket.clone().unwrap_or_else(default_socket_path);
-        let mut stdout = std::io::stdout();
-        let mut stderr = std::io::stderr();
-        return run_unix_watch_with_limit(
-            &sock_path,
-            MAX_UNIX_RPC_RESPONSE_BYTES,
-            &mut stdout,
-            &mut stderr,
-        )
-        .await;
-    }
-    eprintln!("remote SSE watch: use curl -N -H 'Authorization: Bearer <token>' <url>/events");
-    ExitCode::Ok as i32
 }
 
 pub(crate) async fn run_oauth_authorize(

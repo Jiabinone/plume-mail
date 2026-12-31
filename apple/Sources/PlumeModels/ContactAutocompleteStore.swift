@@ -4,6 +4,7 @@ public enum ContactSuggestionSource: String, Codable, Sendable, Equatable, Hasha
     case mailbox
     case sent
     case pinned
+    case manual
 }
 
 public struct ContactSuggestion: Codable, Sendable, Equatable, Identifiable, Hashable {
@@ -230,6 +231,91 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
         return Array(contactsByEmail.values)
     }
 
+    @discardableResult
+    public func upsertManualContact(
+        email: String,
+        displayName: String,
+        isPinned: Bool = false,
+        now: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> ContactSuggestion? {
+        let norm = Self.normalizeEmail(email)
+        guard ContactsDirectoryBuilder.isValidContactEmail(norm) else { return nil }
+        let cleanName = Self.cleanDisplayName(displayName, email: norm)
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        var record = contactsByEmail[norm] ?? ContactSuggestion(
+            email: norm, displayName: cleanName, interactionCount: 1,
+            lastUsedTs: now, isPinned: isPinned, source: isPinned ? .pinned : .manual
+        )
+        record.displayName = cleanName
+        record.isPinned = isPinned
+        record.lastUsedTs = max(record.lastUsedTs, now)
+        record.source = isPinned ? .pinned : (record.source == .pinned ? .manual : record.source)
+        contactsByEmail[norm] = record
+        persistLocked()
+        return record
+    }
+
+    @discardableResult
+    public func removeContact(email: String) -> Bool {
+        let norm = Self.normalizeEmail(email)
+        guard !norm.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard contactsByEmail.removeValue(forKey: norm) != nil else { return false }
+        persistLocked()
+        return true
+    }
+
+    @discardableResult
+    public func importContacts(
+        _ imported: [ImportedContact],
+        now: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> ContactsImportResult {
+        lock.lock()
+        defer { lock.unlock() }
+        var added = 0, updated = 0, skipped = 0
+        for item in imported {
+            let norm = Self.normalizeEmail(item.email)
+            guard ContactsDirectoryBuilder.isValidContactEmail(norm) else { skipped += 1; continue }
+            let cleanName = Self.cleanDisplayName(item.displayName, email: norm)
+            if var existing = contactsByEmail[norm] {
+                existing.displayName = Self.preferRicherName(existing: existing.displayName, candidate: cleanName, email: norm)
+                existing.isPinned = existing.isPinned || item.isPinned
+                existing.lastUsedTs = max(existing.lastUsedTs, now)
+                if existing.isPinned { existing.source = .pinned }
+                contactsByEmail[norm] = existing
+                updated += 1
+            } else {
+                contactsByEmail[norm] = ContactSuggestion(
+                    email: norm, displayName: cleanName, interactionCount: 1,
+                    lastUsedTs: now, isPinned: item.isPinned, source: item.isPinned ? .pinned : .manual
+                )
+                added += 1
+            }
+        }
+        if added > 0 || updated > 0 { persistLocked() }
+        return ContactsImportResult(addedCount: added, updatedCount: updated, skippedCount: skipped)
+    }
+
+    @discardableResult
+    public func seedDemoContactsIfEmpty(
+        isDemoMode: Bool,
+        now: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        guard isDemoMode else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        guard contactsByEmail.isEmpty else { return false }
+        for seed in ContactsDirectoryBuilder.demoSeedContacts(now: now) {
+            contactsByEmail[seed.email] = seed
+        }
+        persistLocked()
+        return true
+    }
+
     public func search(
         query: String,
         excluding: Set<String> = [],
@@ -407,7 +493,7 @@ public final class ContactAutocompleteStore: @unchecked Sendable {
         } else {
             recencyBoost = 1.0 / (1.0 + ageDays / 30.0)
         }
-        let sentBonus = contact.source == .sent || contact.source == .pinned ? 0.5 : 0.0
+        let sentBonus = contact.source == .sent || contact.source == .pinned || contact.source == .manual ? 0.5 : 0.0
         return Double(contact.interactionCount) + recencyBoost + sentBonus
     }
 

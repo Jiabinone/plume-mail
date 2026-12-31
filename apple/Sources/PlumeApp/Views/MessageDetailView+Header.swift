@@ -11,356 +11,39 @@ extension MessageDetailView {
         autoRecommendedLightPaper: Bool,
         hasHiddenStructuredCards: Bool
     ) -> some View {
-        HStack(spacing: PlumeMetrics.space1) {
-            // Cluster 1: Reply / Draft
-            if isDraftDetail(detail) {
-                Button {
-                    store.prepareEditDraft(detail: detail)
-                    openWindow(id: "compose")
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "square.and.pencil")
-                            .font(.system(size: 12, weight: .semibold))
-                        Text(store.l("action.edit_draft"))
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.semibold)
-                    }
-                    .foregroundStyle(palette.inkOnAccent)
-                    .padding(.horizontal, PlumeMetrics.space3 - 2)
-                    .frame(height: PlumeMetrics.iconButtonSize)
-                    .background(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                            .fill(palette.accentPrimary)
-                    )
-                }
-                .buttonStyle(PlumePressButtonStyle())
-                .fixedSize()
-            } else {
-                PlumeIconButton(
-                    systemImage: "arrowshape.turn.up.left",
-                    helpText: store.l("action.reply_help")
-                ) {
-                    store.prepareReply(detail: detail, replyAll: false)
-                    openWindow(id: "compose")
-                }
-
-                PlumeIconButton(
-                    systemImage: "arrowshape.turn.up.left.2",
-                    helpText: store.l("action.reply_all")
-                ) {
-                    store.prepareReply(detail: detail, replyAll: true)
-                    openWindow(id: "compose")
-                }
-
-                PlumeIconButton(
-                    systemImage: "arrowshape.turn.up.right",
-                    helpText: store.l("action.forward")
-                ) {
-                    store.prepareForward(detail: detail)
-                    openWindow(id: "compose")
-                }
-            }
-
-            actionBarDivider
-
-            // Cluster 2: Triage
-            if !isDraftDetail(detail) {
-                PlumeIconButton(
-                    systemImage: detail.summary.snoozeUntilTs != nil ? "clock.fill" : "clock",
-                    isActive: detail.summary.snoozeUntilTs != nil,
-                    activeTint: palette.accentAi,
-                    helpText: store.l("action.snooze_help"),
-                    accessibilityLabelText: store.l("action.snooze")
-                ) {
-                    showFollowUpPopover = false
-                    showCustomSnoozePicker = false
-                    customSnoozeDate = detail.summary.snoozeUntilTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? tomorrowNineAm()
-                    showSnoozePopover.toggle()
-                }
-                .popover(isPresented: $showSnoozePopover, arrowEdge: .bottom) {
-                    snoozePickerPopover(detail)
-                }
-
-                PlumeIconButton(
-                    systemImage: detail.summary.followUpAtTs != nil ? "bell.badge.fill" : "bell",
-                    isActive: detail.summary.followUpAtTs != nil,
-                    activeTint: palette.accentWarning,
-                    helpText: store.l("action.follow_up"),
-                    accessibilityLabelText: store.l("action.follow_up")
-                ) {
-                    showSnoozePopover = false
-                    showCustomFollowUpPicker = false
-                    customFollowUpDate = detail.summary.followUpAtTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date().addingTimeInterval(3600 * 24 * 3)
-                    showFollowUpPopover.toggle()
-                }
-                .popover(isPresented: $showFollowUpPopover, arrowEdge: .bottom) {
-                    followUpPickerPopover(detail)
-                }
-            }
-
-            PlumeIconButton(
-                systemImage: detail.summary.isStarred ? "star.fill" : "star",
-                isActive: detail.summary.isStarred,
-                activeTint: palette.accentStar,
-                helpText: store.l(detail.summary.isStarred ? "action.remove_star" : "action.star")
-            ) {
-                Task { await store.toggleStar(detail.summary) }
-            }
-
-            PlumeIconButton(
-                systemImage: detail.summary.isPinned ? "pin.fill" : "pin",
-                isActive: detail.summary.isPinned,
-                activeTint: palette.accentPrimary,
-                helpText: store.l(detail.summary.isPinned ? "action.unpin" : "action.pin")
-            ) {
-                Task { await store.togglePin(detail.summary) }
-            }
-
-            if !isDraftDetail(detail) {
-                PlumeIconButton(
-                    systemImage: detail.summary.needsReply
-                        ? "arrowshape.turn.up.left.circle.fill"
-                        : "arrowshape.turn.up.left.circle",
-                    isActive: detail.summary.needsReply,
-                    activeTint: palette.accentPrimary,
-                    helpText: store.l(
-                        detail.summary.needsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"
-                    )
-                ) {
-                    Task { await store.toggleNeedsReply(detail.summary) }
-                }
-
-                PlumeIconButton(
-                    systemImage: detail.summary.isMuted ? "bell.slash.fill" : "bell.slash",
-                    isActive: detail.summary.isMuted,
-                    activeTint: palette.accentWarning,
-                    helpText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread"),
-                    accessibilityLabelText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread")
-                ) {
-                    Task { await store.toggleThreadMute(for: detail.summary) }
-                }
-
-                TriageToolbarMenuButton(
-                    currentCategory: detail.summary.category,
-                    isClassifying: store.isClassifyingMessage,
-                    localeCode: store.effectiveLocaleCode,
-                    helpText: store.l("triage.menu.help"),
-                    sectionTitle: store.l("triage.menu.section_move"),
-                    aiReclassifyTitle: store.l(
-                        store.isClassifyingMessage ? "triage.action.ai_classifying" : "triage.action.ai_reclassify"
-                    ),
-                    onSelectCategory: { category in
-                        Task {
-                            await store.setMessageCategory(
-                                messageId: detail.summary.id,
-                                category: category,
-                                applyToSender: true
-                            )
-                        }
-                    },
-                    onAiReclassify: {
-                        Task { await store.runAiClassify(messageId: detail.summary.id) }
-                    },
-                    createRuleForSenderTitle: store.l("rules.detail.create_for_sender"),
-                    onCreateRuleForSender: {
-                        store.openRuleCreatorForSender(
-                            address: detail.summary.from.address,
-                            name: detail.summary.from.name,
-                            accountId: detail.summary.accountId
-                        )
-                        openSettings()
-                    }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: PlumeMetrics.space1) {
+                detailActionReplyCluster(detail)
+                actionBarDivider
+                detailActionTriageCluster(detail)
+                Spacer(minLength: PlumeMetrics.space2)
+                detailActionUtilityCluster(
+                    detail,
+                    showingHtmlBody: showingHtmlBody,
+                    effectiveForceLightPaper: effectiveForceLightPaper,
+                    autoRecommendedLightPaper: autoRecommendedLightPaper,
+                    hasHiddenStructuredCards: hasHiddenStructuredCards
                 )
             }
 
-            PlumeIconButton(
-                systemImage: detail.summary.labels.isEmpty ? "tag" : "tag.fill",
-                isActive: !detail.summary.labels.isEmpty,
-                activeTint: palette.accentPrimary,
-                helpText: store.l("labels.manage")
-            ) {
-                showSnoozePopover = false
-                showFollowUpPopover = false
-                showLabelPicker.toggle()
-            }
-            .popover(isPresented: $showLabelPicker, arrowEdge: .bottom) {
-                LabelPickerPopover(
-                    store: store,
-                    messageIds: [detail.summary.id],
-                    currentLabelIds: Set(detail.summary.labels.map(\.id)),
-                    isBulkMode: false,
-                    onDismiss: { showLabelPicker = false }
-                )
-            }
-
-            if store.isMessageInTrash(detail.summary) || store.isMessageInArchive(detail.summary) {
-                PlumeIconButton(
-                    systemImage: "tray.and.arrow.down",
-                    helpText: store.l("action.move_to_inbox")
-                ) {
-                    Task { await store.moveToInbox(detail.summary) }
+            VStack(alignment: .leading, spacing: PlumeMetrics.space1) {
+                HStack(spacing: PlumeMetrics.space1) {
+                    detailActionReplyCluster(detail)
+                    Spacer(minLength: PlumeMetrics.space2)
+                    detailActionUtilityCluster(
+                        detail,
+                        showingHtmlBody: showingHtmlBody,
+                        effectiveForceLightPaper: effectiveForceLightPaper,
+                        autoRecommendedLightPaper: autoRecommendedLightPaper,
+                        hasHiddenStructuredCards: hasHiddenStructuredCards
+                    )
                 }
-            } else {
-                PlumeIconButton(
-                    systemImage: "archivebox",
-                    helpText: store.l("action.archive_help")
-                ) {
-                    Task { await store.archiveMessage(detail.summary) }
+
+                HStack(spacing: PlumeMetrics.space1) {
+                    detailActionTriageCluster(detail)
+                    Spacer(minLength: 0)
                 }
             }
-
-            PlumeIconButton(
-                systemImage: "trash",
-                isDestructive: true,
-                helpText: "\(store.l(store.isMessageInTrash(detail.summary) ? "action.delete_permanently" : "action.delete")) (⌫ / ⌘⌫)"
-            ) {
-                Task { await store.deleteMessage(detail.summary) }
-            }
-
-            Spacer(minLength: PlumeMetrics.space2)
-
-            // Cluster 3: Intelligence & View (Twin Morphing Capsules)
-            let isTranslationExpanded = store.showTranslationBar && expandedTopCapsule != .ai
-            let isAiExpanded = expandedTopCapsule == .ai
-                || (store.showAiPanel && !store.showTranslationBar && expandedTopCapsule == nil)
-
-            if isTranslationExpanded {
-                inlineTranslationCapsule(detail)
-                    .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
-            } else {
-                PlumeIconButton(
-                    systemImage: "translate",
-                    isActive: store.showTranslationBar,
-                    activeTint: palette.accentPrimary,
-                    helpText: store.l("translation.button_help")
-                ) {
-                    if store.showTranslationBar {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            expandedTopCapsule = .translation
-                        }
-                    } else {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            expandedTopCapsule = .translation
-                        }
-                        Task { await store.requestTranslation(for: detail) }
-                    }
-                }
-            }
-
-            if isAiExpanded {
-                inlineAiCapsule(detail)
-                    .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
-            } else {
-                PlumeIconButton(
-                    systemImage: "sparkles",
-                    isActive: shouldShowAiResultCard || store.aiLoading,
-                    activeTint: palette.accentAi,
-                    helpText: store.l("ai.button_help")
-                ) {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        expandedTopCapsule = .ai
-                    }
-                }
-            }
-
-            if hasHiddenStructuredCards {
-                PlumeIconButton(
-                    systemImage: "rectangle.text.magnifyingglass",
-                    helpText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode),
-                    accessibilityLabelText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode)
-                ) {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        structuredCardsEnabled = true
-                    }
-                    StructuredEntityPreferences.setEnabled(true)
-                }
-            }
-
-            if palette.isDark && showingHtmlBody {
-                PlumeIconButton(
-                    systemImage: effectiveForceLightPaper ? "moon.stars" : "doc.plaintext",
-                    label: store.l(effectiveForceLightPaper ? "detail.html.adaptive_dark" : "detail.html.light_paper"),
-                    isActive: effectiveForceLightPaper,
-                    activeTint: palette.accentPrimary,
-                    iconSize: 12,
-                    helpText: store.l("detail.html.paper_toggle_help")
-                ) {
-                    let newLightPaper = !effectiveForceLightPaper
-                    manualLightPaperOverride = (detail.summary.id, newLightPaper)
-                    let senderAddr = detail.summary.from.address
-                    Task {
-                        await store.saveSenderLightPaperPreference(
-                            for: senderAddr,
-                            forceLightPaper: newLightPaper,
-                            autoRecommendedLightPaper: autoRecommendedLightPaper
-                        )
-                    }
-                }
-            }
-
-            ExportToolbarMenuButton(
-                helpText: store.l("export.menu"),
-                printTitle: store.l("export.print"),
-                printHelpText: store.l("export.print_help"),
-                pdfTitle: store.l("export.pdf"),
-                markdownTitle: store.l("export.markdown"),
-                markdownThreadTitle: store.l("export.markdown_thread"),
-                emlTitle: store.l("export.eml"),
-                showThreadOption: store.threadMessages.count > 1,
-                onPrint: {
-                    let labelNames = detail.summary.labels.map(\.name)
-                    let localeCode = store.effectiveLocaleCode
-                    Task {
-                        do {
-                            try await MessageExportService.printMessage(
-                                detail: detail,
-                                labels: labelNames,
-                                localeCode: localeCode
-                            )
-                        } catch {
-                            store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
-                        }
-                    }
-                },
-                onExportPDF: {
-                    let labelNames = detail.summary.labels.map(\.name)
-                    let localeCode = store.effectiveLocaleCode
-                    runExport {
-                        try await MessageExportService.exportPDF(
-                            detail: detail,
-                            labels: labelNames,
-                            localeCode: localeCode
-                        )
-                    }
-                },
-                onExportMarkdown: {
-                    let labelNames = detail.summary.labels.map(\.name)
-                    runExport {
-                        try await MessageExportService.exportMarkdown(
-                            detail: detail,
-                            labels: labelNames,
-                            includeThread: false
-                        )
-                    }
-                },
-                onExportMarkdownThread: {
-                    let labelNames = detail.summary.labels.map(\.name)
-                    let threadMessages = store.threadMessages
-                    runExport {
-                        try await MessageExportService.exportMarkdown(
-                            detail: detail,
-                            labels: labelNames,
-                            threadMessages: threadMessages,
-                            includeThread: true
-                        )
-                    }
-                },
-                onExportEML: {
-                    runExport {
-                        try await MessageExportService.exportEML(detail: detail)
-                    }
-                }
-            )
         }
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showTranslationBar)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: expandedTopCapsule)
@@ -381,6 +64,373 @@ extension MessageDetailView {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
         }
+    }
+
+    @ViewBuilder
+    private func detailActionReplyCluster(_ detail: MessageDetail) -> some View {
+        // Cluster 1: Reply / Draft
+        if isDraftDetail(detail) {
+            Button {
+                store.prepareEditDraft(detail: detail)
+                openWindow(id: "compose")
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(store.l("action.edit_draft"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                }
+                .foregroundStyle(palette.inkOnAccent)
+                .padding(.horizontal, PlumeMetrics.space3 - 2)
+                .frame(height: PlumeMetrics.iconButtonSize)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(palette.accentPrimary)
+                )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .fixedSize()
+        } else {
+            PlumeIconButton(
+                systemImage: "arrowshape.turn.up.left",
+                helpText: store.l("action.reply_help")
+            ) {
+                store.prepareReply(detail: detail, replyAll: false)
+                openWindow(id: "compose")
+            }
+
+            PlumeIconButton(
+                systemImage: "arrowshape.turn.up.left.2",
+                helpText: store.l("action.reply_all")
+            ) {
+                store.prepareReply(detail: detail, replyAll: true)
+                openWindow(id: "compose")
+            }
+
+            PlumeIconButton(
+                systemImage: "arrowshape.turn.up.right",
+                helpText: store.l("action.forward")
+            ) {
+                store.prepareForward(detail: detail)
+                openWindow(id: "compose")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailActionTriageCluster(_ detail: MessageDetail) -> some View {
+        // Cluster 2: Triage
+        if !isDraftDetail(detail) {
+            PlumeIconButton(
+                systemImage: detail.summary.snoozeUntilTs != nil ? "clock.fill" : "clock",
+                isActive: detail.summary.snoozeUntilTs != nil,
+                activeTint: palette.accentAi,
+                helpText: store.l("action.snooze_help"),
+                accessibilityLabelText: store.l("action.snooze")
+            ) {
+                showFollowUpPopover = false
+                showCustomSnoozePicker = false
+                showSnoozePopover = false
+                PlumeMotion.perform(PlumeMotion.keyboard) {
+                    SmartSnoozeController.shared.open(for: [detail.summary])
+                }
+            }
+            .popover(isPresented: $showSnoozePopover, arrowEdge: .bottom) {
+                snoozePickerPopover(detail)
+            }
+
+            PlumeIconButton(
+                systemImage: detail.summary.followUpAtTs != nil ? "bell.badge.fill" : "bell",
+                isActive: detail.summary.followUpAtTs != nil,
+                activeTint: palette.accentWarning,
+                helpText: store.l("action.follow_up"),
+                accessibilityLabelText: store.l("action.follow_up")
+            ) {
+                showSnoozePopover = false
+                showCustomFollowUpPicker = false
+                customFollowUpDate = detail.summary.followUpAtTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date().addingTimeInterval(3600 * 24 * 3)
+                showFollowUpPopover.toggle()
+            }
+            .popover(isPresented: $showFollowUpPopover, arrowEdge: .bottom) {
+                followUpPickerPopover(detail)
+            }
+        }
+
+        PlumeIconButton(
+            systemImage: detail.summary.isStarred ? "star.fill" : "star",
+            isActive: detail.summary.isStarred,
+            activeTint: palette.accentStar,
+            helpText: store.l(detail.summary.isStarred ? "action.remove_star" : "action.star")
+        ) {
+            Task { await store.toggleStar(detail.summary) }
+        }
+
+        PlumeIconButton(
+            systemImage: detail.summary.isPinned ? "pin.fill" : "pin",
+            isActive: detail.summary.isPinned,
+            activeTint: palette.accentPrimary,
+            helpText: store.l(detail.summary.isPinned ? "action.unpin" : "action.pin")
+        ) {
+            Task { await store.togglePin(detail.summary) }
+        }
+
+        if !isDraftDetail(detail) {
+            PlumeIconButton(
+                systemImage: detail.summary.needsReply
+                    ? "arrowshape.turn.up.left.circle.fill"
+                    : "arrowshape.turn.up.left.circle",
+                isActive: detail.summary.needsReply,
+                activeTint: palette.accentPrimary,
+                helpText: store.l(
+                    detail.summary.needsReply ? "action.clear_needs_reply" : "action.mark_needs_reply"
+                )
+            ) {
+                Task { await store.toggleNeedsReply(detail.summary) }
+            }
+
+            PlumeIconButton(
+                systemImage: detail.summary.isMuted ? "bell.slash.fill" : "bell.slash",
+                isActive: detail.summary.isMuted,
+                activeTint: palette.accentWarning,
+                helpText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread"),
+                accessibilityLabelText: store.l(detail.summary.isMuted ? "action.unmute_thread" : "action.mute_thread")
+            ) {
+                Task { await store.toggleThreadMute(for: detail.summary) }
+            }
+
+            TriageToolbarMenuButton(
+                currentCategory: detail.summary.category,
+                isClassifying: store.isClassifyingMessage,
+                localeCode: store.effectiveLocaleCode,
+                helpText: store.l("triage.menu.help"),
+                sectionTitle: store.l("triage.menu.section_move"),
+                aiReclassifyTitle: store.l(
+                    store.isClassifyingMessage ? "triage.action.ai_classifying" : "triage.action.ai_reclassify"
+                ),
+                onSelectCategory: { category in
+                    Task {
+                        await store.setMessageCategory(
+                            messageId: detail.summary.id,
+                            category: category,
+                            applyToSender: true
+                        )
+                    }
+                },
+                onAiReclassify: {
+                    Task { await store.runAiClassify(messageId: detail.summary.id) }
+                },
+                createRuleForSenderTitle: store.l("rules.detail.create_for_sender"),
+                onCreateRuleForSender: {
+                    store.openRuleCreatorForSender(
+                        address: detail.summary.from.address,
+                        name: detail.summary.from.name,
+                        accountId: detail.summary.accountId
+                    )
+                    openSettings()
+                }
+            )
+        }
+
+        PlumeIconButton(
+            systemImage: detail.summary.labels.isEmpty ? "tag" : "tag.fill",
+            isActive: !detail.summary.labels.isEmpty,
+            activeTint: palette.accentPrimary,
+            helpText: store.l("labels.manage")
+        ) {
+            showSnoozePopover = false
+            showFollowUpPopover = false
+            showLabelPicker.toggle()
+        }
+        .popover(isPresented: $showLabelPicker, arrowEdge: .bottom) {
+            LabelPickerPopover(
+                store: store,
+                messageIds: [detail.summary.id],
+                currentLabelIds: Set(detail.summary.labels.map(\.id)),
+                isBulkMode: false,
+                onDismiss: { showLabelPicker = false }
+            )
+        }
+
+        if store.isMessageInTrash(detail.summary) || store.isMessageInArchive(detail.summary) {
+            PlumeIconButton(
+                systemImage: "tray.and.arrow.down",
+                helpText: store.l("action.move_to_inbox")
+            ) {
+                Task { await store.moveToInbox(detail.summary) }
+            }
+        } else {
+            PlumeIconButton(
+                systemImage: "archivebox",
+                helpText: store.l("action.archive_help")
+            ) {
+                Task { await store.archiveMessage(detail.summary) }
+            }
+        }
+
+        PlumeIconButton(
+            systemImage: "trash",
+            isDestructive: true,
+            helpText: "\(store.l(store.isMessageInTrash(detail.summary) ? "action.delete_permanently" : "action.delete")) (⌫ / ⌘⌫)"
+        ) {
+            Task { await store.deleteMessage(detail.summary) }
+        }
+    }
+
+    @ViewBuilder
+    private func detailActionUtilityCluster(
+        _ detail: MessageDetail,
+        showingHtmlBody: Bool,
+        effectiveForceLightPaper: Bool,
+        autoRecommendedLightPaper: Bool,
+        hasHiddenStructuredCards: Bool
+    ) -> some View {
+        // Cluster 3: Intelligence & View (Twin Morphing Capsules + Link & Export)
+        let isTranslationExpanded = store.showTranslationBar && expandedTopCapsule != .ai
+        let isAiExpanded = expandedTopCapsule == .ai
+            || (store.showAiPanel && !store.showTranslationBar && expandedTopCapsule == nil)
+
+        if isTranslationExpanded {
+            inlineTranslationCapsule(detail)
+                .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
+        } else {
+            PlumeIconButton(
+                systemImage: "translate",
+                isActive: store.showTranslationBar,
+                activeTint: palette.accentPrimary,
+                helpText: store.l("translation.button_help")
+            ) {
+                if store.showTranslationBar {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        expandedTopCapsule = .translation
+                    }
+                } else {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        expandedTopCapsule = .translation
+                    }
+                    Task { await store.requestTranslation(for: detail) }
+                }
+            }
+        }
+
+        if isAiExpanded {
+            inlineAiCapsule(detail)
+                .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
+        } else {
+            PlumeIconButton(
+                systemImage: "sparkles",
+                isActive: shouldShowAiResultCard || store.aiLoading,
+                activeTint: palette.accentAi,
+                helpText: store.l("ai.button_help")
+            ) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    expandedTopCapsule = .ai
+                }
+            }
+        }
+
+        if hasHiddenStructuredCards {
+            PlumeIconButton(
+                systemImage: "rectangle.text.magnifyingglass",
+                helpText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode),
+                accessibilityLabelText: StructuredEntityL10n.string(.actionShowCards, localeCode: store.effectiveLocaleCode)
+            ) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    structuredCardsEnabled = true
+                }
+                StructuredEntityPreferences.setEnabled(true)
+            }
+        }
+
+        readAloudToolbarButton(detail)
+
+        if palette.isDark && showingHtmlBody {
+            PlumeIconButton(
+                systemImage: effectiveForceLightPaper ? "moon.stars" : "doc.plaintext",
+                label: store.l(effectiveForceLightPaper ? "detail.html.adaptive_dark" : "detail.html.light_paper"),
+                isActive: effectiveForceLightPaper,
+                activeTint: palette.accentPrimary,
+                iconSize: 12,
+                helpText: store.l("detail.html.paper_toggle_help")
+            ) {
+                let newLightPaper = !effectiveForceLightPaper
+                manualLightPaperOverride = (detail.summary.id, newLightPaper)
+                let senderAddr = detail.summary.from.address
+                Task {
+                    await store.saveSenderLightPaperPreference(
+                        for: senderAddr,
+                        forceLightPaper: newLightPaper,
+                        autoRecommendedLightPaper: autoRecommendedLightPaper
+                    )
+                }
+            }
+        }
+
+        DeepLinkCopyMenuButton(summary: detail.summary, store: store)
+
+        ExportToolbarMenuButton(
+            helpText: store.l("export.menu"),
+            printTitle: store.l("export.print"),
+            printHelpText: store.l("export.print_help"),
+            pdfTitle: store.l("export.pdf"),
+            markdownTitle: store.l("export.markdown"),
+            markdownThreadTitle: store.l("export.markdown_thread"),
+            emlTitle: store.l("export.eml"),
+            showThreadOption: store.threadMessages.count > 1,
+            onPrint: {
+                let labelNames = detail.summary.labels.map(\.name)
+                let localeCode = store.effectiveLocaleCode
+                Task {
+                    do {
+                        try await MessageExportService.printMessage(
+                            detail: detail,
+                            labels: labelNames,
+                            localeCode: localeCode
+                        )
+                    } catch {
+                        store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
+                    }
+                }
+            },
+            onExportPDF: {
+                let labelNames = detail.summary.labels.map(\.name)
+                let localeCode = store.effectiveLocaleCode
+                runExport {
+                    try await MessageExportService.exportPDF(
+                        detail: detail,
+                        labels: labelNames,
+                        localeCode: localeCode
+                    )
+                }
+            },
+            onExportMarkdown: {
+                let labelNames = detail.summary.labels.map(\.name)
+                runExport {
+                    try await MessageExportService.exportMarkdown(
+                        detail: detail,
+                        labels: labelNames,
+                        includeThread: false
+                    )
+                }
+            },
+            onExportMarkdownThread: {
+                let labelNames = detail.summary.labels.map(\.name)
+                let threadMessages = store.threadMessages
+                runExport {
+                    try await MessageExportService.exportMarkdown(
+                        detail: detail,
+                        labels: labelNames,
+                        threadMessages: threadMessages,
+                        includeThread: true
+                    )
+                }
+            },
+            onExportEML: {
+                runExport {
+                    try await MessageExportService.exportEML(detail: detail)
+                }
+            }
+        )
     }
 
     var actionBarDivider: some View {
@@ -522,6 +572,7 @@ extension MessageDetailView {
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
+                        .layoutPriority(1)
                         .help(store.l("dossier.button_help"))
                         .onHover { hovering in
                             withAnimation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion)) {
@@ -567,31 +618,41 @@ extension MessageDetailView {
                         }
                         .buttonStyle(PlumePressButtonStyle())
                         .focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false)
                         .help(store.l(isVipSender ? "vip.button.remove_help" : "vip.button.add_help"))
                         .accessibilityLabel(store.l(isVipSender ? "vip.action.remove" : "vip.action.add"))
 
                         securityShieldPillButton(detail)
 
-                        Text("<\(detail.summary.from.address)>")
+                        Spacer(minLength: PlumeMetrics.space2)
+
+                        Text(
+                            detail.summary.date.formatted(
+                                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
+                            )
+                        )
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                    }
+
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(detail.summary.from.address)
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkTertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .padding(.leading, 4)
+
+                        if !recipients.isEmpty {
+                            Text("·")
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkTertiary)
+                            recipientSummaryView(recipients)
+                        }
                     }
-
-                    recipientSummaryView(recipients)
                 }
-
-                Spacer(minLength: PlumeMetrics.space3)
-
-                Text(
-                    detail.summary.date.formatted(
-                        Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                    )
-                )
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .fixedSize()
             }
 
             if !detail.summary.labels.isEmpty || detail.summary.isMuted {

@@ -8,12 +8,15 @@ mod attachments;
 mod calendar;
 mod compose;
 mod demo_incoming;
+mod insights;
 mod messages;
 mod messages_mutations;
 mod oauth;
 mod offline_queue;
 mod organization;
+mod retention;
 mod rules;
+mod screener;
 mod search_query;
 mod storage_security;
 mod subscriptions;
@@ -286,11 +289,18 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "subscriptions.archive_sender" => {
             subscriptions::handle_subscriptions_archive_sender(state, &id, req.params).await
         }
+        "screener.list_pending"
+        | "screener.list_decisions"
+        | "screener.decide"
+        | "screener.reset" => screener::dispatch(state, id, req.method.as_str(), req.params).await,
         "rules.list" => rules::handle_rules_list(state, id).await,
         "rules.upsert" => rules::handle_rules_upsert(state, &id, req.params).await,
         "rules.delete" => rules::handle_rules_delete(state, &id, req.params).await,
         "rules.preview" => rules::handle_rules_preview(state, &id, req.params).await,
         "rules.run" => rules::handle_rules_run(state, &id, req.params).await,
+        "retention.list" | "retention.upsert" | "retention.delete" | "retention.preview"
+        | "retention.run" => retention::dispatch(state, id, req.method.as_str(), req.params).await,
+        "inbox.insights" => insights::handle_inbox_insights(state, &id, req.params).await,
         "ai.detect_clis" | "ai.list_models" | "ai.test" => {
             ai_actions::dispatch(state, id, req.method.as_str(), req.params).await
         }

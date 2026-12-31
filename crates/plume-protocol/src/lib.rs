@@ -1,10 +1,14 @@
 mod events;
+mod insights;
 mod params;
 mod results;
+mod retention;
 
 pub use events::*;
+pub use insights::*;
 pub use params::*;
 pub use results::*;
+pub use retention::*;
 
 use plume_core::SmartFolderCounts;
 use serde::{Deserialize, Serialize};
@@ -107,10 +111,18 @@ pub use plume_core::{
     OfflineQueueSnapshot as ProtoOfflineQueueSnapshot,
     PrivacyShieldStats as ProtoPrivacyShieldStats, ProviderPreset as ProtoProviderPreset,
     RagEmailCandidate, RagEmailCandidate as ProtoRagEmailCandidate,
-    ReplyTemplate as ProtoReplyTemplate, RulePreviewResult as ProtoRulePreviewResult,
-    RuleRunResult as ProtoRuleRunResult, SavedSearch as ProtoSavedSearch,
-    SendRequest as ProtoSendRequest, SenderProfile, SenderProfile as ProtoSenderProfile,
-    StructuredSearchQuery, StructuredSearchQuery as ProtoStructuredSearchQuery,
+    ReplyTemplate as ProtoReplyTemplate, RetentionAction, RetentionAction as ProtoRetentionAction,
+    RetentionPolicy, RetentionPolicy as ProtoRetentionPolicy, RetentionPreview,
+    RetentionPreview as ProtoRetentionPreview, RetentionRunResult,
+    RetentionRunResult as ProtoRetentionRunResult, RetentionScope,
+    RetentionScope as ProtoRetentionScope, RulePreviewResult as ProtoRulePreviewResult,
+    RuleRunResult as ProtoRuleRunResult, SavedSearch as ProtoSavedSearch, ScreenerCandidate,
+    ScreenerCandidate as ProtoScreenerCandidate, ScreenerDecision,
+    ScreenerDecision as ProtoScreenerDecision, ScreenerDecisionRecord,
+    ScreenerDecisionRecord as ProtoScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary,
+    ScreenerSummary as ProtoScreenerSummary, SendRequest as ProtoSendRequest, SenderProfile,
+    SenderProfile as ProtoSenderProfile, StructuredSearchQuery,
+    StructuredSearchQuery as ProtoStructuredSearchQuery,
     SubscriptionSenderSummary as ProtoSubscriptionSenderSummary,
     TrackerHostStat as ProtoTrackerHostStat,
 };

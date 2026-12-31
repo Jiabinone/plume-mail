@@ -18,6 +18,7 @@ struct MessageListView: View {
     @State var saveViewColorDraft: String = "indigo"
     @State var isSavingView: Bool = false
     @State var showBulkLabelPopover: Bool = false
+    @State var showInsightsSheet: Bool = false
 
     var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -44,6 +45,11 @@ struct MessageListView: View {
                 .overlay(alignment: .bottom) {
                     HairlineSyncProgressBar(activity: store.syncActivity, isSyncing: store.isSyncing)
                 }
+
+            if case .smart(.unifiedInbox) = store.selection, store.screenerPendingCount > 0 {
+                screenerBannerPill
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
 
             ZStack(alignment: .bottom) {
                 contentBody
@@ -91,6 +97,82 @@ struct MessageListView: View {
         } message: {
             Text(store.lf("trash.empty_confirm.message", Int64(store.messages.count)))
         }
+        .sheet(isPresented: $store.showScreenerSheet) {
+            ScreenerSheetView(store: store)
+        }
+        .sheet(isPresented: $showInsightsSheet) {
+            InboxInsightsSheetView(store: store)
+        }
+        .task(id: store.isConnected) {
+            if store.isConnected {
+                await store.loadScreenerPending()
+            }
+        }
+        .onChange(of: store.selection) { _, newSelection in
+            if case .smart(.unifiedInbox) = newSelection, store.isConnected {
+                Task { await store.loadScreenerPending() }
+            }
+        }
+        .animation(
+            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+            value: store.screenerPendingCount > 0
+        )
+    }
+
+    // MARK: - Screener Banner Pill
+
+    private var screenerBannerPill: some View {
+        let count = store.screenerPendingCount
+        let localeCode = store.effectiveLocaleCode
+        let title = count == 1
+            ? ScreenerL10n.string("screener.banner.title_one", localeCode: localeCode)
+            : ScreenerL10n.format("screener.banner.title_many", localeCode: localeCode, Int64(count))
+
+        return HStack(spacing: PlumeMetrics.space2) {
+            Image(systemName: "person.badge.shield.checkmark.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(palette.accentPrimary)
+
+            Text(title)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                Task { await store.openScreenerSheet() }
+            } label: {
+                Text(ScreenerL10n.string("screener.banner.review", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.badgeCount)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accentPrimary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(palette.accentPrimarySoft))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24),
+                            lineWidth: 1
+                        )
+                    )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                .fill(palette.surfaceCard)
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                .strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.18), lineWidth: 1)
+        )
+        .padding(.horizontal, PlumeMetrics.space2 + 2)
+        .padding(.top, PlumeMetrics.space2)
+        .padding(.bottom, 2)
     }
 
     // MARK: - Compact Unified Header

@@ -3,14 +3,17 @@ pub mod briefing;
 pub mod calendar;
 pub mod diagnostics;
 pub mod error;
+pub mod insights;
 pub mod labels;
 pub mod needs_reply;
 pub mod offline_queue;
 pub mod otp;
 pub mod presets;
 pub mod proxy;
+pub mod retention;
 pub mod rules;
 pub mod sanitize;
+pub mod screener;
 pub mod search;
 pub mod secret;
 pub mod security;
@@ -36,6 +39,11 @@ pub use diagnostics::{
     StorageBreakdown, SyncHealthReport, SyncHealthState, VacuumResult,
 };
 pub use error::{CoreError, Result};
+pub use insights::{
+    CategoryBreakdownItem, DEFAULT_INSIGHTS_WINDOW_DAYS, DailyVolumePoint, HourlyBucket,
+    INSIGHTS_TOP_SENDERS_LIMIT, InboxInsightsOverview, InboxInsightsReport, InboxInsightsWindow,
+    TopSenderInsight, clamp_insights_days,
+};
 pub use labels::*;
 pub use needs_reply::{NeedsReplyInput, should_mark_needs_reply};
 pub use offline_queue::{
@@ -50,12 +58,21 @@ pub use otp::{
 };
 pub use presets::{detect_preset_for_email, preset_by_id, provider_presets};
 pub use proxy::{ProxyConfig, connect_tcp};
+pub use retention::{
+    RETENTION_MAX_DAYS, RETENTION_MIN_DAYS, RETENTION_PREVIEW_MAX_SAMPLES, RetentionAction,
+    RetentionPolicy, RetentionPreview, RetentionRunResult, RetentionScope, clamp_retention_days,
+    default_retention_presets, normalize_retention_domain, normalize_retention_policy,
+};
 pub use rules::{
     MailRule, RuleAction, RuleActionKind, RuleAffectedMessage, RuleAppliedDelta,
     RuleApplyMessageResult, RuleCondition, RuleConditionField, RuleConditionOp, RuleEvalInput,
     RuleMatchMode, RulePreviewResult, RuleRunResult, evaluate_rule, normalize_rule, validate_rule,
 };
 pub use sanitize::{SanitizedHtml, sanitize_email_html};
+pub use screener::{
+    ScreenerCandidate, ScreenerDecision, ScreenerDecisionRecord, ScreenerDecisionResult,
+    ScreenerSummary, extract_screener_domain, normalize_screener_sender,
+};
 pub use search::{
     AiParseSearchResult, StructuredSearchQuery, parse_category_alias, parse_search_query,
     parse_utc_date,

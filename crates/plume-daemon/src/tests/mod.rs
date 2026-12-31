@@ -1,0 +1,15 @@
+mod ai_briefing_and_ask;
+mod ai_compose_and_digest;
+mod ai_streaming;
+mod attachments;
+mod daemon_lifecycle;
+mod demo_features;
+mod labels_and_mute;
+mod messages_actions;
+mod rules_rpc;
+mod rules_sync;
+mod search;
+mod sender_prefs;
+mod subscriptions;
+mod sync_health;
+mod triage_categories;

@@ -1,0 +1,445 @@
+import PlumeModels
+import SwiftUI
+
+extension SidebarView {
+    // MARK: - Smart Folder Rows
+
+    var hasActiveSavedView: Bool {
+        store.activeSavedSearchId != nil && !store.searchText.isEmpty
+    }
+
+    @ViewBuilder
+    func savedViewRow(_ saved: SavedSearch) -> some View {
+        let isSelected = store.activeSavedSearchId == saved.id && !store.searchText.isEmpty
+        let isHovered = hoveredSavedViewId == saved.id
+        let tint = savedViewTint(for: saved.color)
+
+        Button {
+            store.applySavedSearch(saved)
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: saved.icon)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(tint)
+                    .frame(width: 20)
+
+                Text(saved.name)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: PlumeMetrics.space1)
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .help(saved.query)
+        .onHover { hovering in
+            hoveredSavedViewId = hovering ? saved.id : (hoveredSavedViewId == saved.id ? nil : hoveredSavedViewId)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                Task { await store.deleteSavedSearch(id: saved.id) }
+            } label: {
+                Label(store.l("saved_views.action.delete"), systemImage: "trash")
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func savedViewTint(for color: String) -> Color {
+        switch color.lowercased() {
+        case "indigo": palette.accentPrimary
+        case "blue": .blue
+        case "teal": palette.accentOtp
+        case "purple": palette.accentAi
+        case "amber": palette.accentStar
+        case "green": palette.accentSuccess
+        default: palette.accentPrimary
+        }
+    }
+
+    @ViewBuilder
+    func labelRow(_ label: MailLabel) -> some View {
+        let selection = SidebarSelection.label(label.id)
+        let isSelected = store.selection == selection && !hasActiveSavedView
+        let isHovered = hoveredLabelId == label.id
+        let tint = plumeLabelColor(label.color, palette: palette)
+
+        Button {
+            let wasSavedView = store.activeSavedSearchId != nil
+            store.activeSavedSearchId = nil
+            if wasSavedView && store.selection == selection {
+                store.clearSearch(reload: true)
+            } else {
+                store.selectSidebar(selection)
+            }
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 8.5, height: 8.5)
+                    .frame(width: 20)
+
+                Text(label.name)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                if label.messageCount > 0 {
+                    SidebarBadge(
+                        count: label.messageCount,
+                        style: .plain,
+                        isSelected: isSelected
+                    )
+                }
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .onHover { hovering in
+            hoveredLabelId = hovering ? label.id : (hoveredLabelId == label.id ? nil : hoveredLabelId)
+        }
+        .contextMenu {
+            Button(role: .destructive) {
+                Task { await store.deleteLabel(id: label.id) }
+            } label: {
+                Label(store.l("action.delete"), systemImage: "trash")
+            }
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    func smartFolderRow(_ sf: SmartFolder) -> some View {
+        let selection = SidebarSelection.smart(sf)
+        let isSelected = store.selection == selection && !hasActiveSavedView
+        let isHovered = hoveredSelection == selection
+
+        Button {
+            let wasSavedView = store.activeSavedSearchId != nil
+            store.activeSavedSearchId = nil
+            if wasSavedView && store.selection == selection {
+                store.clearSearch(reload: true)
+            } else {
+                store.selectSidebar(selection)
+            }
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: sf.systemImage)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? smartSelectedIconColor(sf) : smartColor(sf))
+                    .frame(width: 20)
+
+                Text(sf.localizedTitle(localeCode: store.effectiveLocaleCode))
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.9))
+                    .lineLimit(1)
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                if let badge = count(for: sf), badge > 0 {
+                    SidebarBadge(
+                        count: badge,
+                        style: badgeStyle(for: sf),
+                        isSelected: isSelected
+                    )
+                }
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .onHover { hovering in
+            hoveredSelection = hovering ? selection : (hoveredSelection == selection ? nil : hoveredSelection)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: - Account Rows & Subfolders
+
+    @ViewBuilder
+    func accountSection(for acct: AccountInfo) -> some View {
+        let isExpanded = expandedAccountIds.contains(acct.id)
+        let isHovered = hoveredAccountId == acct.id
+        let acctFolders = store.folders
+            .filter { f in
+                guard f.accountId == acct.id else { return false }
+                let lowerPath = f.path.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if f.specialUse == .custom && (lowerPath == "[gmail]" || lowerPath == "[google mail]") {
+                    return false
+                }
+                return true
+            }
+            .sorted { lhs, rhs in
+                let lo = folderSortOrder(lhs.specialUse)
+                let ro = folderSortOrder(rhs.specialUse)
+                if lo != ro { return lo < ro }
+                return cleanedFolderDisplayName(lhs.displayName)
+                    .localizedCaseInsensitiveCompare(cleanedFolderDisplayName(rhs.displayName)) == .orderedAscending
+            }
+
+        Button {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                if isExpanded {
+                    expandedAccountIds.remove(acct.id)
+                } else {
+                    expandedAccountIds.insert(acct.id)
+                }
+            }
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                PlumeAccountIconBadge(
+                    account: acct,
+                    presets: store.presets,
+                    size: 22,
+                    quiet: true
+                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(acct.displayName)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                    Text(acct.email.address)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: PlumeMetrics.space1)
+
+                HStack(spacing: 6) {
+                    if store.syncingAccountIds.contains(acct.id) {
+                        SyncSpinningIcon(isSpinning: true, size: 11, weight: .semibold)
+                            .foregroundStyle(palette.accentPrimary)
+                            .transition(.opacity)
+                    }
+                    if acct.unreadCount > 0 {
+                        SidebarBadge(count: acct.unreadCount, style: .plain, isSelected: false)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.inkTertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: isExpanded)
+                        .frame(width: 11)
+                }
+            }
+            .padding(.horizontal, PlumeMetrics.space2)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+                    .fill(isHovered ? palette.surfaceHover : .clear)
+            )
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .help(acct.email.address)
+        .onHover { hovering in
+            hoveredAccountId = hovering ? acct.id : (hoveredAccountId == acct.id ? nil : hoveredAccountId)
+        }
+        .contextMenu {
+            Button {
+                if let inbox = acctFolders.first(where: { $0.specialUse == .inbox }) ?? acctFolders.first {
+                    expandedAccountIds.insert(acct.id)
+                    let cleanedName = cleanedFolderDisplayName(inbox.displayName)
+                    let folderLabel = inbox.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? cleanedName
+                    store.activeSavedSearchId = nil
+                    store.selectSidebar(.folder(accountId: acct.id, path: inbox.path, displayName: folderLabel))
+                }
+            } label: {
+                Label(store.l("sidebar.account.open_inbox"), systemImage: "tray")
+            }
+            Button {
+                Task { await store.syncAccount(acct.id) }
+            } label: {
+                Label(
+                    store.syncingAccountIds.contains(acct.id)
+                        ? store.l("sidebar.account.syncing")
+                        : store.l("sidebar.account.sync_now"),
+                    systemImage: "arrow.clockwise"
+                )
+            }
+            .disabled(store.syncingAccountIds.contains(acct.id))
+            Divider()
+            Button {
+                store.selectedSettingsTab = .accounts
+                openSettings()
+            } label: {
+                Label(store.l("action.edit_account"), systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                pendingDeleteAccount = acct
+            } label: {
+                Label(store.l("action.remove_account"), systemImage: "trash")
+            }
+            .disabled(isDeletingAccount)
+        }
+
+        if isExpanded {
+            ForEach(acctFolders) { folder in
+                accountFolderRow(accountId: acct.id, folder: folder)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func accountFolderRow(accountId: String, folder: FolderInfo) -> some View {
+        let cleanedName = cleanedFolderDisplayName(folder.displayName)
+        let folderLabel = folder.specialUse.localizedTitle(localeCode: store.effectiveLocaleCode) ?? cleanedName
+        let folderSelection = SidebarSelection.folder(accountId: accountId, path: folder.path, displayName: folderLabel)
+        let isSelected = store.selection == folderSelection && !hasActiveSavedView
+        let isHovered = hoveredSelection == folderSelection
+
+        Button {
+            store.activeSavedSearchId = nil
+            store.selectSidebar(folderSelection)
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: folderIcon(folder))
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkSecondary)
+                    .frame(width: 16)
+                Text(folderLabel)
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkPrimary.opacity(0.88))
+                    .lineLimit(1)
+                Spacer(minLength: PlumeMetrics.space1)
+                let badge = folderBadgeCount(folder)
+                if badge > 0 {
+                    SidebarBadge(count: badge, style: .plain, isSelected: isSelected)
+                }
+            }
+            .padding(.leading, 28)
+            .padding(.trailing, PlumeMetrics.space2)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
+            .overlay(sidebarRowBorder(isSelected: isSelected))
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
+        .focusEffectDisabled()
+        .onHover { hovering in
+            hoveredSelection = hovering ? folderSelection : (hoveredSelection == folderSelection ? nil : hoveredSelection)
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: - Selection Pill Styling
+
+    private func sidebarRowBackground(isSelected: Bool, isHovered: Bool) -> some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+        let fill: Color = {
+            if isSelected {
+                return appearsActive ? palette.surfaceSelection : palette.surfaceSelection.opacity(0.65)
+            }
+            if isHovered {
+                return palette.surfaceHover
+            }
+            return .clear
+        }()
+        return shape.fill(fill)
+    }
+
+    private func sidebarRowBorder(isSelected: Bool) -> some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)
+        let stroke: Color = {
+            guard isSelected else { return .clear }
+            if !appearsActive {
+                return palette.borderSubtle
+            }
+            if palette.isDark || palette.increasedContrast {
+                return palette.surfaceSelectionBorder
+            }
+            return palette.surfaceSelectionBorder.opacity(0.55)
+        }()
+        return shape.strokeBorder(stroke, lineWidth: 1)
+    }
+}
+
+struct SidebarBadge: View {
+    enum Style {
+        case accentPill
+        case otpPill
+        case plain
+    }
+
+    let count: UInt64
+    var style: Style = .plain
+    var isSelected: Bool = false
+
+    @Environment(\.plumePalette) private var palette
+
+    var body: some View {
+        switch style {
+        case .plain:
+            Text("\(count)")
+                .plumeFont(PlumeTypography.badgeCount)
+                .foregroundStyle(isSelected ? palette.inkSecondary : palette.inkTertiary)
+                .padding(.trailing, 2)
+
+        case .accentPill:
+            Text("\(count)")
+                .plumeFont(PlumeTypography.badgeCount)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule().fill(
+                        isSelected
+                            ? palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.18)
+                            : palette.accentPrimarySoft
+                    )
+                )
+                .foregroundStyle(palette.accentPrimary)
+
+        case .otpPill:
+            Text("\(count)")
+                .plumeFont(PlumeTypography.badgeCount)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(
+                    Capsule().fill(
+                        isSelected
+                            ? palette.accentOtp.opacity(palette.isDark ? 0.30 : 0.18)
+                            : palette.accentOtpSoft
+                    )
+                )
+                .foregroundStyle(palette.accentOtp)
+        }
+    }
+}

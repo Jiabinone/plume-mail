@@ -11,8 +11,21 @@ struct Wave9ViewHygieneTests {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
             .appendingPathComponent("Sources/PlumeApp/Views", isDirectory: true)
-        let fileURL = viewsDir.appendingPathComponent(fileName)
-        return try String(contentsOf: fileURL, encoding: .utf8)
+        let stem = (fileName as NSString).deletingPathExtension
+        let extPrefix = "\(stem)+"
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: viewsDir,
+            includingPropertiesForKeys: nil
+        )
+        let matching = entries
+            .filter { url in
+                let name = url.lastPathComponent
+                return name == fileName || (name.hasPrefix(extPrefix) && name.hasSuffix(".swift"))
+            }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return try matching
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+            .joined(separator: "\n")
     }
 
     // MARK: - Formatter Reuse

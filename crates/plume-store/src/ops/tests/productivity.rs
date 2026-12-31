@@ -1,0 +1,565 @@
+use super::{make_attachment_msg, sample_account};
+use crate::ops::*;
+use crate::*;
+use plume_core::*;
+
+#[tokio::test]
+async fn pinned_messages_sort_first_and_vip_filter_and_search_work_end_to_end() {
+    let dir = std::env::temp_dir().join(format!("plume-pin-vip-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Store::open(&dir.join("test.db")).unwrap();
+    let now = 1_767_000_000i64;
+
+    let acct = AccountConfig {
+        id: AccountId::new("work"),
+        display_name: "Work".to_owned(),
+        email: EmailAddress::new(None, "me@work.example"),
+        color: AccountColor::Blue,
+        protocol: AccountProtocol::ImapSmtp,
+        enabled: true,
+        proxy: None,
+        sync_on_start: true,
+        imap: None,
+        smtp: None,
+        jmap_session_url: None,
+        oauth: None,
+        secret: None,
+        signature: None,
+    };
+    store.upsert_account(acct).await.unwrap();
+
+    let older_vip = make_attachment_msg(
+        "work:INBOX:1",
+        "work",
+        "INBOX",
+        1,
+        "Quarterly Architecture Review",
+        Some("Lin"),
+        "lin@work.example",
+        now - 3600,
+        false,
+        vec![],
+    );
+    let newer_regular = make_attachment_msg(
+        "work:INBOX:2",
+        "work",
+        "INBOX",
+        2,
+        "Status Update",
+        Some("Bob"),
+        "bob@work.example",
+        now - 60,
+        false,
+        vec![],
+    );
+    store.upsert_message(older_vip).await.unwrap();
+    store.upsert_message(newer_regular).await.unwrap();
+
+    // Mark older message pinned and sender VIP
+    let pinned_summary = store
+        .set_message_flags(
+            MessageId::new("work:INBOX:1"),
+            MessageFlagsUpdate {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(pinned_summary.is_pinned);
+
+    let vip_pref = store
+        .set_sender_vip("LIN@work.example".to_owned(), true, now)
+        .await
+        .unwrap()
+        .expect("vip preference stored");
+    assert_eq!(vip_pref.is_vip, Some(true));
+
+    // 1. Unified inbox sorts pinned message before newer unpinned message
+    let listed = store
+        .list_messages(ListMessagesQuery {
+            smart_folder: Some(SmartFolder::UnifiedInbox),
+            account_id: None,
+            folder: None,
+            unread_only: false,
+            sender: None,
+            category_filter: None,
+            label_id: None,
+            limit: 20,
+            offset: 0,
+        })
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].id.as_str(), "work:INBOX:1");
+    assert!(listed[0].is_pinned);
+    assert!(listed[0].is_vip);
+
+    // 2. category_filter = "vip" and SmartFolderCounts.inbox_vip reflect VIP state
+    let vip_only = store
+        .list_messages(ListMessagesQuery {
+            smart_folder: Some(SmartFolder::UnifiedInbox),
+            account_id: None,
+            folder: None,
+            unread_only: false,
+            sender: None,
+            category_filter: Some("vip".to_owned()),
+            label_id: None,
+            limit: 20,
+            offset: 0,
+        })
+        .await
+        .unwrap();
+    assert_eq!(vip_only.len(), 1);
+    assert_eq!(vip_only[0].id.as_str(), "work:INBOX:1");
+
+    let (_, counts) = store.smart_folder_counts().await.unwrap();
+    assert_eq!(counts.inbox_vip, 1);
+
+    // 3. Search 2.0 supports both is:pinned and is:vip
+    let found = store
+        .search_messages("is:pinned is:vip".to_owned(), None, 20)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id.as_str(), "work:INBOX:1");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn saved_searches_crud_validation_and_ordering() {
+    let store = Store::open_in_memory().unwrap();
+
+    // Empty name or query rejected
+    let err_name = store
+        .upsert_saved_search(
+            SavedSearch {
+                id: String::new(),
+                name: "   ".to_owned(),
+                query: "is:unread".to_owned(),
+                icon: String::new(),
+                color: String::new(),
+                position: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err_name, StoreError::InvalidState(_)));
+
+    let err_query = store
+        .upsert_saved_search(
+            SavedSearch {
+                id: String::new(),
+                name: "Unread".to_owned(),
+                query: "   ".to_owned(),
+                icon: String::new(),
+                color: String::new(),
+                position: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err_query, StoreError::InvalidState(_)));
+
+    // Insert with blank id generates UUID and defaults icon/color
+    let s1 = store
+        .upsert_saved_search(
+            SavedSearch {
+                id: String::new(),
+                name: "  VIP Unread  ".to_owned(),
+                query: "  is:vip is:unread ".to_owned(),
+                icon: String::new(),
+                color: "unknown-color".to_owned(),
+                position: 2,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_100,
+        )
+        .await
+        .unwrap();
+    assert!(!s1.id.is_empty());
+    assert_eq!(s1.name, "VIP Unread");
+    assert_eq!(s1.query, "is:vip is:unread");
+    assert_eq!(s1.icon, "bookmark.fill");
+    assert_eq!(s1.color, "indigo");
+    assert_eq!(s1.created_at_ts, 1_700_000_100);
+
+    let s2 = store
+        .upsert_saved_search(
+            SavedSearch {
+                id: "view-invoices".to_owned(),
+                name: "Invoices".to_owned(),
+                query: "has:attachment category:updates".to_owned(),
+                icon: "doc.text.fill".to_owned(),
+                color: "teal".to_owned(),
+                position: 1,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_200,
+        )
+        .await
+        .unwrap();
+    assert_eq!(s2.id, "view-invoices");
+    assert_eq!(s2.color, "teal");
+
+    // Ordered by position ASC
+    let listed = store.list_saved_searches().await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].id, "view-invoices");
+    assert_eq!(listed[1].id, s1.id);
+
+    // Update preserves created_at_ts
+    let updated = store
+        .upsert_saved_search(
+            SavedSearch {
+                id: s1.id.clone(),
+                name: "VIP Focus".to_owned(),
+                query: "is:vip".to_owned(),
+                icon: "crown.fill".to_owned(),
+                color: "amber".to_owned(),
+                position: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_500,
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.created_at_ts, 1_700_000_100);
+    assert_eq!(updated.updated_at_ts, 1_700_000_500);
+    assert_eq!(updated.color, "amber");
+
+    // Delete
+    assert!(store.delete_saved_search(s1.id.clone()).await.unwrap());
+    assert!(!store.delete_saved_search(s1.id).await.unwrap());
+    assert_eq!(store.list_saved_searches().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn reply_templates_crud_shortcut_normalization_and_usage_ordering() {
+    let store = Store::open_in_memory().unwrap();
+
+    // Empty title or body rejected
+    assert!(matches!(
+        store
+            .upsert_reply_template(
+                ReplyTemplate {
+                    id: String::new(),
+                    title: "  ".to_owned(),
+                    shortcut: "/ack".to_owned(),
+                    body: "Hello".to_owned(),
+                    usage_count: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err(),
+        StoreError::InvalidState(_)
+    ));
+    assert!(matches!(
+        store
+            .upsert_reply_template(
+                ReplyTemplate {
+                    id: String::new(),
+                    title: "Ack".to_owned(),
+                    shortcut: "/ack".to_owned(),
+                    body: "   ".to_owned(),
+                    usage_count: 0,
+                    created_at_ts: 0,
+                    updated_at_ts: 0,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err(),
+        StoreError::InvalidState(_)
+    ));
+
+    let t1 = store
+        .upsert_reply_template(
+            ReplyTemplate {
+                id: String::new(),
+                title: "  Quick Ack ".to_owned(),
+                shortcut: "  /ACK  ".to_owned(),
+                body: "Hi {{sender_name}}, received!".to_owned(),
+                usage_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_100,
+        )
+        .await
+        .unwrap();
+    assert!(!t1.id.is_empty());
+    assert_eq!(t1.title, "Quick Ack");
+    assert_eq!(t1.shortcut, "ack");
+
+    let t2 = store
+        .upsert_reply_template(
+            ReplyTemplate {
+                id: "tpl-meet".to_owned(),
+                title: "Meeting".to_owned(),
+                shortcut: "//Meet".to_owned(),
+                body: "Let's meet tomorrow.".to_owned(),
+                usage_count: 0,
+                created_at_ts: 0,
+                updated_at_ts: 0,
+            },
+            1_700_000_200,
+        )
+        .await
+        .unwrap();
+    assert_eq!(t2.shortcut, "meet");
+
+    // Record use on t1 -> t1 rises above t2
+    let used = store
+        .record_reply_template_use(t1.id.clone(), 1_700_000_300)
+        .await
+        .unwrap();
+    assert_eq!(used.usage_count, 1);
+    assert_eq!(used.updated_at_ts, 1_700_000_300);
+
+    let listed = store.list_reply_templates().await.unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].id, t1.id);
+    assert_eq!(listed[1].id, "tpl-meet");
+
+    // Recording use on missing id returns NotFound
+    assert!(matches!(
+        store
+            .record_reply_template_use("non-existent".to_owned(), 1_700_000_400)
+            .await
+            .unwrap_err(),
+        StoreError::NotFound(_)
+    ));
+
+    // Delete
+    assert!(
+        store
+            .delete_reply_template("tpl-meet".to_owned())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .delete_reply_template("tpl-meet".to_owned())
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn sender_profile_aggregates_visible_messages_attachments_and_flags() {
+    let store = Store::open_in_memory().unwrap();
+    let acct = sample_account();
+    store.upsert_account(acct.clone()).await.unwrap();
+    store
+        .upsert_folders(
+            acct.id.clone(),
+            vec![
+                FolderInfo {
+                    account_id: acct.id.clone(),
+                    path: FolderPath::new("INBOX"),
+                    display_name: "Inbox".to_owned(),
+                    special_use: SpecialUse::Inbox,
+                    unread_count: 0,
+                    total_count: 0,
+                },
+                FolderInfo {
+                    account_id: acct.id.clone(),
+                    path: FolderPath::new("Trash"),
+                    display_name: "Trash".to_owned(),
+                    special_use: SpecialUse::Trash,
+                    unread_count: 0,
+                    total_count: 0,
+                },
+                FolderInfo {
+                    account_id: acct.id.clone(),
+                    path: FolderPath::new("Drafts"),
+                    display_name: "Drafts".to_owned(),
+                    special_use: SpecialUse::Drafts,
+                    unread_count: 0,
+                    total_count: 0,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+    let make_msg = |uid: u32,
+                    folder: &str,
+                    ts: i64,
+                    is_read: bool,
+                    is_draft: bool,
+                    name: Option<&str>,
+                    atts: Vec<AttachmentMeta>| {
+        UpsertMessageInput {
+            id: MessageId::new(format!("work:{folder}:{uid}")),
+            account_id: acct.id.clone(),
+            folder_path: FolderPath::new(folder),
+            uid: MessageUid(uid),
+            message_id_header: None,
+            thread_id: format!("t-{uid}"),
+            in_reply_to: None,
+            references: vec![],
+            subject: format!("Subject {uid}"),
+            from_name: name.map(str::to_owned),
+            from_addr: "Bob@Example.com".to_owned(),
+            to: vec![],
+            cc: vec![],
+            date_ts: ts,
+            snippet: "snippet".to_owned(),
+            text_body: "body".to_owned(),
+            html_body: None,
+            attachments: atts,
+            is_read,
+            is_starred: false,
+            is_draft,
+            needs_reply: false,
+            snooze_until_ts: None,
+            follow_up_at_ts: None,
+            otp_code: None,
+            otp_service: None,
+            is_automated: false,
+            list_unsubscribe_url: None,
+            list_unsubscribe_mailto: None,
+            list_unsubscribe_post: false,
+            authentication_results: None,
+            reply_to: None,
+            raw_size: 256,
+        }
+    };
+
+    // Visible msg 1 (older, read, 1 non-inline + 1 inline attachment)
+    store
+        .upsert_message(make_msg(
+            1,
+            "INBOX",
+            1_700_000_100,
+            true,
+            false,
+            Some("Bob Old"),
+            vec![
+                AttachmentMeta {
+                    part_id: "p1".to_owned(),
+                    filename: "invoice.pdf".to_owned(),
+                    content_type: "application/pdf".to_owned(),
+                    size_bytes: 1000,
+                    content_id: None,
+                    is_inline: false,
+                },
+                AttachmentMeta {
+                    part_id: "p2".to_owned(),
+                    filename: "logo.png".to_owned(),
+                    content_type: "image/png".to_owned(),
+                    size_bytes: 200,
+                    content_id: Some("cid:logo".to_owned()),
+                    is_inline: true,
+                },
+            ],
+        ))
+        .await
+        .unwrap();
+
+    // Visible msg 2 (newer, unread, 1 non-inline attachment)
+    store
+        .upsert_message(make_msg(
+            2,
+            "INBOX",
+            1_700_000_500,
+            false,
+            false,
+            Some("Bob Latest"),
+            vec![AttachmentMeta {
+                part_id: "p1".to_owned(),
+                filename: "spec.docx".to_owned(),
+                content_type: "application/octet-stream".to_owned(),
+                size_bytes: 2048,
+                content_id: None,
+                is_inline: false,
+            }],
+        ))
+        .await
+        .unwrap();
+
+    // Excluded: Trash message with attachment
+    store
+        .upsert_message(make_msg(
+            3,
+            "Trash",
+            1_700_000_900,
+            false,
+            false,
+            Some("Bob Trash"),
+            vec![AttachmentMeta {
+                part_id: "p1".to_owned(),
+                filename: "deleted.pdf".to_owned(),
+                content_type: "application/pdf".to_owned(),
+                size_bytes: 500,
+                content_id: None,
+                is_inline: false,
+            }],
+        ))
+        .await
+        .unwrap();
+
+    // Excluded: Draft message
+    store
+        .upsert_message(make_msg(
+            4,
+            "Drafts",
+            1_700_000_950,
+            false,
+            true,
+            Some("Bob Draft"),
+            vec![],
+        ))
+        .await
+        .unwrap();
+
+    store
+        .set_sender_vip("bob@example.com".to_owned(), true, 1_700_001_000)
+        .await
+        .unwrap();
+    store
+        .trust_sender("bob@example.com".to_owned())
+        .await
+        .unwrap();
+
+    let profile = store
+        .get_sender_profile("  BOB@EXAMPLE.COM ".to_owned(), 5)
+        .await
+        .unwrap();
+    assert_eq!(profile.sender_addr, "bob@example.com");
+    assert_eq!(profile.sender_name.as_deref(), Some("Bob Latest"));
+    assert_eq!(profile.total_messages, 2);
+    assert_eq!(profile.unread_messages, 1);
+    assert_eq!(profile.attachment_count, 2);
+    assert_eq!(profile.first_seen_ts, Some(1_700_000_100));
+    assert_eq!(profile.last_seen_ts, Some(1_700_000_500));
+    assert!(profile.is_vip);
+    assert!(profile.is_trusted_remote);
+    assert!(profile.preference.is_some());
+    assert_eq!(profile.recent_messages.len(), 2);
+    assert_eq!(profile.recent_messages[0].id.as_str(), "work:INBOX:2");
+    assert_eq!(profile.recent_messages[1].id.as_str(), "work:INBOX:1");
+
+    // Clamping recent_limit=1
+    let limited = store
+        .get_sender_profile("bob@example.com".to_owned(), 1)
+        .await
+        .unwrap();
+    assert_eq!(limited.recent_messages.len(), 1);
+    assert_eq!(limited.recent_messages[0].id.as_str(), "work:INBOX:2");
+}

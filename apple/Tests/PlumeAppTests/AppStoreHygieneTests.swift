@@ -621,12 +621,20 @@ struct AppStoreHygieneTests {
 
     @Test func appStoreHasZeroRawWithAnimationCallsAndUsesWeakSyncDismissTask() throws {
         let testFileURL = URL(fileURLWithPath: #filePath)
-        let appStoreURL = testFileURL
+        let stateDir = testFileURL
             .deletingLastPathComponent() // PlumeAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
-            .appendingPathComponent("Sources/PlumeApp/State/AppStore.swift")
-        let source = try String(contentsOf: appStoreURL, encoding: .utf8)
+            .appendingPathComponent("Sources/PlumeApp/State", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(
+            at: stateDir,
+            includingPropertiesForKeys: nil
+        )
+        .filter { $0.lastPathComponent.hasPrefix("AppStore") && $0.lastPathComponent.hasSuffix(".swift") }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let source = try files
+            .map { try String(contentsOf: $0, encoding: .utf8) }
+            .joined(separator: "\n")
 
         #expect(!source.contains("withAnimation("))
         #expect(source.contains("PlumeMotion.perform("))

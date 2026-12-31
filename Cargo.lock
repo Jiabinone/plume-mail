@@ -1466,7 +1466,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plume"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "plume-cli",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "plume-ai"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "plume-core",
  "reqwest",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "plume-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "plume-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aes-gcm",
  "ammonia",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "plume-daemon"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "plume-gmail"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "plume-graph"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "plume-imap"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-imap",
  "async-trait",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "plume-jmap"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "plume-core",
@@ -1646,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "plume-oauth"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "plume-core",
@@ -1664,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "plume-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "plume-core",
  "serde",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "plume-smtp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "lettre",
@@ -1691,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "plume-store"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "plume-core",
  "rusqlite",

@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
 description = "Lightweight native Rust email daemon, CLI, and macOS SwiftUI email client with multi-protocol sync, OTP extraction, per-account proxy, and AI Agent support"

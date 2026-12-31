@@ -1,5 +1,67 @@
 # Plume Mail 自动进化账本 (Evolution Ledger)
 
+## 12 小时全自动进化成果总览
+
+- **进化分支**：`auto-evolve/20261230`
+- **执行概览**：共推进 14 个波次，清零合入 **6 个波次、18 项**核心功能与系统稳定性加固交付，同步完成中英文 README 与深浅色实机截图更新（`a42ac97`）及全仓 Rust 代码格式化（`b3e7882`）。
+
+### 1. 已完成且清零交付的功能与 Commit 列表
+
+| 波次 | 类型 | Ticket ID | 交付摘要 | Commit |
+| --- | --- | --- | --- | --- |
+| Wave 2 | 功能进化波 | `smart-storage-and-sync-health-01` | 本地存储分析、附件缓存安全清理、SQLite VACUUM 与同步健康诊断中心（Rust + 设置→连接 UI） | `d717748` |
+| Wave 2 | 功能进化波 | `structured-entity-cards-01` | 纯 Swift 本地零 Token 结构化实体提取卡片（账单/发票、快递物流、航班与高铁行程） | `e6f1fbf` |
+| Wave 2 | 功能进化波 | `mbox-eml-archive-and-backup-01` | RFC 4155 MBOX / RFC 5322 EML 批量导出、离线归档校验与零凭据暴露配置备份恢复 CLI | `1a7b61f` |
+| Wave 4 | 功能进化波 | `offline-mutation-queue-01` | 离线变更队列（SQLite schema v9）、指数退避自动重放与侧栏/设置同步状态 UI | `42f9ad6` |
+| Wave 4 | 功能进化波 | `compose-contacts-and-draft-recovery-01` | 常用联系人键盘优先自动补全与防崩溃离线草稿恢复及远端冲突检测 | `b5fee03` |
+| Wave 4 | 功能进化波 | `menubar-triage-and-interactive-notifications-01` | 菜单栏未读/VIP/待回复快捷分拣与 macOS 交互式通知中心后台操作 | `ae59bf1` |
+| Wave 5 | 功能进化波 | `domain-trust-and-privacy-policy-01` | 域名信任策略（可信/可疑/屏蔽）、追踪拦截统计（schema v10）与隐私控制中心 | `ca73363` |
+| Wave 5 | 功能进化波 | `markdown-rich-compose-01` | Markdown 富文本撰写模式、格式化工具栏与沙盒实时 HTML 预览（零三方 Swift 依赖） | `714cb3c` |
+| Wave 5 | 功能进化波 | `triage-undo-and-inbox-zero-01` | 有界整理操作撤销栈（`⌘Z`）、Inbox Zero 进度流与 `⌘K` 上下文快捷指令 | `8418b96` |
+| Wave 6 | 打磨与清零波 | `rust-daemon-cli-panic-free-and-socket-hardening-01` | Rust RPC/CLI/MIME 零非测试 `unwrap`、16 MiB 有界 Unix Socket 与同步 Worker 配置签名对齐 | `57203d4` |
+| Wave 6 | 打磨与清零波 | `swift-unix-socket-resilience-and-daemon-lifecycle-01` | Swift Unix Socket 容错传输（`SO_NOSIGPIPE`/60s 超时/EINTR/16 MiB 帧上限/取消同步）与日志 FD 回收 | `e8e3a27` |
+| Wave 6 | 打磨与清零波 | `sidebar-pill-layout-and-view-polish-01` | 侧栏离线队列胶囊防截断排版、`PlumeRelativeTimeFormatter` 缓存与子视图 Reduce Motion / 聚焦打磨 | `4cb8a2f` |
+| Wave 9 | 打磨与清零波 | `rust-transport-scheduler-and-cli-timeout-hardening-01` | Rust TCP/代理/IMAP/SMTP 传输超时加固、调度器 `MissedTickBehavior::Skip` 与有界 CLI RPC | `d7fd16a` |
+| Wave 9 | 打磨与清零波 | `swift-bounded-caches-and-formatter-pooling-01` | `AppStore` 有界 LRU 缓存（`BoundedCache`）与线程安全日期格式化池（`PlumeDateFormatterPool`） | `335f36a` |
+| Wave 9 | 打磨与清零波 | `swift-view-motion-formatter-and-dispatch-hygiene-01` | 详情相对时间格式化复用、同步进度条 Reduce Motion 实时响应与弱引用可取消焦点派发 | `4a5e633` |
+| Wave 12 | 打磨与清零波 | `rust-oauth-jmap-and-unsubscribe-timeout-hardening-01` | OAuth 回调/HTTP、JMAP 连接与 RFC-8058 一键退订 DNS/4 KiB 错误体上限超时加固 | `7488f8e` |
+| Wave 12 | 打磨与清零波 | `appstore-detail-race-and-reduce-motion-hygiene-01` | `AppStore` 邮件详情代际防竞态守卫、弱引用定时任务与全量 Reduce Motion 合规 | `0debee8` |
+| Wave 12 | 打磨与清零波 | `sidebar-footer-backdrop-and-overlap-polish-01` | 侧栏停靠页脚毛玻璃背景与分割线统一、滚动留白优化与减弱透明度适配 | `b6386e9` |
+
+**配套清零修复与收尾提交**：
+- 波次视觉与审计清零修复：`7a1b0ef`、`97e2af4`、`79c61ef`、`908fdbc`、`f241a12`（Wave 2）；`5c40b28`、`3e04044`（Wave 4）；`bfca377`、`e21be4b`、`dd37ebf`（Wave 5）；`c9d6c5f`（Wave 6）；`f0e5116`（Wave 9）；`bcc28a3`（Wave 12）。
+- 全仓终审清零与收尾：`5438fff`（全仓第 1 轮 16 项稳定性与边界加固）、`e37cba6`（全仓第 2 轮 6 项并发/竞态/IDN/性能加固）、`a42ac97`（中英文 README 与深浅色实机截图同步）、`b3e7882`（全仓 Rust 代码格式化）。
+
+### 2. 全量门禁、全仓清零终审与视觉 QA 实测结果
+
+- **最终自动化门禁（全部通过）**：
+  - `cargo test --workspace`：全量通过。
+  - `cargo clippy --workspace --all-targets -- -D warnings`：0 警告通过。
+  - `swift test --package-path apple`：227 项测试全部通过（覆盖 `en.lproj` / `zh-Hans.lproj` 1,263 个唯一键及全部 `*L10n.swift` 词表的 100% 键与占位符对齐校验）。
+  - `bash scripts/build-macos-app.sh --install`：macOS App 打包安装通过。
+- **全仓清零终审（`main..HEAD`，R3/3 通过）**：
+  - 全部 Rust crate 继承工作区 `unsafe_code = "forbid"`，非测试路径零 `unsafe` / `panic!` / `unwrap()` / `todo!` / `unimplemented!`。
+  - `apple/Package.swift` 保持零第三方 Swift 依赖，非测试 Swift 代码零 `try!` / `fatalError` / `as!`。
+  - 全量变更无 `TODO` / `FIXME` / 假按钮 / 半成品，`--demo` 种子数据及引用完整性测试覆盖全部新增功能。
+- **Zero-Hijack 视觉 UI-QA（`decision-gate` `ui-qa`）**：已交付 6 个波次共 **37/37** 张深浅色 × 中英文多视图截图全部 `PASS`（`exit_code=0`，0 fail/warn，全部 `visual_craft >= 3.2/4`，所有隔离 `PLUME_HOME` 与后台进程均已清理）：
+  - **Wave 2**：8/8 PASS（min `3.243/4`，avg `3.413/4`）
+  - **Wave 4**：6/6 PASS（min `3.343/4`，avg `3.422/4`）
+  - **Wave 5**：8/8 PASS（min `3.281/4`，avg `3.391/4`）
+  - **Wave 6**：4/4 PASS（min `3.226/4`，avg `3.332/4`）
+  - **Wave 9**：6/6 PASS（min `3.310/4`，avg `3.372/4`）
+  - **Wave 12**：5/5 PASS（min `3.28/4`，avg `3.42/4`）
+
+### 3. 因熔断完整剥离未合入的尝试项记录
+
+| 波次 | 尝试项（Ticket ID & 标题） | 熔断与剥离原因 |
+| --- | --- | --- |
+| Wave 1 | （整波 Stage 3 未完成） | Stage 3 超时整波回滚未合入 |
+| Wave 3 | `sqlite-10k-query-and-index-perf-01`（10k-Message SQLite Index Optimization, Single-Pass Smart Counts & Store Hardening）<br>`swift-10k-list-pagination-and-cache-01`（10k-Message Incremental Pagination, Cached Section Grouping & Zero-Allocation Formatting）<br>`motion-accessibility-and-l10n-polish-01`（Motion Craft, Reduce-Motion Compliance, Formatter Caching & EN/ZH Localization Hygiene） | 连续 3 轮清零审计未清零，整波回滚剥离并通过全量门禁 |
+| Wave 7 | `send-as-aliases-and-identities-01`（Send-As Aliases, Per-Alias Identities & Reply-To Routing）<br>`scoped-local-rag-and-citations-01`（Scoped Local FTS5 RAG Ask-Inbox, Session History & Interactive Citation Grounding）<br>`reader-in-message-find-and-quote-folding-01`（Zero-JS In-Message Find (⌘F) & Collapsible Quoted Thread History） | Stage 3 超时 / 连续 3 轮未清零熔断，整波回滚剥离 |
+| Wave 8 | `compose-preflight-guard-01`（Compose Pre-flight Send Guard）<br>`raw-source-inspector-01`（Raw Message Source & RFC 5322 Headers Inspector）<br>`cli-json-parity-01`（CLI `--json` Full Capability Parity & Agent Skill Upgrade） | 连续 3 轮清零审计未清零，整波回滚剥离并通过全量门禁 |
+| Wave 10 | `multi-protocol-folder-crud-and-move-picker-01`（Multi-Account Custom Folder Management & Keyboard Move-to-Folder Picker）<br>`compose-inline-images-and-gallery-01`（Clipboard & Drag-Drop Inline Images in Compose）<br>`meeting-structured-extraction-and-actions-01`（Local Zero-Token Meeting & Schedule Extraction Cards） | 连续 3 轮清零审计未清零，整波回滚剥离并通过全量门禁 |
+| Wave 11 / 13 / 14 | （各波 Stage 3 未完成） | Stage 3 超时整波回滚未合入 |
+
 <!-- LEDGER_STATE_START
 {
   "branch": "auto-evolve/20261230",

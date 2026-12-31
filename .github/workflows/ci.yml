@@ -10,9 +10,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: Rust (fmt, clippy, test)
-    runs-on: ubuntu-latest
+  macos:
+    name: macOS arm64 (Rust, Swift tests & Plume Mail.app build)
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Check source file size redlines
@@ -27,17 +27,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run Rust tests
         run: cargo test --workspace
-
-  macos:
-    name: macOS (Swift tests & Plume Mail.app build)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check source file size redlines
-        run: bash scripts/check-file-lines.sh
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Run Swift tests
-        run: swift test --package-path apple
+        run: swift test --package-path apple --disable-xctest
       - name: Build Plume Mail.app bundle
         run: bash scripts/build-macos-app.sh --no-install

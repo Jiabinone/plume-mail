@@ -7,6 +7,8 @@ public enum TempMailHubL10n: Sendable {
     public static let enTable: [String: String] = [
         "tempmail.hub.auto_copy.toggle": "Auto-copy",
         "tempmail.hub.auto_copy.help": "Automatically copy newly generated alias address to clipboard",
+        "tempmail.hub.auto_copy.enabled": "On",
+        "tempmail.hub.auto_copy.disabled": "Off",
         "tempmail.hub.auto_copy.copied_pill": "Copied to clipboard",
         "tempmail.hub.search.placeholder": "Search alias or note...",
         "tempmail.hub.search.clear": "Clear search",
@@ -37,6 +39,8 @@ public enum TempMailHubL10n: Sendable {
     public static let zhHansTable: [String: String] = [
         "tempmail.hub.auto_copy.toggle": "生成即复制",
         "tempmail.hub.auto_copy.help": "生成新临时邮箱后自动复制地址到剪贴板",
+        "tempmail.hub.auto_copy.enabled": "已开启",
+        "tempmail.hub.auto_copy.disabled": "已关闭",
         "tempmail.hub.auto_copy.copied_pill": "已复制到剪贴板",
         "tempmail.hub.search.placeholder": "搜索地址或备注...",
         "tempmail.hub.search.clear": "清除搜索",

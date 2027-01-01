@@ -20,8 +20,6 @@ package struct TempMailAliasListView: View {
     @State private var copiedCreatedAddress: String? = nil
     @State private var copiedCreatedTask: Task<Void, Never>? = nil
     @State private var isPurgingExpired: Bool = false
-    @FocusState private var noteFieldFocused: Bool
-
     private let demoState = TempMailDemoShowcaseState.shared
 
     private var isDemo: Bool {
@@ -149,131 +147,23 @@ package struct TempMailAliasListView: View {
     }
 
     private var creationHeader: some View {
-        VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-            HStack(spacing: PlumeMetrics.space2) {
-                ZStack {
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(palette.accentAiSoft)
-                    Image(systemName: "envelope.badge.shield.half.filled")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.accentAi)
-                }
-                .frame(width: 26, height: 26)
-
-                TextField(
-                    "",
-                    text: $note,
-                    prompt: Text(store.l("tempmail.note_placeholder"))
-                        .foregroundStyle(palette.inkSecondary.opacity(palette.isDark ? 0.85 : 0.72))
-                )
-                .textFieldStyle(.plain)
-                .plumeFont(PlumeTypography.callout)
-                .foregroundStyle(palette.inkPrimary)
-                .focused($noteFieldFocused)
-                .padding(.horizontal, PlumeMetrics.space2 + 2)
-                .padding(.vertical, 6)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .fill(palette.surfaceCard)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .strokeBorder(
-                            noteFieldFocused ? palette.accentPrimary.opacity(0.75) : palette.borderSubtle,
-                            lineWidth: noteFieldFocused ? 1.5 : 1
-                        )
-                )
-            }
-
-            HStack(spacing: PlumeMetrics.space2) {
-                HStack(spacing: 5) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.inkSecondary)
-                    Menu {
-                        Button(store.l("tempmail.ttl_15m")) { ttlMinutes = 15 }
-                        Button(store.l("tempmail.ttl_1h")) { ttlMinutes = 60 }
-                        Button(store.l("tempmail.ttl_24h")) { ttlMinutes = 1440 }
-                    } label: {
-                        Text(selectedTtlLabel)
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.medium)
-                            .foregroundStyle(palette.inkPrimary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .accessibilityLabel(store.l("tempmail.expires"))
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(palette.surfaceCard)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                )
-
-                TempMailAutoCopyToggle(
-                    isEnabled: $autoCopyOnCreate,
-                    localeCode: store.effectiveLocaleCode
-                ) { nextValue in
-                    preferencesStore?.autoCopyOnCreate = nextValue
-                }
-
-                Spacer(minLength: 4)
-
-                Button {
-                    Task { await createAlias() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if isCreating {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.72)
-                                .frame(width: 12, height: 12)
-                            Text(store.l("tempmail.creating"))
-                        } else {
-                            Image(systemName: "plus")
-                                .font(.system(size: 10.5, weight: .bold))
-                            Text(store.l("tempmail.generate"))
-                        }
-                    }
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkOnAccent)
-                    .padding(.horizontal, PlumeMetrics.space3)
-                    .padding(.vertical, 6)
-                    .background(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                            .fill(palette.accentPrimary)
-                    )
-                }
-                .buttonStyle(PlumePressButtonStyle())
-                .fixedSize()
-                .disabled(isCreating)
-                .opacity(isCreating ? 0.72 : 1)
-            }
-
-            if let copiedCreatedAddress {
-                TempMailCopiedConfirmationPill(
-                    address: copiedCreatedAddress,
-                    localeCode: store.effectiveLocaleCode
-                )
-                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-            }
-        }
-        .padding(PlumeMetrics.space3)
-        .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
-    }
-
-    private var selectedTtlLabel: String {
-        switch ttlMinutes {
-        case 15: store.l("tempmail.ttl_15m")
-        case 1440: store.l("tempmail.ttl_24h")
-        default: store.l("tempmail.ttl_1h")
-        }
+        TempAliasCreationBar(
+            note: $note,
+            ttlMinutes: $ttlMinutes,
+            autoCopyOnCreate: $autoCopyOnCreate,
+            isCreating: isCreating,
+            copiedAddress: copiedCreatedAddress,
+            localeCode: store.effectiveLocaleCode,
+            notePlaceholder: store.l("tempmail.note_placeholder"),
+            expiresLabel: store.l("tempmail.expires"),
+            ttl15Label: store.l("tempmail.ttl_15m"),
+            ttl1hLabel: store.l("tempmail.ttl_1h"),
+            ttl24hLabel: store.l("tempmail.ttl_24h"),
+            generateLabel: store.l("tempmail.generate"),
+            creatingLabel: store.l("tempmail.creating"),
+            onAutoCopyChanged: { preferencesStore?.autoCopyOnCreate = $0 },
+            onCreate: { Task { await createAlias() } }
+        )
     }
 
     private func syncPreferencesStore() {

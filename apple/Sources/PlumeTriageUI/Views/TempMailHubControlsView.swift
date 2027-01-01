@@ -114,7 +114,12 @@ struct TempMailAutoCopyToggle: View {
         .fixedSize(horizontal: true, vertical: false)
         .help(TempMailHubL10n.string("tempmail.hub.auto_copy.help", localeCode: localeCode))
         .accessibilityLabel(TempMailHubL10n.string("tempmail.hub.auto_copy.toggle", localeCode: localeCode))
-        .accessibilityValue(isEnabled ? "On" : "Off")
+        .accessibilityValue(
+            TempMailHubL10n.string(
+                isEnabled ? "tempmail.hub.auto_copy.enabled" : "tempmail.hub.auto_copy.disabled",
+                localeCode: localeCode
+            )
+        )
     }
 }
 

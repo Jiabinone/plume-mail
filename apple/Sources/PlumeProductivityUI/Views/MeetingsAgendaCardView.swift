@@ -58,6 +58,7 @@ struct MeetingsAgendaCardView: View {
                 .foregroundStyle(palette.inkTertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .frame(maxWidth: CGFloat(MeetingsAgendaCardPresentation.accountLabelMaxWidth), alignment: .trailing)
                 .layoutPriority(1)
                 .padding(.top, 2)
                 .help(accountLabel)

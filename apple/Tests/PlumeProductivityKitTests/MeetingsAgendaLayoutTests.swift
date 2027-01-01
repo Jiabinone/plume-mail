@@ -157,3 +157,9 @@ import Testing
     #expect(defaultSummary.showHiddenLabel == "Show Hidden")
     #expect(defaultSummary.hasActiveFilters == false)
 }
+
+@Test func cardHeaderAccountLabelCapsWidthToProtectWrappingBadges() {
+    #expect(MeetingsAgendaCardPresentation.accountLabelMaxWidth == 180)
+    #expect(MeetingsAgendaCardPresentation.accountLabelMaxWidth >= 120)
+    #expect(MeetingsAgendaCardPresentation.accountLabelMaxWidth <= 220)
+}

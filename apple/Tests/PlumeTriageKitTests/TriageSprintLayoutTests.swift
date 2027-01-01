@@ -80,3 +80,22 @@ import Testing
     let fromEnvFalse = PlumeLaunchOptions.parse(arguments: ["PlumeApp"], environment: ["PLUME_OPEN_TRIAGE_SPRINT": "0"])
     #expect(fromEnvFalse.openTriageSprint == false)
 }
+
+@Test func triageSprintSnoozeActionAndPresetsSupportSharedPopoverShortcuts() {
+    for locale in ["en", "zh-Hans"] {
+        let model = TriageSprintActionBarModel.descriptors(isStarred: false, canUndo: false, localeCode: locale)
+        let snooze = model.primary.first { $0.kind == .snooze }
+        #expect(snooze != nil)
+        #expect(snooze?.keycap == "H")
+        #expect(snooze?.isEnabled == true)
+        #expect(snooze?.tier == .primaryTriage)
+
+        let presets = TriageSprintSnoozePreset.allCases
+        #expect(!presets.isEmpty)
+        #expect(presets.count <= 9)
+        for preset in presets {
+            let title = preset.localizedTitle(localeCode: locale).trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(!title.isEmpty)
+        }
+    }
+}

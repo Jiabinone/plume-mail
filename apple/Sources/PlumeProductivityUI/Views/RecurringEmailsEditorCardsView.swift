@@ -13,6 +13,11 @@ struct RecurringComposeCardView: View {
 
     @Environment(\.plumePalette) private var palette
 
+    private var selectedAccountTooltip: String {
+        guard let account = accounts.first(where: { $0.id == draft.accountId }) else { return "" }
+        return "\(account.displayName) (\(account.email.address))"
+    }
+
     var body: some View {
         SettingsSectionCard(title: l("rec.section.compose")) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
@@ -28,11 +33,15 @@ struct RecurringComposeCardView: View {
                         fieldLabel(l("rec.field.account"))
                         Picker("", selection: $draft.accountId) {
                             ForEach(accounts) { account in
-                                Text("\(account.displayName) (\(account.email.address))").tag(account.id)
+                                Text("\(account.displayName) (\(account.email.address))")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .tag(account.id)
                             }
                         }
                         .labelsHidden()
                         .frame(minWidth: 195, idealWidth: 220, maxWidth: 245)
+                        .help(selectedAccountTooltip)
                     }
                 }
 

@@ -522,6 +522,10 @@ package struct TriageSprintSheetView: View {
                 return nil
             }
             if showSnoozePicker {
+                if session.isComplete || session.queue.isEmpty {
+                    showSnoozePicker = false
+                    return event
+                }
                 if let ch = event.charactersIgnoringModifiers, let idx = Int(ch), (1...TriageSprintSnoozePreset.allCases.count).contains(idx) {
                     showSnoozePicker = false
                     Task { await performSnooze(preset: TriageSprintSnoozePreset.allCases[idx - 1]) }

@@ -55,17 +55,20 @@ package struct TriageSprintActionBarView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 ForEach(descriptors) { descriptor in
-                    actionButton(for: descriptor, attachSnoozePopover: descriptor.kind == .snooze)
+                    actionButton(for: descriptor)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .center)
 
             PlumeFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                 ForEach(descriptors) { descriptor in
-                    actionButton(for: descriptor, attachSnoozePopover: false)
+                    actionButton(for: descriptor)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .popover(isPresented: $showSnoozePicker, arrowEdge: .top) {
+            snoozePopoverContent
         }
     }
 
@@ -73,7 +76,7 @@ package struct TriageSprintActionBarView: View {
         HStack(spacing: PlumeMetrics.space2) {
             HStack(spacing: 8) {
                 ForEach(descriptors) { descriptor in
-                    actionButton(for: descriptor, attachSnoozePopover: false)
+                    actionButton(for: descriptor)
                 }
             }
             .accessibilityElement(children: .contain)
@@ -92,14 +95,10 @@ package struct TriageSprintActionBarView: View {
         }
     }
 
-    @ViewBuilder
-    private func actionButton(
-        for descriptor: TriageSprintActionDescriptor,
-        attachSnoozePopover: Bool
-    ) -> some View {
+    private func actionButton(for descriptor: TriageSprintActionDescriptor) -> some View {
         let tint = tintColor(for: descriptor.kind)
         let isEnabled = descriptor.isEnabled
-        let baseButton = Button {
+        return Button {
             onAction(descriptor.kind)
         } label: {
             HStack(spacing: 5) {
@@ -135,14 +134,6 @@ package struct TriageSprintActionBarView: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .disabled(!isEnabled)
-
-        if attachSnoozePopover {
-            baseButton.popover(isPresented: $showSnoozePicker, arrowEdge: .top) {
-                snoozePopoverContent
-            }
-        } else {
-            baseButton
-        }
     }
 
     private func tintColor(for kind: TriageSprintActionKind) -> Color {

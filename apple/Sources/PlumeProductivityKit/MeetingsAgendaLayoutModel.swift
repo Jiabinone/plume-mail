@@ -116,6 +116,9 @@ public struct MeetingAgendaFilterStateSummary: Equatable, Sendable {
 /// Pure, SwiftUI-free presentation model for a `MeetingAgendaItem` card.
 public struct MeetingsAgendaCardPresentation: Equatable, Sendable {
     private static let singleConflictTitleCharLimit = 36
+    /// Maximum width for the top-right account label so long display names/emails
+    /// truncate cleanly without squeezing the wrapping header badge flow strip.
+    public static let accountLabelMaxWidth: Double = 180
 
     public let badges: [MeetingAgendaBadgeDescriptor]
     public let metadataItems: [MeetingAgendaMetadataDescriptor]

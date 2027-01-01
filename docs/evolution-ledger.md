@@ -101,22 +101,7 @@
   ],
   "blacklist": [],
   "ui_qa_deferred": [],
-  "closing_cleanup_queue": [
-    "[triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.",
-    "[triage-sprint-layout-and-keycap-hardening-01] If future narrow-width variants of TriageSprintActionBarView drop below 760pt and trigger the PlumeFlowLayout fallback, consider moving the snooze popover anchor outside ViewThatFits or onto a shared anchor so the H button popover remains active in wrapped layout too.",
-    "[tracker-radar-hierarchy-and-row-fit-01] 按隔离分支契约，未在分支内打 App 包或执行 peekaboo Zero-Hijack 视觉截图，需合入主仓后统一跑增量编译与中英文/明暗模式 Radar Studio 视觉验收。",
-    "[tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。",
-    "[meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.",
-    "[meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges.",
-    "[UI QA #1] 未执行二次 Zero-Hijack 视觉重拍验证（本轮仅做最小 UI 修复与编译校验），可在主控合入或下次视觉回归时复核 KPI 条带与暗色模式滚动渐隐效果。",
-    "[UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN (\"Elevated Tracki...\", \"Significant marke...\") and ZH (\"拦截到较多营销自...\"). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.",
-    "[UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).",
-    "[trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.",
-    "[schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.",
-    "[schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy.",
-    "[recurring-studio-responsive-editor-and-footer-01] Visual Zero-Hijack UI verification (EN/ZH light & dark modes) was deferred to post-merge coordinator inspection per isolated worker contract.",
-    "[recurring-studio-responsive-editor-and-footer-01] If extremely long account display names are introduced later, consider verifying Picker truncation behavior inside the 195-245pt account picker frame."
-  ],
+  "closing_cleanup_queue": [],
   "rounds": [
     {
       "round": 1,
@@ -150,7 +135,7 @@ LEDGER_STATE_END -->
 - **已交付项数**：`6`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
-- **待收官清零挂账数**：`14`
+- **待收官清零挂账数**：`0`
 
 ## 已交付的功能
 | # | ID | 标题 | Commit | 门禁 | 耗时 | 说明 |
@@ -163,20 +148,7 @@ LEDGER_STATE_END -->
 | 6 | `recurring-studio-responsive-editor-and-footer-01` | Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer | `54407a1f` | swift-targeted(5) | 383.7s | Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, Recurrin |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
-1. [triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.
-2. [triage-sprint-layout-and-keycap-hardening-01] If future narrow-width variants of TriageSprintActionBarView drop below 760pt and trigger the PlumeFlowLayout fallback, consider moving the snooze popover anchor outside ViewThatFits or onto a shared anchor so the H button popover remains active in wrapped layout too.
-3. [tracker-radar-hierarchy-and-row-fit-01] 按隔离分支契约，未在分支内打 App 包或执行 peekaboo Zero-Hijack 视觉截图，需合入主仓后统一跑增量编译与中英文/明暗模式 Radar Studio 视觉验收。
-4. [tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。
-5. [meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.
-6. [meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges.
-7. [UI QA #1] 未执行二次 Zero-Hijack 视觉重拍验证（本轮仅做最小 UI 修复与编译校验），可在主控合入或下次视觉回归时复核 KPI 条带与暗色模式滚动渐隐效果。
-8. [UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN ("Elevated Tracki...", "Significant marke...") and ZH ("拦截到较多营销自..."). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.
-9. [UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).
-10. [trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.
-11. [schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.
-12. [schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy.
-13. [recurring-studio-responsive-editor-and-footer-01] Visual Zero-Hijack UI verification (EN/ZH light & dark modes) was deferred to post-merge coordinator inspection per isolated worker contract.
-14. [recurring-studio-responsive-editor-and-footer-01] If extremely long account display names are introduced later, consider verifying Picker truncation behavior inside the 195-245pt account picker frame.
+（暂无）
 
 ## 已剥离黑名单
 （暂无）

@@ -107,70 +107,78 @@ extension MessageListView {
             let showSearchScope = !store.searchText.isEmpty
             let showTrailingBatchAction = showArchiveAllPromos || showMarkAllRead || showEmptyTrash || showSearchScope
 
-            HStack(spacing: 6) {
-                unreadFilterPill
-
-                quickFilterMenuButton
-
-                inboxInsightsButton
-
-                actionItemsHubButton
-
-                QuickActionMacrosToolbarButton(store: store)
-
-                Spacer(minLength: PlumeMetrics.space1)
-
-                if showSearchScope {
-                    searchScopePill
-                }
-
-                if showArchiveAllPromos {
-                    archiveAllNoisePill
-                }
-
-                if showMarkAllRead {
-                    markAllReadPill
-                }
-
-                if showEmptyTrash {
-                    Button(role: .destructive) {
-                        store.showEmptyTrashConfirm = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5, weight: .medium))
-                            Text(store.l("action.empty_trash"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(palette.accentDanger)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(palette.accentDangerSoft))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                palette.accentDanger.opacity(palette.isDark ? 0.34 : 0.24),
-                                lineWidth: 1
-                            )
-                        )
+            if showTrailingBatchAction {
+                PlumeFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    filterTools
+                    if showSearchScope {
+                        searchScopePill
                     }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .fixedSize(horizontal: true, vertical: false)
-                }
 
-                if !showTrailingBatchAction {
-                    Text(store.lf("list.item_count", Int64(visibleItemCount)))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkTertiary)
-                        .lineLimit(1)
+                    if showArchiveAllPromos {
+                        archiveAllNoisePill
+                    }
+
+                    if showMarkAllRead {
+                        markAllReadPill
+                    }
+
+                    if showEmptyTrash {
+                        Button(role: .destructive) {
+                            store.showEmptyTrashConfirm = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                Text(store.l("action.empty_trash"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(.medium)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentDanger)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(palette.accentDangerSoft))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    palette.accentDanger.opacity(palette.isDark ? 0.34 : 0.24),
+                                    lineWidth: 1
+                                )
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
                         .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            } else {
+                // 常规浏览时让计数靠右。窄列只保留数字，完整说明留给悬停和读屏。
+                HStack(spacing: PlumeMetrics.space1) {
+                    filterTools
+                    Spacer(minLength: 0)
+                    let count = visibleItemCount
+                    let fullCount = store.lf("list.item_count", Int64(count))
+                    ViewThatFits(in: .horizontal) {
+                        Text(fullCount).fixedSize()
+                        Text(String(count)).monospacedDigit().fixedSize()
+                    }
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkSecondary)
+                    .help(fullCount)
+                    .accessibilityLabel(fullCount)
                 }
             }
         }
         .padding(.horizontal, PlumeMetrics.space3)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, PlumeMetrics.space2)
+    }
+
+    @ViewBuilder
+    private var filterTools: some View {
+        unreadFilterPill
+        quickFilterMenuButton
+        inboxInsightsButton
+        actionItemsHubButton
+        QuickActionMacrosToolbarButton(store: store)
     }
 
     private func splitTabAccentColor(for filter: InboxTriageFilter) -> Color {
@@ -185,6 +193,26 @@ extension MessageListView {
     }
 
     private var inboxTriageFilterBar: some View {
+        ViewThatFits(in: .horizontal) {
+            triageTabs(includeOtherCounts: true)
+            triageTabs(includeOtherCounts: false)
+        }
+        .padding(2.5)
+        .background(Capsule().fill(palette.surfaceSubtle))
+        .overlay(
+            Capsule().strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
+        .animation(
+            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+            value: store.inboxTriageFilter
+        )
+    }
+
+    // 数字挤压分类入口时，保留当前分类的数量，其余数量可通过提示查看。
+    private func triageTabs(includeOtherCounts: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(InboxTriageFilter.allCases) { filter in
                 let isActive = store.inboxTriageFilter == filter
@@ -214,7 +242,7 @@ extension MessageListView {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
 
-                        if count > 0 && filter != .all {
+                        if count > 0 && filter != .all && (isActive || includeOtherCounts) {
                             Text(count > 99 ? "99+" : "\(count)")
                                 .font(.system(size: isActive ? 9.5 : 9, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
@@ -271,20 +299,10 @@ extension MessageListView {
                     )
                 )
                 .accessibilityLabel(title)
+                .accessibilityValue(String(count))
+                .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
-        .padding(2.5)
-        .background(Capsule().fill(palette.surfaceSubtle))
-        .overlay(
-            Capsule().strokeBorder(
-                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
-                lineWidth: 1
-            )
-        )
-        .animation(
-            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
-            value: store.inboxTriageFilter
-        )
     }
 
     private var markAllReadPill: some View {

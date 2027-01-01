@@ -25,6 +25,16 @@ struct ReplyQueueReveal {
     enum Scope: Equatable {
         case needsReply(NeedsReplySlaBucket, NeedsReplySlaSort)
         case urgency(SidebarSelection)
+        case mailbox(SidebarSelection)
+
+        static func ordinaryMailbox(_ selection: SidebarSelection) -> Self? {
+            switch selection {
+            case .smart(.unifiedInbox), .smart(.starred), .smart(.archive), .smart(.trash), .folder, .label:
+                .mailbox(selection)
+            default:
+                nil
+            }
+        }
     }
 
     struct Snapshot: Equatable {

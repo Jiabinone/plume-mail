@@ -245,7 +245,7 @@ struct MessageListView: View {
             }
 
             ZStack(alignment: .bottom) {
-                contentBody(rows: rows, sections: sections)
+                contentBody(rows: rows, sections: sections, displayedIds: order.ids)
 
                 VStack(spacing: PlumeMetrics.space2) {
                     if let undoEntry = store.activeTriageUndoEntry {
@@ -429,27 +429,30 @@ struct MessageListView: View {
 
     private func messageListWithSelectionReveal(
         _ rows: [MessageSummary],
-        sections: [MessageDateSection<MessageSummary>]?
+        sections: [MessageDateSection<MessageSummary>]?,
+        displayedIds: [String]
     ) -> some View {
-        let scope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
+        let mailbox = store.selection
+        let queueScope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
             .needsReply(needsReplyFilter, needsReplySort)
         } else if usesUrgencyFlatList {
             .urgency(store.selection)
         } else {
             nil
         }
+        let scope = queueScope ?? ReplyQueueReveal.Scope.ordinaryMailbox(mailbox)
         let snapshot = ReplyQueueReveal.Snapshot(
             scope: scope,
             selectedMessageId: scope == nil ? nil : store.selectedMessageId,
             selectedMessageIds: scope == nil ? [] : store.selectedMessageIds,
-            displayedIds: rows.lazy.map(\.id),
+            displayedIds: displayedIds,
             isLoading: scope != nil && store.isLoadingMessages
         )
 
         return ScrollViewReader { proxy in
             messageList(rows, sections: sections)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                    guard scope != nil, let id = replyQueueReveal.resizeTarget(
+                    guard queueScope != nil, let id = replyQueueReveal.resizeTarget(
                         selectedId: snapshot.selectedId, from: old, to: new
                     ) else { return }
                     Task { @MainActor in
@@ -460,9 +463,15 @@ struct MessageListView: View {
                 }
                 .task(id: snapshot) {
                     await Task.yield()
-                    guard !Task.isCancelled, let id = replyQueueReveal.target(for: snapshot) else { return }
+                    guard !Task.isCancelled, store.selection == mailbox else { return }
+                    if let id = snapshot.selectedId {
+                        guard store.selectedMessageId == id, store.selectedMessageIds == [id] else { return }
+                    }
+                    guard let id = replyQueueReveal.target(for: snapshot) else { return }
                     // 省略锚点时，只滚动到足以让选中行完整可见的位置。
-                    proxy.scrollTo(id)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { proxy.scrollTo(id) }
                 }
         }
     }
@@ -470,7 +479,8 @@ struct MessageListView: View {
     @ViewBuilder
     private func contentBody(
         rows: [MessageSummary],
-        sections: [MessageDateSection<MessageSummary>]?
+        sections: [MessageDateSection<MessageSummary>]?,
+        displayedIds: [String]
     ) -> some View {
         if case .smart(.scheduled) = store.selection {
             scheduledOutboxList
@@ -482,7 +492,7 @@ struct MessageListView: View {
             if rows.isEmpty {
                 contextualEmptyStateView
             } else {
-                messageListWithSelectionReveal(rows, sections: sections)
+                messageListWithSelectionReveal(rows, sections: sections, displayedIds: displayedIds)
             }
         }
     }

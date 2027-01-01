@@ -121,24 +121,12 @@ package struct SpotlightSettingsSectionView: View {
 
             SettingsRowDivider()
 
-            HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(l("spotlight.toggle.privacy_mode"))
-                        .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkPrimary)
-                    Text(l("spotlight.toggle.privacy_hint"))
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: PlumeMetrics.space3)
-                Toggle("", isOn: privacyBinding)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-            .disabled(!spotlight.preferences.isEnabled || spotlight.isIndexing)
-            .opacity(spotlight.preferences.isEnabled ? 1 : 0.48)
+            SpotlightPrivacySettingsRow(
+                localeCode: localeCode,
+                isOn: privacyBinding,
+                isSpotlightEnabled: spotlight.preferences.isEnabled,
+                isIndexing: spotlight.isIndexing
+            )
 
             SettingsRowDivider()
 
@@ -305,5 +293,47 @@ package struct SpotlightSettingsSectionView: View {
             guard !Task.isCancelled else { return }
             actionFeedback = nil
         }
+    }
+}
+
+package struct SpotlightPrivacySettingsRow: View {
+    let localeCode: String
+    @Binding var isOn: Bool
+    let isSpotlightEnabled: Bool
+    let isIndexing: Bool
+
+    @Environment(\.plumePalette) private var palette
+
+    package init(localeCode: String, isOn: Binding<Bool>, isSpotlightEnabled: Bool, isIndexing: Bool) {
+        self.localeCode = localeCode
+        self._isOn = isOn
+        self.isSpotlightEnabled = isSpotlightEnabled
+        self.isIndexing = isIndexing
+    }
+
+    package var body: some View {
+        let title = SpotlightIndexingL10n.string("spotlight.toggle.privacy_mode", localeCode: localeCode)
+        let hint = SpotlightIndexingL10n.string("spotlight.toggle.privacy_hint", localeCode: localeCode)
+        HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkPrimary)
+                Text(hint)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: PlumeMetrics.space3)
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: title))
+                .accessibilityHint(Text(verbatim: hint))
+        }
+        .disabled(!isSpotlightEnabled || isIndexing)
+        .opacity(isSpotlightEnabled ? 1 : 0.48)
     }
 }

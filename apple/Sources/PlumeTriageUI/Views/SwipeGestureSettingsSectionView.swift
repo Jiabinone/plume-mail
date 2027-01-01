@@ -106,20 +106,25 @@ package struct SwipeGestureSettingsSectionView: View {
             SettingsRowDivider()
 
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                let title = l("swipe.full_swipe.toggle")
+                let hint = l("swipe.full_swipe.hint")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(l("swipe.full_swipe.toggle"))
+                    Text(title)
                         .plumeFont(PlumeTypography.callout)
                         .foregroundStyle(palette.inkPrimary)
-                    Text(l("swipe.full_swipe.hint"))
+                    Text(hint)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityHidden(true)
                 Spacer(minLength: PlumeMetrics.space3)
                 Toggle("", isOn: allowsFullSwipeBinding)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
+                    .accessibilityLabel(Text(verbatim: title))
+                    .accessibilityHint(Text(verbatim: hint))
             }
         }
         .onAppear {

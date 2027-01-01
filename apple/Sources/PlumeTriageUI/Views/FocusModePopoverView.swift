@@ -143,52 +143,64 @@ package struct FocusQuietScheduleControls: View {
         SettingsRowDivider()
 
         HStack(spacing: PlumeMetrics.space2) {
+            let title = l("focus.breakthrough.vip")
             Image(systemName: "crown.fill")
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.accentStar)
                 .frame(width: 16)
-            Text(l("focus.breakthrough.vip"))
+                .accessibilityHidden(true)
+            Text(title)
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
+                .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space2)
             Toggle("", isOn: vipBinding)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: title))
         }
 
         SettingsRowDivider()
 
         HStack(spacing: PlumeMetrics.space2) {
+            let title = l("focus.breakthrough.otp")
             Image(systemName: "key.fill")
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.accentOtp)
                 .frame(width: 16)
-            Text(l("focus.breakthrough.otp"))
+                .accessibilityHidden(true)
+            Text(title)
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
+                .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space2)
             Toggle("", isOn: otpBinding)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: title))
         }
 
         SettingsRowDivider()
 
         HStack(spacing: PlumeMetrics.space2) {
+            let title = l("focus.badges.hide_unread")
             Image(systemName: "app.badge.checkmark")
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.accentPrimary)
                 .frame(width: 16)
-            Text(l("focus.badges.hide_unread"))
+                .accessibilityHidden(true)
+            Text(title)
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
+                .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space2)
             Toggle("", isOn: hideUnreadBadgesBinding)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: title))
         }
     }
 
@@ -309,15 +321,18 @@ package struct FocusQuietScheduleControls: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(iconColor)
                 .frame(width: 14)
+                .accessibilityHidden(true)
             Text(title)
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
                 .lineLimit(1)
+                .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space2)
             Toggle("", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .accessibilityLabel(Text(verbatim: title))
         }
     }
 }

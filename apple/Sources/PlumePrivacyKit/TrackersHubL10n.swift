@@ -32,6 +32,8 @@ public enum TrackersHubL10n: Sendable {
         "trackers.search.clear": "Clear search",
         "trackers.toggle.show_hidden": "Show Hidden (%lld)",
         "trackers.toggle.show_hidden_none": "Show Hidden",
+        "trackers.controls.clear_filters": "Clear Filters",
+        "trackers.controls.active_filters": "%lld active",
 
         "trackers.action.copy": "Copy",
         "trackers.action.copied": "Copied",
@@ -86,6 +88,8 @@ public enum TrackersHubL10n: Sendable {
         "trackers.search.clear": "清除搜索",
         "trackers.toggle.show_hidden": "显示已隐藏 (%lld)",
         "trackers.toggle.show_hidden_none": "显示已隐藏",
+        "trackers.controls.clear_filters": "重置条件",
+        "trackers.controls.active_filters": "%lld 项筛选",
 
         "trackers.action.copy": "复制",
         "trackers.action.copied": "已复制",

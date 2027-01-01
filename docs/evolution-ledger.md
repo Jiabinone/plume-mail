@@ -680,7 +680,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "draft-reader-recipients-01",
@@ -722,47 +722,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "draft-reader-recipients-01",
-      "slug": "draft-reader-recipients",
-      "title": "草稿阅读区明确收件人和缺失信息",
-      "commit_sha": "7878f92f1ce68b7df6d272035e2e55e4284578c1",
-      "gate": "swift-targeted(1)",
-      "duration": "1057.5s",
-      "touches_ui": true,
-      "summary": "草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。",
-      "ui_qa_views": [
-        "--view drafts"
-      ]
-    },
-    {
-      "id": "otp-filter-context-01",
-      "slug": "otp-filter-context",
-      "title": "验证码筛选后只显示当前范围内的邮件",
-      "commit_sha": "afa0eb48be8c50cccd8b6f8f5b92e913d29e8adf",
-      "gate": "swift-targeted(1)",
-      "duration": "1046.6s",
-      "touches_ui": true,
-      "summary": "切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。",
-      "ui_qa_views": [
-        "--view otp"
-      ]
-    },
-    {
-      "id": "shortcut-chord-guide-01",
-      "slug": "shortcut-chord-guide",
-      "title": "快捷键面板可查双键跳转的第二个键",
-      "commit_sha": "46e2b133495ec9a86c607800d36ed223b8f4958e",
-      "gate": "swift-targeted(1)",
-      "duration": "450.8s",
-      "touches_ui": true,
-      "summary": "面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。",
-      "ui_qa_views": [
-        "--open-shortcuts"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

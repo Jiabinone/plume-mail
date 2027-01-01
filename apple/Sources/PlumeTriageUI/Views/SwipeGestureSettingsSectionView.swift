@@ -142,7 +142,7 @@ package struct SwipeGestureSettingsSectionView: View {
         label: String,
         selection: Binding<SwipeTriageAction>
     ) -> some View {
-        SettingsControlRow(label: label) {
+        SettingsControlRow(label: label, controlHasLabel: true) {
             Picker(label, selection: selection) {
                 ForEach(SwipeTriageAction.allCases) { action in
                     Label(

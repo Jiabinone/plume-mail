@@ -1,4 +1,5 @@
-import Foundation
+import SwiftUI
+@testable import PlumeTriageUI
 import PlumeTriageKit
 import Testing
 
@@ -28,29 +29,14 @@ struct GestureTimePickerLabelTests {
         #expect(FocusModeConfig.formatMinute(1439) == "23:59")
     }
 
-    @Test func menusUseNativeTitlesAndKeepTheirSelectionTags() throws {
-        let views = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/PlumeTriageUI/Views")
-        let swipe = try String(
-            contentsOf: views.appendingPathComponent("SwipeGestureSettingsSectionView.swift"),
-            encoding: .utf8
-        )
-        let focus = try String(
-            contentsOf: views.appendingPathComponent("FocusModePopoverView.swift"),
-            encoding: .utf8
-        )
-
-        // 无窗口测试核对原生菜单接线，实际辅助功能树由演示窗口验收。
-        #expect(swipe.contains("Picker(label, selection: selection)"))
-        #expect(swipe.contains(".tag(action)"))
-        #expect(focus.contains("Picker(title, selection: $minute)"))
-        #expect(focus.contains(".tag(m)"))
-        let start = #"FocusQuietTimePicker(title: l("focus.quiet.start"), minute: startMinuteBinding"#
-        let end = #"FocusQuietTimePicker(title: l("focus.quiet.end"), minute: endMinuteBinding"#
-        #expect(focus.components(separatedBy: start).count == 3)
-        #expect(focus.components(separatedBy: end).count == 3)
+    @MainActor @Test(arguments: [0, 1, 487, 1_320, 1_439])
+    func nativeMenuKeepsMinuteEvenBetweenHalfHours(minute: Int) {
+        let control = FocusQuietTimePicker(title: "From", minute: .constant(minute))
+        let options = control.options
+        #expect(options.contains(minute))
+        #expect(options == Array(Set(options)).sorted())
+        #expect(options.count == (minute.isMultiple(of: 30) ? 48 : 49))
+        #expect(options.first == 0)
+        #expect(options.last == max(1_410, minute))
     }
 }

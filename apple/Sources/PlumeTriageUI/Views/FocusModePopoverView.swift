@@ -11,7 +11,7 @@ struct FocusQuietTimePicker: View {
 
     @Environment(\.plumePalette) private var palette
 
-    private var options: [Int] {
+    var options: [Int] {
         var values = stride(from: 0, to: 1440, by: 30).map { $0 }
         let clamped = FocusModeConfig.clampedMinute(minute)
         if !values.contains(clamped) {
@@ -126,7 +126,7 @@ package struct FocusQuietScheduleControls: View {
 
         if controller.config.quietHoursEnabled {
             SettingsRowDivider()
-            SettingsControlRow(label: "\(l("focus.quiet.start")) / \(l("focus.quiet.end"))") {
+            SettingsControlRow(label: "\(l("focus.quiet.start")) / \(l("focus.quiet.end"))", controlHasLabel: true) {
                 HStack(spacing: PlumeMetrics.space2) {
                     FocusQuietTimePicker(title: l("focus.quiet.start"), minute: startMinuteBinding, width: 88)
                     Text("–")

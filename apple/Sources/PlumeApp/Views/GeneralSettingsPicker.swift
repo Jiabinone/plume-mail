@@ -28,17 +28,8 @@ struct GeneralSettingsPicker<Selection: Hashable, Options: View>: View {
     let width: CGFloat
     @ViewBuilder let options: () -> Options
 
-    @Environment(\.plumePalette) private var palette
-
     var body: some View {
-        HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-            Text(verbatim: title)
-                .plumeFont(PlumeTypography.callout)
-                .foregroundStyle(palette.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
-            Spacer(minLength: PlumeMetrics.space3)
-
+        SettingsControlRow(label: title, controlHasLabel: true) {
             // 原生 Picker 将标题同时传给菜单和分段组，隐藏重复的可见标签即可。
             let picker = Picker(title, selection: selection, content: options).labelsHidden()
             switch style {

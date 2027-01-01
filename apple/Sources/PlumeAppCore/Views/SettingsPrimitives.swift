@@ -94,12 +94,14 @@ package struct SettingsRowDivider: View {
 
 package struct SettingsControlRow<Control: View>: View {
     package let label: String
+    private let controlHasLabel: Bool
     @ViewBuilder package var control: () -> Control
 
     @Environment(\.plumePalette) private var palette
 
-    package init(label: String, @ViewBuilder control: @escaping () -> Control) {
+    package init(label: String, controlHasLabel: Bool = false, @ViewBuilder control: @escaping () -> Control) {
         self.label = label
+        self.controlHasLabel = controlHasLabel
         self.control = control
     }
 
@@ -109,6 +111,8 @@ package struct SettingsControlRow<Control: View>: View {
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                // 控件已有原生标题时，只保留屏幕上的文字，避免逐项读屏重复报名称。
+                .accessibilityHidden(controlHasLabel)
             Spacer(minLength: PlumeMetrics.space3)
             control()
         }

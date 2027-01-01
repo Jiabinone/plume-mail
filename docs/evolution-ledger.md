@@ -444,7 +444,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "subscription-visible-selection-01",
@@ -486,47 +486,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "subscription-visible-selection-01",
-      "slug": "subscription-visible-selection",
-      "title": "让订阅详情始终对应可见的发件人",
-      "commit_sha": "2d4abd158c33cd77ca68cc5115f5e86112ab6614",
-      "gate": "swift-targeted(1)",
-      "duration": "651.2s",
-      "touches_ui": true,
-      "summary": "同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    },
-    {
-      "id": "attachment-extract-layout-01",
-      "slug": "attachment-extract-layout",
-      "title": "窄窗完整展示附件提取结果和操作",
-      "commit_sha": "d62df98c01387a927c621070ca8f68a5e034832c",
-      "gate": "swift-targeted(1)",
-      "duration": "503.4s",
-      "touches_ui": true,
-      "summary": "提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    },
-    {
-      "id": "rules-settings-priority-01",
-      "slug": "rules-settings-priority",
-      "title": "规则设置首屏优先显示已保存规则",
-      "commit_sha": "ae20711c1255078066ed02c786be75c7b2db9a32",
-      "gate": "swift-targeted(1)",
-      "duration": "488.0s",
-      "touches_ui": true,
-      "summary": "已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。",
-      "ui_qa_views": [
-        "--open-settings rules"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

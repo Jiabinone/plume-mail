@@ -882,6 +882,22 @@
         "--view unified_inbox",
         "--select-subject-contains \"Unusual PayPal\""
       ]
+    },
+    {
+      "id": "reader-compact-toolbar-01",
+      "slug": "reader-compact-toolbar",
+      "title": "窄窗默认给正文多留一行空间",
+      "commit_sha": "e675363a9ce20dc7bb6f286f503505d6c6fbff44",
+      "gate": "swift-targeted(1)",
+      "duration": "531.7s",
+      "touches_ui": true,
+      "summary": "窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view drafts",
+        "--open-ai",
+        "--open-translation"
+      ]
     }
   ],
   "blacklist": [],
@@ -1058,7 +1074,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "otp-live-groups-01",
@@ -1085,6 +1101,22 @@
       "ui_qa_views": [
         "--view unified_inbox",
         "--select-subject-contains \"Unusual PayPal\""
+      ]
+    },
+    {
+      "id": "reader-compact-toolbar-01",
+      "slug": "reader-compact-toolbar",
+      "title": "窄窗默认给正文多留一行空间",
+      "commit_sha": "e675363a9ce20dc7bb6f286f503505d6c6fbff44",
+      "gate": "swift-targeted(1)",
+      "duration": "531.7s",
+      "touches_ui": true,
+      "summary": "窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view drafts",
+        "--open-ai",
+        "--open-translation"
       ]
     }
   ],
@@ -1115,6 +1147,22 @@
         "--view unified_inbox",
         "--select-subject-contains \"Unusual PayPal\""
       ]
+    },
+    {
+      "id": "reader-compact-toolbar-01",
+      "slug": "reader-compact-toolbar",
+      "title": "窄窗默认给正文多留一行空间",
+      "commit_sha": "e675363a9ce20dc7bb6f286f503505d6c6fbff44",
+      "gate": "swift-targeted(1)",
+      "duration": "531.7s",
+      "touches_ui": true,
+      "summary": "窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view drafts",
+        "--open-ai",
+        "--open-translation"
+      ]
     }
   ]
 }
@@ -1125,7 +1173,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`21`
-- **已交付项数**：`65`
+- **已交付项数**：`66`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1198,6 +1246,7 @@ LEDGER_STATE_END -->
 | 63 | `sync-action-context-01` | 重试和丢弃操作可核对具体账号与邮件 | `92f0915c` | swift-targeted(1) | 547.1s | 账号同步和单项重试、丢弃的读屏名称带有账号和操作目标。长主题和账号补全悬停信息，去掉无主题时的内部编号，保持按钮可用条件。8 项测试通过。 |
 | 64 | `otp-live-groups-01` | 验证码跨过时间分界后列表和计数同步更新 | `a8063d4b` | swift-targeted(1) | 791.6s | 验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。 |
 | 65 | `reader-security-context-01` | 窄窗能完整看清邮件风险和认证结果 | `02342e88` | swift-targeted(1) | 486.2s | 窄窗允许安全标题、策略和 SPF、DKIM、DMARC 分行，读屏名称、值和悬停带实际风险与策略。没有风险信息时仅说明入口。双语和布局共 12 项测试通过。 |
+| 66 | `reader-compact-toolbar-01` | 窄窗默认给正文多留一行空间 | `e675363a` | swift-targeted(1) | 531.7s | 窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

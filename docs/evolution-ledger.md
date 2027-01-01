@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 16,
+  "last_completed_round": 17,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -829,56 +829,19 @@
       "visual_qa": "PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。",
       "delivered_total": 48,
       "at": "2027-01-01T20:03:44+08:00"
+    },
+    {
+      "round": 17,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0。6 张中英深浅色快照 3.324–3.440，核对标准设置 7 个开关，5 个专用开关另列。补充 ad8be10 后跟进列表实测 2→0→2，空废纸篓可返回收件箱。主仓 30 项回归通过，按键导航用例覆盖、未注入全局按键。",
+      "delivered_total": 51,
+      "at": "2027-01-01T20:20:24+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "settings-toggle-labels-01",
-      "slug": "settings-toggle-labels",
-      "title": "让设置开关读出名称和开关状态",
-      "commit_sha": "47e43ac1743fc37316f04208a08cf8d7c53c3422",
-      "gate": "swift-targeted(1)",
-      "duration": "836.8s",
-      "touches_ui": true,
-      "summary": "通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。",
-      "ui_qa_views": [
-        "--open-settings general",
-        "--open-settings privacy"
-      ]
-    },
-    {
-      "id": "keyboard-visible-order-01",
-      "slug": "keyboard-visible-order",
-      "title": "上一封和下一封按屏幕上的邮件顺序移动",
-      "commit_sha": "fa341d45208053a0290ccf049a0979ebfe494336",
-      "gate": "swift-targeted(1)",
-      "duration": "533.2s",
-      "touches_ui": true,
-      "summary": "导航和菜单共用画面实际显示的邮件顺序，保留普通置顶和边界行为，不进入被筛掉的邮件。三套定向测试共 13 项通过，含六类邮箱正反向移动、空分组和过期顺序。",
-      "ui_qa_views": [
-        "--view needs_reply",
-        "--view sent",
-        "--view otp"
-      ]
-    },
-    {
-      "id": "empty-mailbox-context-01",
-      "slug": "empty-mailbox-context",
-      "title": "空邮箱不再提示选择不存在的邮件",
-      "commit_sha": "6620ef90f68ecbff27eff25933189b2969df2d86",
-      "gate": "swift-targeted(1)",
-      "duration": "550.0s",
-      "touches_ui": true,
-      "summary": "将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。",
-      "ui_qa_views": [
-        "--view trash",
-        "--view scheduled",
-        "--view unified_inbox"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -887,7 +850,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`16`
+- **最近完成轮次**：`17`
 - **已交付项数**：`51`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -976,3 +939,4 @@ LEDGER_STATE_END -->
 | R14 | 3 | PASS: PASS/0。草稿 3.242/3.437、验证码较早分组 3.248/3.471、快捷键总览 3.398/3.385、双键详情 3.386/3.285。中英文 13 个目标与返回、3/2/5 封筛选及失效选择清空均实测。单人草稿直接显示地址，抄送及多人映射由测试覆盖。未发送或操作剪贴板。 | 42 | `2027-01-01T19:22:05+08:00` |
 | R15 | 3 | PASS: PASS/0。洞察双语 3.451/3.443，设置与跳转 3.377–3.401，筛选 3.303–3.476。实测 5 类邮箱保留可见选择、清除隐藏操作；修复筛选提示截断和英文单数。跳转至发信设置和回到顶部均有效。报表弹窗仅可截图，范围切换由测试覆盖。 | 45 | `2027-01-01T19:43:05+08:00` |
 | R16 | 3 | PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。 | 48 | `2027-01-01T20:03:44+08:00` |
+| R17 | 3 | PASS: PASS/0。6 张中英深浅色快照 3.324–3.440，核对标准设置 7 个开关，5 个专用开关另列。补充 ad8be10 后跟进列表实测 2→0→2，空废纸篓可返回收件箱。主仓 30 项回归通过，按键导航用例覆盖、未注入全局按键。 | 51 | `2027-01-01T20:20:24+08:00` |

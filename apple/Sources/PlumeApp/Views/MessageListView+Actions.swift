@@ -142,6 +142,10 @@ extension MessageListView {
             isInTrashOrArchive: msgInTrashOrArchive,
             isInTrash: msgInTrash,
             localeCode: store.effectiveLocaleCode,
+            isOutgoingView: MessageRowCorrespondent.isOutgoingView(
+                selection: store.selection,
+                folders: store.folders
+            ),
             onCopyOtp: { code in store.copyOtp(code) },
             onArchiveOrRestore: {
                 Task {

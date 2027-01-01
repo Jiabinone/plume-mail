@@ -758,6 +758,9 @@
 "detail.empty.subtitle" = "Calm, keyboard-first reading canvas";
 "detail.empty.shortcuts_title" = "Quick Shortcuts";
 "detail.recipients.more" = "+%lld more";
+"message_row.recipients.unavailable" = "Recipients unavailable";
+"message_row.recipients.none" = "No recipients yet";
+"message_row.recipients.accessibility" = "Recipients: %@";
 "compose.recipient.remove" = "Remove %@";
 
 /* Per-Sender Reading Preferences */

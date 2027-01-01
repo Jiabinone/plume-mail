@@ -15,6 +15,7 @@ struct MessageRowView: View {
     let isInTrashOrArchive: Bool
     let isInTrash: Bool
     let localeCode: String
+    let isOutgoingView: Bool
     let onCopyOtp: (String) -> Void
     let onArchiveOrRestore: () -> Void
     let onDelete: () -> Void
@@ -55,10 +56,6 @@ struct MessageRowView: View {
             || message.category != .primary
     }
 
-    private var metadataPresentation: MessageRowMetadataPresentation {
-        MessageRowMetadataPresentation.make(labels: message.labels)
-    }
-
     private var hoverRailReservedWidth: CGFloat {
         110
     }
@@ -69,6 +66,12 @@ struct MessageRowView: View {
 
     var body: some View {
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let metadataPresentation = MessageRowMetadataPresentation.make(labels: message.labels)
+        let correspondent = MessageRowCorrespondent.presentation(
+            for: message,
+            isOutgoingView: isOutgoingView,
+            localeCode: localeCode
+        )
 
         HStack(alignment: .top, spacing: 8) {
             // Unread indicator dot
@@ -80,16 +83,25 @@ struct MessageRowView: View {
             // 3-step editorial typography stack
             VStack(alignment: .leading, spacing: contentSpacing) {
                 HStack(alignment: .center, spacing: 5) {
-                    if message.isVip {
+                    if message.isVip && !correspondent.isRecipient {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(palette.accentStar)
                     }
-                    Text(message.from.displayLabel)
-                        .plumeFont(message.isRead ? PlumeTypography.rowSenderRead : PlumeTypography.rowSenderUnread)
-                        .foregroundStyle(message.isRead ? palette.inkSecondary : palette.inkPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(spacing: 4) {
+                        Text(correspondent.primaryLabel)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let overflowLabel = correspondent.overflowLabel {
+                            Text(overflowLabel)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .plumeFont(message.isRead ? PlumeTypography.rowSenderRead : PlumeTypography.rowSenderUnread)
+                    .foregroundStyle(message.isRead ? palette.inkSecondary : palette.inkPrimary)
+                    .help(correspondent.accessibilityLabel)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(correspondent.accessibilityLabel)
 
                     Spacer(minLength: 6)
 
@@ -121,6 +133,7 @@ struct MessageRowView: View {
                             Text(relativeTimeString(for: message.date, localeCode: localeCode))
                                 .plumeFont(PlumeTypography.timestamp)
                                 .foregroundStyle(palette.inkTertiary)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 }
@@ -140,7 +153,7 @@ struct MessageRowView: View {
                         .truncationMode(.tail)
                 }
 
-                if hasBadges || !metadataPresentation.visibleLabels.isEmpty || metadataPresentation.overflowCount > 0 {
+                if hasBadges || !message.labels.isEmpty {
                     PlumeFlowLayout(horizontalSpacing: 4, verticalSpacing: 4) {
                         if let code = message.otpCode {
                             otpPill(code: code)

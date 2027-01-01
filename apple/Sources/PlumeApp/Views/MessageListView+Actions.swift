@@ -26,11 +26,8 @@ extension MessageListView {
             || (isDraftsView && draftsSort != .newestEdited)
     }
 
-    var messageList: some View {
-        let sections = dateSections
-        let density = store.effectiveListDensity
-        let bulkMode = isBulkSelecting
-        let useUrgencyFlatList = Self.shouldUseUrgencyFlatList(
+    var usesUrgencyFlatList: Bool {
+        Self.shouldUseUrgencyFlatList(
             isFollowUpView: isFollowUpView,
             followUpSort: followUpSort,
             isSnoozedView: isSnoozedView,
@@ -42,6 +39,13 @@ extension MessageListView {
             isDraftsView: isDraftsView,
             draftsSort: draftsSort
         )
+    }
+
+    var messageList: some View {
+        let sections = dateSections
+        let density = store.effectiveListDensity
+        let bulkMode = isBulkSelecting
+        let useUrgencyFlatList = usesUrgencyFlatList
         let flatItems = displayedMessages
 
         return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
@@ -166,6 +170,7 @@ extension MessageListView {
                 Task { await store.toggleRead(msg) }
             }
         )
+        .id(msg.id)
         .tag(msg.id)
         .listRowSeparator(.hidden)
         .listRowBackground(palette.canvasList)

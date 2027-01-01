@@ -36,6 +36,7 @@ struct MessageListView: View {
     @State var otpSort: OtpVaultSort = .activeFirst
     @State var needsReplyFilter: NeedsReplySlaBucket = .all
     @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
+    @State private var replyQueueReveal = ReplyQueueReveal()
     @State var draftsFilter: DraftsTriageFilter = .all
     @State var draftsSort: DraftsTriageSort = .newestEdited
     @State var isCleaningStaleDrafts: Bool = false
@@ -198,7 +199,7 @@ struct MessageListView: View {
             }
 
             ZStack(alignment: .bottom) {
-                contentBody
+                contentWithSelectionReveal
 
                 VStack(spacing: PlumeMetrics.space2) {
                     if let undoEntry = store.activeTriageUndoEntry {
@@ -362,6 +363,33 @@ struct MessageListView: View {
     }
 
     // MARK: - Main Content Body
+
+    private var contentWithSelectionReveal: some View {
+        let scope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
+            .needsReply(needsReplyFilter, needsReplySort)
+        } else if usesUrgencyFlatList {
+            .urgency(store.selection)
+        } else {
+            nil
+        }
+        let snapshot = ReplyQueueReveal.Snapshot(
+            scope: scope,
+            selectedMessageId: scope == nil ? nil : store.selectedMessageId,
+            selectedMessageIds: scope == nil ? [] : store.selectedMessageIds,
+            displayedIds: scope == nil ? [] : displayedMessages.map(\.id),
+            isLoading: scope != nil && store.isLoadingMessages
+        )
+
+        return ScrollViewReader { proxy in
+            contentBody
+                .task(id: snapshot) {
+                    await Task.yield()
+                    guard !Task.isCancelled, let id = replyQueueReveal.target(for: snapshot) else { return }
+                    // 省略锚点时，只滚动到足以让选中行完整可见的位置。
+                    proxy.scrollTo(id)
+                }
+        }
+    }
 
     @ViewBuilder
     private var contentBody: some View {

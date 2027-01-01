@@ -1,12 +1,63 @@
 import PlumeModels
 import PlumeAppCore
+import PlumeTriageKit
 import PlumeTriageUI
 import SwiftUI
 
 extension MessageDetailView {
     // MARK: - Bespoke Empty, Scheduled & Multi-Selection States
 
+    @ViewBuilder
     var emptyDetailView: some View {
+        let state = SearchEmptyPresentation.resolve(
+            query: store.searchText,
+            isLoading: store.isLoadingMessages,
+            messageCount: store.messages.count,
+            remote: store.remoteSearch
+        )
+        switch state {
+        case .loading:
+            ProgressView(SearchEmptyL10n.searching(localeCode: store.effectiveLocaleCode))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .noMatches(let remote):
+            searchContextDetailView(remote: remote)
+        case .results, .browsing:
+            ordinaryEmptyDetailView
+        }
+    }
+
+    private func searchContextDetailView(remote: Bool) -> some View {
+        let locale = store.effectiveLocaleCode
+        return VStack(spacing: PlumeMetrics.space3) {
+            Image(systemName: remote ? "internaldrive" : "icloud")
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(palette.accentPrimary)
+                .accessibilityHidden(true)
+            Text(verbatim: store.searchText)
+                .plumeFont(PlumeTypography.windowTitle)
+                .foregroundStyle(palette.inkPrimary)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 380)
+            Text(SearchEmptyL10n.hint(remote: remote, localeCode: locale))
+                .plumeFont(PlumeTypography.callout)
+                .foregroundStyle(palette.inkSecondary)
+                .multilineTextAlignment(.center)
+            Button(SearchEmptyL10n.action(remote: remote, localeCode: locale)) {
+                // 只有用户主动选择后才改变本地或服务器范围，查询内容保持原样。
+                store.remoteSearch = !remote
+                Task { await store.loadMessages() }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(PlumeMetrics.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvasDetail)
+    }
+
+    private var ordinaryEmptyDetailView: some View {
         VStack(spacing: PlumeMetrics.space5) {
             ZStack {
                 Circle()
@@ -44,10 +95,6 @@ extension MessageDetailView {
                     .plumeFont(PlumeTypography.windowTitle)
                     .foregroundStyle(palette.inkPrimary)
 
-                Text(store.l("detail.empty.subtitle"))
-                    .plumeFont(PlumeTypography.callout)
-                    .foregroundStyle(palette.inkSecondary)
-                    .multilineTextAlignment(.center)
             }
 
             PlumeGlassCard(
@@ -60,16 +107,20 @@ extension MessageDetailView {
                         .plumeFont(PlumeTypography.sectionHeader)
                         .foregroundStyle(palette.inkTertiary)
 
+                    let bindings = KeyboardShortcutStore.shared.resolvedBindings
                     VStack(spacing: PlumeMetrics.space2) {
-                        emptyShortcutRow(label: store.l("toolbar.command_palette"), keycap: "⌘K")
-                        emptyShortcutRow(label: store.l("toolbar.compose"), keycap: "⌘N")
-                        emptyShortcutRow(label: store.l("action.snooze"), keycap: "H")
-                        emptyShortcutRow(label: store.l("menu.translate"), keycap: "T")
-                        emptyShortcutRow(label: store.l("menu.ai_summarize"), keycap: "S")
-                        emptyShortcutRow(label: store.l("toolbar.sync"), keycap: "⇧⌘N")
+                        if let combo = bindings[.commandPalette] {
+                            emptyShortcutRow(label: store.l("toolbar.command_palette"), keycap: combo.displayString)
+                        }
+                        if let combo = bindings[.compose] {
+                            emptyShortcutRow(label: store.l("toolbar.compose"), keycap: combo.displayString)
+                        }
+                        if let combo = bindings[.syncAll] {
+                            emptyShortcutRow(label: store.l("toolbar.sync"), keycap: combo.displayString)
+                        }
                     }
                 }
-                .frame(width: 244)
+                .frame(maxWidth: 244)
             }
         }
         .padding(PlumeMetrics.space8)

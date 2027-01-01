@@ -71,6 +71,10 @@ struct MessageListView: View {
         store.selection == .smart(.drafts)
     }
 
+    var isSearchActive: Bool {
+        !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var vipAddressSet: Set<String> {
         var vips = Set(
             store.senderPreferences
@@ -154,7 +158,7 @@ struct MessageListView: View {
                     HairlineSyncProgressBar(activity: store.syncActivity, isSyncing: store.isSyncing)
                 }
 
-            if case .smart(.unifiedInbox) = store.selection, store.screenerPendingCount > 0 {
+            if !isSearchActive, case .smart(.unifiedInbox) = store.selection, store.screenerPendingCount > 0 {
                 screenerBannerPill
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
@@ -376,11 +380,11 @@ struct MessageListView: View {
 
     @ViewBuilder
     private var contextualEmptyStateView: some View {
-        if !store.searchText.isEmpty {
+        if isSearchActive && store.messages.isEmpty {
             PlumeListEmptyState(
                 systemImage: "magnifyingglass",
                 title: store.l("list.search_empty.title"),
-                subtitle: store.l("list.search_empty.description"),
+                subtitle: nil,
                 actionTitle: store.l("list.search.clear"),
                 action: { store.clearSearch() }
             )

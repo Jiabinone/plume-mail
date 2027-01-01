@@ -326,9 +326,16 @@ private struct TempAliasRowView: View {
                     localeCode: store.effectiveLocaleCode
                 )
                 Spacer(minLength: 4)
-                Text(store.lf("tempmail.msg_count", Int64(alias.messageCount)))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
+                Label {
+                    Text(String(alias.messageCount))
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "envelope")
+                }
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkSecondary)
+                .fixedSize()
+                .accessibilityLabel(store.lf("tempmail.msg_count", Int64(alias.messageCount)))
             }
         }
         .padding(.horizontal, PlumeMetrics.space3)

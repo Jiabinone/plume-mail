@@ -749,6 +749,19 @@
         "--view archive",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "lock-settings-controls-01",
+      "slug": "lock-settings-controls",
+      "title": "应用锁设置可辨认保护范围和等待时间",
+      "commit_sha": "7d5777a625e73d63414dc1d2065d9d9f07394e3b",
+      "gate": "swift-targeted(1)",
+      "duration": "752.7s",
+      "touches_ui": true,
+      "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
+      "ui_qa_views": [
+        "--open-settings privacy"
+      ]
     }
   ],
   "blacklist": [],
@@ -901,7 +914,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "unread-empty-recovery-01",
@@ -915,6 +928,19 @@
       "ui_qa_views": [
         "--view archive",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "lock-settings-controls-01",
+      "slug": "lock-settings-controls",
+      "title": "应用锁设置可辨认保护范围和等待时间",
+      "commit_sha": "7d5777a625e73d63414dc1d2065d9d9f07394e3b",
+      "gate": "swift-targeted(1)",
+      "duration": "752.7s",
+      "touches_ui": true,
+      "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
+      "ui_qa_views": [
+        "--open-settings privacy"
       ]
     }
   ],
@@ -932,6 +958,19 @@
         "--view archive",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "lock-settings-controls-01",
+      "slug": "lock-settings-controls",
+      "title": "应用锁设置可辨认保护范围和等待时间",
+      "commit_sha": "7d5777a625e73d63414dc1d2065d9d9f07394e3b",
+      "gate": "swift-targeted(1)",
+      "duration": "752.7s",
+      "touches_ui": true,
+      "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
+      "ui_qa_views": [
+        "--open-settings privacy"
+      ]
     }
   ]
 }
@@ -942,7 +981,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`18`
-- **已交付项数**：`55`
+- **已交付项数**：`56`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1005,6 +1044,7 @@ LEDGER_STATE_END -->
 | 53 | `otp-stable-controls-01` | 切换验证码分组时操作栏保持原位 | `9df6a5c1` | swift-targeted(1) | 749.5s | 验证码分组和管理操作固定在快捷码上方，较早组收起快捷码并回收空间。固定窗口顶对齐验证两种栏宽位置相同，空提示和筛选上下文共 9 项通过。 |
 | 54 | `subscription-action-priority-01` | 订阅详情将阅读邮件与管理操作区分开 | `a8314ab4` | swift-targeted(1) | 814.2s | 最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。 |
 | 55 | `unread-empty-recovery-01` | 未读筛选无结果时可以直接查看全部邮件 | `ca31fd85` | swift-targeted(1) | 752.3s | 空未读筛选显示恢复按钮，保留当前邮箱与搜索、局部分组语义。恢复时阻止自动选择首封，避免意外标读。15 项空状态回归通过。 |
+| 56 | `lock-settings-controls-01` | 应用锁设置可辨认保护范围和等待时间 | `7d5777a6` | swift-targeted(1) | 752.7s | 用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

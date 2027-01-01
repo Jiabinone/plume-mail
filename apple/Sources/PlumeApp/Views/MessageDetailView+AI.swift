@@ -11,8 +11,6 @@ extension MessageDetailView {
         let capsuleShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         let activeOutputLang = AiOutputLanguage.from(code: store.settings.ai.outputLanguage)
         let langTooltip = "\(store.l("ai.output_language_help")): \(activeOutputLang.localizedTitle(localeCode: store.effectiveLocaleCode))"
-        let hasSummary = store.aiSummary != nil
-        let hasTodos = !store.aiTodos.isEmpty
 
         return HStack(spacing: 2) {
             if store.aiLoading {
@@ -26,49 +24,11 @@ extension MessageDetailView {
             }
 
             HStack(spacing: 2) {
-                Button {
-                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                        store.showAiPanel = true
-                    }
-                    Task { await store.runAiSummarize() }
-                } label: {
-                    Text(store.l("ai.summarize"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(hasSummary ? .semibold : .medium)
-                        .foregroundStyle(hasSummary ? palette.inkOnAccent : palette.inkSecondary)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(hasSummary ? palette.accentAi : Color.clear)
-                        )
-                        .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                // 只压缩这两个动作，保留起草回复的弹窗锚点和语言选择器。
+                ViewThatFits(in: .horizontal) {
+                    aiAnalysisButtons(compact: false)
+                    aiAnalysisButtons(compact: true)
                 }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-                .disabled(store.aiLoading)
-                .fixedSize()
-
-                Button {
-                    PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
-                        store.showAiPanel = true
-                    }
-                    Task { await store.runAiTodos() }
-                } label: {
-                    Text(store.l("ai.extract_todos"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(hasTodos ? .semibold : .medium)
-                        .foregroundStyle(hasTodos ? palette.accentAi : palette.inkSecondary)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(hasTodos ? palette.accentAiSoft : Color.clear)
-                        )
-                        .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
-                }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-                .disabled(store.aiLoading)
-                .fixedSize()
 
                 Button {
                     showDraftReplyPopover.toggle()
@@ -165,6 +125,66 @@ extension MessageDetailView {
                 lineWidth: 1
             )
         )
+    }
+
+    private func aiAnalysisButtons(compact: Bool) -> some View {
+        let hasSummary = store.aiSummary != nil
+        let hasTodos = !store.aiTodos.isEmpty
+        return HStack(spacing: 2) {
+            Button {
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                    store.showAiPanel = true
+                }
+                Task { await store.runAiSummarize() }
+            } label: {
+                Group {
+                    if compact { Image(systemName: "text.alignleft") }
+                    else { Text(store.l("ai.summarize")) }
+                }
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(hasSummary ? .semibold : .medium)
+                .foregroundStyle(hasSummary ? palette.inkOnAccent : palette.inkSecondary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(hasSummary ? palette.accentAi : Color.clear)
+                )
+                .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+            .disabled(store.aiLoading)
+            .help(store.l("ai.summarize"))
+            .accessibilityLabel(store.l("ai.summarize"))
+            .fixedSize()
+
+            Button {
+                PlumeMotion.perform(PlumeMotion.standard, reduceMotion: reduceMotion) {
+                    store.showAiPanel = true
+                }
+                Task { await store.runAiTodos() }
+            } label: {
+                Group {
+                    if compact { Image(systemName: "checklist") }
+                    else { Text(store.l("ai.extract_todos")) }
+                }
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(hasTodos ? .semibold : .medium)
+                .foregroundStyle(hasTodos ? palette.accentAi : palette.inkSecondary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3.5)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(hasTodos ? palette.accentAiSoft : Color.clear)
+                )
+                .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+            .disabled(store.aiLoading)
+            .help(store.l("ai.extract_todos"))
+            .accessibilityLabel(store.l("ai.extract_todos"))
+            .fixedSize()
+        }
     }
 
     func draftReplyIntentPopover(_ detail: MessageDetail) -> some View {

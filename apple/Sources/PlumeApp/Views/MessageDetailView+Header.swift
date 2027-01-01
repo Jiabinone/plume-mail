@@ -34,25 +34,24 @@ extension MessageDetailView {
             )
 
             VStack(alignment: .leading, spacing: PlumeMetrics.space1) {
-                HStack(spacing: PlumeMetrics.space1) {
-                    detailActionReplyCluster(detail)
-                    Spacer(minLength: PlumeMetrics.space2)
-                    detailActionUtilityCluster(
-                        detail,
-                        showingHtmlBody: showingHtmlBody,
-                        effectiveForceLightPaper: effectiveForceLightPaper,
-                        autoRecommendedLightPaper: autoRecommendedLightPaper,
-                        hasHiddenStructuredCards: hasHiddenStructuredCards,
-                        showPaperToggleLabel: true
-                    )
+                if let tool = visibleReaderTool {
+                    expandedReaderTool(tool, detail: detail)
+                        .padding(.horizontal, PlumeMetrics.space3)
                 }
 
-                HStack(spacing: PlumeMetrics.space1) {
-                    detailActionTriageCluster(detail)
-                    Spacer(minLength: 0)
+                ReaderActionRows {
+                    HStack(spacing: PlumeMetrics.space1) { detailActionReplyCluster(detail) }
+                    HStack(spacing: 1) { detailActionTriageCluster(detail) }
+                    HStack(spacing: 2) {
+                        detailActionUtilityCluster(
+                            detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
+                            autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
+                            showPaperToggleLabel: false, inlineTool: false
+                        )
+                    }
                 }
+                .padding(.horizontal, PlumeMetrics.space5)
             }
-            .padding(.horizontal, PlumeMetrics.space5)
         }
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showTranslationBar)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: expandedTopCapsule)
@@ -321,16 +320,12 @@ extension MessageDetailView {
         effectiveForceLightPaper: Bool,
         autoRecommendedLightPaper: Bool,
         hasHiddenStructuredCards: Bool,
-        showPaperToggleLabel: Bool = true
+        showPaperToggleLabel: Bool = true,
+        inlineTool: Bool = true
     ) -> some View {
         // Cluster 3: Intelligence & View (Twin Morphing Capsules + Link & Export)
-        let isTranslationExpanded = store.showTranslationBar && expandedTopCapsule != .ai
-        let isAiExpanded = expandedTopCapsule == .ai
-            || (store.showAiPanel && !store.showTranslationBar && expandedTopCapsule == nil)
-
-        if isTranslationExpanded {
-            inlineTranslationCapsule(detail)
-                .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
+        if visibleReaderTool == .translation {
+            if inlineTool { expandedReaderTool(.translation, detail: detail) }
         } else {
             PlumeIconButton(
                 systemImage: "translate",
@@ -351,9 +346,8 @@ extension MessageDetailView {
             }
         }
 
-        if isAiExpanded {
-            inlineAiCapsule(detail)
-                .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))
+        if visibleReaderTool == .ai {
+            if inlineTool { expandedReaderTool(.ai, detail: detail) }
         } else {
             PlumeIconButton(
                 systemImage: "sparkles",

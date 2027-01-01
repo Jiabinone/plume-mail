@@ -464,6 +464,19 @@
       "ui_qa_views": [
         "--view subscriptions"
       ]
+    },
+    {
+      "id": "provider-privacy-caption-01",
+      "slug": "provider-privacy-caption",
+      "title": "AI 服务地址准确提示本机与局域网范围",
+      "commit_sha": "206f7a198f778d3d43bb1a8d7b39fa2928c5e5ef",
+      "gate": "swift-targeted(1)",
+      "duration": "729.4s",
+      "touches_ui": true,
+      "summary": "按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
+      ]
     }
   ],
   "blacklist": [],
@@ -560,7 +573,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "subscription-empty-recovery-01",
@@ -573,6 +586,19 @@
       "summary": "按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。",
       "ui_qa_views": [
         "--view subscriptions"
+      ]
+    },
+    {
+      "id": "provider-privacy-caption-01",
+      "slug": "provider-privacy-caption",
+      "title": "AI 服务地址准确提示本机与局域网范围",
+      "commit_sha": "206f7a198f778d3d43bb1a8d7b39fa2928c5e5ef",
+      "gate": "swift-targeted(1)",
+      "duration": "729.4s",
+      "touches_ui": true,
+      "summary": "按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
       ]
     }
   ],
@@ -589,6 +615,19 @@
       "ui_qa_views": [
         "--view subscriptions"
       ]
+    },
+    {
+      "id": "provider-privacy-caption-01",
+      "slug": "provider-privacy-caption",
+      "title": "AI 服务地址准确提示本机与局域网范围",
+      "commit_sha": "206f7a198f778d3d43bb1a8d7b39fa2928c5e5ef",
+      "gate": "swift-targeted(1)",
+      "duration": "729.4s",
+      "touches_ui": true,
+      "summary": "按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
+      ]
     }
   ]
 }
@@ -599,7 +638,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`11`
-- **已交付项数**：`34`
+- **已交付项数**：`35`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -641,6 +680,7 @@ LEDGER_STATE_END -->
 | 32 | `attachment-list-metadata-01` | 让附件列表中的来源和文件日期更易辨认 | `b5ba585c` | swift-targeted(1) | 642.1s | 附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。 |
 | 33 | `reader-web-loading-01` | 首封邮件加载时显示阅读进度 | `9b5063aa` | swift-targeted(1) | 800.1s | 首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。 |
 | 34 | `subscription-empty-recovery-01` | 订阅搜索无结果时提供恢复入口 | `f33a6b38` | swift-targeted(1) | 729.5s | 按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。 |
+| 35 | `provider-privacy-caption-01` | AI 服务地址准确提示本机与局域网范围 | `206f7a19` | swift-targeted(1) | 729.4s | 按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -1074,6 +1074,19 @@
         "--inbox-tab all --select-message gmail:INBOX:109 --open-quick-reply",
         "--view needs_reply"
       ]
+    },
+    {
+      "id": "subscription-bulk-review-01",
+      "slug": "subscription-bulk-review",
+      "title": "批量整理订阅时预览实际作用的来源",
+      "commit_sha": "fca134fda4980b3deb25a16a65484d30902d2ca2",
+      "gate": "swift-targeted(1)",
+      "duration": "596.6s",
+      "touches_ui": true,
+      "summary": "订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -1290,7 +1303,7 @@
     }
   ],
   "cleanup_batches_done": 1,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "inbox-reveal-lifecycle-01",
@@ -1304,6 +1317,19 @@
       "ui_qa_views": [
         "--inbox-tab all --select-message gmail:INBOX:109 --open-quick-reply",
         "--view needs_reply"
+      ]
+    },
+    {
+      "id": "subscription-bulk-review-01",
+      "slug": "subscription-bulk-review",
+      "title": "批量整理订阅时预览实际作用的来源",
+      "commit_sha": "fca134fda4980b3deb25a16a65484d30902d2ca2",
+      "gate": "swift-targeted(1)",
+      "duration": "596.6s",
+      "touches_ui": true,
+      "summary": "订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
       ]
     }
   ],
@@ -1321,6 +1347,19 @@
         "--inbox-tab all --select-message gmail:INBOX:109 --open-quick-reply",
         "--view needs_reply"
       ]
+    },
+    {
+      "id": "subscription-bulk-review-01",
+      "slug": "subscription-bulk-review",
+      "title": "批量整理订阅时预览实际作用的来源",
+      "commit_sha": "fca134fda4980b3deb25a16a65484d30902d2ca2",
+      "gate": "swift-targeted(1)",
+      "duration": "596.6s",
+      "touches_ui": true,
+      "summary": "订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ]
 }
@@ -1331,7 +1370,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`26`
-- **已交付项数**：`79`
+- **已交付项数**：`80`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1418,6 +1457,7 @@ LEDGER_STATE_END -->
 | 77 | `message-row-reading-context-01` | 邮件列表能核对完整主题和收发时间 | `a7b2e874` | swift-targeted(1) | 607.6s | 普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。 |
 | 78 | `sync-retry-timing-01` | 连接设置中的重试时间过期后正确显示等待状态 | `a34da87a` | swift-targeted(1) | 672.3s | 连接页同步与离线队列仅更新可见文案，重试到点显示等待，无计划与处理中根据原状态显示。6 项定向测试通过，覆盖到期前后、失败、无计划与两套语言资源。 |
 | 79 | `inbox-reveal-lifecycle-01` | 刷新与手动滚动交错时保留用户选择位置 | `80d0aebc` | swift-targeted(1) | 632.7s | 定位与补核按最新选择和加载状态分别跟踪。刷新后只补未完成的定位，用户滚动或旧行宿主消失不会误操作新行。4 套 21 项测试通过，覆盖取消、换信和失效回调。 |
+| 80 | `subscription-bulk-review-01` | 批量整理订阅时预览实际作用的来源 | `fca134fd` | swift-targeted(1) | 596.6s | 订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

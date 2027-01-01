@@ -198,6 +198,19 @@
         "--search plumetestnomatches49",
         "--search GitHub"
       ]
+    },
+    {
+      "id": "palette-shortcut-parity-01",
+      "slug": "palette-shortcut-parity",
+      "title": "让命令面板的快捷键与用户配置一致",
+      "commit_sha": "34cac4b531c91474f3b6b1f5095d133aefb4769a",
+      "gate": "swift-targeted(1)",
+      "duration": "771.2s",
+      "touches_ui": true,
+      "summary": "面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
+      ]
     }
   ],
   "blacklist": [],
@@ -238,7 +251,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "workspace-switcher-clarity-01",
@@ -266,6 +279,19 @@
       "ui_qa_views": [
         "--search plumetestnomatches49",
         "--search GitHub"
+      ]
+    },
+    {
+      "id": "palette-shortcut-parity-01",
+      "slug": "palette-shortcut-parity",
+      "title": "让命令面板的快捷键与用户配置一致",
+      "commit_sha": "34cac4b531c91474f3b6b1f5095d133aefb4769a",
+      "gate": "swift-targeted(1)",
+      "duration": "771.2s",
+      "touches_ui": true,
+      "summary": "面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
       ]
     }
   ],
@@ -297,6 +323,19 @@
         "--search plumetestnomatches49",
         "--search GitHub"
       ]
+    },
+    {
+      "id": "palette-shortcut-parity-01",
+      "slug": "palette-shortcut-parity",
+      "title": "让命令面板的快捷键与用户配置一致",
+      "commit_sha": "34cac4b531c91474f3b6b1f5095d133aefb4769a",
+      "gate": "swift-targeted(1)",
+      "duration": "771.2s",
+      "touches_ui": true,
+      "summary": "面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
+      ]
     }
   ]
 }
@@ -307,7 +346,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`4`
-- **已交付项数**：`14`
+- **已交付项数**：`15`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -329,6 +368,7 @@ LEDGER_STATE_END -->
 | 12 | `attachment-detail-facts-01` | 让附件类型、大小和来源一眼可辨 | `60f47aa7` | swift-targeted(1) | 725.7s | 附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。 |
 | 13 | `workspace-switcher-clarity-01` | 切换工作空间后始终显示当前名称 | `f112f61d` | swift-targeted(2) | 1074.7s | 空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。 |
 | 14 | `search-empty-context-01` | 让无结果的搜索给出可执行的下一步 | `ee7a16e7` | swift-targeted(1) | 1418.4s | 空结果时提供明确的切换范围按钮，搜索时隐藏无关提醒，保留已启用的筛选入口。普通未选中状态仅展示三个可用快捷键。5 项定向测试通过。 |
+| 15 | `palette-shortcut-parity-01` | 让命令面板的快捷键与用户配置一致 | `34cac4b5` | swift-targeted(1) | 771.2s | 面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

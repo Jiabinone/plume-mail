@@ -76,6 +76,19 @@
       "ui_qa_views": [
         "--open-palette"
       ]
+    },
+    {
+      "id": "outbox-error-disclosure-01",
+      "slug": "outbox-error-disclosure",
+      "title": "精简发件失败提示并按需展开技术详情",
+      "commit_sha": "0284914b2b9536360de8bd782d0a29dfa7d399f6",
+      "gate": "swift-targeted(1)",
+      "duration": "650.4s",
+      "touches_ui": true,
+      "summary": "失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。",
+      "ui_qa_views": [
+        "--view scheduled"
+      ]
     }
   ],
   "blacklist": [],
@@ -92,7 +105,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "inbox-filter-fit-01",
@@ -120,6 +133,19 @@
       "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
       "ui_qa_views": [
         "--open-palette"
+      ]
+    },
+    {
+      "id": "outbox-error-disclosure-01",
+      "slug": "outbox-error-disclosure",
+      "title": "精简发件失败提示并按需展开技术详情",
+      "commit_sha": "0284914b2b9536360de8bd782d0a29dfa7d399f6",
+      "gate": "swift-targeted(1)",
+      "duration": "650.4s",
+      "touches_ui": true,
+      "summary": "失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。",
+      "ui_qa_views": [
+        "--view scheduled"
       ]
     }
   ],
@@ -151,6 +177,19 @@
       "ui_qa_views": [
         "--open-palette"
       ]
+    },
+    {
+      "id": "outbox-error-disclosure-01",
+      "slug": "outbox-error-disclosure",
+      "title": "精简发件失败提示并按需展开技术详情",
+      "commit_sha": "0284914b2b9536360de8bd782d0a29dfa7d399f6",
+      "gate": "swift-targeted(1)",
+      "duration": "650.4s",
+      "touches_ui": true,
+      "summary": "失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。",
+      "ui_qa_views": [
+        "--view scheduled"
+      ]
     }
   ]
 }
@@ -161,7 +200,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`1`
-- **已交付项数**：`5`
+- **已交付项数**：`6`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -174,6 +213,7 @@ LEDGER_STATE_END -->
 | 3 | `reader-body-first-01` | 为正文保留首屏阅读空间 | `a14a9f67` | swift-targeted(1) | 1122.9s | 按实际可用高度限制信头与辅助卡片，首屏保留正文并固定风险提示和快捷回复。行动清单默认收起，整行可展开。阅读区、详情工具栏和视图回归共 15 项通过。 |
 | 4 | `inbox-filter-fit-01` | 让搜索范围和批量操作在窄列中完整可用 | `16a436a4` | swift-targeted(1) | 898.5s | 搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。 |
 | 5 | `palette-selection-context-01` | 让命令面板只显示一次所选邮件主题 | `1c630cb0` | swift-targeted(1) | 694.0s | 将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。 |
+| 6 | `outbox-error-disclosure-01` | 精简发件失败提示并按需展开技术详情 | `0284914b` | swift-targeted(1) | 650.4s | 失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

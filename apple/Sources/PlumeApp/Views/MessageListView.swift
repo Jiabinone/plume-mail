@@ -36,6 +36,7 @@ struct MessageListView: View {
     @State var sentThreadCounts: [String: Int] = [:]
     @State var otpFilter: OtpVaultFilter = .all
     @State var otpSort: OtpVaultSort = .activeFirst
+    @State var otpClock = OtpListClock(now: .now)
     @State var needsReplyFilter: NeedsReplySlaBucket = .all
     @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
     @State var replyQueueReveal = ReplyQueueReveal()
@@ -170,11 +171,7 @@ struct MessageListView: View {
             )
         }
         if isOtpView {
-            return OtpVaultEngine.filterAndSort(
-                store.messages,
-                filter: otpFilter,
-                sort: otpSort
-            )
+            return otpClock.rows(in: store.messages, filter: otpFilter, sort: otpSort)
         }
         if isDraftsView {
             return DraftsTriageEngine.filterAndSort(
@@ -188,7 +185,10 @@ struct MessageListView: View {
 
     var body: some View {
         let rows = store.selection == .smart(.scheduled) ? [] : displayedMessages
-        let sections = usesUrgencyFlatList ? nil : MessageDateGroup.groupMessages(rows)
+        let sections = usesUrgencyFlatList ? nil : MessageDateGroup.groupMessages(
+            rows,
+            now: isOtpView ? otpClock.now : .now
+        )
         let order = store.renderedMessageOrder(rows: rows, sections: sections)
 
         VStack(spacing: 0) {
@@ -280,6 +280,7 @@ struct MessageListView: View {
                 value: store.activeTriageUndoEntry?.id
             )
         }
+        .environment(\.otpListClock, isOtpView ? otpClock : nil)
         .background(palette.canvasList)
         .navigationTitle(headerTitle)
         .alert(store.l("trash.empty_confirm.title"), isPresented: $store.showEmptyTrashConfirm) {
@@ -305,6 +306,9 @@ struct MessageListView: View {
                 if case .smart(.scheduled) = store.selection { await store.refreshOutboxWithFailures() }
             }
         }
+        .task(id: isOtpView) {
+            if isOtpView { await refreshOtpListClock() }
+        }
         .onChange(of: store.selection) { oldSelection, newSelection in
             if case .smart(.scheduled) = newSelection, store.isConnected { Task { await store.refreshOutboxWithFailures() } }
             if case .smart(.unifiedInbox) = newSelection, store.isConnected {
@@ -326,6 +330,9 @@ struct MessageListView: View {
             }
         }
         .onChange(of: order, initial: true) { _, current in
+            if isOtpView, otpFilter != .all {
+                OtpFilterContext.reconcileVisibleSelection(in: store, visibleIds: Set(current.ids))
+            }
             store.publishVisibleMessageOrder(current)
         }
         .onDisappear {

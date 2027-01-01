@@ -23,6 +23,7 @@ struct MessageRowView: View {
     let onToggleStar: () -> Void
     let onToggleRead: () -> Void
 
+    @Environment(\.otpListClock) private var otpListClock
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -428,10 +429,8 @@ struct MessageRowView: View {
     // MARK: - Inline OTP Pill with Copied Morph
 
     private func otpPill(code: String) -> some View {
-        let presentation = OtpRowPresentation(
-            dateTs: message.dateTs,
-            isRead: message.isRead,
-            now: Date(),
+        let presentation = (otpListClock ?? OtpListClock(now: .now)).presentation(
+            for: message,
             localeCode: localeCode
         )
 

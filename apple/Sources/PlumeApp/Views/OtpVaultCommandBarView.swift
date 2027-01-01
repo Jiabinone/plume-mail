@@ -6,6 +6,7 @@ import SwiftUI
 /// 验证码邮件按到达时间与已读状态分组。复制与归档始终使用原始邮件。
 struct OtpVaultCommandBarView: View {
     let messages: [MessageSummary]
+    let clock: OtpListClock
     @Binding var filter: OtpVaultFilter
     @Binding var sort: OtpVaultSort
     let isDemoMode: Bool
@@ -23,6 +24,7 @@ struct OtpVaultCommandBarView: View {
 
     init(
         messages: [MessageSummary],
+        clock: OtpListClock = OtpListClock(now: .now),
         filter: Binding<OtpVaultFilter>,
         sort: Binding<OtpVaultSort>,
         isDemoMode: Bool,
@@ -31,6 +33,7 @@ struct OtpVaultCommandBarView: View {
         onCleanExpired: @escaping ([MessageSummary]) -> Void
     ) {
         self.messages = messages
+        self.clock = clock
         self._filter = filter
         self._sort = sort
         self.isDemoMode = isDemoMode
@@ -49,22 +52,19 @@ struct OtpVaultCommandBarView: View {
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
 
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            let now = context.date
-            let counts = OtpVaultEngine.counts(messages, now: now)
-            let hero = OtpFilterContext.hero(in: messages, filter: filter, now: now)
-            let expiredTargets = OtpVaultEngine.expiredSweepMessages(in: messages, now: now)
+        let counts = clock.counts(in: messages)
+        let hero = clock.hero(in: messages, filter: filter)
+        let expiredTargets = OtpVaultEngine.expiredSweepMessages(in: messages, now: clock.now)
 
-            VStack(alignment: .leading, spacing: 7) {
-                // 快捷码随分组隐藏时，上方的分组和管理操作保持原位。
-                filterSegmentedBar(counts: counts)
-                controlsStrip(expiredTargets: expiredTargets)
+        VStack(alignment: .leading, spacing: 7) {
+            // 快捷码随分组隐藏时，上方的分组和管理操作保持原位。
+            filterSegmentedBar(counts: counts)
+            controlsStrip(expiredTargets: expiredTargets)
 
-                if let hero {
-                    heroCard(for: hero, now: now)
-                } else if filter != .expired {
-                    noActiveHeroBanner
-                }
+            if let hero {
+                heroCard(for: hero, now: clock.now)
+            } else if filter != .expired {
+                noActiveHeroBanner
             }
         }
         .padding(.horizontal, 10)
@@ -509,6 +509,7 @@ extension MessageListView {
     var otpVaultCommandBar: some View {
         OtpVaultCommandBarView(
             messages: store.messages,
+            clock: otpClock,
             filter: Binding(get: { otpFilter }, set: { selectOtpFilter($0) }),
             sort: $otpSort,
             isDemoMode: store.isDemoMode || store.launchDemoMode,
@@ -546,7 +547,7 @@ extension MessageListView {
 
     private func selectOtpFilter(_ filter: OtpVaultFilter) {
         guard isOtpView, filter != otpFilter else { return }
-        OtpFilterContext.reconcileSelection(in: store, filter: filter, sort: otpSort)
+        OtpFilterContext.reconcileSelection(in: store, filter: filter, sort: otpSort, now: otpClock.now)
         otpFilter = filter
     }
 

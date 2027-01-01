@@ -451,6 +451,19 @@
       "ui_qa_views": [
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "subscription-empty-recovery-01",
+      "slug": "subscription-empty-recovery",
+      "title": "订阅搜索无结果时提供恢复入口",
+      "commit_sha": "f33a6b38ed7009474523dbb1fd075cdca421dd1f",
+      "gate": "swift-targeted(1)",
+      "duration": "729.5s",
+      "touches_ui": true,
+      "summary": "按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -547,9 +560,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "subscription-empty-recovery-01",
+      "slug": "subscription-empty-recovery",
+      "title": "订阅搜索无结果时提供恢复入口",
+      "commit_sha": "f33a6b38ed7009474523dbb1fd075cdca421dd1f",
+      "gate": "swift-targeted(1)",
+      "duration": "729.5s",
+      "touches_ui": true,
+      "summary": "按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "subscription-empty-recovery-01",
+      "slug": "subscription-empty-recovery",
+      "title": "订阅搜索无结果时提供恢复入口",
+      "commit_sha": "f33a6b38ed7009474523dbb1fd075cdca421dd1f",
+      "gate": "swift-targeted(1)",
+      "duration": "729.5s",
+      "touches_ui": true,
+      "summary": "按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -558,7 +599,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`11`
-- **已交付项数**：`33`
+- **已交付项数**：`34`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -599,6 +640,7 @@ LEDGER_STATE_END -->
 | 31 | `otp-row-freshness-01` | 验证码列表明确区分新旧邮件 | `97780069` | swift-targeted(1) | 601.1s | 沿用时间分类给验证码胶囊标注新到、近期和较早，旧邮件弱化显示并保留复制动作和辅助说明。4 项定向测试通过。 |
 | 32 | `attachment-list-metadata-01` | 让附件列表中的来源和文件日期更易辨认 | `b5ba585c` | swift-targeted(1) | 642.1s | 附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。 |
 | 33 | `reader-web-loading-01` | 首封邮件加载时显示阅读进度 | `9b5063aa` | swift-targeted(1) | 800.1s | 首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。 |
+| 34 | `subscription-empty-recovery-01` | 订阅搜索无结果时提供恢复入口 | `f33a6b38` | swift-targeted(1) | 729.5s | 按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

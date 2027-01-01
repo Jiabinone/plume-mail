@@ -879,7 +879,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "specialized-settings-labels-01",
@@ -921,47 +921,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "specialized-settings-labels-01",
-      "slug": "specialized-settings-labels",
-      "title": "补全专注、滑动与系统搜索选项的读屏名称",
-      "commit_sha": "db793278916b0d060a20e56d8e071dfec410c8fc",
-      "gate": "swift-targeted(1)",
-      "duration": "707.9s",
-      "touches_ui": true,
-      "summary": "专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。",
-      "ui_qa_views": [
-        "--open-settings general"
-      ]
-    },
-    {
-      "id": "otp-stable-controls-01",
-      "slug": "otp-stable-controls",
-      "title": "切换验证码分组时操作栏保持原位",
-      "commit_sha": "9df6a5c1093889e997c3c4ffc37fd79a776df499",
-      "gate": "swift-targeted(1)",
-      "duration": "749.5s",
-      "touches_ui": true,
-      "summary": "验证码分组和管理操作固定在快捷码上方，较早组收起快捷码并回收空间。固定窗口顶对齐验证两种栏宽位置相同，空提示和筛选上下文共 9 项通过。",
-      "ui_qa_views": [
-        "--view otp"
-      ]
-    },
-    {
-      "id": "subscription-action-priority-01",
-      "slug": "subscription-action-priority",
-      "title": "订阅详情将阅读邮件与管理操作区分开",
-      "commit_sha": "a8314ab45ef6ddd695548cb6f5003d49f8ec3daa",
-      "gate": "swift-targeted(1)",
-      "duration": "814.2s",
-      "touches_ui": true,
-      "summary": "最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

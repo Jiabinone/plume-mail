@@ -31,6 +31,11 @@ public enum ComposeFooterDensityTier: String, CaseIterable, Equatable, Sendable 
         self != .compactAllSecondary
     }
 
+    /// Keeps low-frequency compose tools reachable without competing with primary actions.
+    public var usesOverflowPopover: Bool {
+        self == .compactAllSecondary
+    }
+
     /// Horizontal spacing between footer toolbar items for this tier.
     public var itemSpacing: Double {
         switch self {

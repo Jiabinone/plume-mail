@@ -26,6 +26,12 @@ import Testing
     #expect(!ComposeFooterDensityTier.compactAllSecondary.showsScheduleLabel)
 }
 
+@Test func compactFooterMovesSecondaryToolsIntoPopover() {
+    #expect(!ComposeFooterDensityTier.regular.usesOverflowPopover)
+    #expect(!ComposeFooterDensityTier.compactSecondary.usesOverflowPopover)
+    #expect(ComposeFooterDensityTier.compactAllSecondary.usesOverflowPopover)
+}
+
 @Test func composeFooterDensityTierSpacingAndSpacerMonotonicallyTighten() {
     let regular = ComposeFooterDensityTier.regular
     let compactSecondary = ComposeFooterDensityTier.compactSecondary

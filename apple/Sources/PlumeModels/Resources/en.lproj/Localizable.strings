@@ -353,6 +353,7 @@
 "compose.tomorrow_9am" = "Tomorrow 9:00 AM";
 "compose.pick_custom_time" = "Pick Custom Time...";
 "compose.schedule" = "Schedule";
+"compose.more_actions" = "More actions";
 "compose.send" = "Send";
 "compose.sending" = "Sending…";
 "compose.error.invalid_recipient" = "Please enter at least one valid recipient email address.";

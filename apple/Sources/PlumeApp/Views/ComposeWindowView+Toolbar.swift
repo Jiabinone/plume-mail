@@ -113,34 +113,38 @@ extension ComposeWindowView {
 
             attachButton
 
-            ComposeDraftHistoryButton(
-                store: store,
-                onRestored: {
-                    draftSaved = false
-                    scheduleDraftAutosave()
+            if tier.usesOverflowPopover {
+                // 这些工具各自持有弹窗或工作表，保留 SwiftUI 视图作为稳定的展示锚点。
+                ComposeFooterSecondaryActionsPopover(label: store.l("compose.more_actions")) {
+                    secondaryActionButtons(tier: tier)
                 }
-            )
+            } else {
+                secondaryActionButtons(tier: tier)
+            }
 
             templatesButton(compact: !tier.showsTemplatesLabel)
+            polishMenu(compact: !tier.showsPolishLabel)
+            translateMenu(compact: !tier.showsTranslateLabel)
+            scheduleMenu(compact: !tier.showsScheduleLabel)
 
-            ComposeMeetingTimesButton(
-                store: store,
-                isMarkdown: formatMode == .markdown,
-                onInserted: {
-                    draftSaved = false
-                    scheduleDraftAutosave()
-                }
-            )
+            sendPrimaryButton
+        }
+    }
 
-            ComposeCalendarInviteButton(
-                store: store,
-                isMarkdown: formatMode == .markdown,
-                onDraftMutated: {
-                    draftSaved = false
-                    scheduleDraftAutosave()
-                }
-            )
-
+    private func secondaryActionButtons(tier: ComposeFooterDensityTier) -> some View {
+        Group {
+            ComposeDraftHistoryButton(store: store, onRestored: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeMeetingTimesButton(store: store, isMarkdown: formatMode == .markdown, onInserted: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeCalendarInviteButton(store: store, isMarkdown: formatMode == .markdown, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
             ComposeMailMergeButton(
                 store: store,
                 isMarkdown: formatMode == .markdown,
@@ -150,57 +154,12 @@ extension ComposeWindowView {
                     draftSaved = false
                     scheduleDraftAutosave()
                 },
-                onBatchEnqueued: {
-                    autocompleteRevision += 1
-                }
+                onBatchEnqueued: { autocompleteRevision += 1 }
             )
-
-            ComposeQuoteCleanerButton(
-                store: store,
-                compact: tier == .compactAllSecondary,
-                onMutated: {
-                    draftSaved = false
-                    scheduleDraftAutosave()
-                }
-            )
-
-            polishMenu(compact: !tier.showsPolishLabel)
-
-            translateMenu(compact: !tier.showsTranslateLabel)
-
-            if showSchedulePicker {
-                DatePicker("", selection: $scheduleDate, in: Date()...)
-                    .labelsHidden()
-                    .controlSize(.small)
-
-                Button {
-                    Task {
-                        await performSend(sendAt: scheduleDate)
-                    }
-                } label: {
-                    Text(store.l("compose.confirm_schedule"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.accentPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(palette.accentPrimarySoft)
-                        )
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .strokeBorder(palette.accentPrimary.opacity(0.28), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(PlumePressButtonStyle())
-                .disabled(!canSendNow)
-                .opacity(canSendNow ? 1 : 0.45)
-            }
-
-            scheduleMenu(compact: !tier.showsScheduleLabel)
-
-            sendPrimaryButton
+            ComposeQuoteCleanerButton(store: store, compact: tier == .compactAllSecondary, onMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
         }
     }
 
@@ -502,5 +461,59 @@ extension ComposeWindowView {
         .disabled(isDisabled)
         .help(store.l("compose.schedule"))
         .accessibilityLabel(store.l("compose.schedule"))
+        .popover(isPresented: $showSchedulePicker, arrowEdge: .top) {
+            HStack(spacing: 10) {
+                DatePicker("", selection: $scheduleDate, in: Date()...)
+                    .labelsHidden()
+                    .controlSize(.small)
+                Button {
+                    Task { await performSend(sendAt: scheduleDate) }
+                } label: {
+                    Text(store.l("compose.confirm_schedule"))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.accentPrimarySoft))
+                        .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).strokeBorder(palette.accentPrimary.opacity(0.28), lineWidth: 1))
+                }
+                .buttonStyle(PlumePressButtonStyle())
+                .disabled(!canSendNow)
+                .opacity(canSendNow ? 1 : 0.45)
+            }
+            .padding(12)
+            .fixedSize()
+        }
+    }
+}
+
+private struct ComposeFooterSecondaryActionsPopover<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 28)
+                .background(.quaternary.opacity(0.5), in: PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(label)
+        .accessibilityLabel(label)
+        .popover(isPresented: $isPresented, arrowEdge: .top) {
+            HStack(spacing: PlumeMetrics.space2) {
+                content
+            }
+            .padding(PlumeMetrics.space3)
+            .fixedSize()
+        }
     }
 }

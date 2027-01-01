@@ -353,6 +353,7 @@
 "compose.tomorrow_9am" = "明天上午 9:00";
 "compose.pick_custom_time" = "选择自定义时间...";
 "compose.schedule" = "定时发送";
+"compose.more_actions" = "更多操作";
 "compose.send" = "发送";
 "compose.sending" = "正在发送…";
 "compose.error.invalid_recipient" = "请填写至少一个有效的收件人邮箱地址。";

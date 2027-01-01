@@ -757,6 +757,10 @@
 "detail.body.loading" = "正在加载邮件正文…";
 "detail.header.more" = "更多详情";
 "detail.header.top" = "回到顶部";
+"reader.toolbar.show_more" = "展开更多操作";
+"reader.toolbar.hide_more" = "收起更多操作";
+"reader.toolbar.expanded" = "已展开";
+"reader.toolbar.collapsed" = "已收起";
 "detail.empty.shortcuts_title" = "常用快捷键";
 "detail.recipients.more" = "+%lld 位";
 "message_row.recipients.unavailable" = "未显示收件人";
@@ -1300,8 +1304,8 @@
 "diagnostics.sync_health.sync_now" = "立即同步";
 "diagnostics.sync_health.last_sync" = "上次同步 %@";
 "diagnostics.sync_health.never_synced" = "尚未同步";
-"diagnostics.sync_health.error_meta" = "连续失败 %d 次 · 下次重试 %@";
-"diagnostics.sync_health.error_waiting" = "连续失败 %d 次 · 等待重试";
+"diagnostics.sync_health.error_meta" = "%@ · %@";
+"diagnostics.sync_health.error_count.one" = "失败 %d 次";
 "diagnostics.sync_health.error_count" = "连续失败 %d 次";
 "diagnostics.sync_health.next_retry" = "下次重试 %@";
 "diagnostics.storage.title" = "本地存储与缓存";
@@ -1333,7 +1337,7 @@
 "offline_queue.retry_all" = "全部重试";
 "offline_queue.retry_now" = "立即重试";
 "offline_queue.discard" = "丢弃";
-"offline_queue.status.pending" = "等待重试";
+"offline_queue.status.pending" = "待同步";
 "offline_queue.status.retrying" = "重试中";
 "offline_queue.status.failed" = "已失败";
 "offline_queue.summary.pending" = "%d 项待同步";

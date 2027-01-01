@@ -8,7 +8,7 @@ import Testing
     private let now = Date(timeIntervalSince1970: 1_767_000_000)
 
     @Test(arguments: ["en", "zh-Hans"])
-    func accountShowsFutureTimeThenWaitingWithFailures(localeCode: String) {
+    func accountAvoidsRepeatingTheWaitingBadgeAfterTheDeadline(localeCode: String) {
         let deadline = now.addingTimeInterval(180)
         let timing = SyncRetryTiming.account(
             state: .backoff, isBusy: false, failures: 2,
@@ -18,9 +18,7 @@ import Testing
         let future = localeCode == "en"
             ? "2 consecutive failures · Next retry \(relative)"
             : "连续失败 2 次 · 下次重试 \(relative)"
-        let waiting = localeCode == "en"
-            ? "2 consecutive failures · Waiting to retry"
-            : "连续失败 2 次 · 等待重试"
+        let waiting = localeCode == "en" ? "2 consecutive failures" : "连续失败 2 次"
 
         #expect(timing.description(at: now, localeCode: localeCode) == future)
         #expect(timing.description(at: deadline, localeCode: localeCode) == waiting)
@@ -35,13 +33,30 @@ import Testing
         let syncing = SyncRetryTiming.account(state: .syncing, isBusy: false, failures: 3, nextRetryTs: timestamp)
         let retrying = SyncRetryTiming.account(state: .backoff, isBusy: true, failures: 3, nextRetryTs: timestamp)
 
-        #expect(waiting.description(at: now, localeCode: "en") == "Waiting to retry")
+        #expect(waiting.description(at: now, localeCode: "en") == nil)
         #expect(healthy.description(at: now, localeCode: "en") == nil)
         #expect(failed.description(at: now, localeCode: "en") == "3 consecutive failures")
         #expect(syncing.description(at: now, localeCode: "en") == "3 consecutive failures")
         #expect(retrying.description(at: now, localeCode: "en") == "3 consecutive failures")
         #expect(syncing.deadline == nil)
         #expect(retrying.deadline == nil)
+    }
+
+    @Test func waitingForAnAccountWithoutABackoffBadgeKeepsTheExplanation() {
+        let timing = SyncRetryTiming.account(
+            state: .error, isBusy: false, failures: 1, nextRetryTs: Int64(now.timeIntervalSince1970)
+        )
+        #expect(timing.description(at: now, localeCode: "en") == "1 failure · Waiting to retry")
+        #expect(timing.description(at: now, localeCode: "zh-Hans") == "失败 1 次 · 等待重试")
+    }
+
+    @Test func refreshesCountdownOnlyAsLongAsNeeded() {
+        #expect(SyncRetryTiming.refreshDelay(remaining: 180) == 30)
+        #expect(SyncRetryTiming.refreshDelay(remaining: 65) == 5)
+        #expect(SyncRetryTiming.refreshDelay(remaining: 59) == 1)
+        #expect(SyncRetryTiming.refreshDelay(remaining: 0.25) == 0.25)
+        #expect(SyncRetryTiming.refreshDelay(remaining: 0) == nil)
+        #expect(SyncRetryTiming.refreshDelay(remaining: -10) == nil)
     }
 
     @Test(arguments: ["en", "zh-Hans"])

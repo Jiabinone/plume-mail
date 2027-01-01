@@ -757,6 +757,10 @@
 "detail.body.loading" = "Loading message…";
 "detail.header.more" = "More details";
 "detail.header.top" = "Back to top";
+"reader.toolbar.show_more" = "Expand more actions";
+"reader.toolbar.hide_more" = "Collapse more actions";
+"reader.toolbar.expanded" = "Expanded";
+"reader.toolbar.collapsed" = "Collapsed";
 "detail.empty.shortcuts_title" = "Quick Shortcuts";
 "detail.recipients.more" = "+%lld more";
 "message_row.recipients.unavailable" = "Recipients unavailable";
@@ -1300,8 +1304,8 @@
 "diagnostics.sync_health.sync_now" = "Sync Now";
 "diagnostics.sync_health.last_sync" = "Last sync %@";
 "diagnostics.sync_health.never_synced" = "Never synced";
-"diagnostics.sync_health.error_meta" = "%d consecutive failures · Next retry %@";
-"diagnostics.sync_health.error_waiting" = "%d consecutive failures · Waiting to retry";
+"diagnostics.sync_health.error_meta" = "%@ · %@";
+"diagnostics.sync_health.error_count.one" = "%d failure";
 "diagnostics.sync_health.error_count" = "%d consecutive failures";
 "diagnostics.sync_health.next_retry" = "Next retry %@";
 "diagnostics.storage.title" = "Local Storage & Cache";

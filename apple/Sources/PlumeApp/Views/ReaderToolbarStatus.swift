@@ -12,12 +12,8 @@ struct ReaderToolbarStatus {
         }
 
         let isChinese = localeCode == "zh-Hans"
-        let operation = localized(isExpanded ? "subscriptions.ai_digest.collapse" : "subscriptions.ai_digest.expand")
-        let actions = localized("compose.more_actions")
-        name = isChinese ? operation + actions : "\(operation) \(actions.lowercased())"
-        let visibility = isChinese
-            ? (isExpanded ? "已展开" : "已收起")
-            : (isExpanded ? "Expanded" : "Collapsed")
+        name = localized(isExpanded ? "reader.toolbar.hide_more" : "reader.toolbar.show_more")
+        let visibility = localized(isExpanded ? "reader.toolbar.expanded" : "reader.toolbar.collapsed")
 
         // 展开后各按钮会显示自身状态，汇总只覆盖当前被收起的第二行。
         let statuses = isExpanded ? [] : Self.hiddenStatuses(message, isDraft: isDraft, localeCode: localeCode)

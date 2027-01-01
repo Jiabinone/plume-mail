@@ -20,25 +20,31 @@ package enum SyncRetryTiming {
         return timestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 
+    package static func refreshDelay(remaining: TimeInterval) -> TimeInterval? {
+        guard remaining > 0 else { return nil }
+        // 分钟级文案不需要逐秒重绘，进入最后一分钟再跟随可见的秒数。
+        return remaining > 60 ? min(30, remaining - 60) : min(1, remaining)
+    }
+
     package func description(at now: Date, localeCode: String) -> String? {
         switch self {
-        case let .account(_, _, failures, _):
-            let count = Int(failures)
-            if let deadline {
-                if deadline <= now {
-                    if count == 0 {
-                        return L10n.string("diagnostics.sync_health.state.backoff", localeCode: localeCode)
-                    }
-                    return L10n.format("diagnostics.sync_health.error_waiting", localeCode: localeCode, count)
-                }
+        case let .account(state, _, failures, _):
+            let count = failures == 0 ? nil : L10n.format(
+                failures == 1 ? "diagnostics.sync_health.error_count.one" : "diagnostics.sync_health.error_count",
+                localeCode: localeCode, Int(failures)
+            )
+            guard let deadline else { return count }
+            let status: String
+            if deadline <= now {
+                // 退避账号已在名称旁显示等待状态。
+                guard state != .backoff else { return count }
+                status = L10n.string("diagnostics.sync_health.state.backoff", localeCode: localeCode)
+            } else {
                 let relative = PlumeRelativeTimeFormatter.string(for: deadline, relativeTo: now, localeCode: localeCode)
-                if count == 0 {
-                    return L10n.format("diagnostics.sync_health.next_retry", localeCode: localeCode, relative)
-                }
-                return L10n.format("diagnostics.sync_health.error_meta", localeCode: localeCode, count, relative)
+                status = L10n.format("diagnostics.sync_health.next_retry", localeCode: localeCode, relative)
             }
-            guard count > 0 else { return nil }
-            return L10n.format("diagnostics.sync_health.error_count", localeCode: localeCode, count)
+            guard let count else { return status }
+            return L10n.format("diagnostics.sync_health.error_meta", localeCode: localeCode, count, status)
         case let .queue(status, isBusy, attempts, maxAttempts, _):
             let count = Int(attempts)
             let limit = Int(maxAttempts)
@@ -81,9 +87,9 @@ struct SyncRetryTimingLabel: View {
                         let currentTime = Date()
                         now = currentTime
                         let remaining = activeDeadline.timeIntervalSince(currentTime)
-                        guard remaining > 0 else { return }
+                        guard let delay = SyncRetryTiming.refreshDelay(remaining: remaining) else { return }
                         do {
-                            try await Task.sleep(for: .seconds(min(remaining, 30)))
+                            try await Task.sleep(for: .seconds(delay))
                         } catch {
                             return
                         }

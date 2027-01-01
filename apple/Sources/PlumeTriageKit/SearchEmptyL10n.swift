@@ -1,4 +1,9 @@
 package enum SearchEmptyL10n {
+    package static func filters(_ count: Int, localeCode: String) -> String {
+        if localeCode.hasPrefix("zh") { return "已应用 \(count) 个筛选条件" }
+        return count == 1 ? "1 filter applied" : "\(count) filters applied"
+    }
+
     package static func searching(localeCode: String) -> String {
         localeCode.hasPrefix("zh") ? "正在搜索…" : "Searching…"
     }

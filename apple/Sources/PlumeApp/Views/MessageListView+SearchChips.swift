@@ -44,7 +44,8 @@ struct SearchFilterChipView: View {
                     Image(systemName: chip.systemImage)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(chipAccentColor)
-                    Text(presentation.visibleLabel)
+                    // 仅由布局按实际可用宽度做一次中间省略，保留地址两端。
+                    Text(verbatim: presentation.fullLabel)
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(palette.inkPrimary)

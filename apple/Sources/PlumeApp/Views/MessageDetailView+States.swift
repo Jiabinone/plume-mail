@@ -28,29 +28,32 @@ extension MessageDetailView {
 
     private func searchContextDetailView(remote: Bool) -> some View {
         let locale = store.effectiveLocaleCode
-        return VStack(spacing: PlumeMetrics.space3) {
+        return VStack(spacing: PlumeMetrics.space4) {
             Image(systemName: remote ? "internaldrive" : "icloud")
-                .font(.system(size: 30, weight: .regular))
+                .font(.system(size: 25, weight: .regular))
                 .foregroundStyle(palette.accentPrimary)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(palette.accentPrimarySoft))
                 .accessibilityHidden(true)
-            Text(verbatim: store.searchText)
-                .plumeFont(PlumeTypography.windowTitle)
-                .foregroundStyle(palette.inkPrimary)
-                .lineLimit(3)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-            Text(SearchEmptyL10n.hint(remote: remote, localeCode: locale))
-                .plumeFont(PlumeTypography.callout)
-                .foregroundStyle(palette.inkSecondary)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 6) {
+                Text(verbatim: SearchEmptyPresentation.title(query: store.searchText, localeCode: locale))
+                    .plumeFont(PlumeTypography.windowTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(3)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Text(SearchEmptyL10n.hint(remote: remote, localeCode: locale))
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 380)
             Button(SearchEmptyL10n.action(remote: remote, localeCode: locale)) {
                 // 只有用户主动选择后才改变本地或服务器范围，查询内容保持原样。
                 store.remoteSearch = !remote
                 Task { await store.loadMessages() }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
         }
         .padding(PlumeMetrics.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

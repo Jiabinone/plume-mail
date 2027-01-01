@@ -4,6 +4,14 @@ import PlumeTriageKit
 
 @Suite("搜索结果与阅读区提示")
 struct SearchEmptyPresentationTests {
+    @Test func searchTitlesKeepTermsAndAvoidRepeatingRawOperators() {
+        #expect(SearchEmptyPresentation.title(query: "Quarterly update", localeCode: "en") == "Quarterly update")
+        #expect(SearchEmptyPresentation.title(query: "from:partner@example.test agenda", localeCode: "en") == "agenda")
+        #expect(SearchEmptyPresentation.title(query: "account:internal-123", localeCode: "en") == "1 filter applied")
+        let query = "from:partner@example.test to:test@example.test is:starred after:2026-12-01"
+        #expect(SearchEmptyPresentation.title(query: query, localeCode: "zh-Hans") == "已应用 4 个筛选条件")
+    }
+
     @Test func ordinaryMailboxLoadingNeverOffersRemoteSearch() {
         #expect(SearchEmptyPresentation.resolve(query: "  ", isLoading: true, messageCount: 0, remote: false) == .browsing)
         #expect(SearchEmptyPresentation.resolve(query: "", isLoading: false, messageCount: 0, remote: true) == .browsing)

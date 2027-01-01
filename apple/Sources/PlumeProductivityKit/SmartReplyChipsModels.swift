@@ -41,7 +41,7 @@ public struct SmartReplyChip: Identifiable, Equatable, Hashable, Sendable {
 }
 
 /// Zero-latency deterministic engine that classifies email reply intent, detects EN/ZH
-/// language, and suppresses automated/non-replyable messages.
+/// language, and suppresses risky or non-replyable messages.
 public enum SmartReplyChipEngine {
     private static let automatedLocalPartSubstrings: [String] = [
         "noreply",
@@ -82,9 +82,17 @@ public enum SmartReplyChipEngine {
         "草稿箱",
     ]
 
-    /// Returns `true` when replying via quick chips makes no sense (automated senders,
-    /// OTP verification emails, newsletters/promotions, drafts, Trash/Sent folders, or self-sent).
+    /// Returns `true` when security reports caution or high risk, domain policy marks the
+    /// sender suspicious or blocked, or an existing message exclusion applies.
     public static func shouldSuppress(detail: MessageDetail, selfEmail: String?) -> Bool {
+        let security = detail.security
+        // 已信任域名仍可能收到有风险的邮件，单封邮件的风险需独立判断。
+        if security.riskLevel == .caution || security.riskLevel == .high
+            || security.appliedPolicy == .suspicious || security.appliedPolicy == .blocked
+        {
+            return true
+        }
+
         let summary = detail.summary
         if summary.isDraft {
             return true

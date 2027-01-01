@@ -37,4 +37,29 @@ struct ReaderSecurityContext {
     var shieldHelp: String {
         [shieldTitle, riskTitle, policyTitle].compactMap { $0 }.joined(separator: "\n")
     }
+
+    // 只有状态徽标已明确展示同一项失败时才去重。缺失和软失败都不能代替报告的风险。
+    static func isShownByAuthentication(_ kind: SecuritySignalKind, auth: EmailAuthResults) -> Bool {
+        switch kind {
+        case .dmarcFail: auth.dmarc == .fail
+        case .dkimFail: auth.dkim == .fail
+        case .spfFail: auth.spf == .fail
+        default: false
+        }
+    }
+
+    static func reason(_ kind: SecuritySignalKind, localeCode: String) -> String {
+        let zh = localeCode.hasPrefix("zh")
+        switch kind {
+        case .spfFail: return zh ? "SPF 验证失败" : "SPF verification failed"
+        case .dkimFail: return zh ? "DKIM 验证失败" : "DKIM verification failed"
+        case .dmarcFail: return zh ? "DMARC 验证失败" : "DMARC verification failed"
+        case .displayNameSpoof: return zh ? "显示名称可能冒充他人" : "The sender name may be impersonating someone"
+        case .replyToMismatch: return zh ? "回复地址与发件域名不同" : "Replies go to a different domain"
+        case .punycodeOrHomograph: return zh ? "域名含编码或形似字符" : "A domain uses Punycode or lookalike characters"
+        case .mismatchedLinks: return zh ? "链接文字与目标地址不符" : "Link text and destination do not match"
+        case .domainPolicySuspicious: return zh ? "本地策略标记发件域名可疑" : "Local policy marks this domain as suspicious"
+        case .domainPolicyBlocked: return zh ? "本地策略已屏蔽发件域名" : "Local policy blocks this domain"
+        }
+    }
 }

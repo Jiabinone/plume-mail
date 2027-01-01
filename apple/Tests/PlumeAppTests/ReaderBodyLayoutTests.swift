@@ -32,6 +32,15 @@ struct ReaderBodyLayoutTests {
         #expect(layout.headerScrollHeight + layout.navigationHeight + layout.readerBodyHeight == 500)
     }
 
+    @Test func narrowPrivacyNoticeIsNotSlicedThroughItsActions() {
+        let layout = ReaderBodyLayoutMetrics(
+            availableHeight: 305, topContentHeight: 660, rowBounds: [124...220]
+        )
+        #expect(layout.headerScrollHeight == 124)
+        #expect(layout.readerBodyHeight == 157)
+        #expect(layout.navigationHeight == 24)
+    }
+
     @Test func assistantAnchorUsesTheVisibleSectionWhenChoosingAHeaderBoundary() {
         let rows: [ClosedRange<CGFloat>] = [0...108, 108...346, 346...378, 386...418]
         let fromTop = ReaderBodyLayoutMetrics(availableHeight: 500, topContentHeight: 620, rowBounds: rows)

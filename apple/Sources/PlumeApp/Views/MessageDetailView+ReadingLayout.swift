@@ -26,8 +26,9 @@ struct ReaderBodyLayoutMetrics {
         let edge = origin + cut
         let boundary = rowBounds.lazy
             .filter { $0.lowerBound - origin >= 72 && $0.lowerBound < edge && $0.upperBound > edge }
+            // 两行以内的隐私提示和附件卡片按完整行切分，不能让按钮只露出上半截。
+            .filter { $0.upperBound - $0.lowerBound <= 112 || edge - $0.lowerBound <= 44 }
             .map { $0.lowerBound - origin }
-            .filter { cut - $0 <= 44 }
             .max()
         topContentViewportHeight = (boundary ?? cut) + navigationHeight
         readerBodyHeight = available - topContentViewportHeight

@@ -16,10 +16,13 @@ extension MessageDetailView {
         let hasTechnicalDetails = !(report.replyTo ?? "").isEmpty
             || !report.mismatchedLinks.isEmpty
             || !report.trackerHosts.isEmpty
-            || !punycodeSignals.isEmpty
+            || !report.signals.isEmpty
 
         var seenKinds: Set<SecuritySignalKind> = []
         let uniqueSignals = report.signals.filter { seenKinds.insert($0.kind).inserted }
+        let reasons = uniqueSignals.filter {
+            !ReaderSecurityContext.isShownByAuthentication($0.kind, auth: report.auth)
+        }
 
         return PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
@@ -52,22 +55,8 @@ extension MessageDetailView {
                     authenticationPills(report.auth)
                 }
 
-                if !uniqueSignals.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(uniqueSignals) { signal in
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Circle()
-                                    .fill(signal.severity == .high ? palette.accentDanger : palette.accentWarning)
-                                    .frame(width: 4.5, height: 4.5)
-                                    .offset(y: -1)
-                                Text(signal.kind.localizedDescription(localeCode: store.effectiveLocaleCode))
-                                    .plumeFont(PlumeTypography.caption)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .padding(.leading, 2)
+                if !showSecurityDetails && !reasons.isEmpty {
+                    securityReasons(reasons, concise: true)
                 }
 
                 if hasTechnicalDetails {
@@ -90,76 +79,116 @@ extension MessageDetailView {
                     .focusEffectDisabled()
 
                     if showSecurityDetails {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if let replyTo = report.replyTo, !replyTo.isEmpty {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(store.l("security.details.reply_to"))
-                                        .plumeFont(PlumeTypography.timestamp)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(palette.inkTertiary)
-                                    Text(replyTo)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(palette.inkSecondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            if !report.mismatchedLinks.isEmpty {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.l("security.details.mismatched_links"))
-                                        .plumeFont(PlumeTypography.timestamp)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(palette.inkTertiary)
-                                    ForEach(report.mismatchedLinks) { link in
-                                        Text("\(link.displayHost) → \(link.targetHost)")
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(palette.inkSecondary)
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                            }
-                            if !punycodeSignals.isEmpty {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.l("security.details.punycode_domains"))
-                                        .plumeFont(PlumeTypography.timestamp)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(palette.inkTertiary)
-                                    ForEach(punycodeSignals) { signal in
-                                        Text(signal.detail)
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(palette.inkSecondary)
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                            }
-                            if !report.trackerHosts.isEmpty {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(store.l("security.details.trackers"))
-                                        .plumeFont(PlumeTypography.timestamp)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(palette.inkTertiary)
-                                    Text(report.trackerHosts.joined(separator: ", "))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(palette.inkSecondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
+                        // 完整证据可滚动，风险标题、认证结果和收起按钮始终留在上方。
+                        ScrollView {
+                            securityEvidence(report, signals: uniqueSignals, punycodeSignals: punycodeSignals)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(palette.surfaceSubtle.opacity(0.65))
-                        )
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                        )
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: 104)
                         .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                     }
                 }
             }
         }
+    }
+
+    private func securityReasons(_ signals: [SecuritySignal], concise: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(signals) { signal in
+                let locale = store.effectiveLocaleCode
+                let full = signal.kind.localizedDescription(localeCode: locale)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Circle()
+                        .fill(signal.severity == .high ? palette.accentDanger : palette.accentWarning)
+                        .frame(width: 4.5, height: 4.5)
+                        .accessibilityHidden(true)
+                    Text(concise ? ReaderSecurityContext.reason(signal.kind, localeCode: locale) : full)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(full)
+                        .accessibilityLabel(Text(verbatim: full))
+                }
+            }
+        }
+        .padding(.leading, concise ? 2 : 0)
+    }
+
+    private func securityEvidence(
+        _ report: MessageSecurityReport,
+        signals: [SecuritySignal],
+        punycodeSignals: [SecuritySignal]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let replyTo = report.replyTo, !replyTo.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(store.l("security.details.reply_to"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkTertiary)
+                    Text(replyTo)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if !report.mismatchedLinks.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.l("security.details.mismatched_links"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkTertiary)
+                    ForEach(report.mismatchedLinks) { link in
+                        Text("\(link.displayHost) → \(link.targetHost)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.inkSecondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            if !punycodeSignals.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.l("security.details.punycode_domains"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkTertiary)
+                    ForEach(punycodeSignals) { signal in
+                        Text(signal.detail)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.inkSecondary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            if !report.trackerHosts.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(store.l("security.details.trackers"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkTertiary)
+                    Text(report.trackerHosts.joined(separator: ", "))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if !signals.isEmpty {
+                securityReasons(signals, concise: false)
+            }
+        }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .fill(palette.surfaceSubtle.opacity(0.65))
+        )
+        .overlay(
+            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+        )
     }
 
     func policyColor(for level: DomainTrustLevel) -> Color {
@@ -486,50 +515,65 @@ extension MessageDetailView {
             accentBarColor: palette.accentWarning,
             tint: palette.accentWarning
         ) {
-            HStack(spacing: PlumeMetrics.space3 - 2) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accentWarning)
-
-                Text(store.lf("privacy.blocked_banner", Int64(detail.blockedRemoteCount)))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if detail.security.blockedTrackerCount > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "eye.slash.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(store.lf("privacy.trackers_blocked_badge", Int64(detail.security.blockedTrackerCount)))
-                            .plumeFont(PlumeTypography.timestamp)
-                            .fontWeight(.semibold)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(palette.accentDanger)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                            .fill(palette.accentDangerSoft)
-                    )
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                            .strokeBorder(palette.accentDanger.opacity(0.24), lineWidth: 1)
-                    )
-                    .fixedSize(horizontal: true, vertical: false)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    privacyNotice(detail)
+                    Spacer(minLength: PlumeMetrics.space2)
+                    privacyActions(detail)
                 }
-
-                Spacer(minLength: PlumeMetrics.space2)
-
-                HStack(spacing: 6) {
-                    PlumeSubtlePillButton(title: store.l("privacy.load_once")) {
-                        Task { await store.loadMessageDetail(id: detail.summary.id, allowRemote: true) }
-                    }
-                    PlumeSubtlePillButton(title: store.l("privacy.trust_sender")) {
-                        Task { await store.trustSenderAndReload(detail.summary.from.address) }
-                    }
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                    privacyNotice(detail)
+                    privacyActions(detail)
                 }
             }
         }
+    }
+
+    private func privacyNotice(_ detail: MessageDetail) -> some View {
+        HStack(spacing: PlumeMetrics.space3 - 2) {
+            Image(systemName: "shield.lefthalf.filled")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.accentWarning)
+
+            Text(store.lf("privacy.blocked_banner", Int64(detail.blockedRemoteCount)))
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if detail.security.blockedTrackerCount > 0 {
+                HStack(spacing: 4) {
+                    Image(systemName: "eye.slash.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(store.lf("privacy.trackers_blocked_badge", Int64(detail.security.blockedTrackerCount)))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(palette.accentDanger)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                        .fill(palette.accentDangerSoft)
+                )
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                        .strokeBorder(palette.accentDanger.opacity(0.24), lineWidth: 1)
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    private func privacyActions(_ detail: MessageDetail) -> some View {
+        HStack(spacing: 6) {
+            PlumeSubtlePillButton(title: store.l("privacy.load_once")) {
+                Task { await store.loadMessageDetail(id: detail.summary.id, allowRemote: true) }
+            }
+            PlumeSubtlePillButton(title: store.l("privacy.trust_sender")) {
+                Task { await store.trustSenderAndReload(detail.summary.from.address) }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

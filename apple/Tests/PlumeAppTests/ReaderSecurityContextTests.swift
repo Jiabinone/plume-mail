@@ -61,6 +61,35 @@ struct ReaderSecurityContextTests {
         #expect(narrow.height > wide.height + 20)
     }
 
+    @Test(arguments: ["en", "zh-Hans"])
+    @MainActor func severalWarningsStillLeaveRoomForTheSenderAndBody(locale: String) {
+        let reasons: [SecuritySignalKind] = [
+            .dmarcFail, .spfFail, .dkimFail, .displayNameSpoof, .replyToMismatch,
+            .punycodeOrHomograph, .mismatchedLinks
+        ]
+        let report = MessageSecurityReport(
+            auth: EmailAuthResults(spf: .fail, dkim: .fail, dmarc: .fail),
+            replyTo: "billing@unrelated.example", riskLevel: .high,
+            signals: reasons.map { SecuritySignal(kind: $0, severity: .high, detail: "demo.example") }
+        )
+        let size = bannerSize(report: report, locale: locale, width: 386)
+        #expect(size.height <= 190)
+        #expect(size.height > 60)
+    }
+
+    @Test func onlyAnExactFailureBadgeCanReplaceARepeatedReason() {
+        let auth = EmailAuthResults(spf: .softfail, dkim: .fail, dmarc: .none)
+        #expect(ReaderSecurityContext.isShownByAuthentication(.dkimFail, auth: auth))
+        #expect(!ReaderSecurityContext.isShownByAuthentication(.spfFail, auth: auth))
+        #expect(!ReaderSecurityContext.isShownByAuthentication(.dmarcFail, auth: auth))
+        #expect(!ReaderSecurityContext.isShownByAuthentication(.displayNameSpoof, auth: auth))
+        for reason in SecuritySignalKind.allCases {
+            let en = ReaderSecurityContext.reason(reason, localeCode: "en")
+            let zh = ReaderSecurityContext.reason(reason, localeCode: "zh-Hans")
+            #expect(!en.isEmpty && !zh.isEmpty && en != zh)
+        }
+    }
+
     @MainActor
     private func bannerSize(report: MessageSecurityReport, locale: String, width: CGFloat) -> CGSize {
         let summary = MessageSummary(

@@ -937,6 +937,20 @@
       "ui_qa_views": [
         "--open-settings general"
       ]
+    },
+    {
+      "id": "risk-aware-reply-chips-01",
+      "slug": "risk-aware-reply-chips",
+      "title": "可疑邮件不再主动建议确认或跟进",
+      "commit_sha": "75663914d4d310d5ad955ed581eb1ca6df96a31f",
+      "gate": "swift-targeted(1)",
+      "duration": "670.8s",
+      "touches_ui": true,
+      "summary": "已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--select-message gmail:INBOX:109"
+      ]
     }
   ],
   "blacklist": [],
@@ -1129,9 +1143,39 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "risk-aware-reply-chips-01",
+      "slug": "risk-aware-reply-chips",
+      "title": "可疑邮件不再主动建议确认或跟进",
+      "commit_sha": "75663914d4d310d5ad955ed581eb1ca6df96a31f",
+      "gate": "swift-targeted(1)",
+      "duration": "670.8s",
+      "touches_ui": true,
+      "summary": "已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--select-message gmail:INBOX:109"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "risk-aware-reply-chips-01",
+      "slug": "risk-aware-reply-chips",
+      "title": "可疑邮件不再主动建议确认或跟进",
+      "commit_sha": "75663914d4d310d5ad955ed581eb1ca6df96a31f",
+      "gate": "swift-targeted(1)",
+      "duration": "670.8s",
+      "touches_ui": true,
+      "summary": "已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--select-message gmail:INBOX:109"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -1140,7 +1184,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`23`
-- **已交付项数**：`69`
+- **已交付项数**：`70`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1217,6 +1261,7 @@ LEDGER_STATE_END -->
 | 67 | `temp-mail-address-fit-01` | 临时邮箱的完整地址在窄窗也能核对 | `a228f42b` | swift-targeted(1) | 767.2s | 按实际可用宽度把完整地址、备注与到期时间排到操作上方，复制及删除标签可区分目标，保留切换地址时清理反馈的行为。中英长地址、可见性和创建栏共 13 项用例通过。 |
 | 68 | `attachment-filter-context-01` | 没有匹配附件时能看清搜索范围并逐项放宽 | `2815d9e2` | swift-targeted(1) | 767.1s | 无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。 |
 | 69 | `gesture-time-picker-labels-01` | 滑动动作和免打扰时间能读出方向与用途 | `27b41959` | swift-targeted(1) | 702.7s | 四个滑动动作按方向与主次关联菜单标题，专注设置和浮层的免打扰起止时间各有明确名称。原生值与设置逻辑不变，8 项测试通过。 |
+| 70 | `risk-aware-reply-chips-01` | 可疑邮件不再主动建议确认或跟进 | `75663914` | swift-targeted(1) | 670.8s | 已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

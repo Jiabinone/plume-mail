@@ -3,170 +3,6 @@ import PlumeAppCore
 import PlumeReaderKit
 import SwiftUI
 
-/// Compact segmented `Manage | Feed` switcher rendered in Subscription Hub's header.
-struct SubscriptionHubModeSwitcher: View {
-    @Bindable var store: AppStore
-    @Bindable var controller: SubscriptionFeedController
-    let onWillEnterFeed: () -> Void
-
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(SubscriptionHubMode.allCases) { mode in
-                let isSelected = controller.mode == mode
-                Button {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        if mode == .feed { onWillEnterFeed() }
-                        controller.setMode(mode, store: store)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: mode == .manage ? "slider.horizontal.3" : "text.book.closed")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(isSelected ? .semibold : .medium)
-                    }
-                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .background(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                            .fill(isSelected ? palette.surfaceCardElevated : Color.clear)
-                    )
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                            .strokeBorder(isSelected ? palette.borderSubtle : Color.clear, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-            }
-        }
-        .padding(3)
-        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.surfaceSubtle))
-        .accessibilityLabel(SubscriptionFeedL10n.string("subs_feed.a11y.mode_picker", localeCode: store.effectiveLocaleCode))
-    }
-}
-
-/// Middle-column source filter list shown when Subscription Hub is in `.feed` mode.
-struct SubscriptionFeedSidebarPanel: View {
-    @Bindable var store: AppStore
-    @Bindable var controller: SubscriptionFeedController
-
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var localeCode: String { store.effectiveLocaleCode }
-
-    var body: some View {
-        List {
-            allSourcesRow
-                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-                .listRowSeparator(.hidden)
-                .listRowBackground(palette.canvasList)
-
-            ForEach(controller.senderOptions) { option in
-                sourceRow(option)
-                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(palette.canvasList)
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(palette.canvasList)
-    }
-
-    private var allSourcesRow: some View {
-        sidebarRowChrome(isSelected: controller.selectedSenderFilter == nil) {
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                controller.setSenderFilter(nil, subscriptions: store.subscriptions)
-            }
-        } content: {
-            ZStack {
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.accentPrimarySoft)
-                Image(systemName: "text.book.closed.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.accentPrimary)
-            }
-            .frame(width: 28, height: 28)
-
-            Text(SubscriptionFeedL10n.string("subs_feed.filter.all_senders", localeCode: localeCode))
-                .plumeFont(PlumeTypography.callout)
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.inkPrimary)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-            countPill(unread: controller.progress.unreadCount, total: nil)
-        }
-    }
-
-    private func sourceRow(_ option: SubscriptionFeedSenderOption) -> some View {
-        sidebarRowChrome(isSelected: controller.selectedSenderFilter == option.normalizedAddr) {
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                controller.setSenderFilter(option.normalizedAddr, subscriptions: store.subscriptions)
-            }
-        } content: {
-            PlumeAvatarBadge(name: option.displayName, size: 28, shape: .squircle)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(option.displayName)
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(option.unreadCount > 0 ? .semibold : .medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                Text(option.normalizedAddr)
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 4)
-            countPill(unread: option.unreadCount, total: option.issueCount)
-        }
-    }
-
-    private func sidebarRowChrome<Content: View>(
-        isSelected: Bool,
-        action: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-        return Button(action: action) {
-            HStack(spacing: PlumeMetrics.space2 + 2) {
-                content()
-            }
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, PlumeMetrics.space2)
-            .background(shape.fill(isSelected ? palette.surfaceSelection : Color.clear))
-            .overlay(shape.strokeBorder(isSelected ? palette.surfaceSelectionBorder : Color.clear, lineWidth: 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func countPill(unread: Int, total: Int?) -> some View {
-        if unread > 0 {
-            Text("\(unread)")
-                .plumeFont(PlumeTypography.badgeCount)
-                .foregroundStyle(palette.accentPrimary)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(palette.accentPrimarySoft))
-        } else if let total {
-            Text("\(total)")
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-        }
-    }
-}
-
 /// HEY "The Feed"-inspired calm single-column editorial Newsletter Reading Feed.
 struct SubscriptionFeedView: View {
     @Bindable var store: AppStore
@@ -182,19 +18,12 @@ struct SubscriptionFeedView: View {
         controller.items.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
     }
 
-    private var selectedSenderLabel: String {
-        if let addr = controller.selectedSenderFilter,
-           let match = controller.senderOptions.first(where: { $0.normalizedAddr == addr }) {
-            return match.displayName
-        }
-        return SubscriptionFeedL10n.string("subs_feed.filter.all_senders", localeCode: localeCode)
-    }
-
     var body: some View {
+        let scope = controller.feedScope
         VStack(spacing: 0) {
-            stickyFeedTopBar
+            stickyFeedTopBar(scope: scope)
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
-            feedContentArea
+            feedContentArea(scope: scope)
         }
         .background(palette.canvasDetail)
         .task { await controller.loadFeed(store: store) }
@@ -205,8 +34,11 @@ struct SubscriptionFeedView: View {
 
     // MARK: - Sticky Top Bar
 
-    private var stickyFeedTopBar: some View {
-        VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+    private func stickyFeedTopBar(scope: SubscriptionFeedScope) -> some View {
+        let progress = scope.progress
+        let selectedSenderLabel = scope.sourceName
+            ?? SubscriptionFeedL10n.string("subs_feed.filter.all_senders", localeCode: localeCode)
+        return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
                 HStack(spacing: PlumeMetrics.space2 + 2) {
                     ZStack {
@@ -217,45 +49,34 @@ struct SubscriptionFeedView: View {
                     }
                     .frame(width: 30, height: 30)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(SubscriptionFeedL10n.string("subs_feed.header.title", localeCode: localeCode))
-                            .plumeFont(PlumeTypography.cardTitle)
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(SubscriptionFeedL10n.string("subs_feed.header.subtitle", localeCode: localeCode))
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkTertiary)
-                            .lineLimit(1)
-                    }
+                    Text(scope.sourceName ?? SubscriptionFeedL10n.string("subs_feed.header.title", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: PlumeMetrics.space2)
-                progressPill
+                progressPill(progress)
             }
 
             GeometryReader { geo in
                 let width = max(0, geo.size.width)
-                let fillColor = controller.progress.isAllCaughtUp ? palette.accentSuccess : palette.accentPrimary
+                let fillColor = progress.isAllCaughtUp ? palette.accentSuccess : palette.accentPrimary
                 ZStack(alignment: .leading) {
                     Capsule().fill(palette.surfaceSubtle)
                     Capsule()
                         .fill(fillColor)
-                        .frame(width: width * controller.progress.ratio)
-                        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: controller.progress.ratio)
+                        .frame(width: width * progress.ratio)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: progress.ratio)
                 }
             }
             .frame(height: 3.5)
-            .accessibilityLabel(
-                SubscriptionFeedL10n.formatted(
-                    "subs_feed.a11y.progress",
-                    localeCode: localeCode,
-                    Int64(controller.progress.readCount),
-                    Int64(controller.progress.totalCount)
-                )
-            )
+            .accessibilityHidden(true)
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: PlumeMetrics.space2) {
-                    unreadOnlyToggleChip
-                    senderFilterMenu
+                    unreadOnlyToggleChip(unreadCount: progress.unreadCount)
+                    senderFilterMenu(selectedSenderLabel: selectedSenderLabel)
                     sortMenu
                     Spacer(minLength: PlumeMetrics.space2)
                     refreshButton
@@ -263,8 +84,8 @@ struct SubscriptionFeedView: View {
                 }
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                     HStack(spacing: PlumeMetrics.space2) {
-                        unreadOnlyToggleChip
-                        senderFilterMenu
+                        unreadOnlyToggleChip(unreadCount: progress.unreadCount)
+                        senderFilterMenu(selectedSenderLabel: selectedSenderLabel)
                         sortMenu
                         Spacer(minLength: 0)
                     }
@@ -281,24 +102,18 @@ struct SubscriptionFeedView: View {
         .background(reduceTransparency ? palette.canvasDetail : palette.canvasDetail.opacity(0.94))
     }
 
-    private var progressPill: some View {
-        let caughtUp = controller.progress.isAllCaughtUp
+    private func progressPill(_ progress: SubscriptionFeedProgress) -> some View {
+        let caughtUp = progress.isAllCaughtUp
         return HStack(spacing: 5) {
             Image(systemName: caughtUp ? "checkmark.seal.fill" : "book.pages")
                 .font(.system(size: 11, weight: .semibold))
-            Text(
-                caughtUp
-                    ? SubscriptionFeedL10n.string("subs_feed.progress.all_caught_up", localeCode: localeCode)
-                    : SubscriptionFeedL10n.formatted(
-                        "subs_feed.progress.summary",
-                        localeCode: localeCode,
-                        Int64(controller.progress.readCount),
-                        Int64(controller.progress.totalCount)
-                    )
-            )
-            .plumeFont(PlumeTypography.caption)
-            .fontWeight(.semibold)
-            .monospacedDigit()
+            Text(SubscriptionFeedL10n.formatted(
+                "subs_feed.progress.summary", localeCode: localeCode,
+                Int64(progress.readCount), Int64(progress.totalCount)
+            ))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.semibold)
+                .monospacedDigit()
         }
         .foregroundStyle(caughtUp ? palette.accentSuccess : palette.inkSecondary)
         .padding(.horizontal, 10)
@@ -311,10 +126,16 @@ struct SubscriptionFeedView: View {
             )
         )
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(SubscriptionFeedL10n.formatted(
+            "subs_feed.a11y.progress", localeCode: localeCode,
+            Int64(progress.readCount), Int64(progress.totalCount)
+        )))
     }
 
-    private var unreadOnlyToggleChip: some View {
+    private func unreadOnlyToggleChip(unreadCount: Int) -> some View {
         let isActive = controller.unreadOnly
+        let title = SubscriptionFeedL10n.string("subs_feed.filter.unread_only", localeCode: localeCode)
         return Button {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 controller.setUnreadOnly(!isActive, subscriptions: store.subscriptions)
@@ -324,7 +145,7 @@ struct SubscriptionFeedView: View {
                 Circle()
                     .fill(isActive ? palette.accentPrimary : palette.inkTertiary)
                     .frame(width: 6, height: 6)
-                Text(SubscriptionFeedL10n.string("subs_feed.filter.unread_only", localeCode: localeCode))
+                Text(title)
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(isActive ? .semibold : .medium)
             }
@@ -332,9 +153,14 @@ struct SubscriptionFeedView: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(SubscriptionFeedL10n.formatted(
+            "subs_feed.count.unread", localeCode: localeCode, Int64(unreadCount)
+        )))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
-    private var senderFilterMenu: some View {
+    private func senderFilterMenu(selectedSenderLabel: String) -> some View {
         let isFiltered = controller.selectedSenderFilter != nil
         return Menu {
             Button {
@@ -475,7 +301,7 @@ struct SubscriptionFeedView: View {
     // MARK: - Editorial Feed Content
 
     @ViewBuilder
-    private var feedContentArea: some View {
+    private func feedContentArea(scope: SubscriptionFeedScope) -> some View {
         if controller.isLoading && controller.items.isEmpty {
             VStack(spacing: PlumeMetrics.space3) {
                 ProgressView().controlSize(.regular)
@@ -484,13 +310,15 @@ struct SubscriptionFeedView: View {
                     .foregroundStyle(palette.inkSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if controller.items.isEmpty && controller.unreadOnly && controller.progress.totalCount > 0 {
-            allCaughtUpEmptyState
+        } else if controller.items.isEmpty && controller.unreadOnly && scope.progress.isAllCaughtUp {
+            allCaughtUpEmptyState(scope: scope)
         } else if controller.items.isEmpty {
             SubscriptionHubEmptyState(
                 icon: "text.book.closed",
-                title: SubscriptionFeedL10n.string("subs_feed.empty.no_issues.title", localeCode: localeCode),
-                subtitle: SubscriptionFeedL10n.string("subs_feed.empty.no_issues.subtitle", localeCode: localeCode)
+                title: scope.noIssuesTitle(localeCode: localeCode),
+                subtitle: scope.sourceName == nil
+                    ? SubscriptionFeedL10n.string("subs_feed.empty.no_issues.subtitle", localeCode: localeCode)
+                    : nil
             )
         } else {
             ScrollView {
@@ -510,7 +338,7 @@ struct SubscriptionFeedView: View {
         }
     }
 
-    private var allCaughtUpEmptyState: some View {
+    private func allCaughtUpEmptyState(scope: SubscriptionFeedScope) -> some View {
         VStack(spacing: PlumeMetrics.space4) {
             ZStack {
                 Circle().fill(palette.accentSuccessSoft).frame(width: 60, height: 60)
@@ -523,7 +351,8 @@ struct SubscriptionFeedView: View {
             }
 
             VStack(spacing: 6) {
-                Text(SubscriptionFeedL10n.string("subs_feed.empty.all_read.title", localeCode: localeCode))
+                Text(scope.caughtUpTitle(localeCode: localeCode))
+                    .multilineTextAlignment(.center)
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
                 Text(SubscriptionFeedL10n.string("subs_feed.empty.all_read.subtitle", localeCode: localeCode))

@@ -75,25 +75,17 @@ struct CommandPaletteView: View {
     private struct PaletteSectionEntry: Identifiable {
         let id: String
         let title: String
-        let entries: [(offset: Int, element: PaletteItem)]
+        let entries: [(offset: Int, element: PaletteItem, subtitle: String?)]
     }
 
     var body: some View {
         let localeCode = store.effectiveLocaleCode
         let parsed = parsedQuery
         let items = filteredItems
-        let context = selectionContext
         let sections = groupedSections(from: items, localeCode: localeCode)
-        let rowsHeight = items.reduce(CGFloat.zero) { height, item in
-            let subtitle = CommandPaletteSelectionPresentation.displayedSubtitle(
-                for: item,
-                selectionContext: context
-            )
-            return height + (subtitle == nil ? 40 : 48)
-        }
-        let computedHeight: CGFloat = items.isEmpty
-            ? 96
-            : min(352, rowsHeight + CGFloat(sections.count) * 24 + 8)
+        let computedHeight = items.isEmpty ? 96 : CommandPaletteViewport.height(
+            for: sections.map { section in section.entries.map { $0.subtitle != nil } }
+        )
 
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -169,18 +161,18 @@ struct CommandPaletteView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
+                            LazyVStack(alignment: .leading, spacing: CommandPaletteViewport.gap) {
                                 ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIdx, section in
                                     sectionHeader(section.title)
-                                        .padding(.top, sectionIdx == 0 ? 0 : PlumeMetrics.space2)
+                                        .padding(.top, sectionIdx == 0 ? 0 : CommandPaletteViewport.groupGap)
                                     ForEach(section.entries, id: \.element.id) { entry in
-                                        paletteRow(item: entry.element, index: entry.offset, selectionContext: context)
+                                        paletteRow(item: entry.element, index: entry.offset, displayedSubtitle: entry.subtitle)
                                     }
                                 }
                             }
                             .padding(.horizontal, PlumeMetrics.space2)
                         }
-                        .contentMargins(.vertical, PlumeMetrics.space2 - 2, for: .scrollContent)
+                        .contentMargins(.vertical, CommandPaletteViewport.inset, for: .scrollContent)
                         .frame(height: computedHeight)
                         .onChange(of: selectedIndex) { _, newIdx in
                             guard shouldScrollToSelection, items.indices.contains(newIdx) else { return }
@@ -265,6 +257,7 @@ struct CommandPaletteView: View {
         localeCode: String
     ) -> [PaletteSectionEntry] {
         let indexed = Array(items.enumerated())
+        let context = selectionContext
         let groupSpecs: [(group: PaletteGroup, id: String, title: String)] = [
             (.smartAction, "smartAction", CommandPaletteSmartActionL10n.string("palette.section.smart_actions", localeCode: localeCode)),
             (.recent, "recent", CommandPaletteJumpL10n.string("palette.section.recent", localeCode: localeCode)),
@@ -275,7 +268,12 @@ struct CommandPaletteView: View {
             (.message, "message", CommandPaletteJumpL10n.string("palette.section.messages", localeCode: localeCode)),
         ]
         return groupSpecs.compactMap { spec in
-            let entries = indexed.filter { $0.element.group == spec.group }
+            let entries = indexed.filter { $0.element.group == spec.group }.map { entry in
+                let subtitle = CommandPaletteSelectionPresentation.displayedSubtitle(
+                    for: entry.element, selectionContext: context
+                )
+                return (entry.offset, entry.element, subtitle)
+            }
             guard !entries.isEmpty else { return nil }
             return PaletteSectionEntry(id: spec.id, title: spec.title, entries: entries)
         }
@@ -346,20 +344,15 @@ struct CommandPaletteView: View {
             .truncationMode(.tail)
             .help(title)
             .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.top, PlumeMetrics.space1)
-            .padding(.bottom, 2)
+            .frame(height: CommandPaletteViewport.header)
     }
 
     @ViewBuilder
-    private func paletteRow(item: PaletteItem, index: Int, selectionContext: String?) -> some View {
+    private func paletteRow(item: PaletteItem, index: Int, displayedSubtitle: String?) -> some View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredId == item.id
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         let customTint = item.iconTintColorName.map { plumeLabelColor($0, palette: palette) }
-        let displayedSubtitle = CommandPaletteSelectionPresentation.displayedSubtitle(
-            for: item,
-            selectionContext: selectionContext
-        )
 
         Button {
             recordCommandExecution(item)
@@ -367,16 +360,7 @@ struct CommandPaletteView: View {
             item.action()
         } label: {
             HStack(spacing: PlumeMetrics.space2 + 2) {
-                ZStack {
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle)
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .strokeBorder(
-                            isSelected
-                                ? palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.22)
-                                : palette.borderSubtle,
-                            lineWidth: 1
-                        )
+                Group {
                     if item.id.hasPrefix("label-"), let swatch = customTint {
                         Circle()
                             .fill(swatch)
@@ -389,7 +373,7 @@ struct CommandPaletteView: View {
                             )
                     }
                 }
-                .frame(width: 26, height: 26)
+                .frame(width: 22, height: 22)
 
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
@@ -429,7 +413,7 @@ struct CommandPaletteView: View {
                 }
             }
             .padding(.horizontal, PlumeMetrics.space2 + 2)
-            .padding(.vertical, 7)
+            .frame(height: CommandPaletteViewport.rowHeight(hasSubtitle: displayedSubtitle != nil))
             .background(
                 rowShape.fill(
                     isSelected
@@ -447,6 +431,7 @@ struct CommandPaletteView: View {
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
         .id(item.id)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
             hoveredId = hovering ? item.id : (hoveredId == item.id ? nil : hoveredId)
             if hovering {

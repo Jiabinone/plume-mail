@@ -92,6 +92,16 @@ struct CommandPalettePresentationTests {
         )
     }
 
+    @Test func viewportStopsAtACompleteResultAndNeverLeavesAnOrphanHeading() {
+        let first = Array(repeating: false, count: 7)
+        let oneMore = first + [true]
+        let viewport = CommandPaletteViewport.height(for: [oneMore])
+        #expect(viewport > CommandPaletteViewport.height(for: [first]))
+        #expect(CommandPaletteViewport.height(for: [oneMore + [true]]) == viewport)
+        #expect(CommandPaletteViewport.height(for: [oneMore, [false]]) == viewport)
+        #expect(CommandPaletteViewport.height(for: [[false]]) < CommandPaletteViewport.height(for: [[true]]))
+    }
+
     @MainActor
     private func makeItem(
         id: String,

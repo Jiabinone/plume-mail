@@ -595,6 +595,19 @@
         "--view needs_reply",
         "--view drafts"
       ]
+    },
+    {
+      "id": "insights-report-context-01",
+      "slug": "insights-report-context",
+      "title": "收件箱洞察显示统计范围和更新时间",
+      "commit_sha": "1c311c740c962a8545f310f03f138f51dfd0d9f5",
+      "gate": "swift-targeted(1)",
+      "duration": "506.0s",
+      "touches_ui": true,
+      "summary": "收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -715,7 +728,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "general-settings-navigation-01",
@@ -742,6 +755,19 @@
       "ui_qa_views": [
         "--view needs_reply",
         "--view drafts"
+      ]
+    },
+    {
+      "id": "insights-report-context-01",
+      "slug": "insights-report-context",
+      "title": "收件箱洞察显示统计范围和更新时间",
+      "commit_sha": "1c311c740c962a8545f310f03f138f51dfd0d9f5",
+      "gate": "swift-targeted(1)",
+      "duration": "506.0s",
+      "touches_ui": true,
+      "summary": "收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
       ]
     }
   ],
@@ -772,6 +798,19 @@
         "--view needs_reply",
         "--view drafts"
       ]
+    },
+    {
+      "id": "insights-report-context-01",
+      "slug": "insights-report-context",
+      "title": "收件箱洞察显示统计范围和更新时间",
+      "commit_sha": "1c311c740c962a8545f310f03f138f51dfd0d9f5",
+      "gate": "swift-targeted(1)",
+      "duration": "506.0s",
+      "touches_ui": true,
+      "summary": "收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -782,7 +821,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`14`
-- **已交付项数**：`44`
+- **已交付项数**：`45`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -834,6 +873,7 @@ LEDGER_STATE_END -->
 | 42 | `shortcut-chord-guide-01` | 快捷键面板可查双键跳转的第二个键 | `46e2b133` | swift-targeted(1) | 450.8s | 面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。 |
 | 43 | `general-settings-navigation-01` | 通用设置直接定位常用分区 | `9da2e1c1` | swift-targeted(1) | 828.0s | 通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。 |
 | 44 | `list-filter-selection-01` | 本地筛选变化时清除隐藏邮件的操作 | `c2330ea9` | swift-targeted(1) | 618.9s | 在待回复、草稿、已发送、稍后、跟进切换分组时复用验证码选择清理，避免隐藏详情、误读和跟进自动回选。含空状态及多选在内的 16 项定向测试通过。 |
+| 45 | `insights-report-context-01` | 收件箱洞察显示统计范围和更新时间 | `1c311c74` | swift-targeted(1) | 506.0s | 收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

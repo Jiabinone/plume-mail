@@ -85,11 +85,7 @@ public enum SmartReplyChipEngine {
     /// Returns `true` when security reports caution or high risk, domain policy marks the
     /// sender suspicious or blocked, or an existing message exclusion applies.
     public static func shouldSuppress(detail: MessageDetail, selfEmail: String?) -> Bool {
-        let security = detail.security
-        // 已信任域名仍可能收到有风险的邮件，单封邮件的风险需独立判断。
-        if security.riskLevel == .caution || security.riskLevel == .high
-            || security.appliedPolicy == .suspicious || security.appliedPolicy == .blocked
-        {
+        if detail.security.requiresReplyReview {
             return true
         }
 

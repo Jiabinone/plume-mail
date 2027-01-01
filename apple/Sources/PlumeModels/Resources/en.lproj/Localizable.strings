@@ -1176,11 +1176,12 @@
 
 /* Inline Quick Reply */
 "quick_reply.prompt" = "Quick reply...";
-"quick_reply.placeholder" = "Write a reply (type / for templates, ⌘↩ to send)...";
+"quick_reply.placeholder" = "Write a reply…  / for templates, ⌘↩ to send";
 "quick_reply.mode.reply" = "Reply";
 "quick_reply.mode.reply_all" = "Reply All";
 "quick_reply.templates" = "Templates";
 "quick_reply.expand" = "Expand to Compose";
+"quick_reply.expand_short" = "Pop Out";
 "quick_reply.send" = "Send";
 "quick_reply.send_help" = "Send quick reply (⌘↩)";
 "quick_reply.collapse" = "Collapse";

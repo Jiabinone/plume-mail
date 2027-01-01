@@ -18,7 +18,7 @@ struct QuickReplyTargetTests {
             body: ""
         )
 
-        let presentation = QuickReplyTargetPresentation(plan: plan)
+        let presentation = QuickReplyTargetPresentation(plan: plan, security: detail.security)
         #expect(presentation.summary == "Lin Zhiyao")
         #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == "To: Lin Zhiyao <lin@example.com>")
     }
@@ -36,8 +36,10 @@ struct QuickReplyTargetTests {
             body: ""
         )
 
-        let presentation = QuickReplyTargetPresentation(plan: plan)
+        let presentation = QuickReplyTargetPresentation(plan: plan, security: detail.security)
         #expect(presentation.summary == "Lin +2")
+        #expect(presentation.toSummary == "Lin")
+        #expect(presentation.ccSummary == "Sam, Sam")
         #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == "To: Lin <lin@example.com> · Cc: Sam <sam@example.com>, Sam <sam.alt@example.com>")
     }
 
@@ -50,9 +52,29 @@ struct QuickReplyTargetTests {
             body: ""
         )
 
-        let presentation = QuickReplyTargetPresentation(plan: plan)
+        let presentation = QuickReplyTargetPresentation(plan: plan, security: detail.security)
         #expect(presentation.summary == nil)
         #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == nil)
+    }
+
+    @Test(arguments: [
+        MessageSecurityReport(replyTo: "elsewhere@example.org", riskLevel: .high),
+        MessageSecurityReport(riskLevel: .caution, appliedPolicy: .trusted),
+        MessageSecurityReport(appliedPolicy: .suspicious),
+        MessageSecurityReport(appliedPolicy: .blocked),
+    ])
+    func flaggedRepliesShowTheActualPlanInsteadOfTrustingDisplayNames(report: MessageSecurityReport) {
+        let plan = QuickReplyPlan(
+            to: [EmailAddress(name: "Billing", address: "notice@real.example")],
+            cc: [EmailAddress(name: "Billing", address: "team@other.example")],
+            subject: "Invoice"
+        )
+        let presentation = QuickReplyTargetPresentation(plan: plan, security: report)
+        #expect(presentation.summary == "notice@real.example +1")
+        #expect(presentation.toSummary == "notice@real.example")
+        #expect(presentation.ccSummary == "team@other.example")
+        #expect(presentation.helperText(toPrefix: "收件人", ccPrefix: "抄送") ==
+            "收件人: notice@real.example · 抄送: team@other.example")
     }
 
     @Test @MainActor func openingComposeTransfersTheDraftAndOnlyTheChosenRecipients() {

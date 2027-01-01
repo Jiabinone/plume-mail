@@ -1176,11 +1176,12 @@
 
 /* Inline Quick Reply */
 "quick_reply.prompt" = "快速回复...";
-"quick_reply.placeholder" = "输入回复内容（输入 / 插入模板，⌘↩ 发送）...";
+"quick_reply.placeholder" = "写下回复…  / 插入模板，⌘↩ 发送";
 "quick_reply.mode.reply" = "回复";
 "quick_reply.mode.reply_all" = "回复全部";
 "quick_reply.templates" = "模板";
 "quick_reply.expand" = "展开到写信窗口";
+"quick_reply.expand_short" = "独立窗口";
 "quick_reply.send" = "发送";
 "quick_reply.send_help" = "发送快速回复 (⌘↩)";
 "quick_reply.collapse" = "收起";

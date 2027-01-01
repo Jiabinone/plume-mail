@@ -68,11 +68,12 @@ extension MessageDetailView {
                         HStack(spacing: 4) {
                             Text(store.l(showSecurityDetails ? "security.banner.hide_details" : "security.banner.show_details"))
                                 .plumeFont(PlumeTypography.timestamp)
-                                .fontWeight(.medium)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(palette.inkPrimary)
                             Image(systemName: showSecurityDetails ? "chevron.up" : "chevron.down")
                                 .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(accent)
                         }
-                        .foregroundStyle(accent)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -104,7 +105,7 @@ extension MessageDetailView {
                         .accessibilityHidden(true)
                     Text(concise ? ReaderSecurityContext.reason(signal.kind, localeCode: locale) : full)
                         .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
+                        .foregroundStyle(palette.inkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(full)
                         .accessibilityLabel(Text(verbatim: full))
@@ -125,7 +126,7 @@ extension MessageDetailView {
                     Text(store.l("security.details.reply_to"))
                         .plumeFont(PlumeTypography.timestamp)
                         .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkPrimary)
                     Text(replyTo)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
@@ -137,7 +138,7 @@ extension MessageDetailView {
                     Text(store.l("security.details.mismatched_links"))
                         .plumeFont(PlumeTypography.timestamp)
                         .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkPrimary)
                     ForEach(report.mismatchedLinks) { link in
                         Text("\(link.displayHost) → \(link.targetHost)")
                             .font(.system(size: 11, design: .monospaced))
@@ -151,7 +152,7 @@ extension MessageDetailView {
                     Text(store.l("security.details.punycode_domains"))
                         .plumeFont(PlumeTypography.timestamp)
                         .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkPrimary)
                     ForEach(punycodeSignals) { signal in
                         Text(signal.detail)
                             .font(.system(size: 11, design: .monospaced))
@@ -165,7 +166,7 @@ extension MessageDetailView {
                     Text(store.l("security.details.trackers"))
                         .plumeFont(PlumeTypography.timestamp)
                         .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkPrimary)
                     Text(report.trackerHosts.joined(separator: ", "))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
@@ -494,7 +495,8 @@ extension MessageDetailView {
         return Text("\(label) · \(status.localizedTitle(localeCode: store.effectiveLocaleCode))")
             .plumeFont(PlumeTypography.timestamp)
             .fontWeight(.semibold)
-            .foregroundStyle(fg)
+            // 警告卡与认证标签同时着色时，同色小字会失去对比度。
+            .foregroundStyle(palette.inkPrimary)
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2.5)
             .background(

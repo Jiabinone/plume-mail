@@ -123,7 +123,7 @@ struct QuickReplyBarView: View {
     }
 
     private var targetPresentation: QuickReplyTargetPresentation {
-        QuickReplyTargetPresentation(plan: activePlan)
+        QuickReplyTargetPresentation(plan: activePlan, security: detail.security)
     }
 
     private var canSend: Bool {
@@ -261,7 +261,7 @@ struct QuickReplyBarView: View {
                                 .foregroundStyle(palette.inkTertiary)
                             Text(target)
                                 .plumeFont(PlumeTypography.caption)
-                                .foregroundStyle(palette.inkSecondary)
+                                .foregroundStyle(detail.security.requiresReplyReview ? palette.inkPrimary : palette.inkSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -332,12 +332,13 @@ struct QuickReplyBarView: View {
             TextField(
                 store.l("quick_reply.placeholder"),
                 text: draftBinding,
+                prompt: Text(store.l("quick_reply.placeholder")).foregroundStyle(palette.inkSecondary),
                 axis: .vertical
             )
             .textFieldStyle(.plain)
             .plumeFont(PlumeTypography.body)
             .foregroundStyle(palette.inkPrimary)
-            .lineLimit(3...8)
+            .lineLimit(2...8)
             .focused($isEditorFocused)
             .padding(.horizontal, 2)
             .padding(.vertical, 2)
@@ -376,7 +377,12 @@ struct QuickReplyBarView: View {
     }
 
     private var metaHeaderRow: some View {
-        HStack(alignment: .center, spacing: PlumeMetrics.space2) {
+        let presentation = targetPresentation
+        let addresses = presentation.helperText(
+            toPrefix: store.l("quick_reply.to_prefix"),
+            ccPrefix: store.l("quick_reply.cc_prefix")
+        ) ?? ""
+        return HStack(alignment: .center, spacing: PlumeMetrics.space2) {
             modeSelector
 
             VStack(alignment: .leading, spacing: 2) {
@@ -384,31 +390,31 @@ struct QuickReplyBarView: View {
                     Text(store.l("quick_reply.to_prefix"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.inkTertiary)
-                    Text(formatRecipientSummary(activePlan.to))
+                    Text(verbatim: presentation.toSummary)
                         .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
+                        .foregroundStyle(detail.security.requiresReplyReview ? palette.inkPrimary : palette.inkSecondary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(.middle)
                 }
 
-                if !activePlan.cc.isEmpty {
+                if !presentation.ccSummary.isEmpty {
                     HStack(spacing: 5) {
                         Text(store.l("quick_reply.cc_prefix"))
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(palette.inkTertiary)
-                        Text(formatRecipientSummary(activePlan.cc))
+                        Text(verbatim: presentation.ccSummary)
                             .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkTertiary)
+                            .foregroundStyle(palette.inkSecondary)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                            .truncationMode(.middle)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(targetPresentation.helperText(
-                toPrefix: store.l("quick_reply.to_prefix"),
-                ccPrefix: store.l("quick_reply.cc_prefix")
-            ) ?? "")
+            .help(Text(verbatim: addresses))
+            .accessibilityRepresentation {
+                Text(verbatim: addresses)
+            }
 
             PlumeIconButton(
                 systemImage: "chevron.down",
@@ -469,6 +475,7 @@ struct QuickReplyBarView: View {
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
         .focusEffectDisabled()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func slashHintChip(token: String, template: ReplyTemplate) -> some View {
@@ -528,7 +535,7 @@ struct QuickReplyBarView: View {
 
             PlumeIconButton(
                 systemImage: "arrow.up.left.and.arrow.down.right",
-                label: store.l("quick_reply.expand"),
+                label: store.l("quick_reply.expand_short"),
                 size: 26,
                 iconSize: 11,
                 helpText: store.l("quick_reply.expand"),
@@ -554,12 +561,12 @@ struct QuickReplyBarView: View {
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.semibold)
                 }
-                .foregroundStyle(palette.inkOnAccent)
+                .foregroundStyle(canSend ? palette.inkOnAccent : palette.inkSecondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5.5)
                 .background(
                     PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(canSend ? palette.accentPrimary : palette.accentPrimary.opacity(0.42))
+                        .fill(canSend ? palette.accentPrimary : palette.surfaceSubtle)
                 )
             }
             .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
@@ -712,9 +719,5 @@ struct QuickReplyBarView: View {
             lastUsedTemplateId = nil
             collapseEditor()
         }
-    }
-
-    private func formatRecipientSummary(_ recipients: [EmailAddress]) -> String {
-        recipients.map(\.displayLabel).joined(separator: ", ")
     }
 }

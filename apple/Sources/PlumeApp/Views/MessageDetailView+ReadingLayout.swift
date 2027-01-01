@@ -16,7 +16,10 @@ struct ReaderBodyLayoutMetrics {
         targetOffset: CGFloat = 0
     ) {
         let available = max(0, availableHeight)
-        let reserved = min(240, max(112, available * 0.36))
+        // 快捷回复展开后的中等高度下，优先保留一段可读正文，避免多塞一张卡片把文字挤回去。
+        // 信头仍有 208 点时，正文可保留约六行和上下留白。极矮窗口继续让两边一起滚动。
+        let paragraph = min(168, available - 208)
+        let reserved = min(240, max(112, paragraph, available * 0.36))
         let upperLimit = max(0, available - reserved)
         let content = max(0, topContentHeight ?? upperLimit)
         navigationHeight = content > upperLimit + 1 && upperLimit >= 112 ? 24 : 0

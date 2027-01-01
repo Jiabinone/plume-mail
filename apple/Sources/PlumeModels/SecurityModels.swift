@@ -383,6 +383,11 @@ public struct MessageSecurityReport: Codable, Sendable, Hashable {
 
     public static let empty = MessageSecurityReport()
 
+    /// 已信任的域名也可能发来风险邮件。建议回复和收件人展示需要保持同一判断。
+    package var requiresReplyReview: Bool {
+        riskLevel != .none || appliedPolicy == .suspicious || appliedPolicy == .blocked
+    }
+
     enum CodingKeys: String, CodingKey {
         case auth, signals
         case replyTo = "reply_to"

@@ -41,6 +41,26 @@ struct ReaderBodyLayoutTests {
         #expect(layout.navigationHeight == 24)
     }
 
+    @Test func expandingAReplyKeepsTheSenderAndAddressOnTheSamePage() {
+        // 960 × 675 窗口同时显示风险提示和快捷回复，主题占两行。
+        let layout = ReaderBodyLayoutMetrics(
+            availableHeight: 233, topContentHeight: 354, rowBounds: [77...115, 125...221]
+        )
+        #expect(layout.headerScrollHeight == 77)
+        #expect(layout.navigationHeight == 24)
+        #expect(layout.readerBodyHeight == 132)
+    }
+
+    @Test func openingAQuickReplyDoesNotDisplaceAParagraphWithTheNextCard() {
+        let rows: [ClosedRange<CGFloat>] = [77...115, 125...189, 189...221, 229...261]
+        for height in [376.0, 392.0, 406.0] as [CGFloat] {
+            let layout = ReaderBodyLayoutMetrics(availableHeight: height, topContentHeight: 423, rowBounds: rows)
+            #expect(layout.readerBodyHeight >= 168)
+            #expect(layout.headerScrollHeight >= 125)
+            #expect(!rows.contains { $0.lowerBound < layout.headerScrollHeight && layout.headerScrollHeight < $0.upperBound })
+        }
+    }
+
     @Test func assistantAnchorUsesTheVisibleSectionWhenChoosingAHeaderBoundary() {
         let rows: [ClosedRange<CGFloat>] = [0...108, 108...346, 346...378, 386...418]
         let fromTop = ReaderBodyLayoutMetrics(availableHeight: 500, topContentHeight: 620, rowBounds: rows)

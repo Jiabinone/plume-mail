@@ -423,6 +423,8 @@ extension MessageDetailView {
                     }
                 }
             }
+            // 在风险提示和快捷回复之间，姓名、地址与安全标识一起进入下一段。
+            .readerHeaderRow()
         }
         .padding(.horizontal, PlumeMetrics.space6)
         .padding(.top, PlumeMetrics.space4)

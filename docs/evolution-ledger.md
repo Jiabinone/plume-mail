@@ -280,6 +280,20 @@
       "ui_qa_views": [
         "--view follow_up"
       ]
+    },
+    {
+      "id": "reader-external-badge-01",
+      "slug": "reader-external-badge",
+      "title": "阅读区明确显示外部参与者提醒",
+      "commit_sha": "1ee2bd2acf0524bf8d1b55963442bd749214a99d",
+      "gate": "swift-targeted(1)",
+      "duration": "799.5s",
+      "touches_ui": true,
+      "summary": "参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。",
+      "ui_qa_views": [
+        "--view follow_up",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -336,7 +350,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "reader-tools-fit-01",
@@ -364,6 +378,20 @@
       "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
       "ui_qa_views": [
         "--view follow_up"
+      ]
+    },
+    {
+      "id": "reader-external-badge-01",
+      "slug": "reader-external-badge",
+      "title": "阅读区明确显示外部参与者提醒",
+      "commit_sha": "1ee2bd2acf0524bf8d1b55963442bd749214a99d",
+      "gate": "swift-targeted(1)",
+      "duration": "799.5s",
+      "touches_ui": true,
+      "summary": "参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。",
+      "ui_qa_views": [
+        "--view follow_up",
+        "--view unified_inbox"
       ]
     }
   ],
@@ -395,6 +423,20 @@
       "ui_qa_views": [
         "--view follow_up"
       ]
+    },
+    {
+      "id": "reader-external-badge-01",
+      "slug": "reader-external-badge",
+      "title": "阅读区明确显示外部参与者提醒",
+      "commit_sha": "1ee2bd2acf0524bf8d1b55963442bd749214a99d",
+      "gate": "swift-targeted(1)",
+      "duration": "799.5s",
+      "touches_ui": true,
+      "summary": "参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。",
+      "ui_qa_views": [
+        "--view follow_up",
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -405,7 +447,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`6`
-- **已交付项数**：`20`
+- **已交付项数**：`21`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -433,6 +475,7 @@ LEDGER_STATE_END -->
 | 18 | `snoozed-queue-fit-01` | 稍后处理列表完整显示时间筛选和操作 | `4c75a099` | swift-targeted(1) | 607.3s | 时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。 |
 | 19 | `reader-tools-fit-01` | 避免翻译和智能助手遮挡窄窗阅读操作 | `6d877af4` | swift-targeted(1) | 853.5s | 按实际占用宽度安排回复、整理和阅读操作，展开工具在窄窗单独一排，摘要和待办可退为带提示图标。8 项测试通过，实测 360、434、620 和 1120 点及中英文。 |
 | 20 | `follow-up-radar-fit-01` | 待跟进邮件同时看清期限和操作 | `58962ab4` | swift-targeted(1) | 812.0s | 期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。 |
+| 21 | `reader-external-badge-01` | 阅读区明确显示外部参与者提醒 | `1ee2bd2a` | swift-targeted(1) | 799.5s | 参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -412,7 +412,33 @@ struct MessageRowView: View {
     // MARK: - Inline OTP Pill with Copied Morph
 
     private func otpPill(code: String) -> some View {
-        Button {
+        let presentation = OtpRowPresentation(
+            dateTs: message.dateTs,
+            isRead: message.isRead,
+            now: Date(),
+            localeCode: localeCode
+        )
+
+        return HStack(spacing: 6) {
+            otpCopyButton(code: code, presentation: presentation)
+            Text(presentation.label)
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(presentation.isEmphasized ? palette.accentOtp : palette.inkSecondary)
+                .lineLimit(1)
+                .accessibilityHidden(true)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func otpCopyButton(code: String, presentation: OtpRowPresentation) -> some View {
+        let foreground = presentation.isEmphasized ? palette.accentOtp : palette.inkSecondary
+        let background = presentation.isEmphasized ? palette.accentOtpSoft : palette.surfaceSubtle
+        let accentBorderOpacity = palette.isDark ? 0.34 : 0.24
+        let border = presentation.isEmphasized
+            ? palette.accentOtp.opacity(accentBorderOpacity)
+            : palette.borderSubtle
+
+        return Button {
             onCopyOtp(code)
             otpResetTask?.cancel()
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -443,21 +469,21 @@ struct MessageRowView: View {
                         .opacity(0.82)
                 }
             }
-            .foregroundStyle(otpCopied ? palette.accentSuccess : palette.accentOtp)
+            .foregroundStyle(otpCopied ? palette.accentSuccess : foreground)
             .padding(.horizontal, 8)
             .padding(.vertical, 2.5)
             .background(
-                Capsule().fill(otpCopied ? palette.accentSuccessSoft : palette.accentOtpSoft)
+                Capsule().fill(otpCopied ? palette.accentSuccessSoft : background)
             )
             .overlay(
                 Capsule().strokeBorder(
-                    (otpCopied ? palette.accentSuccess : palette.accentOtp)
-                        .opacity(palette.isDark ? 0.34 : 0.24),
+                    otpCopied ? palette.accentSuccess.opacity(accentBorderOpacity) : border,
                     lineWidth: 1
                 )
             )
             .lineLimit(1)
         }
         .buttonStyle(PlumePressButtonStyle())
+        .accessibilityValue(presentation.accessibilityValue)
     }
 }

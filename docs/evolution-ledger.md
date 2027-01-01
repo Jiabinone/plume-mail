@@ -294,6 +294,19 @@
         "--view follow_up",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "workspace-settings-copy-01",
+      "slug": "workspace-settings-copy",
+      "title": "账户设置直接展示空间与成员数",
+      "commit_sha": "57846eaa787cb830ff564e7062cf4adae01e2413",
+      "gate": "swift-targeted(1)",
+      "duration": "1118.2s",
+      "touches_ui": true,
+      "summary": "简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings accounts"
+      ]
     }
   ],
   "blacklist": [],
@@ -358,9 +371,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "workspace-settings-copy-01",
+      "slug": "workspace-settings-copy",
+      "title": "账户设置直接展示空间与成员数",
+      "commit_sha": "57846eaa787cb830ff564e7062cf4adae01e2413",
+      "gate": "swift-targeted(1)",
+      "duration": "1118.2s",
+      "touches_ui": true,
+      "summary": "简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings accounts"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "workspace-settings-copy-01",
+      "slug": "workspace-settings-copy",
+      "title": "账户设置直接展示空间与成员数",
+      "commit_sha": "57846eaa787cb830ff564e7062cf4adae01e2413",
+      "gate": "swift-targeted(1)",
+      "duration": "1118.2s",
+      "touches_ui": true,
+      "summary": "简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings accounts"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -369,7 +410,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`7`
-- **已交付项数**：`21`
+- **已交付项数**：`22`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -398,6 +439,7 @@ LEDGER_STATE_END -->
 | 19 | `reader-tools-fit-01` | 避免翻译和智能助手遮挡窄窗阅读操作 | `6d877af4` | swift-targeted(1) | 853.5s | 按实际占用宽度安排回复、整理和阅读操作，展开工具在窄窗单独一排，摘要和待办可退为带提示图标。8 项测试通过，实测 360、434、620 和 1120 点及中英文。 |
 | 20 | `follow-up-radar-fit-01` | 待跟进邮件同时看清期限和操作 | `58962ab4` | swift-targeted(1) | 812.0s | 期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。 |
 | 21 | `reader-external-badge-01` | 阅读区明确显示外部参与者提醒 | `1ee2bd2a` | swift-targeted(1) | 799.5s | 参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。 |
+| 22 | `workspace-settings-copy-01` | 账户设置直接展示空间与成员数 | `57846eaa` | swift-targeted(1) | 1118.2s | 简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

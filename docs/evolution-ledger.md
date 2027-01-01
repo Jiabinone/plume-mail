@@ -129,6 +129,19 @@
         "--view unified_inbox",
         "--view otp"
       ]
+    },
+    {
+      "id": "tempmail-alias-toolbar-01",
+      "slug": "tempmail-alias-toolbar",
+      "title": "让临时邮箱在最窄栏也能生成地址",
+      "commit_sha": "c056982924a4502e60d0a36af8fe9c8e31a046e9",
+      "gate": "swift-targeted(1)",
+      "duration": "732.7s",
+      "touches_ui": true,
+      "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
     }
   ],
   "blacklist": [],
@@ -161,9 +174,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "tempmail-alias-toolbar-01",
+      "slug": "tempmail-alias-toolbar",
+      "title": "让临时邮箱在最窄栏也能生成地址",
+      "commit_sha": "c056982924a4502e60d0a36af8fe9c8e31a046e9",
+      "gate": "swift-targeted(1)",
+      "duration": "732.7s",
+      "touches_ui": true,
+      "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "tempmail-alias-toolbar-01",
+      "slug": "tempmail-alias-toolbar",
+      "title": "让临时邮箱在最窄栏也能生成地址",
+      "commit_sha": "c056982924a4502e60d0a36af8fe9c8e31a046e9",
+      "gate": "swift-targeted(1)",
+      "duration": "732.7s",
+      "touches_ui": true,
+      "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -172,7 +213,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`3`
-- **已交付项数**：`9`
+- **已交付项数**：`10`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -189,6 +230,7 @@ LEDGER_STATE_END -->
 | 7 | `composer-action-fit-01` | 为跟进与定时发送预留操作空间 | `a0f8473d` | swift-targeted(7) | 1111.2s | 稳定浮层收纳低频工具与定时选择，常用操作和发送保持可见。中英双语实际底栏、密度和本地化测试通过。 |
 | 8 | `composer-format-fit-01` | 让小窗写信的格式工具栏完整显示 | `59bb9845` | swift-targeted(1) | 938.2s | 写信格式栏按整体宽度收纳次要命令，保留加粗、斜体、链接和预览检查。4 项定向测试覆盖工具可达性、580 至 760 点布局和中英文。 |
 | 9 | `related-thread-summary-01` | 给相关会话的主题留出可读空间 | `476976c7` | swift-targeted(2) | 778.6s | 折叠摘要只显示数量和第一条有意义的主题，展开后可查看推荐依据及完整会话。长主题与空主题 2 项测试通过。 |
+| 10 | `tempmail-alias-toolbar-01` | 让临时邮箱在最窄栏也能生成地址 | `c0569829` | swift-targeted(1) | 732.7s | 临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

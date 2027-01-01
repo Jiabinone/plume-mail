@@ -267,6 +267,19 @@
         "--open-ai",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "follow-up-radar-fit-01",
+      "slug": "follow-up-radar-fit",
+      "title": "待跟进邮件同时看清期限和操作",
+      "commit_sha": "58962ab4c0565c3d364d73f095444401d41413ae",
+      "gate": "swift-targeted(1)",
+      "duration": "812.0s",
+      "touches_ui": true,
+      "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
+      "ui_qa_views": [
+        "--view follow_up"
+      ]
     }
   ],
   "blacklist": [],
@@ -323,7 +336,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "reader-tools-fit-01",
@@ -338,6 +351,19 @@
         "--view otp --open-translation",
         "--open-ai",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "follow-up-radar-fit-01",
+      "slug": "follow-up-radar-fit",
+      "title": "待跟进邮件同时看清期限和操作",
+      "commit_sha": "58962ab4c0565c3d364d73f095444401d41413ae",
+      "gate": "swift-targeted(1)",
+      "duration": "812.0s",
+      "touches_ui": true,
+      "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
+      "ui_qa_views": [
+        "--view follow_up"
       ]
     }
   ],
@@ -356,6 +382,19 @@
         "--open-ai",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "follow-up-radar-fit-01",
+      "slug": "follow-up-radar-fit",
+      "title": "待跟进邮件同时看清期限和操作",
+      "commit_sha": "58962ab4c0565c3d364d73f095444401d41413ae",
+      "gate": "swift-targeted(1)",
+      "duration": "812.0s",
+      "touches_ui": true,
+      "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
+      "ui_qa_views": [
+        "--view follow_up"
+      ]
     }
   ]
 }
@@ -366,7 +405,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`6`
-- **已交付项数**：`19`
+- **已交付项数**：`20`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -393,6 +432,7 @@ LEDGER_STATE_END -->
 | 17 | `quick-reply-target-01` | 快捷回复始终显示真实的回复对象 | `13462b83` | swift-targeted(1) | 734.0s | 按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。 |
 | 18 | `snoozed-queue-fit-01` | 稍后处理列表完整显示时间筛选和操作 | `4c75a099` | swift-targeted(1) | 607.3s | 时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。 |
 | 19 | `reader-tools-fit-01` | 避免翻译和智能助手遮挡窄窗阅读操作 | `6d877af4` | swift-targeted(1) | 853.5s | 按实际占用宽度安排回复、整理和阅读操作，展开工具在窄窗单独一排，摘要和待办可退为带提示图标。8 项测试通过，实测 360、434、620 和 1120 点及中英文。 |
+| 20 | `follow-up-radar-fit-01` | 待跟进邮件同时看清期限和操作 | `58962ab4` | swift-targeted(1) | 812.0s | 期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

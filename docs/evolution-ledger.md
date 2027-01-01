@@ -503,6 +503,19 @@
       "ui_qa_views": [
         "--inbox-tab promotions"
       ]
+    },
+    {
+      "id": "reply-queue-selection-01",
+      "slug": "reply-queue-selection",
+      "title": "待回复列表打开时看得到正在阅读的邮件",
+      "commit_sha": "8d88073819a4bb56c0f587c28c5c89e48686fcff",
+      "gate": "swift-targeted(1)",
+      "duration": "747.2s",
+      "touches_ui": true,
+      "summary": "对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。",
+      "ui_qa_views": [
+        "--view needs_reply"
+      ]
     }
   ],
   "blacklist": [],
@@ -607,7 +620,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "triage-banner-fit-01",
@@ -620,6 +633,19 @@
       "summary": "复用原生自适应提示，在窄窗给分类来源单独一行，操作组按宽度换行。中英文深浅色四个实际尺寸测量用例通过，保留原有分类与退订条件。",
       "ui_qa_views": [
         "--inbox-tab promotions"
+      ]
+    },
+    {
+      "id": "reply-queue-selection-01",
+      "slug": "reply-queue-selection",
+      "title": "待回复列表打开时看得到正在阅读的邮件",
+      "commit_sha": "8d88073819a4bb56c0f587c28c5c89e48686fcff",
+      "gate": "swift-targeted(1)",
+      "duration": "747.2s",
+      "touches_ui": true,
+      "summary": "对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。",
+      "ui_qa_views": [
+        "--view needs_reply"
       ]
     }
   ],
@@ -636,6 +662,19 @@
       "ui_qa_views": [
         "--inbox-tab promotions"
       ]
+    },
+    {
+      "id": "reply-queue-selection-01",
+      "slug": "reply-queue-selection",
+      "title": "待回复列表打开时看得到正在阅读的邮件",
+      "commit_sha": "8d88073819a4bb56c0f587c28c5c89e48686fcff",
+      "gate": "swift-targeted(1)",
+      "duration": "747.2s",
+      "touches_ui": true,
+      "summary": "对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。",
+      "ui_qa_views": [
+        "--view needs_reply"
+      ]
     }
   ]
 }
@@ -646,7 +685,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`12`
-- **已交付项数**：`37`
+- **已交付项数**：`38`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -691,6 +730,7 @@ LEDGER_STATE_END -->
 | 35 | `provider-privacy-caption-01` | AI 服务地址准确提示本机与局域网范围 | `206f7a19` | swift-targeted(1) | 729.4s | 按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。 |
 | 36 | `briefing-row-hierarchy-01` | 每日简报让发件人和主题优先可读 | `a78da1a0` | swift-targeted(1) | 592.1s | 简报发件人与时间同列，主题独占最多两行。当天只显示时间，跨年补年份，悬停和辅助功能保留完整日期与主题。四项 Swift 测试通过，含中英文和跨年情形。 |
 | 37 | `triage-banner-fit-01` | 窄窗分类提示显示分类名称和来源 | `65f2a935` | swift-targeted(1) | 521.9s | 复用原生自适应提示，在窄窗给分类来源单独一行，操作组按宽度换行。中英文深浅色四个实际尺寸测量用例通过，保留原有分类与退订条件。 |
+| 38 | `reply-queue-selection-01` | 待回复列表打开时看得到正在阅读的邮件 | `8d880738` | swift-targeted(1) | 747.2s | 对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

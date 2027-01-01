@@ -41,11 +41,12 @@ extension MessageListView {
         )
     }
 
-    func messageList(_ flatItems: [MessageSummary]) -> some View {
+    func messageList(
+        _ flatItems: [MessageSummary],
+        sections: [MessageDateSection<MessageSummary>]?
+    ) -> some View {
         let density = store.effectiveListDensity
         let bulkMode = isBulkSelecting
-        let useUrgencyFlatList = usesUrgencyFlatList
-        let sections = useUrgencyFlatList ? [] : MessageDateGroup.groupMessages(flatItems)
 
         let selection = Binding(
             get: { store.selectedMessageIds },
@@ -58,7 +59,7 @@ extension MessageListView {
 
         return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
             List(selection: selection) {
-            if useUrgencyFlatList {
+            if sections == nil {
                 ForEach(flatItems) { msg in
                     messageRowView(
                         for: msg,
@@ -68,7 +69,7 @@ extension MessageListView {
                         swipeConfig: swipeConfig
                     )
                 }
-            } else {
+            } else if let sections {
                 ForEach(sections) { section in
                     PlumeDateDivider(
                         group: section.group,

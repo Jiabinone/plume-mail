@@ -245,8 +245,20 @@ package final class AppStore {
     package var senderPrefMutationSeq: [String: Int] = [:]
     package var recentUnreadMessages: [MessageSummary] = []
 
-    package var selection: SidebarSelection = .smart(.unifiedInbox)
-    package var messages: [MessageSummary] = []
+    package var selection: SidebarSelection = .smart(.unifiedInbox) {
+        didSet {
+            if selection != oldValue { messageOrderRevision &+= 1 }
+        }
+    }
+    package var messages: [MessageSummary] = [] {
+        didSet {
+            messagesSelection = selection
+            messageOrderRevision &+= 1
+        }
+    }
+    var messagesSelection: SidebarSelection = .smart(.unifiedInbox)
+    var messageOrderRevision = 0
+    var publishedMessageOrder: VisibleMessageOrder?
     package var selectedMessageId: String? = nil
     package var selectedMessageIds: Set<String> = []
     package var selectedDetail: MessageDetail? = nil

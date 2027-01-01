@@ -161,6 +161,10 @@ struct MessageListView: View {
     }
 
     var body: some View {
+        let rows = store.selection == .smart(.scheduled) ? [] : displayedMessages
+        let sections = usesUrgencyFlatList ? nil : MessageDateGroup.groupMessages(rows)
+        let order = store.renderedMessageOrder(rows: rows, sections: sections)
+
         VStack(spacing: 0) {
             if case .smart(.scheduled) = store.selection {
                 scheduledHeaderBar
@@ -215,7 +219,7 @@ struct MessageListView: View {
             }
 
             ZStack(alignment: .bottom) {
-                contentBody
+                contentBody(rows: rows, sections: sections)
 
                 VStack(spacing: PlumeMetrics.space2) {
                     if let undoEntry = store.activeTriageUndoEntry {
@@ -295,10 +299,16 @@ struct MessageListView: View {
             default: break
             }
         }
+        .onChange(of: order, initial: true) { _, current in
+            store.publishVisibleMessageOrder(current)
+        }
+        .onDisappear {
+            store.clearVisibleMessageOrder()
+        }
         .onChange(of: localFilterSelection, initial: true) { previous, current in
             defer { appliedLocalFilterSelection = current }
             if let current,
-               current.reconcileChange(from: previous, in: store, visibleIds: Set(displayedMessages.map(\.id))),
+               current.reconcileChange(from: previous, in: store, visibleIds: Set(order.ids)),
                current.mailbox == .followUp {
                 hasChangedFollowUpFilter = true
             }
@@ -384,7 +394,10 @@ struct MessageListView: View {
 
     // MARK: - Main Content Body
 
-    private func messageListWithSelectionReveal(_ rows: [MessageSummary]) -> some View {
+    private func messageListWithSelectionReveal(
+        _ rows: [MessageSummary],
+        sections: [MessageDateSection<MessageSummary>]?
+    ) -> some View {
         let scope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
             .needsReply(needsReplyFilter, needsReplySort)
         } else if usesUrgencyFlatList {
@@ -401,7 +414,7 @@ struct MessageListView: View {
         )
 
         return ScrollViewReader { proxy in
-            messageList(rows)
+            messageList(rows, sections: sections)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     guard scope != nil, let id = replyQueueReveal.resizeTarget(
                         selectedId: snapshot.selectedId, from: old, to: new
@@ -422,7 +435,10 @@ struct MessageListView: View {
     }
 
     @ViewBuilder
-    private var contentBody: some View {
+    private func contentBody(
+        rows: [MessageSummary],
+        sections: [MessageDateSection<MessageSummary>]?
+    ) -> some View {
         if case .smart(.scheduled) = store.selection {
             scheduledOutboxList
         } else if store.isLoadingMessages && store.messages.isEmpty {
@@ -430,11 +446,10 @@ struct MessageListView: View {
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let rows = displayedMessages
             if rows.isEmpty {
                 contextualEmptyStateView
             } else {
-                messageListWithSelectionReveal(rows)
+                messageListWithSelectionReveal(rows, sections: sections)
             }
         }
     }

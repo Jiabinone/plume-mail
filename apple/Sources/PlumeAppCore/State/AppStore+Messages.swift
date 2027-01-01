@@ -243,7 +243,7 @@ package extension AppStore {
                 }
             }
 
-            guard generation == loadMessagesGeneration else { return }
+            guard generation == loadMessagesGeneration, selection == targetSelection else { return }
 
             if let fetchedOutbox {
                 outboxItems = fetchedOutbox
@@ -579,11 +579,7 @@ package extension AppStore {
     }
 
     func selectNextMessage(delta: Int) {
-        guard let nextId = MessageDateGroup.steppedMessageId(
-            in: messages,
-            currentId: selectedMessageId,
-            delta: delta
-        ) else { return }
+        guard let nextId = navigationTarget(delta: delta) else { return }
         // Strictly 0ms keyboard selection (PlumeMotion.keyboard == nil)
         PlumeMotion.perform(PlumeMotion.keyboard) {
             selectSingleMessage(nextId)

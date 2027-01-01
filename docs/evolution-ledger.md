@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 7,
+  "last_completed_round": 8,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -394,51 +394,19 @@
       "visual_qa": "PASS: PASS/0，紧凑跟进 3.362、稍后处理 3.363、中文跟进 3.433，翻译 3.424，中英文智能助手 3.379/3.501，收件箱 3.493。960 点下附件浏览往返 3.513/3.500。实测智能助手关闭、外部人数与原文、改期按钮完整。WebKit 首轮截图抓到尚未绘制的正文，等 AXWebArea 和渲染稳定后复检。",
       "delivered_total": 21,
       "at": "2027-01-01T16:46:47+08:00"
+    },
+    {
+      "round": 8,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0，连接中英 3.341/3.406，空间设置 3.345/3.383，空间管理 3.231，写信 3.485/3.359。先后展开和收起两条不同诊断，仅显示选中项，未重试或丢弃。写信 600 至 820 点往返实测，三种手选模式和 290 字符草稿保持。空间管理弹窗可截图，后台不支持精确点击，切换逻辑由定向测试验证。",
+      "delivered_total": 24,
+      "at": "2027-01-01T17:05:36+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "workspace-settings-copy-01",
-      "slug": "workspace-settings-copy",
-      "title": "账户设置直接展示空间与成员数",
-      "commit_sha": "57846eaa787cb830ff564e7062cf4adae01e2413",
-      "gate": "swift-targeted(1)",
-      "duration": "1118.2s",
-      "touches_ui": true,
-      "summary": "简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-settings accounts"
-      ]
-    },
-    {
-      "id": "compose-preview-width-01",
-      "slug": "compose-preview-width",
-      "title": "窄窗写信默认留足正文宽度",
-      "commit_sha": "efa512fb84fd879b9a4a7604fdbf538562b1c35f",
-      "gate": "swift-targeted(1)",
-      "duration": "1118.6s",
-      "touches_ui": true,
-      "summary": "编辑器在单栏、分栏间复用，按窗口宽度切换时保留显式选择。仅预览可见时渲染预览，8 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "sync-error-details-01",
-      "slug": "sync-error-details",
-      "title": "连接设置先显示同步状态和重试时间",
-      "commit_sha": "f0114dcff6d781db0bf4d3d05de8f3b2f02e62a7",
-      "gate": "swift-targeted(1)",
-      "duration": "422.7s",
-      "touches_ui": true,
-      "summary": "同步健康与离线队列保留状态、重试次数和操作，服务器报错按条目单独展开。4 项状态和布局测试通过。",
-      "ui_qa_views": [
-        "--open-settings connection"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -447,7 +415,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`7`
+- **最近完成轮次**：`8`
 - **已交付项数**：`24`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -500,3 +468,4 @@ LEDGER_STATE_END -->
 | R5 | 3 | PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。 | 15 | `2027-01-01T16:05:00+08:00` |
 | R6 | 3 | PASS: PASS/0。稍后处理 3.397/3.494，已发送与多人回复 3.396/3.542。首轮中文写信 2.833，合并标题栏并让窄窗默认单栏后 3.445，600 点英文 3.464，深色中文 3.423。抄送密送分别点开、回复全部收起再展开、转入独立写信窗口后收件人、抄送与正文实测保留。未发送。 | 18 | `2027-01-01T16:25:37+08:00` |
 | R7 | 3 | PASS: PASS/0，紧凑跟进 3.362、稍后处理 3.363、中文跟进 3.433，翻译 3.424，中英文智能助手 3.379/3.501，收件箱 3.493。960 点下附件浏览往返 3.513/3.500。实测智能助手关闭、外部人数与原文、改期按钮完整。WebKit 首轮截图抓到尚未绘制的正文，等 AXW | 21 | `2027-01-01T16:46:47+08:00` |
+| R8 | 3 | PASS: PASS/0，连接中英 3.341/3.406，空间设置 3.345/3.383，空间管理 3.231，写信 3.485/3.359。先后展开和收起两条不同诊断，仅显示选中项，未重试或丢弃。写信 600 至 820 点往返实测，三种手选模式和 290 字符草稿保持。空间管理弹窗可截图，后台不支持精确点击，切 | 24 | `2027-01-01T17:05:36+08:00` |

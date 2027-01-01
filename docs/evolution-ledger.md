@@ -37,6 +37,21 @@
         "--demo --lang en --open-settings privacy",
         "--demo --lang zh-Hans --appearance dark --open-settings privacy"
       ]
+    },
+    {
+      "id": "meetings-agenda-responsive-controls-and-cards-01",
+      "slug": "meetings-agenda-responsive-controls-and-cards",
+      "title": "重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断",
+      "commit_sha": "06c2558fb4137554342531462da7da580541937a",
+      "gate": "swift-targeted(4)",
+      "duration": "1279.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPresentation and MeetingAgendaFilterStateSummary in PlumeProductivityKit/MeetingsAgendaLayoutModel.swift, symmetric EN/ZH-Hans key meetings.badge.conflict_count in MeetingsAgendaL10n.swift, two-row responsive MeetingsAgendaControlsBarView.swift (minWidth 260 search, clearable Conflicts Only chip, non-truncating Show Hidden toggle, and PlumeFlowLayout bucket pills), wrapping MeetingsAgendaCardView.swift (PlumeFlowLayout badges + metadata, fixedSize timestamp & buttons, ViewThatFits responsive action bar), and refactored MeetingsAgendaHubView.swift (435 lines, 780x590 sheet with space4 bottom scroll inset). Verified check-file-lines.sh (1232 files OK), PlumeProductivityUI compilation, and all 14 tests in MeetingsAgendaLayoutTests|MeetingsAgendaTests.",
+      "ui_qa_views": [
+        "--demo --lang zh-Hans --view unified_inbox",
+        "--demo --lang en --view unified_inbox",
+        "--demo --lang zh-Hans --appearance dark --view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -45,11 +60,13 @@
     "[triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.",
     "[triage-sprint-layout-and-keycap-hardening-01] If future narrow-width variants of TriageSprintActionBarView drop below 760pt and trigger the PlumeFlowLayout fallback, consider moving the snooze popover anchor outside ViewThatFits or onto a shared anchor so the H button popover remains active in wrapped layout too.",
     "[tracker-radar-hierarchy-and-row-fit-01] 按隔离分支契约，未在分支内打 App 包或执行 peekaboo Zero-Hijack 视觉截图，需合入主仓后统一跑增量编译与中英文/明暗模式 Radar Studio 视觉验收。",
-    "[tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。"
+    "[tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。",
+    "[meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.",
+    "[meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges."
   ],
   "rounds": [],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "triage-sprint-layout-and-keycap-hardening-01",
@@ -80,6 +97,21 @@
         "--demo --lang zh-Hans --open-settings privacy",
         "--demo --lang en --open-settings privacy",
         "--demo --lang zh-Hans --appearance dark --open-settings privacy"
+      ]
+    },
+    {
+      "id": "meetings-agenda-responsive-controls-and-cards-01",
+      "slug": "meetings-agenda-responsive-controls-and-cards",
+      "title": "重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断",
+      "commit_sha": "06c2558fb4137554342531462da7da580541937a",
+      "gate": "swift-targeted(4)",
+      "duration": "1279.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPresentation and MeetingAgendaFilterStateSummary in PlumeProductivityKit/MeetingsAgendaLayoutModel.swift, symmetric EN/ZH-Hans key meetings.badge.conflict_count in MeetingsAgendaL10n.swift, two-row responsive MeetingsAgendaControlsBarView.swift (minWidth 260 search, clearable Conflicts Only chip, non-truncating Show Hidden toggle, and PlumeFlowLayout bucket pills), wrapping MeetingsAgendaCardView.swift (PlumeFlowLayout badges + metadata, fixedSize timestamp & buttons, ViewThatFits responsive action bar), and refactored MeetingsAgendaHubView.swift (435 lines, 780x590 sheet with space4 bottom scroll inset). Verified check-file-lines.sh (1232 files OK), PlumeProductivityUI compilation, and all 14 tests in MeetingsAgendaLayoutTests|MeetingsAgendaTests.",
+      "ui_qa_views": [
+        "--demo --lang zh-Hans --view unified_inbox",
+        "--demo --lang en --view unified_inbox",
+        "--demo --lang zh-Hans --appearance dark --view unified_inbox"
       ]
     }
   ],
@@ -114,6 +146,21 @@
         "--demo --lang en --open-settings privacy",
         "--demo --lang zh-Hans --appearance dark --open-settings privacy"
       ]
+    },
+    {
+      "id": "meetings-agenda-responsive-controls-and-cards-01",
+      "slug": "meetings-agenda-responsive-controls-and-cards",
+      "title": "重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断",
+      "commit_sha": "06c2558fb4137554342531462da7da580541937a",
+      "gate": "swift-targeted(4)",
+      "duration": "1279.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPresentation and MeetingAgendaFilterStateSummary in PlumeProductivityKit/MeetingsAgendaLayoutModel.swift, symmetric EN/ZH-Hans key meetings.badge.conflict_count in MeetingsAgendaL10n.swift, two-row responsive MeetingsAgendaControlsBarView.swift (minWidth 260 search, clearable Conflicts Only chip, non-truncating Show Hidden toggle, and PlumeFlowLayout bucket pills), wrapping MeetingsAgendaCardView.swift (PlumeFlowLayout badges + metadata, fixedSize timestamp & buttons, ViewThatFits responsive action bar), and refactored MeetingsAgendaHubView.swift (435 lines, 780x590 sheet with space4 bottom scroll inset). Verified check-file-lines.sh (1232 files OK), PlumeProductivityUI compilation, and all 14 tests in MeetingsAgendaLayoutTests|MeetingsAgendaTests.",
+      "ui_qa_views": [
+        "--demo --lang zh-Hans --view unified_inbox",
+        "--demo --lang en --view unified_inbox",
+        "--demo --lang zh-Hans --appearance dark --view unified_inbox"
+      ]
     }
   ]
 }
@@ -124,22 +171,25 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-02T01:00:00+08:00`
 - **最近完成轮次**：`0`
-- **已交付项数**：`2`
+- **已交付项数**：`3`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
-- **待收官清零挂账数**：`4`
+- **待收官清零挂账数**：`6`
 
 ## 已交付的功能
 | # | ID | 标题 | Commit | 门禁 | 耗时 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `triage-sprint-layout-and-keycap-hardening-01` | 修复「收件箱清零冲刺」底栏按钮挤压与共享键帽折行，优化正文滚动裁切观感 | `37ac0b66` | swift-targeted(5) | 731.2s | Hardened PlumeKeycapBadge against vertical wrapping, split TriageSprintSheetView (down to 574 lines) into TriageSprintActionBarModel + TriageSprintActionBarView (two-tier footer with primary triage ro |
 | 2 | `tracker-radar-hierarchy-and-row-fit-01` | 重构「追踪器监控雷达」分类图例与域名/厂商两层卡片布局，消除徽章与策略按钮碰撞 | `1ff01648` | swift-targeted(1) | 765.1s | 完成单票 tracker-radar-hierarchy-and-row-fit-01：新增纯呈现模型 TrackerRadarRowPresentation（精确/继承策略紧凑胶囊与完整父域 tooltip、排序后分类图例项及策略按钮状态），对称补齐 TrackerRadarL10n EN/ZH-Hans 键，拆分出 TrackerRadarControlsView.swift（含 KPI 条、 |
+| 3 | `meetings-agenda-responsive-controls-and-cards-01` | 重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断 | `06c2558f` | swift-targeted(4) | 1279.8s | Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPrese |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.
 2. [triage-sprint-layout-and-keycap-hardening-01] If future narrow-width variants of TriageSprintActionBarView drop below 760pt and trigger the PlumeFlowLayout fallback, consider moving the snooze popover anchor outside ViewThatFits or onto a shared anchor so the H button popover remains active in wrapped layout too.
 3. [tracker-radar-hierarchy-and-row-fit-01] 按隔离分支契约，未在分支内打 App 包或执行 peekaboo Zero-Hijack 视觉截图，需合入主仓后统一跑增量编译与中英文/明暗模式 Radar Studio 视觉验收。
 4. [tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。
+5. [meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.
+6. [meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges.
 
 ## 已剥离黑名单
 （暂无）

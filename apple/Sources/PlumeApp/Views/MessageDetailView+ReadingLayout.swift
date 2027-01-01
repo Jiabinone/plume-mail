@@ -72,11 +72,6 @@ private struct ReaderHeaderMeasurement: Equatable {
     let expanded: Bool
 }
 
-private struct ReaderHeaderScrollGeometry: Equatable {
-    let offset: CGFloat
-    let atEnd: Bool
-}
-
 private struct ReaderHeaderRowBounds: PreferenceKey {
     struct Value: Equatable, Sendable {
         var rows: [ClosedRange<CGFloat>] = []
@@ -119,11 +114,10 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
     @State private var headerMeasurement: ReaderHeaderMeasurement?
     @State private var rowBounds = ReaderHeaderRowBounds.Value()
     @State private var anchoredAtResult = false
-    @State private var atEnd = false
+    @State private var detailSteps = ReaderDetailSteps()
     @State private var previousResultPresentation: ReaderResultPresentation?
     @State private var threadReveal = ReaderThreadReveal()
     @State private var headerScrollPosition = ScrollPosition()
-    @State private var headerScrollOffset: CGFloat = 0
 
     let localeCode: String
     let resultPresentation: ReaderResultPresentation
@@ -156,14 +150,14 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
                     .onPreferenceChange(ReaderHeaderRowBounds.self) { rowBounds = $0 }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollPosition($headerScrollPosition)
-                    .onScrollGeometryChange(for: ReaderHeaderScrollGeometry.self) { geometry in
-                        ReaderHeaderScrollGeometry(
+                    .onScrollGeometryChange(for: ReaderDetailSteps.self) { geometry in
+                        ReaderDetailSteps(
                             offset: max(0, geometry.contentOffset.y + geometry.contentInsets.top),
-                            atEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+                            viewportHeight: geometry.visibleRect.height,
+                            contentHeight: geometry.contentSize.height
                         )
                     } action: { _, current in
-                        headerScrollOffset = current.offset
-                        if atEnd != current.atEnd { atEnd = current.atEnd }
+                        detailSteps = current
                     }
                     .onScrollPhaseChange { _, phase in
                         if phase == .interacting { threadReveal.didScroll() }
@@ -199,18 +193,19 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
                     if layout.navigationHeight > 0 {
                         Button {
                             threadReveal.didScroll()
-                            if atEnd { anchoredAtResult = false }
-                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                                proxy.scrollTo(
-                                    atEnd ? ReaderResultPresentation.Destination.top : .bottom,
-                                    anchor: atEnd ? .top : .bottom
-                                )
+                            PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy) {
+                                if detailSteps.isAtEnd {
+                                    anchoredAtResult = false
+                                    proxy.scrollTo(ReaderResultPresentation.Destination.top, anchor: .top)
+                                } else if let offset = detailSteps.nextOffset(rowBounds: rowBounds.rows) {
+                                    headerScrollPosition.scrollTo(y: offset)
+                                }
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                Text(L10n.string(atEnd ? "detail.header.top" : "detail.header.more", localeCode: localeCode))
+                                Text(L10n.string(detailSteps.isAtEnd ? "detail.header.top" : "detail.header.more", localeCode: localeCode))
                                     .plumeFont(PlumeTypography.caption)
-                                Image(systemName: atEnd ? "chevron.up" : "chevron.down")
+                                Image(systemName: detailSteps.isAtEnd ? "chevron.up" : "chevron.down")
                                     .font(.system(size: 9, weight: .semibold))
                             }
                             .foregroundStyle(palette.inkSecondary)
@@ -236,7 +231,7 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
             get: { threadReveal.isExpanded },
             set: { expanded in
                 if expanded != threadReveal.isExpanded { anchoredAtResult = false }
-                threadReveal.setExpanded(expanded, currentOffset: headerScrollOffset)
+                threadReveal.setExpanded(expanded, currentOffset: detailSteps.offset)
             }
         )
     }

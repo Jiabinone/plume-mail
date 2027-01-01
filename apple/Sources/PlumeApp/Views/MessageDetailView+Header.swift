@@ -215,7 +215,8 @@ extension MessageDetailView {
             guard !cleaned.isEmpty, cleaned != subjectText else { return nil }
             return cleaned
         }()
-        let recipients = detail.summary.to
+        let recipients = isDraft ? nil : ReaderRecipientDisclosure(detail: detail, localeCode: store.effectiveLocaleCode)
+        let avatarSize: CGFloat = 38
         let senderIdentity = SenderProfileIdentity(sender: detail.summary.from, localeCode: store.effectiveLocaleCode)
 
         return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
@@ -277,7 +278,7 @@ extension MessageDetailView {
                     PlumeAvatarBadge(
                         name: detail.summary.from.displayLabel,
                         color: deterministicAvatarColor(for: detail.summary.from.address),
-                        size: 38,
+                        size: avatarSize,
                         shape: .circle
                     )
                     .overlay(
@@ -414,17 +415,23 @@ extension MessageDetailView {
                             .help(senderIdentity.fullIdentity)
                             .accessibilityHidden(true)
 
-                        if !isDraft && !recipients.isEmpty {
+                        if let recipients, !recipients.groups.isEmpty {
                             Text("·")
                                 .plumeFont(PlumeTypography.caption)
                                 .foregroundStyle(palette.inkTertiary)
-                            recipientSummaryView(recipients)
+                                .accessibilityHidden(true)
+                            recipientDisclosureButton(recipients)
                         }
                     }
                 }
             }
             // 在风险提示和快捷回复之间，姓名、地址与安全标识一起进入下一段。
             .readerHeaderRow()
+
+            if let recipients, showAllRecipients {
+                recipientDisclosureRows(recipients)
+                    .padding(.leading, avatarSize + PlumeMetrics.space3 + 4)
+            }
         }
         .padding(.horizontal, PlumeMetrics.space6)
         .padding(.top, PlumeMetrics.space4)
@@ -468,50 +475,6 @@ extension MessageDetailView {
             } catch {
                 store.showActionToast(store.lf("export.toast.failed", error.localizedDescription))
             }
-        }
-    }
-
-    @ViewBuilder
-    func recipientSummaryView(_ recipients: [EmailAddress]) -> some View {
-        if recipients.count > 2 && !showAllRecipients {
-            let visible = recipients.prefix(2).map(\.displayLabel).joined(separator: ", ")
-            let remaining = recipients.count - 2
-            HStack(spacing: 6) {
-                Text(store.lf("common.to_prefix", visible))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-
-                Button {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        showAllRecipients = true
-                    }
-                } label: {
-                    Text(store.lf("detail.recipients.more", Int64(remaining)))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.accentPrimary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                                .fill(palette.accentPrimarySoft)
-                        )
-                }
-                .buttonStyle(PlumePressButtonStyle())
-            }
-        } else {
-            let toStr = recipients.map(\.displayLabel).joined(separator: ", ")
-            Text(store.lf("common.to_prefix", toStr.isEmpty ? store.l("common.me") : toStr))
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(showAllRecipients ? 3 : 1)
-                .onTapGesture {
-                    if recipients.count > 2 {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            showAllRecipients = false
-                        }
-                    }
-                }
         }
     }
 }

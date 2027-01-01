@@ -13,40 +13,17 @@ extension MessageSummary {
 }
 
 struct DraftReaderRecipients {
-    struct Group {
-        let label: String
-        let addresses: [EmailAddress]
-        let summary: String
-
-        var fullAddresses: [String] {
-            addresses.map { recipient in
-                let label = recipient.displayLabel
-                return label == recipient.address ? recipient.address : "\(label) <\(recipient.address)>"
-            }
-        }
-
-        init(label: String, addresses: [EmailAddress], missing: String = "") {
-            self.label = label
-            self.addresses = addresses.filter {
-                !$0.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
-            self.summary = self.addresses.isEmpty
-                ? missing
-                : self.addresses.map(\.displayLabel).joined(separator: ", ")
-        }
-    }
-
-    let to: Group
-    let cc: Group?
+    let to: ReaderRecipientGroup
+    let cc: ReaderRecipientGroup?
 
     init(detail: MessageDetail, localeCode: String) {
-        to = Group(
+        to = ReaderRecipientGroup(
             label: DraftsTriageL10n.string("drafts.reader.to", localeCode: localeCode),
             addresses: detail.summary.to,
             missing: DraftsTriageL10n.string("drafts.reader.no_to", localeCode: localeCode)
         )
         // 草稿详情仅提供主送和抄送，直接使用各自的地址。
-        let copied = Group(
+        let copied = ReaderRecipientGroup(
             label: DraftsTriageL10n.string("drafts.reader.cc", localeCode: localeCode),
             addresses: detail.cc
         )
@@ -77,7 +54,7 @@ extension MessageDetailView {
 }
 
 private struct DraftRecipientValue: View {
-    let group: DraftReaderRecipients.Group
+    let group: ReaderRecipientGroup
     @Environment(\.plumePalette) private var palette
     @State private var showsAddresses = false
 

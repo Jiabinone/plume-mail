@@ -6,6 +6,8 @@ public enum RecurringEmailL10n: Sendable {
     public static let enTable: [String: String] = [
         "rec.sidebar.title": "Recurring Sends",
         "rec.sidebar.help": "Manage automated daily, weekly, biweekly, monthly, and month-end email schedules.",
+        "rec.sidebar.count_badge": "%lld",
+        "rec.sidebar.active_count": "%lld active",
 
         "rec.sheet.title": "Recurring Emails Studio",
         "rec.sheet.subtitle": "Automate repeating emails locally through Plume's idempotent Outbox scheduler.",
@@ -70,6 +72,9 @@ public enum RecurringEmailL10n: Sendable {
         "rec.field.minute": "Minute",
         "rec.field.timezone": "Timezone Offset",
         "rec.field.enabled": "Enable automatic scheduling",
+        "rec.field.enabled_hint": "Runs automatically via local daemon Outbox",
+        "rec.field.enabled_paused_hint": "Paused — automatic triggers are suspended",
+        "rec.field.enabled_completed_hint": "Completed — maximum send limit reached",
         "rec.field.enable_end_date": "Stop after date",
         "rec.field.end_date": "End Date",
         "rec.field.enable_max_runs": "Limit total sends",
@@ -118,6 +123,8 @@ public enum RecurringEmailL10n: Sendable {
     public static let zhHansTable: [String: String] = [
         "rec.sidebar.title": "周期定时发信",
         "rec.sidebar.help": "管理每日、工作日、每周、双周、每月及月末自动定时发送的邮件排程。",
+        "rec.sidebar.count_badge": "%lld",
+        "rec.sidebar.active_count": "%lld 运行中",
 
         "rec.sheet.title": "周期性发信工坊",
         "rec.sheet.subtitle": "基于本地常驻守护进程与两阶段幂等 Outbox 引擎，零云端依赖自动定时发信。",
@@ -182,6 +189,9 @@ public enum RecurringEmailL10n: Sendable {
         "rec.field.minute": "分",
         "rec.field.timezone": "时区偏移",
         "rec.field.enabled": "启用自动周期调度",
+        "rec.field.enabled_hint": "由本地常驻进程按排程自动入队发送",
+        "rec.field.enabled_paused_hint": "已暂停 — 后台自动触发已挂起",
+        "rec.field.enabled_completed_hint": "已完成 — 已达到最大发送次数上限",
         "rec.field.enable_end_date": "到达指定日期后停止",
         "rec.field.end_date": "结束日期",
         "rec.field.enable_max_runs": "限制最大发送次数",

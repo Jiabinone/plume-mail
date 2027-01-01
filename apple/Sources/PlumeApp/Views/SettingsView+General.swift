@@ -226,11 +226,17 @@ struct GeneralSettingsTab: View {
     }
 
     var body: some View {
+        ScrollViewReader { scrollProxy in
+            settingsContent(scrollProxy: scrollProxy)
+        }
+    }
+
+    private func settingsContent(scrollProxy: ScrollViewProxy) -> some View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
                 // Appearance, List Density & Language
                 SettingsSectionCard(
-                    title: store.l("appearance.section"),
+                    title: GeneralSettingsSection.appearance.title(localeCode: store.effectiveLocaleCode),
                     footer: store.lf("language.hint", AppLanguage.nativeDisplayName(forLocaleCode: store.effectiveLocaleCode))
                 ) {
                     SettingsControlRow(label: store.l("appearance.picker")) {
@@ -272,10 +278,11 @@ struct GeneralSettingsTab: View {
                         .frame(width: 240, alignment: .trailing)
                     }
                 }
+                .id(GeneralSettingsSection.appearance)
 
                 // Reading Preferences
                 SettingsSectionCard(
-                    title: store.l("reader.section"),
+                    title: GeneralSettingsSection.reading.title(localeCode: store.effectiveLocaleCode),
                     footer: store.l("reader.mark_read.footer")
                 ) {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space1 + 2) {
@@ -349,22 +356,26 @@ struct GeneralSettingsTab: View {
                         .frame(width: 240, alignment: .trailing)
                     }
                 }
+                .id(GeneralSettingsSection.reading)
 
                 // Trackpad Swipe Gestures
                 SwipeGestureSettingsSectionView(
                     localeCode: store.effectiveLocaleCode,
                     isDemoMode: store.isDemoMode || store.launchDemoMode
                 )
+                .id(GeneralSettingsSection.swipeGestures)
 
                 // Custom Keyboard Shortcuts Studio & Presets
                 KeyboardShortcutsSettingsCardView(store: store)
+                    .id(GeneralSettingsSection.shortcuts)
 
                 // Reply Templates & Snippets Studio
                 ReplyTemplatesStudioSettingsCardView(store: store)
+                    .id(GeneralSettingsSection.replyTemplates)
 
                 // OTP & Notifications
                 SettingsSectionCard(
-                    title: store.l("settings.otp.section"),
+                    title: GeneralSettingsSection.verificationCodes.title(localeCode: store.effectiveLocaleCode),
                     footer: store.lf("settings.otp.quick_paste_hint", store.otpQuickPasteShortcut.displayString),
                     headerAccessory: {
                         if store.settings.notificationsEnabled {
@@ -500,6 +511,7 @@ struct GeneralSettingsTab: View {
                         }
                     }
                 }
+                .id(GeneralSettingsSection.verificationCodes)
                 .task {
                     notificationAuthStatus = await NotificationService.shared.authorizationStatus()
                     accessibilityGranted = OtpAutoPasteService.shared.isAccessibilityGranted()
@@ -517,19 +529,23 @@ struct GeneralSettingsTab: View {
 
                 // Notification Rules Matrix & Lock-Screen Privacy
                 NotificationRulesSettingsCard(store: store)
+                    .id(GeneralSettingsSection.notificationRules)
 
                 // Outbound Webhooks & Multi-Channel Push Studio
                 WebhookNotifierSettingsCardView(store: store)
+                    .id(GeneralSettingsSection.webhooks)
 
                 // Focus & Quiet Hours
                 focusAndQuietHoursSectionCard
+                    .id(GeneralSettingsSection.focus)
 
                 // macOS Spotlight Search
                 SpotlightSettingsSectionView(store: store)
+                    .id(GeneralSettingsSection.spotlight)
 
                 // Sync
                 SettingsSectionCard(
-                    title: store.l("settings.sync.section"),
+                    title: GeneralSettingsSection.sync.title(localeCode: store.effectiveLocaleCode),
                     footer: store.l("settings.sync.hint")
                 ) {
                     SettingsToggleRow(label: store.l("settings.sync.imap_idle"), isOn: imapIdleBinding)
@@ -548,10 +564,11 @@ struct GeneralSettingsTab: View {
                         .frame(width: 200, alignment: .trailing)
                     }
                 }
+                .id(GeneralSettingsSection.sync)
 
                 // Sending & Temp Mail
                 SettingsSectionCard(
-                    title: store.l("settings.sending_tempmail.section"),
+                    title: GeneralSettingsSection.sending.title(localeCode: store.effectiveLocaleCode),
                     footer: store.l("settings.tempmail.hint")
                 ) {
                     SettingsControlRow(label: store.l("settings.undo.delay")) {
@@ -576,16 +593,12 @@ struct GeneralSettingsTab: View {
                         Task { await store.persistSettings() }
                     }
                 }
+                .id(GeneralSettingsSection.sending)
             }
 
-            SettingsFooterBar {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.inkTertiary)
-                Text(store.l("settings.autosave_hint"))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
-                Spacer()
+            GeneralSettingsFooter(localeCode: store.effectiveLocaleCode) { section in
+                // 菜单可用键盘操作，直接定位，避免长距离滚动。
+                scrollProxy.scrollTo(section, anchor: .top)
             }
         }
     }
@@ -600,7 +613,7 @@ struct GeneralSettingsTab: View {
         let isFocusActive = focusController.isActive()
 
         SettingsSectionCard(
-            title: FocusModeL10n.string("focus.settings.section", localeCode: localeCode),
+            title: GeneralSettingsSection.focus.title(localeCode: localeCode),
             footer: FocusModeL10n.string("focus.settings.footer", localeCode: localeCode),
             headerAccessory: {
                 Button(

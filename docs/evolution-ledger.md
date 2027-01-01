@@ -1318,7 +1318,7 @@
     }
   ],
   "cleanup_batches_done": 1,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "inbox-reveal-lifecycle-01",
@@ -1363,50 +1363,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "inbox-reveal-lifecycle-01",
-      "slug": "inbox-reveal-lifecycle",
-      "title": "刷新与手动滚动交错时保留用户选择位置",
-      "commit_sha": "80d0aebcb219a8390a9b676751ca4031e5f649d2",
-      "gate": "swift-targeted(1)",
-      "duration": "632.7s",
-      "touches_ui": true,
-      "summary": "定位与补核按最新选择和加载状态分别跟踪。刷新后只补未完成的定位，用户滚动或旧行宿主消失不会误操作新行。4 套 21 项测试通过，覆盖取消、换信和失效回调。",
-      "ui_qa_views": [
-        "--inbox-tab all --select-message gmail:INBOX:109 --open-quick-reply",
-        "--view needs_reply"
-      ]
-    },
-    {
-      "id": "subscription-bulk-review-01",
-      "slug": "subscription-bulk-review",
-      "title": "批量整理订阅时预览实际作用的来源",
-      "commit_sha": "fca134fda4980b3deb25a16a65484d30902d2ca2",
-      "gate": "swift-targeted(1)",
-      "duration": "596.6s",
-      "touches_ui": true,
-      "summary": "订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    },
-    {
-      "id": "reader-recipient-disclosure-01",
-      "slug": "reader-recipient-disclosure",
-      "title": "在邮件信头展开核对收件人和抄送地址",
-      "commit_sha": "a349dfe5e30410f4386a36568c8932e0b02facf0",
-      "gate": "swift-targeted(1)",
-      "duration": "492.8s",
-      "touches_ui": true,
-      "summary": "普通邮件及已发送信头用原生按钮展开主送和抄送，按完整邮箱分行。草稿保留独立展示，密送不参与。5 套 28 项定向测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent",
-        "--view drafts"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

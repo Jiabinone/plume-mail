@@ -23,21 +23,11 @@ struct AttachmentsHubListView: View {
     @State private var showExpenseLedger: Bool = false
     @State private var showVersionDiff: Bool = false
 
-    private var visibleAttachments: [IndexedAttachmentItem] {
-        store.combinedVisibleAttachments()
-    }
-
-    private var hasActiveFilter: Bool {
-        store.attachmentCategoryFilter != .all
-            || store.attachmentAccountFilter != nil
-            || !store.attachmentSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var displayedHeaderCount: Int64 {
-        if hasActiveFilter {
-            return Int64(visibleAttachments.count)
+    private func displayedHeaderCount(visibleCount: Int) -> Int64 {
+        if store.hasActiveAttachmentFilters {
+            return Int64(visibleCount)
         }
-        return max(Int64(visibleAttachments.count), Int64(store.smartCounts.attachments))
+        return max(Int64(visibleCount), Int64(store.smartCounts.attachments))
     }
 
     private var selectedAccountDisplayName: String {
@@ -49,30 +39,30 @@ struct AttachmentsHubListView: View {
     }
 
     var body: some View {
+        let visibleAttachments = store.combinedVisibleAttachments()
+        let presentation = store.attachmentEmptyPresentation(visibleAttachments: visibleAttachments)
+
         VStack(spacing: 0) {
-            hubHeader
+            hubHeader(visibleCount: visibleAttachments.count)
 
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
-            if store.isLoadingAttachments && visibleAttachments.isEmpty {
-                VStack(spacing: PlumeMetrics.space3) {
-                    ProgressView()
-                        .controlSize(.regular)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if visibleAttachments.isEmpty {
+            switch presentation {
+            case .loading where visibleAttachments.isEmpty:
+                ProgressView()
+                    .controlSize(.regular)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .emptyCatalog:
                 AttachmentsHubEmptyState(
-                    icon: hasActiveFilter ? "line.3.horizontal.decrease.circle" : "paperclip",
-                    title: hasActiveFilter
-                        ? store.l("attachments.empty_filter.title")
-                        : store.l("attachments.empty_list.title"),
-                    subtitle: hasActiveFilter
-                        ? store.l("attachments.empty_filter.subtitle")
-                        : store.l("attachments.empty_list.subtitle")
+                    icon: "paperclip",
+                    title: store.l("attachments.empty_list.title"),
+                    subtitle: store.l("attachments.empty_list.subtitle")
                 )
-            } else {
+            case .noMatches:
+                noMatchingAttachments
+            case .loading, .chooseAttachment, .selected:
                 List(selection: $store.selectedAttachmentId) {
                     ForEach(visibleAttachments) { item in
                         AttachmentRowView(
@@ -131,7 +121,24 @@ struct AttachmentsHubListView: View {
         }
     }
 
-    private var hubHeader: some View {
+    private var noMatchingAttachments: some View {
+        VStack(spacing: 0) {
+            AttachmentsHubEmptyState(
+                icon: "line.3.horizontal.decrease.circle",
+                title: store.l("attachments.empty_filter.title"),
+                subtitle: store.l("attachments.empty_filter.subtitle")
+            )
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button(AttachmentEmptyPresentation.clearFiltersTitle(localeCode: store.effectiveLocaleCode)) {
+                store.clearAttachmentFilters()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func hubHeader(visibleCount: Int) -> some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             HStack(spacing: PlumeMetrics.space2) {
                 ZStack {
@@ -149,7 +156,7 @@ struct AttachmentsHubListView: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
-                    Text(store.lf("attachments.header.count", displayedHeaderCount))
+                    Text(store.lf("attachments.header.count", displayedHeaderCount(visibleCount: visibleCount)))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
                 }
@@ -354,6 +361,7 @@ struct AttachmentsHubListView: View {
                     Image(systemName: category.systemImage)
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isActive ? categoryTint(category) : palette.inkTertiary)
+                        .accessibilityHidden(true)
                 }
                 Text(category.localizedTitle(localeCode: store.effectiveLocaleCode))
                     .plumeFont(PlumeTypography.caption)
@@ -374,6 +382,7 @@ struct AttachmentsHubListView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .fixedSize(horizontal: true, vertical: false)
     }
 

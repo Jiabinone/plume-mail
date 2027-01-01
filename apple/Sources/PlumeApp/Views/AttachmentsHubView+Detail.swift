@@ -16,15 +16,14 @@ struct AttachmentsHubDetailView: View {
     @State private var csvExplorerTarget: IndexedAttachmentItem?
     @State private var nestedEmlTarget: IndexedAttachmentItem?
 
-    private var selectedItem: IndexedAttachmentItem? {
-        guard let id = store.selectedAttachmentId else { return nil }
-        return store.combinedVisibleAttachments().first(where: { $0.id == id })
-            ?? store.indexedAttachments.first(where: { $0.id == id })
-    }
-
     var body: some View {
+        let presentation = store.attachmentEmptyPresentation(
+            visibleAttachments: store.combinedVisibleAttachments()
+        )
+
         Group {
-            if let item = selectedItem {
+            switch presentation {
+            case .selected(let item):
                 ScrollView {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                         attachmentStudioCard(item)
@@ -34,12 +33,15 @@ struct AttachmentsHubDetailView: View {
                     .padding(PlumeMetrics.space5)
                 }
                 .background(palette.canvasDetail)
-            } else {
+            case .chooseAttachment:
                 AttachmentsHubEmptyState(
                     icon: "paperclip",
                     title: store.l("attachments.empty_detail.title"),
                     subtitle: store.l("attachments.empty_detail.subtitle")
                 )
+            case .loading, .emptyCatalog, .noMatches:
+                // 加载和空结果已由列表显示，详情栏无需重复提示。
+                Color.clear.accessibilityHidden(true)
             }
         }
         .background(palette.canvasDetail)

@@ -170,6 +170,20 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "workspace-switcher-clarity-01",
+      "slug": "workspace-switcher-clarity",
+      "title": "切换工作空间后始终显示当前名称",
+      "commit_sha": "f112f61d6fc4dd5659b35610ddebc1fc0b3dd843",
+      "gate": "swift-targeted(2)",
+      "duration": "1074.7s",
+      "touches_ui": true,
+      "summary": "空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
+      ]
     }
   ],
   "blacklist": [],
@@ -210,9 +224,39 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "workspace-switcher-clarity-01",
+      "slug": "workspace-switcher-clarity",
+      "title": "切换工作空间后始终显示当前名称",
+      "commit_sha": "f112f61d6fc4dd5659b35610ddebc1fc0b3dd843",
+      "gate": "swift-targeted(2)",
+      "duration": "1074.7s",
+      "touches_ui": true,
+      "summary": "空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "workspace-switcher-clarity-01",
+      "slug": "workspace-switcher-clarity",
+      "title": "切换工作空间后始终显示当前名称",
+      "commit_sha": "f112f61d6fc4dd5659b35610ddebc1fc0b3dd843",
+      "gate": "swift-targeted(2)",
+      "duration": "1074.7s",
+      "touches_ui": true,
+      "summary": "空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -221,7 +265,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`4`
-- **已交付项数**：`12`
+- **已交付项数**：`13`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -241,6 +285,7 @@ LEDGER_STATE_END -->
 | 10 | `tempmail-alias-toolbar-01` | 让临时邮箱在最窄栏也能生成地址 | `c0569829` | swift-targeted(1) | 732.7s | 临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。 |
 | 11 | `outgoing-row-recipients-01` | 在已发送与草稿列表里优先显示收件人 | `ea8683c4` | swift-targeted(1) | 942.7s | 已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。 |
 | 12 | `attachment-detail-facts-01` | 让附件类型、大小和来源一眼可辨 | `60f47aa7` | swift-targeted(1) | 725.7s | 附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。 |
+| 13 | `workspace-switcher-clarity-01` | 切换工作空间后始终显示当前名称 | `f112f61d` | swift-targeted(2) | 1074.7s | 空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

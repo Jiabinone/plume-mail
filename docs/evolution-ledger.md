@@ -928,7 +928,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "unread-empty-recovery-01",
@@ -972,49 +972,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "unread-empty-recovery-01",
-      "slug": "unread-empty-recovery",
-      "title": "未读筛选无结果时可以直接查看全部邮件",
-      "commit_sha": "ca31fd853661fada9cfb88fd053a24228f48a4cf",
-      "gate": "swift-targeted(1)",
-      "duration": "752.3s",
-      "touches_ui": true,
-      "summary": "空未读筛选显示恢复按钮，保留当前邮箱与搜索、局部分组语义。恢复时阻止自动选择首封，避免意外标读。15 项空状态回归通过。",
-      "ui_qa_views": [
-        "--view archive",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "lock-settings-controls-01",
-      "slug": "lock-settings-controls",
-      "title": "应用锁设置可辨认保护范围和等待时间",
-      "commit_sha": "7d5777a625e73d63414dc1d2065d9d9f07394e3b",
-      "gate": "swift-targeted(1)",
-      "duration": "752.7s",
-      "touches_ui": true,
-      "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
-      "ui_qa_views": [
-        "--open-settings privacy"
-      ]
-    },
-    {
-      "id": "sender-profile-identity-01",
-      "slug": "sender-profile-identity",
-      "title": "发件人头像和姓名提供一个清晰的读屏入口",
-      "commit_sha": "f167ee94e207596f8d57b41e8b8f79b7fe19caac",
-      "gate": "swift-targeted(1)",
-      "duration": "548.9s",
-      "touches_ui": true,
-      "summary": "名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

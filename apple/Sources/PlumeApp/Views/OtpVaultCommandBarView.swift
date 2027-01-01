@@ -10,7 +10,7 @@ struct OtpVaultCommandBarView: View {
     @Binding var sort: OtpVaultSort
     let isDemoMode: Bool
     let localeCode: String
-    let onCopyHero: (OtpHeroItem, Bool) -> Void
+    let onCopyHero: (OtpHeroItem, Bool) -> Bool
     let onCleanExpired: ([MessageSummary]) -> Void
 
     @Environment(\.plumePalette) private var palette
@@ -27,7 +27,7 @@ struct OtpVaultCommandBarView: View {
         sort: Binding<OtpVaultSort>,
         isDemoMode: Bool,
         localeCode: String,
-        onCopyHero: @escaping (OtpHeroItem, Bool) -> Void,
+        onCopyHero: @escaping (OtpHeroItem, Bool) -> Bool,
         onCleanExpired: @escaping ([MessageSummary]) -> Void
     ) {
         self.messages = messages
@@ -52,13 +52,13 @@ struct OtpVaultCommandBarView: View {
         TimelineView(.periodic(from: .now, by: 15)) { context in
             let now = context.date
             let counts = OtpVaultEngine.counts(messages, now: now)
-            let hero = OtpVaultEngine.heroItem(in: messages, now: now)
+            let hero = OtpFilterContext.hero(in: messages, filter: filter, now: now)
             let expiredTargets = OtpVaultEngine.expiredSweepMessages(in: messages, now: now)
 
             VStack(alignment: .leading, spacing: 7) {
                 if let hero {
                     heroCard(for: hero, now: now)
-                } else {
+                } else if filter != .expired {
                     noActiveHeroBanner
                 }
 
@@ -158,8 +158,9 @@ struct OtpVaultCommandBarView: View {
                 Spacer(minLength: 4)
 
                 Button {
-                    triggerCopiedFeedback(for: hero.message.id)
-                    onCopyHero(hero, autoArchiveAfterCopy)
+                    if onCopyHero(hero, autoArchiveAfterCopy) {
+                        triggerCopiedFeedback(for: hero.message.id)
+                    }
                 } label: {
                     HStack(spacing: 4.5) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
@@ -507,20 +508,24 @@ extension MessageListView {
     var otpVaultCommandBar: some View {
         OtpVaultCommandBarView(
             messages: store.messages,
-            filter: $otpFilter,
+            filter: Binding(get: { otpFilter }, set: { selectOtpFilter($0) }),
             sort: $otpSort,
             isDemoMode: store.isDemoMode || store.launchDemoMode,
             localeCode: store.effectiveLocaleCode,
             onCopyHero: { hero, shouldAutoArchive in
-                store.copyOtp(hero.code)
+                guard isOtpView,
+                      let current = OtpFilterContext.hero(in: store.messages, filter: otpFilter, now: .now),
+                      current.message.id == hero.message.id, current.code == hero.code else { return false }
+                store.copyOtp(current.code)
                 if shouldAutoArchive {
                     Task {
-                        if !hero.message.isRead {
-                            await store.setMessagesRead([hero.message], isRead: true)
+                        if !current.message.isRead {
+                            await store.setMessagesRead([current.message], isRead: true)
                         }
-                        await store.archiveMessage(hero.message)
+                        await store.archiveMessage(current.message)
                     }
                 }
+                return true
             },
             onCleanExpired: { expiredMessages in
                 guard !expiredMessages.isEmpty else { return }
@@ -538,6 +543,12 @@ extension MessageListView {
         )
     }
 
+    private func selectOtpFilter(_ filter: OtpVaultFilter) {
+        guard isOtpView, filter != otpFilter else { return }
+        OtpFilterContext.reconcileSelection(in: store, filter: filter, sort: otpSort)
+        otpFilter = filter
+    }
+
     @ViewBuilder
     func otpVaultEmptyStateView() -> some View {
         if !store.messages.isEmpty && otpFilter != .all {
@@ -551,7 +562,7 @@ extension MessageListView {
                 ),
                 subtitle: OtpVaultL10n.string("otp.vault.filtered_empty.subtitle", localeCode: store.effectiveLocaleCode),
                 actionTitle: OtpVaultL10n.string("otp.vault.filtered_empty.show_all", localeCode: store.effectiveLocaleCode),
-                action: { otpFilter = .all }
+                action: { selectOtpFilter(.all) }
             )
         } else {
             PlumeListEmptyState(

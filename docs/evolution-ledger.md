@@ -652,6 +652,20 @@
       "ui_qa_views": [
         "--search \"from:release-coordination-team@example.test has:attachment\""
       ]
+    },
+    {
+      "id": "settings-toggle-labels-01",
+      "slug": "settings-toggle-labels",
+      "title": "让设置开关读出名称和开关状态",
+      "commit_sha": "47e43ac1743fc37316f04208a08cf8d7c53c3422",
+      "gate": "swift-targeted(1)",
+      "duration": "836.8s",
+      "touches_ui": true,
+      "summary": "通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。",
+      "ui_qa_views": [
+        "--open-settings general",
+        "--open-settings privacy"
+      ]
     }
   ],
   "blacklist": [],
@@ -788,9 +802,39 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "settings-toggle-labels-01",
+      "slug": "settings-toggle-labels",
+      "title": "让设置开关读出名称和开关状态",
+      "commit_sha": "47e43ac1743fc37316f04208a08cf8d7c53c3422",
+      "gate": "swift-targeted(1)",
+      "duration": "836.8s",
+      "touches_ui": true,
+      "summary": "通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。",
+      "ui_qa_views": [
+        "--open-settings general",
+        "--open-settings privacy"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "settings-toggle-labels-01",
+      "slug": "settings-toggle-labels",
+      "title": "让设置开关读出名称和开关状态",
+      "commit_sha": "47e43ac1743fc37316f04208a08cf8d7c53c3422",
+      "gate": "swift-targeted(1)",
+      "duration": "836.8s",
+      "touches_ui": true,
+      "summary": "通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。",
+      "ui_qa_views": [
+        "--open-settings general",
+        "--open-settings privacy"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -799,7 +843,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`16`
-- **已交付项数**：`48`
+- **已交付项数**：`49`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -855,6 +899,7 @@ LEDGER_STATE_END -->
 | 46 | `mailbox-filter-accessibility-01` | 让读屏能识别各分组数量和当前选项 | `594f14c0` | swift-targeted(1) | 524.8s | 为待回复、草稿和已发送各分组提供真实数值和原生选中标记，保留现有布局与筛选动作。3 项 6 组中英文紧凑布局测试均通过，包含零封与三位数计数。 |
 | 47 | `sidebar-selected-folder-01` | 跳转邮箱后侧栏始终看得见当前位置 | `ae6ec16f` | swift-targeted(1) | 644.6s | 侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。 |
 | 48 | `search-chip-clarity-01` | 长搜索条件可辨认且能准确移除 | `eb77acd0` | swift-targeted(1) | 474.7s | 长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。 |
+| 49 | `settings-toggle-labels-01` | 让设置开关读出名称和开关状态 | `47e43ac1` | swift-targeted(1) | 836.8s | 通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

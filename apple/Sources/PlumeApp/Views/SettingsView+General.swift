@@ -239,43 +239,43 @@ struct GeneralSettingsTab: View {
                     title: GeneralSettingsSection.appearance.title(localeCode: store.effectiveLocaleCode),
                     footer: store.lf("language.hint", AppLanguage.nativeDisplayName(forLocaleCode: store.effectiveLocaleCode))
                 ) {
-                    SettingsControlRow(label: store.l("appearance.picker")) {
-                        Picker("", selection: appearanceBinding) {
-                            ForEach(AppAppearance.allCases) { mode in
-                                Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .tag(mode)
-                            }
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.appearance.localized(localeCode: store.effectiveLocaleCode),
+                        selection: appearanceBinding,
+                        style: .segmented,
+                        width: 240
+                    ) {
+                        ForEach(AppAppearance.allCases) { mode in
+                            Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .tag(mode)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
                     }
 
                     SettingsRowDivider()
 
-                    SettingsControlRow(label: store.l("density.picker")) {
-                        Picker("", selection: listDensityBinding) {
-                            ForEach(ListDensity.allCases) { density in
-                                Text(density.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .tag(density)
-                            }
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.listDensity.localized(localeCode: store.effectiveLocaleCode),
+                        selection: listDensityBinding,
+                        style: .segmented,
+                        width: 240
+                    ) {
+                        ForEach(ListDensity.allCases) { density in
+                            Text(density.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .tag(density)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
                     }
 
                     SettingsRowDivider()
 
-                    SettingsControlRow(label: store.l("language.picker")) {
-                        Picker("", selection: languageBinding) {
-                            ForEach(AppLanguage.allCases) { lang in
-                                Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
-                                    .tag(lang)
-                            }
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.language.localized(localeCode: store.effectiveLocaleCode),
+                        selection: languageBinding,
+                        width: 240
+                    ) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.pickerLabel(localeCode: store.effectiveLocaleCode))
+                                .tag(lang)
                         }
-                        .labelsHidden()
-                        .frame(width: 240, alignment: .trailing)
                     }
                 }
                 .id(GeneralSettingsSection.appearance)
@@ -331,29 +331,29 @@ struct GeneralSettingsTab: View {
 
                     SettingsRowDivider()
 
-                    SettingsControlRow(label: store.l("reader.width.label")) {
-                        Picker("", selection: readerWidthBinding) {
-                            ForEach(ReaderWidthMode.allCases) { mode in
-                                Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .tag(mode)
-                            }
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.readingWidth.localized(localeCode: store.effectiveLocaleCode),
+                        selection: readerWidthBinding,
+                        style: .segmented,
+                        width: 240
+                    ) {
+                        ForEach(ReaderWidthMode.allCases) { mode in
+                            Text(mode.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .tag(mode)
                         }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
                     }
 
                     SettingsRowDivider()
 
-                    SettingsControlRow(label: store.l("reader.mark_read.label")) {
-                        Picker("", selection: markAsReadDelayBinding) {
-                            ForEach(MarkAsReadDelay.allCases) { delay in
-                                Text(delay.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .tag(delay)
-                            }
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.markAsRead.localized(localeCode: store.effectiveLocaleCode),
+                        selection: markAsReadDelayBinding,
+                        width: 240
+                    ) {
+                        ForEach(MarkAsReadDelay.allCases) { delay in
+                            Text(delay.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .tag(delay)
                         }
-                        .labelsHidden()
-                        .frame(width: 240, alignment: .trailing)
                     }
                 }
                 .id(GeneralSettingsSection.reading)
@@ -555,16 +555,16 @@ struct GeneralSettingsTab: View {
 
                     SettingsRowDivider()
 
-                    SettingsControlRow(label: store.l("settings.sync.interval")) {
-                        Picker("", selection: backgroundSyncIntervalBinding) {
-                            Text(store.l("settings.sync.interval.manual")).tag(UInt64(0))
-                            Text(store.l("settings.sync.interval.30s")).tag(UInt64(30))
-                            Text(store.l("settings.sync.interval.1m")).tag(UInt64(60))
-                            Text(store.l("settings.sync.interval.3m")).tag(UInt64(180))
-                            Text(store.l("settings.sync.interval.5m")).tag(UInt64(300))
-                        }
-                        .labelsHidden()
-                        .frame(width: 200, alignment: .trailing)
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.syncInterval.localized(localeCode: store.effectiveLocaleCode),
+                        selection: backgroundSyncIntervalBinding,
+                        width: 200
+                    ) {
+                        Text(store.l("settings.sync.interval.manual")).tag(UInt64(0))
+                        Text(store.l("settings.sync.interval.30s")).tag(UInt64(30))
+                        Text(store.l("settings.sync.interval.1m")).tag(UInt64(60))
+                        Text(store.l("settings.sync.interval.3m")).tag(UInt64(180))
+                        Text(store.l("settings.sync.interval.5m")).tag(UInt64(300))
                     }
                 }
                 .id(GeneralSettingsSection.sync)
@@ -574,16 +574,16 @@ struct GeneralSettingsTab: View {
                     title: GeneralSettingsSection.sending.title(localeCode: store.effectiveLocaleCode),
                     footer: store.l("settings.tempmail.hint")
                 ) {
-                    SettingsControlRow(label: store.l("settings.undo.delay")) {
-                        Picker("", selection: undoWindowBinding) {
-                            Text(store.l("settings.undo.disabled")).tag(UInt64(0))
-                            Text(store.lf("settings.undo.seconds", Int64(5))).tag(UInt64(5))
-                            Text(store.lf("settings.undo.seconds", Int64(10))).tag(UInt64(10))
-                            Text(store.lf("settings.undo.seconds", Int64(20))).tag(UInt64(20))
-                            Text(store.lf("settings.undo.seconds", Int64(30))).tag(UInt64(30))
-                        }
-                        .labelsHidden()
-                        .frame(width: 200, alignment: .trailing)
+                    GeneralSettingsPicker(
+                        title: GeneralSettingsPickerTitle.undoDelay.localized(localeCode: store.effectiveLocaleCode),
+                        selection: undoWindowBinding,
+                        width: 200
+                    ) {
+                        Text(store.l("settings.undo.disabled")).tag(UInt64(0))
+                        Text(store.lf("settings.undo.seconds", Int64(5))).tag(UInt64(5))
+                        Text(store.lf("settings.undo.seconds", Int64(10))).tag(UInt64(10))
+                        Text(store.lf("settings.undo.seconds", Int64(20))).tag(UInt64(20))
+                        Text(store.lf("settings.undo.seconds", Int64(30))).tag(UInt64(30))
                     }
 
                     SettingsRowDivider()

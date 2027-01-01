@@ -350,7 +350,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "reader-tools-fit-01",
@@ -395,50 +395,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "reader-tools-fit-01",
-      "slug": "reader-tools-fit",
-      "title": "避免翻译和智能助手遮挡窄窗阅读操作",
-      "commit_sha": "6d877af4ec77acfc060ff3f912dc9b4a40eeafc2",
-      "gate": "swift-targeted(1)",
-      "duration": "853.5s",
-      "touches_ui": true,
-      "summary": "按实际占用宽度安排回复、整理和阅读操作，展开工具在窄窗单独一排，摘要和待办可退为带提示图标。8 项测试通过，实测 360、434、620 和 1120 点及中英文。",
-      "ui_qa_views": [
-        "--view otp --open-translation",
-        "--open-ai",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "follow-up-radar-fit-01",
-      "slug": "follow-up-radar-fit",
-      "title": "待跟进邮件同时看清期限和操作",
-      "commit_sha": "58962ab4c0565c3d364d73f095444401d41413ae",
-      "gate": "swift-targeted(1)",
-      "duration": "812.0s",
-      "touches_ui": true,
-      "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
-      "ui_qa_views": [
-        "--view follow_up"
-      ]
-    },
-    {
-      "id": "reader-external-badge-01",
-      "slug": "reader-external-badge",
-      "title": "阅读区明确显示外部参与者提醒",
-      "commit_sha": "1ee2bd2acf0524bf8d1b55963442bd749214a99d",
-      "gate": "swift-targeted(1)",
-      "duration": "799.5s",
-      "touches_ui": true,
-      "summary": "参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。",
-      "ui_qa_views": [
-        "--view follow_up",
-        "--view unified_inbox"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

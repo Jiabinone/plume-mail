@@ -1,4 +1,5 @@
 import Foundation
+import PlumeAppCore
 import PlumeModels
 import PlumeTriageKit
 import SwiftUI
@@ -48,6 +49,13 @@ struct DraftCleanupReview: Identifiable {
         return MessageSidebarRouter.destination(for: message, folders: folders) == .smart(.drafts)
     }
 
+    func scopeDescription(localeCode: String) -> String {
+        DraftsTriageL10n.format(
+            targets.count == 1 ? "drafts.cleanup.scope.one" : "drafts.cleanup.scope",
+            localeCode: localeCode, Int64(targets.count)
+        )
+    }
+
     func confirmedTargets(in current: Self?) -> [MessageSummary]? {
         guard let current, !targets.isEmpty,
               targets == current.targets,
@@ -67,40 +75,53 @@ struct DraftCleanupReviewSheet: View {
     let localeCode: String
     let onCancel: () -> Void
     let onConfirm: () -> Void
+    @Environment(\.plumePalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(l("drafts.cleanup.title"))
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(DraftsTriageL10n.format(
-                    "drafts.cleanup.scope", localeCode: localeCode, Int64(review.targets.count)
-                ))
-                if review.hiddenCount > 0 {
-                    Label(
-                        DraftsTriageL10n.format(
-                            "drafts.cleanup.hidden", localeCode: localeCode, Int64(review.hiddenCount)
-                        ),
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
+            HStack(spacing: 12) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(palette.accentPrimary)
+                    .frame(width: 40, height: 40)
+                    .background(palette.accentPrimarySoft, in: PlumeMetrics.roundedShape(PlumeMetrics.radiusMd))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(l("drafts.cleanup.title"))
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(palette.inkPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(review.scopeDescription(localeCode: localeCode))
+                        .foregroundStyle(palette.inkSecondary)
+                    if review.hiddenCount > 0 {
+                        Label(
+                            DraftsTriageL10n.format(
+                                "drafts.cleanup.hidden", localeCode: localeCode, Int64(review.hiddenCount)
+                            ),
+                            systemImage: "line.3.horizontal.decrease.circle"
+                        )
+                        .foregroundStyle(palette.inkPrimary)
+                    }
                 }
             }
-            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
 
             Divider()
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(review.targets) { draft in
-                        row(draft)
-                        Divider()
-                    }
+            ViewThatFits(in: .vertical) {
+                if review.targets.count <= 4 {
+                    VStack(alignment: .leading, spacing: 0) { rows }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 20)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { rows }
+                }
             }
+            .frame(maxHeight: 288)
+            .padding(.horizontal, 20)
 
             Divider()
 
@@ -115,17 +136,28 @@ struct DraftCleanupReviewSheet: View {
                     Button(role: .cancel, action: onCancel) {
                         Text(L10n.string("action.cancel", localeCode: localeCode))
                     }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
                     .keyboardShortcut(.cancelAction)
 
                     Button(role: .destructive, action: onConfirm) {
-                        Text(l("drafts.cleanup.confirm"))
+                        Label(l("drafts.cleanup.confirm"), systemImage: "trash")
                     }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .destructive))
                     .disabled(!canConfirm)
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
-        .frame(width: 500, height: 400)
+        .frame(width: 500)
+        .background(palette.canvasDetail)
+    }
+
+    private var rows: some View {
+        ForEach(review.targets) { draft in
+            if draft.id != review.targets.first?.id { Divider() }
+            row(draft)
+        }
     }
 
     private func row(_ draft: MessageSummary) -> some View {
@@ -140,12 +172,14 @@ struct DraftCleanupReviewSheet: View {
                 .locale(Locale(identifier: localeCode)))
 
         return VStack(alignment: .leading, spacing: 4) {
-            Text(subject)
-                .font(.body.weight(.medium))
+            Text(verbatim: subject)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(palette.inkPrimary)
             Text(DraftsTriageL10n.format("drafts.cleanup.recipients", localeCode: localeCode, recipients))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.inkSecondary)
             Text(DraftsTriageL10n.format("drafts.cleanup.modified", localeCode: localeCode, modified))
-                .foregroundStyle(.secondary)
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -17,7 +17,7 @@ package final class GoToChordController {
     package private(set) var isArmed: Bool = false
 
     private var stateMachine = GoToChordStateMachine()
-    private var timeoutTask: Task<Void, Never>?
+    private(set) var timeoutTask: Task<Void, Never>?
     private let timeoutDuration: Duration
 
     package init(timeoutDuration: Duration = .milliseconds(1800)) {

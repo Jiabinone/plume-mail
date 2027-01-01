@@ -32,39 +32,35 @@ struct GoToChordControllerTests {
     }
 
     @Test @MainActor func timeoutDisarmsAutomaticallyAndCancelPreventsStaleDisarm() async throws {
-        let controller = GoToChordController(timeoutDuration: .milliseconds(80))
+        let expiring = GoToChordController(timeoutDuration: .milliseconds(80))
+        #expect(expiring.handleKeyDown(characters: "g", keyCode: 5, modifiers: []) == .armed)
+        #expect(expiring.isArmed)
+        let timer = try #require(expiring.timeoutTask)
+        await timer.value
+        #expect(!expiring.isArmed)
+        #expect(expiring.timeoutTask == nil)
 
-        // 1. Timeout automatically cancels armed chord
+        // 直接等旧任务结束，避免并发运行时把主线程排队时间算进两次按键的间隔。
+        let controller = GoToChordController(timeoutDuration: .seconds(60))
+        defer { controller.cancel() }
         #expect(controller.handleKeyDown(characters: "g", keyCode: 5, modifiers: []) == .armed)
-        #expect(controller.isArmed == true)
-
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(controller.isArmed == false)
-
-        // 2. Successful navigation cancels pending timer so a quick re-arm is not disrupted
-        #expect(controller.handleKeyDown(characters: "g", keyCode: 5, modifiers: []) == .armed)
-        try await Task.sleep(for: .milliseconds(35))
+        let beforeNavigation = try #require(controller.timeoutTask)
         #expect(controller.handleKeyDown(characters: "i", keyCode: 34, modifiers: []) == .navigate(.smartFolder(.unifiedInbox)))
         #expect(controller.isArmed == false)
-
-        try await Task.sleep(for: .milliseconds(15))
+        try #require(beforeNavigation.isCancelled)
         #expect(controller.handleKeyDown(characters: "g", keyCode: 5, modifiers: []) == .armed)
-        // Past the 80ms deadline of the first arm, yet well within the 80ms window of the second arm
-        try await Task.sleep(for: .milliseconds(45))
+        await beforeNavigation.value
         #expect(controller.isArmed == true)
 
-        // 3. Explicit Esc also cancels the pending timer cleanly
+        let beforeEscape = try #require(controller.timeoutTask)
         #expect(controller.handleKeyDown(characters: "\u{1b}", keyCode: 53, modifiers: []) == .cancelled(consumeEvent: true))
         #expect(controller.isArmed == false)
-
-        try await Task.sleep(for: .milliseconds(15))
+        try #require(beforeEscape.isCancelled)
         #expect(controller.handleKeyDown(characters: "g", keyCode: 5, modifiers: []) == .armed)
-        try await Task.sleep(for: .milliseconds(45))
+        await beforeEscape.value
         #expect(controller.isArmed == true)
-
-        // Let final arm expire naturally
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(controller.isArmed == false)
+        let last = try #require(controller.timeoutTask)
+        #expect(!last.isCancelled)
     }
 
     @Test @MainActor func modifierKeysAreIgnoredUnarmedAndCancelWhenArmed() {

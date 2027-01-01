@@ -610,10 +610,17 @@ package final class AppStore {
 
     package init() {
         let defaults = UserDefaults.standard
-        let envSock = ProcessInfo.processInfo.environment["PLUME_SOCKET"]
-        let defaultSock = (ProcessInfo.processInfo.environment["PLUME_HOME"] ?? (NSHomeDirectory() + "/.plume")) + "/plume.sock"
-        let sock = envSock ?? defaults.string(forKey: "plume.localSocketPath") ?? defaultSock
-        let mode = envSock != nil ? "local" : (defaults.string(forKey: "plume.connectionMode") ?? "local")
+        let environment = ProcessInfo.processInfo.environment
+        let launchOptions = PlumeLaunchOptions.parse(arguments: CommandLine.arguments, environment: environment)
+        let connection = InitialConnectionSettings(
+            demo: launchOptions.demoMode,
+            environment: environment,
+            savedSocket: defaults.string(forKey: "plume.localSocketPath"),
+            savedMode: defaults.string(forKey: "plume.connectionMode"),
+            home: NSHomeDirectory()
+        )
+        let sock = connection.socketPath
+        let mode = connection.mode
         let baseURL = defaults.string(forKey: "plume.remoteBaseURL") ?? "http://127.0.0.1:7878"
         let token = defaults.string(forKey: "plume.remoteToken") ?? ""
 
@@ -625,10 +632,6 @@ package final class AppStore {
         self.appliedConnectionMode = mode
         self.appliedRemoteBaseURL = baseURL
         self.appliedRemoteToken = token
-        let launchOptions = PlumeLaunchOptions.parse(
-            arguments: CommandLine.arguments,
-            environment: ProcessInfo.processInfo.environment
-        )
         self.launchLanguageOverride = launchOptions.language
         self.launchAppearanceOverride = launchOptions.appearance
         self.launchDensityOverride = launchOptions.listDensity

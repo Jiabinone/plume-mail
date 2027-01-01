@@ -61,18 +61,18 @@ private func writeAllDeepLink(fd: Int32, data: Data) {
 
 private func startMockRpcServer(
     listenFd: Int32,
-    maxRequests: Int,
     handler: @escaping @Sendable (_ method: String, _ params: [String: Any]) -> Any?
 ) -> Thread {
     let thread = Thread {
-        var handled = 0
-        while handled < maxRequests {
+        // 并行布局测试会较长时间占用主线程。由用例显式结束服务，避免空闲超时后无人应答。
+        defer { Darwin.close(listenFd) }
+        while !Thread.current.isCancelled {
             var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
-            let pollRes = Darwin.poll(&pfd, 1, 3_000)
-            if pollRes <= 0 { break }
+            let pollRes = Darwin.poll(&pfd, 1, 100)
+            if pollRes == 0 || (pollRes < 0 && errno == EINTR) { continue }
+            guard pollRes > 0, pfd.revents & Int16(POLLIN) != 0 else { break }
             let conn = Darwin.accept(listenFd, nil, nil)
             if conn < 0 { break }
-            handled += 1
             var raw = Data()
             var buf = [UInt8](repeating: 0, count: 4096)
             while true {
@@ -226,12 +226,8 @@ struct DeepLinkRouterTests {
     @Test @MainActor func executeMessageMatchesAccountIdAndRejectsMismatchedAccount() async throws {
         let sockPath = makeDeepLinkSocketPath("msg-acct")
         let listenFd = try bindDeepLinkSocket(at: sockPath)
-        defer {
-            Darwin.close(listenFd)
-            unlink(sockPath)
-        }
 
-        _ = startMockRpcServer(listenFd: listenFd, maxRequests: 12) { method, _ in
+        let server = startMockRpcServer(listenFd: listenFd) { method, _ in
             let summaryDict = sampleMessageSummaryDict(id: "msg-42", accountId: "acct-work")
             let detailDict: [String: Any] = [
                 "summary": summaryDict,
@@ -253,6 +249,10 @@ struct DeepLinkRouterTests {
             }
         }
 
+        defer {
+            server.cancel()
+            unlink(sockPath)
+        }
         let store = await makeDeepLinkTestStore(socketPath: sockPath)
 
         // 1. Matching accountId opens message cleanly

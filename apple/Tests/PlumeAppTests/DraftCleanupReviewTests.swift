@@ -7,6 +7,14 @@ import Testing
 struct DraftCleanupReviewTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func reviewExplainsTheNumberOfOldDraftsInBothLanguages() {
+        let first = draft("a", age: 604_800)
+        let second = draft("b", age: 900_000)
+        #expect(review([first]).scopeDescription(localeCode: "en") == "1 draft last edited at least 7 days ago")
+        #expect(review([first, second]).scopeDescription(localeCode: "en") == "2 drafts last edited at least 7 days ago")
+        #expect(review([first, second]).scopeDescription(localeCode: "zh-Hans") == "2 封草稿已至少 7 天未编辑")
+    }
+
     @Test func previewIncludesHiddenDraftsAtTheSevenDayBoundary() {
         let boundary = draft("boundary", age: 604_800)
         let older = draft("older", age: 900_000)

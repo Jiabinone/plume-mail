@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 23,
+  "last_completed_round": 24,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -1169,53 +1169,19 @@
       "visual_qa": "PASS: PASS/0。中英文实测图片分类搜索 invite.ics，单独移除分类保留关键词并恢复日历附件。窄窗临时邮箱完整地址可辨。通用页各 10 个菜单具备独立名称和值。31 项测试通过，8 张截图 3.249–3.430。直接启动曾取得焦点，已改用不激活的后台启动并在 10 次复测中确认无激活。",
       "delivered_total": 69,
       "at": "2027-01-01T22:23:08+08:00"
+    },
+    {
+      "round": 24,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "MINOR: 61 项定向测试通过。普通邮件 3 条建议、风险邮件 0 条。中英订阅筛选及复选 0→1→0，7 图 PASS/0，3.255–3.433。窄窗风险回复中英 3.411、3.335，默认窗口另有 2.912 的一次不确定评分。重复冷启发现一次选中行未进入视口，需修复复测。",
+      "delivered_total": 72,
+      "at": "2027-01-01T22:59:22+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "risk-aware-reply-chips-01",
-      "slug": "risk-aware-reply-chips",
-      "title": "可疑邮件不再主动建议确认或跟进",
-      "commit_sha": "75663914d4d310d5ad955ed581eb1ca6df96a31f",
-      "gate": "swift-targeted(1)",
-      "duration": "670.8s",
-      "touches_ui": true,
-      "summary": "已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--select-message gmail:INBOX:109"
-      ]
-    },
-    {
-      "id": "inbox-reveal-selection-01",
-      "slug": "inbox-reveal-selection",
-      "title": "定位到收件箱深处的邮件时同步显示选中行",
-      "commit_sha": "8edb7aaff91a431f301e301fd98ee147da3921b2",
-      "gate": "swift-targeted(1)",
-      "duration": "593.3s",
-      "touches_ui": true,
-      "summary": "常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--inbox-tab all --select-message gmail:INBOX:109"
-      ]
-    },
-    {
-      "id": "subscription-row-identity-01",
-      "slug": "subscription-row-identity",
-      "title": "订阅来源同名时能核对地址和选中状态",
-      "commit_sha": "2360804011a44185e5a222c4abc671fda0831202",
-      "gate": "swift-targeted(1)",
-      "duration": "1394.3s",
-      "touches_ui": true,
-      "summary": "补全订阅来源名称、独立邮箱、筛选数和原生复选框状态。工作树 3 套 11 项 Swift 测试及行数检查通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -1224,7 +1190,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`23`
+- **最近完成轮次**：`24`
 - **已交付项数**：`72`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -1341,3 +1307,4 @@ LEDGER_STATE_END -->
 | R21 | 3 | PASS: PASS/0。安装版 4 张 3.298–3.393，51 项测试通过。中英附件搜索和清除恢复成功。临时地址 3 组交叉选择正确，复验 8 次保留可见选择、清除隐藏操作且无列表重入警告。离线和账号 7 个操作目标可辨。额外临时邮箱与附件空态最低 3.095，已排地址及条件展示优化。 | 63 | `2027-01-01T21:42:05+08:00` |
 | R22 | 3 | PASS: PASS/0。53 项主仓用例通过。中英文更多操作可往返，正文 163→191 点。安全标题和 3 种认证均完整，修复中文窄窗警告与隐私提示裁切后四图 3.354–3.530。更多操作、草稿、AI 和时间刷新共 7 图 3.303–3.517。真实跨周期检查位置，临界时间由注入时钟测试。 | 66 | `2027-01-01T22:02:43+08:00` |
 | R23 | 3 | PASS: PASS/0。中英文实测图片分类搜索 invite.ics，单独移除分类保留关键词并恢复日历附件。窄窗临时邮箱完整地址可辨。通用页各 10 个菜单具备独立名称和值。31 项测试通过，8 张截图 3.249–3.430。直接启动曾取得焦点，已改用不激活的后台启动并在 10 次复测中确认无激活。 | 69 | `2027-01-01T22:23:08+08:00` |
+| R24 | 3 | MINOR: 61 项定向测试通过。普通邮件 3 条建议、风险邮件 0 条。中英订阅筛选及复选 0→1→0，7 图 PASS/0，3.255–3.433。窄窗风险回复中英 3.411、3.335，默认窗口另有 2.912 的一次不确定评分。重复冷启发现一次选中行未进入视口，需修复复测。 | 72 | `2027-01-01T22:59:22+08:00` |

@@ -9,21 +9,88 @@ extension MessageDetailView {
 
     @ViewBuilder
     var emptyDetailView: some View {
-        let state = SearchEmptyPresentation.resolve(
+        let locale = store.effectiveLocaleCode
+        let state = EmptyMailboxPresentation.resolve(
             query: store.searchText,
             isLoading: store.isLoadingMessages,
             messageCount: store.messages.count,
+            visibleMessageCount: store.messages.count,
+            hasActiveFilter: store.unreadOnly || (
+                store.selection == .smart(.unifiedInbox) && store.inboxTriageFilter != .all
+            ),
             remote: store.remoteSearch
         )
         switch state {
-        case .loading:
-            ProgressView(SearchEmptyL10n.searching(localeCode: store.effectiveLocaleCode))
+        case .loadingMailbox:
+            emptyMailboxLoadingView
+        case .loadingSearch:
+            ProgressView(SearchEmptyL10n.searching(localeCode: locale))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .noMatches(let remote):
             searchContextDetailView(remote: remote)
-        case .results, .browsing:
+        case .emptyMailbox:
+            let mailbox = emptyMailboxIdentity
+            mailboxNotice(
+                title: EmptyMailboxPresentation.emptyTitle(mailboxName: mailbox.name, localeCode: locale),
+                systemImage: mailbox.systemImage,
+                showInboxAction: store.selection != .smart(.unifiedInbox)
+            )
+        case .emptyFilteredList:
+            mailboxNotice(
+                title: EmptyMailboxPresentation.filteredTitle(localeCode: locale),
+                systemImage: "line.3.horizontal.decrease",
+                showInboxAction: false
+            )
+        case .selectMessage, .emptyScheduled, .selectScheduled:
             ordinaryEmptyDetailView
         }
+    }
+
+    private var emptyMailboxIdentity: (name: String, systemImage: String) {
+        let locale = store.effectiveLocaleCode
+        switch store.selection {
+        case .smart(let folder):
+            return (folder.localizedTitle(localeCode: locale), folder.systemImage)
+        case .folder(let accountId, let path, let name):
+            let specialUse = store.folders.first { $0.accountId == accountId && $0.path == path }?.specialUse
+            let localizedName = specialUse?.localizedTitle(localeCode: locale) ?? name
+            return (localizedName, specialUse == .trash ? "trash" : "folder")
+        case .label(let id):
+            return (store.labels.first { $0.id == id }?.name ?? store.l("sidebar.section.labels"), "tag")
+        }
+    }
+
+    private var emptyMailboxLoadingView: some View {
+        ProgressView(EmptyMailboxPresentation.loadingTitle(localeCode: store.effectiveLocaleCode))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func mailboxNotice(
+        title: String, systemImage: String, showInboxAction: Bool
+    ) -> some View {
+        VStack(spacing: PlumeMetrics.space4) {
+            Image(systemName: systemImage)
+                .font(.system(size: 25, weight: .regular))
+                .foregroundStyle(palette.accentPrimary)
+                .frame(width: 58, height: 58)
+                .background(Circle().fill(palette.accentPrimarySoft))
+                .accessibilityHidden(true)
+
+            Text(title)
+                .plumeFont(PlumeTypography.windowTitle)
+                .foregroundStyle(palette.inkPrimary)
+                .multilineTextAlignment(.center)
+
+            if showInboxAction {
+                Button(store.l("sidebar.account.open_inbox")) {
+                    store.selectSidebar(.smart(.unifiedInbox))
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+            }
+        }
+        .padding(PlumeMetrics.space6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvasDetail)
     }
 
     private func searchContextDetailView(remote: Bool) -> some View {
@@ -141,7 +208,26 @@ extension MessageDetailView {
         }
     }
 
+    @ViewBuilder
     var emptyScheduledDetailView: some View {
+        let state = EmptyMailboxPresentation.scheduled(
+            isLoading: store.isLoadingMessages, itemCount: store.outboxItems.count
+        )
+        switch state {
+        case .loadingMailbox:
+            emptyMailboxLoadingView
+        case .emptyScheduled:
+            mailboxNotice(
+                title: store.l("scheduled.empty"),
+                systemImage: SmartFolder.scheduled.systemImage,
+                showInboxAction: true
+            )
+        default:
+            scheduledSelectionPrompt
+        }
+    }
+
+    private var scheduledSelectionPrompt: some View {
         VStack(spacing: PlumeMetrics.space3) {
             Image(systemName: "calendar.badge.clock")
                 .font(.system(size: 32, weight: .light))

@@ -1301,6 +1301,7 @@
 "diagnostics.sync_health.last_sync" = "上次同步 %@";
 "diagnostics.sync_health.never_synced" = "尚未同步";
 "diagnostics.sync_health.error_meta" = "连续失败 %d 次 · 下次重试 %@";
+"diagnostics.sync_health.error_waiting" = "连续失败 %d 次 · 等待重试";
 "diagnostics.sync_health.error_count" = "连续失败 %d 次";
 "diagnostics.sync_health.next_retry" = "下次重试 %@";
 "diagnostics.storage.title" = "本地存储与缓存";
@@ -1347,6 +1348,8 @@
 "offline_queue.action.delete" = "永久删除";
 "offline_queue.action.set_labels" = "更新标签";
 "offline_queue.meta.next_retry" = "第 %d/%d 次尝试 · 下次重试 %@";
+"offline_queue.meta.waiting" = "第 %d/%d 次尝试 · 等待重试";
+"offline_queue.meta.attempts" = "第 %d/%d 次尝试";
 "offline_queue.meta.retrying" = "第 %d/%d 次尝试 · 正在重试…";
 "offline_queue.meta.failed" = "已重试 %d/%d 次仍失败";
 "offline_queue.sidebar.pending" = "%d 项待同步";

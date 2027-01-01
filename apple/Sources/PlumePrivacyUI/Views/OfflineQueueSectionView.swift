@@ -176,9 +176,16 @@ struct OfflineQueueSectionView: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(metaDescription(for: item))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
+                SyncRetryTimingLabel(
+                    timing: .queue(
+                        status: item.status,
+                        isBusy: isRetrying,
+                        attempts: item.attempts,
+                        maxAttempts: item.maxAttempts,
+                        nextRetryTs: item.nextRetryTs
+                    ),
+                    localeCode: store.effectiveLocaleCode
+                )
 
                 SyncErrorDisclosureView(
                     error: item.lastError,
@@ -254,37 +261,6 @@ struct OfflineQueueSectionView: View {
         case .pending: return store.l("offline_queue.status.pending")
         case .retrying: return store.l("offline_queue.status.retrying")
         case .failed: return store.l("offline_queue.status.failed")
-        }
-    }
-
-    private func metaDescription(for item: OfflineMutationItem) -> String {
-        switch item.status {
-        case .failed:
-            return String(
-                format: store.l("offline_queue.meta.failed"),
-                Int(item.attempts),
-                Int(item.maxAttempts)
-            )
-        case .retrying:
-            return String(
-                format: store.l("offline_queue.meta.retrying"),
-                Int(item.attempts),
-                Int(item.maxAttempts)
-            )
-        case .pending:
-            let nextText: String
-            if let ts = item.nextRetryTs {
-                let date = Date(timeIntervalSince1970: TimeInterval(ts))
-                nextText = PlumeRelativeTimeFormatter.string(for: date, localeCode: store.effectiveLocaleCode)
-            } else {
-                nextText = "—"
-            }
-            return String(
-                format: store.l("offline_queue.meta.next_retry"),
-                Int(item.attempts),
-                Int(item.maxAttempts),
-                nextText
-            )
         }
     }
 }

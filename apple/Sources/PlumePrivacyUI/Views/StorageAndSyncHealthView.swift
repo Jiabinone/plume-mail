@@ -205,12 +205,16 @@ package struct StorageAndSyncHealthView: View {
                 .accessibilityLabel(account.syncLabel(state: item.state, isBusy: isRetrying))
             }
 
-            if let meta = errorMetaDescription(for: item) {
-                Text(meta)
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .padding(.leading, 16)
-            }
+            SyncRetryTimingLabel(
+                timing: .account(
+                    state: item.state,
+                    isBusy: isRetrying,
+                    failures: item.consecutiveErrors,
+                    nextRetryTs: item.nextRetryTs
+                ),
+                localeCode: store.effectiveLocaleCode
+            )
+            .padding(.leading, 16)
             if let error = item.lastError, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 SyncErrorDisclosureView(error: error, title: store.l("diagnostics.error.details"))
                     .padding(.leading, 16)
@@ -279,23 +283,6 @@ package struct StorageAndSyncHealthView: View {
         let date = Date(timeIntervalSince1970: TimeInterval(ts))
         let formatted = relativeTimeString(for: date)
         return String(format: store.l("diagnostics.sync_health.last_sync"), formatted)
-    }
-
-    private func errorMetaDescription(for item: AccountSyncHealth) -> String? {
-        if let retryTs = item.nextRetryTs {
-            let date = Date(timeIntervalSince1970: TimeInterval(retryTs))
-            let formatted = relativeTimeString(for: date)
-            if item.consecutiveErrors == 0 {
-                return String(format: store.l("diagnostics.sync_health.next_retry"), formatted)
-            }
-            return String(
-                format: store.l("diagnostics.sync_health.error_meta"),
-                Int(item.consecutiveErrors),
-                formatted
-            )
-        }
-        guard item.consecutiveErrors > 0 else { return nil }
-        return String(format: store.l("diagnostics.sync_health.error_count"), Int(item.consecutiveErrors))
     }
 
     private func relativeTimeString(for date: Date) -> String {

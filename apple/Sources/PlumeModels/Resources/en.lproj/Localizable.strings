@@ -1301,6 +1301,7 @@
 "diagnostics.sync_health.last_sync" = "Last sync %@";
 "diagnostics.sync_health.never_synced" = "Never synced";
 "diagnostics.sync_health.error_meta" = "%d consecutive failures · Next retry %@";
+"diagnostics.sync_health.error_waiting" = "%d consecutive failures · Waiting to retry";
 "diagnostics.sync_health.error_count" = "%d consecutive failures";
 "diagnostics.sync_health.next_retry" = "Next retry %@";
 "diagnostics.storage.title" = "Local Storage & Cache";
@@ -1347,6 +1348,8 @@
 "offline_queue.action.delete" = "Delete Permanently";
 "offline_queue.action.set_labels" = "Update Labels";
 "offline_queue.meta.next_retry" = "Attempt %d/%d · Next retry %@";
+"offline_queue.meta.waiting" = "Attempt %d/%d · Waiting to retry";
+"offline_queue.meta.attempts" = "Attempt %d/%d";
 "offline_queue.meta.retrying" = "Attempt %d/%d · Retrying now…";
 "offline_queue.meta.failed" = "Failed after %d/%d attempts";
 "offline_queue.sidebar.pending" = "%d pending sync";

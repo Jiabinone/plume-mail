@@ -48,11 +48,6 @@ struct SecurityAuditCardView: View {
         SecurityAuditL10n.string(key, localeCode: localeCode)
     }
 
-    private var visibleFindings: [SecurityAuditFinding] {
-        guard let report else { return [] }
-        return report.filteredFindings(severity: selectedFilter.severity)
-    }
-
     var body: some View {
         SettingsSectionCard(
             title: s("security.audit.section_title"),
@@ -92,23 +87,17 @@ struct SecurityAuditCardView: View {
                     } else {
                         severityFilterBar(report)
 
-                        if visibleFindings.isEmpty {
+                        let presentation = SecurityAuditPresentation(
+                            report: report, severity: selectedFilter.severity
+                        )
+                        if presentation.groups.isEmpty {
                             Text(s("security.audit.filter_empty"))
                                 .plumeFont(PlumeTypography.caption)
                                 .foregroundStyle(palette.inkTertiary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.vertical, PlumeMetrics.space2)
                         } else {
-                            VStack(spacing: 0) {
-                                ForEach(Array(visibleFindings.enumerated()), id: \.element.id) { idx, finding in
-                                    if idx > 0 {
-                                        SettingsRowDivider()
-                                            .padding(.vertical, 4)
-                                    }
-                                    findingRow(finding)
-                                        .padding(.vertical, 3)
-                                }
-                            }
+                            findingsList(presentation)
                         }
                     }
                 } else if isLoading {
@@ -350,148 +339,147 @@ struct SecurityAuditCardView: View {
         )
     }
 
-    private func findingRow(_ finding: SecurityAuditFinding) -> some View {
-        let sevColor = severityColor(finding.severity)
-        let sevBg = severitySoftBackground(finding.severity)
-        let domain = finding.remediationDomain
-        let isBusy = domain.map { busyDomains.contains($0) } ?? false
-        let trimmedMessageId = finding.messageId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let canOpenMessage = onOpenMessage != nil && !trimmedMessageId.isEmpty
+    private func findingsList(_ presentation: SecurityAuditPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(SecurityAuditL10n.format(
+                "security.audit.findings_count",
+                localeCode: localeCode,
+                Int64(presentation.findingCount),
+                Int64(presentation.identifiedMessageCount)
+            ))
+            .plumeFont(PlumeTypography.timestamp)
+            .foregroundStyle(palette.inkSecondary)
+            .monospacedDigit()
 
-        return HStack(alignment: .top, spacing: 10) {
-            Text(SecurityAuditL10n.severityLabel(finding.severity, localeCode: localeCode))
-                .plumeFont(PlumeTypography.timestamp)
-                .fontWeight(.semibold)
-                .foregroundStyle(sevColor)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(
-                    Capsule().fill(sevBg)
-                )
-                .padding(.top, 1)
-
-            if canOpenMessage, let onOpenMessage {
-                Button {
-                    onOpenMessage(trimmedMessageId)
-                } label: {
-                    findingSummaryContent(finding, domain: domain)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(s("security.audit.action.open_message_help"))
-                .accessibilityLabel(s("security.audit.action.open_message_help"))
-            } else {
-                findingSummaryContent(finding, domain: domain)
-            }
-
-            Spacer(minLength: 6)
-
-            HStack(spacing: 6) {
-                if canOpenMessage, let onOpenMessage {
-                    Button {
-                        onOpenMessage(trimmedMessageId)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(s("security.audit.action.open_message"))
-                                .plumeFont(PlumeTypography.timestamp)
-                                .fontWeight(.medium)
-                                .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help(s("security.audit.action.open_message_help"))
-                    .accessibilityLabel(s("security.audit.action.open_message_help"))
-                }
-
-                if let domain {
-                    Menu {
-                        Button {
-                            onApplyDomainPolicy(domain, .trusted)
-                        } label: {
-                            Label(s("security.audit.action.trust_domain"), systemImage: DomainTrustLevel.trusted.symbolName)
-                        }
-                        Button {
-                            onApplyDomainPolicy(domain, .suspicious)
-                        } label: {
-                            Label(s("security.audit.action.mark_suspicious"), systemImage: DomainTrustLevel.suspicious.symbolName)
-                        }
-                        Button(role: .destructive) {
-                            onApplyDomainPolicy(domain, .blocked)
-                        } label: {
-                            Label(s("security.audit.action.block_domain"), systemImage: DomainTrustLevel.blocked.symbolName)
-                        }
-                    } label: {
-                        Text(s("security.audit.action.remediate"))
-                            .plumeFont(PlumeTypography.timestamp)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(palette.accentPrimary)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .disabled(isBusy)
-                }
+            ForEach(presentation.groups) { group in
+                SettingsRowDivider()
+                findingGroup(group)
             }
         }
     }
 
-    private func findingSummaryContent(_ finding: SecurityAuditFinding, domain: String?) -> some View {
-        let categoryTitle = SecurityAuditL10n.categoryLabel(finding.category, localeCode: localeCode)
-        let hostText = domain ?? finding.senderAddr
+    private func findingGroup(_ group: SecurityAuditPresentation.Group) -> some View {
+        let subject = group.subject?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = subject.flatMap { $0.isEmpty ? nil : $0 } ?? s("security.audit.no_subject")
 
-        return VStack(alignment: .leading, spacing: 3) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    Text(categoryTitle)
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .fixedSize(horizontal: true, vertical: false)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let messageID = group.openMessageID, let onOpenMessage {
+                        Button {
+                            onOpenMessage(messageID)
+                        } label: {
+                            groupTitle(title)
+                        }
+                        .buttonStyle(.plain)
+                        .help(s("security.audit.action.open_message_help"))
+                    } else {
+                        groupTitle(title)
+                    }
 
-                    Text("·")
-                        .foregroundStyle(palette.inkTertiary)
-
-                    Text(hostText)
-                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.inkSecondary)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(categoryTitle)
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-
-                    Text(hostText)
+                    Text(group.remediationDomain ?? group.sender)
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                groupActions(group)
             }
 
-            Text(finding.subject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                 ? finding.subject!
-                 : s("security.audit.no_subject"))
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkPrimary.opacity(0.88))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(group.findings.enumerated()), id: \.offset) { _, finding in
+                    findingRow(finding)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
 
-            Text(finding.detail)
+    private func groupTitle(_ title: String) -> some View {
+        Text(title)
+            .plumeFont(PlumeTypography.callout)
+            .fontWeight(.semibold)
+            .foregroundStyle(palette.inkPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func groupActions(_ group: SecurityAuditPresentation.Group) -> some View {
+        HStack(spacing: 6) {
+            if let messageID = group.openMessageID, let onOpenMessage {
+                Button {
+                    onOpenMessage(messageID)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(s("security.audit.action.open_message"))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .fixedSize(horizontal: true, vertical: false)
+                .help(s("security.audit.action.open_message_help"))
+                .accessibilityLabel(s("security.audit.action.open_message_help"))
+            }
+
+            if let domain = group.remediationDomain {
+                Menu {
+                    Button {
+                        onApplyDomainPolicy(domain, .trusted)
+                    } label: {
+                        Label(s("security.audit.action.trust_domain"), systemImage: DomainTrustLevel.trusted.symbolName)
+                    }
+                    Button {
+                        onApplyDomainPolicy(domain, .suspicious)
+                    } label: {
+                        Label(s("security.audit.action.mark_suspicious"), systemImage: DomainTrustLevel.suspicious.symbolName)
+                    }
+                    Button(role: .destructive) {
+                        onApplyDomainPolicy(domain, .blocked)
+                    } label: {
+                        Label(s("security.audit.action.block_domain"), systemImage: DomainTrustLevel.blocked.symbolName)
+                    }
+                } label: {
+                    Text(s("security.audit.action.remediate"))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.accentPrimary)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(group.isRemediationBusy(in: busyDomains))
+            }
+        }
+    }
+
+    private func findingRow(_ finding: SecurityAuditFinding) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(SecurityAuditL10n.severityLabel(finding.severity, localeCode: localeCode))
                 .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .fontWeight(.semibold)
+                .foregroundStyle(severityColor(finding.severity))
+                .fixedSize()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(severitySoftBackground(finding.severity)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(SecurityAuditL10n.categoryLabel(finding.category, localeCode: localeCode))
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(finding.detail)
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
     }
 

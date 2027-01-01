@@ -187,8 +187,8 @@ package extension AppStore {
             var fetchedMessages: [MessageSummary] = []
             var fetchedOutbox: [OutboxItem]? = nil
             var fetchedAliases: [TempAlias]? = nil
-            var fetchedTempMessages: [TempMessage]? = nil
-            var resolvedAliasId = selectedTempAliasId
+            let initialAliasId = selectedTempAliasId
+            let initialAliases = tempAliases
 
             if !targetSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let accountFilter: String? = if case .folder(let aid, _, _) = targetSelection { aid } else { nil }
@@ -224,12 +224,7 @@ package extension AppStore {
                         threadMessages = []
                         return
                     } else if sf == .tempMail {
-                        let aliases = try await client.listTempAliases()
-                        fetchedAliases = aliases
-                        if let aid = resolvedAliasId ?? aliases.first?.id {
-                            resolvedAliasId = aid
-                            fetchedTempMessages = try await client.listTempMessages(aliasId: aid)
-                        }
+                        fetchedAliases = try await client.listTempAliases()
                     } else {
                         let categoryFilter = (sf == .unifiedInbox) ? targetInboxTriageFilter.rpcCategoryFilter : nil
                         fetchedMessages = try await client.listMessages(
@@ -257,10 +252,11 @@ package extension AppStore {
                 }
             }
             if let fetchedAliases {
-                tempAliases = fetchedAliases
-                selectedTempAliasId = resolvedAliasId
-                if let fetchedTempMessages {
-                    tempMessages = fetchedTempMessages
+                let selectionUnchanged = selectedTempAliasId == initialAliasId
+                if applyTempAliases(fetchedAliases, replacing: initialAliases),
+                   selectionUnchanged, let aliasId = selectedTempAliasId {
+                    await selectTempAlias(aliasId, loadGeneration: generation)
+                    guard generation == loadMessagesGeneration, selection == targetSelection else { return }
                 }
             }
             messages = fetchedMessages

@@ -29,10 +29,8 @@ final class TempMailDemoShowcaseState {
         isDemo: Bool,
         nowTs: Int64
     ) -> [TempMessage] {
-        if !realMessages.isEmpty {
-            return realMessages
-        }
-        guard isDemo else { return [] }
+        let messages = TempAliasVisibility.messages(realMessages, for: alias.id)
+        guard messages.isEmpty, isDemo, isSyntheticDemoAlias(alias.id) else { return messages }
         return TempMailHubOrganizer.demoShowcaseMessages(for: alias.id, nowTs: nowTs)
     }
 
@@ -56,10 +54,9 @@ final class TempMailDemoShowcaseState {
                     nowTs: nowTs
                 )
                 store.selectedTempAliasId = remaining.first?.id
+                store.tempMessages = []
                 if let nextId = store.selectedTempAliasId {
                     await store.selectTempAlias(nextId)
-                } else {
-                    store.tempMessages = []
                 }
             }
             store.showActionToast(store.l("toast.alias_deleted"))
@@ -163,6 +160,7 @@ struct TempMailSearchAndFilterBar: View {
     @Binding var query: String
     @Binding var activeFilter: TempAliasFilter
     let counts: TempAliasLifecycleCounts
+    let purgeableCount: Int
     let localeCode: String
     let isPurgingExpired: Bool
     let onPurgeExpired: () -> Void
@@ -213,7 +211,7 @@ struct TempMailSearchAndFilterBar: View {
                     lifecyclePill(filter)
                 }
 
-                if counts.expired > 0 {
+                if purgeableCount > 0 {
                     purgeExpiredButton
                 }
             }
@@ -263,6 +261,9 @@ struct TempMailSearchAndFilterBar: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(filter.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(count.formatted())
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private var purgeExpiredButton: some View {
@@ -281,7 +282,7 @@ struct TempMailSearchAndFilterBar: View {
                     TempMailHubL10n.format(
                         "tempmail.hub.purge_expired",
                         localeCode: localeCode,
-                        Int64(counts.expired)
+                        Int64(purgeableCount)
                     )
                 )
                 .plumeFont(PlumeTypography.caption)

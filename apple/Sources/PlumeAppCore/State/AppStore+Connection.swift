@@ -537,6 +537,7 @@ package extension AppStore {
             async let savedViews = client.listSavedSearches()
             async let templates = client.listReplyTemplates()
             async let labelList = client.listLabels()
+            let initialAliases = tempAliases
             async let aliases = client.listTempAliases()
             async let outbox = client.listOutbox(pendingOnly: false)
             let offlineQueueGen = offlineQueueGeneration
@@ -572,7 +573,7 @@ package extension AppStore {
             if let loadedLabels = try? await labelList {
                 labels = loadedLabels
             }
-            tempAliases = try await aliases
+            let fetchedAliases = try await aliases
             let loadedOutbox = try await outbox
             if case .smart(.scheduled) = selection {
                 outboxItems = OutboxQueuePartition.partition(loadedOutbox).allVisible
@@ -584,9 +585,9 @@ package extension AppStore {
             if composeState.accountId.isEmpty, let first = accounts.first {
                 composeState.accountId = first.id
             }
-            if selectedTempAliasId == nil, let firstAlias = tempAliases.first {
-                selectedTempAliasId = firstAlias.id
-                tempMessages = (try? await client.listTempMessages(aliasId: firstAlias.id)) ?? []
+            if applyTempAliases(fetchedAliases, replacing: initialAliases),
+               initialAliases.isEmpty, selection != .smart(.tempMail), let aliasId = selectedTempAliasId {
+                await selectTempAlias(aliasId)
             }
             await loadMessages()
             if isConnected, eventTask == nil {

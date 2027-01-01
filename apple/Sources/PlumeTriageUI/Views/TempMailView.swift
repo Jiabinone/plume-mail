@@ -20,6 +20,7 @@ package struct TempMailAliasListView: View {
     @State private var copiedCreatedAddress: String? = nil
     @State private var copiedCreatedTask: Task<Void, Never>? = nil
     @State private var isPurgingExpired: Bool = false
+    @State private var selectionTask: Task<Void, Never>? = nil
     private let demoState = TempMailDemoShowcaseState.shared
 
     private var isDemo: Bool {
@@ -40,13 +41,14 @@ package struct TempMailAliasListView: View {
                 isDemo: isDemo,
                 nowTs: nowTs
             )
-            let counts = TempMailHubOrganizer.counts(for: allAliases, nowTs: nowTs)
-            let filteredAliases = TempMailHubOrganizer.filter(
-                allAliases,
+            let visibility = TempAliasVisibility(
+                aliases: allAliases,
                 query: searchQuery,
                 filter: lifecycleFilter,
                 nowTs: nowTs
             )
+            let hiddenAliasId = visibility.selectedAlias(id: store.selectedTempAliasId) == nil
+                ? store.selectedTempAliasId : nil
 
             VStack(spacing: 0) {
                 creationHeader
@@ -63,9 +65,16 @@ package struct TempMailAliasListView: View {
                     )
                 } else {
                     TempMailSearchAndFilterBar(
-                        query: $searchQuery,
-                        activeFilter: $lifecycleFilter,
-                        counts: counts,
+                        query: Binding(
+                            get: { searchQuery },
+                            set: { updateScope(query: $0, filter: lifecycleFilter) }
+                        ),
+                        activeFilter: Binding(
+                            get: { lifecycleFilter },
+                            set: { updateScope(query: searchQuery, filter: $0) }
+                        ),
+                        counts: visibility.counts,
+                        purgeableCount: TempMailHubOrganizer.counts(for: allAliases, nowTs: nowTs).expired,
                         localeCode: store.effectiveLocaleCode,
                         isPurgingExpired: isPurgingExpired
                     ) {
@@ -76,7 +85,7 @@ package struct TempMailAliasListView: View {
                         .fill(palette.borderSubtle)
                         .frame(height: 1)
 
-                    if filteredAliases.isEmpty {
+                    if visibility.aliases.isEmpty {
                         TempMailEmptyState(
                             icon: "line.3.horizontal.decrease.circle",
                             title: TempMailHubL10n.string(
@@ -93,13 +102,19 @@ package struct TempMailAliasListView: View {
                             )
                         ) {
                             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                                searchQuery = ""
-                                lifecycleFilter = .all
+                                updateScope(query: "", filter: .all)
                             }
                         }
                     } else {
-                        List(selection: $store.selectedTempAliasId) {
-                            ForEach(filteredAliases) { alias in
+                        List(selection: Binding(
+                            get: { visibility.selectedAlias(id: store.selectedTempAliasId)?.id },
+                            set: { id in
+                                if id == nil || visibility.selectedAlias(id: id) != nil {
+                                    changeSelection(to: id)
+                                }
+                            }
+                        )) {
+                            ForEach(visibility.aliases) { alias in
                                 TempAliasRowView(
                                     alias: alias,
                                     isSelected: store.selectedTempAliasId == alias.id,
@@ -130,12 +145,13 @@ package struct TempMailAliasListView: View {
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .background(palette.canvasList)
-                        .onChange(of: store.selectedTempAliasId) { _, newId in
-                            if let newId {
-                                Task { await store.selectTempAlias(newId) }
-                            }
-                        }
                     }
+                }
+            }
+            // 列表为空时也要解除选择，避免回到「全部」时恢复旧详情。
+            .onChange(of: hiddenAliasId, initial: true) { _, hiddenId in
+                if let hiddenId, store.selectedTempAliasId == hiddenId {
+                    changeSelection(to: nil)
                 }
             }
         }
@@ -143,7 +159,35 @@ package struct TempMailAliasListView: View {
         .navigationTitle(SmartFolder.tempMail.localizedTitle(localeCode: store.effectiveLocaleCode))
         .onAppear { syncPreferencesStore() }
         .onChange(of: isDemo) { _, _ in syncPreferencesStore() }
-        .onDisappear { copiedCreatedTask?.cancel() }
+        .onDisappear {
+            copiedCreatedTask?.cancel()
+            selectionTask?.cancel()
+        }
+    }
+
+    private func updateScope(query: String, filter: TempAliasFilter) {
+        searchQuery = query
+        lifecycleFilter = filter
+        let nowTs = Int64(Date.now.timeIntervalSince1970)
+        let visibility = TempAliasVisibility(
+            aliases: demoState.mergedAliases(realAliases: store.tempAliases, isDemo: isDemo, nowTs: nowTs),
+            query: query,
+            filter: filter,
+            nowTs: nowTs
+        )
+        if visibility.selectedAlias(id: store.selectedTempAliasId) == nil {
+            changeSelection(to: nil)
+        }
+    }
+
+    private func changeSelection(to id: String?) {
+        guard store.selectedTempAliasId != id else { return }
+        selectionTask?.cancel()
+        store.selectedTempAliasId = id
+        store.tempMessages = []
+        if let id {
+            selectionTask = Task { await store.selectTempAlias(id) }
+        }
     }
 
     private var creationHeader: some View {
@@ -250,10 +294,9 @@ package struct TempMailAliasListView: View {
                 nowTs: nowTs
             )
             store.selectedTempAliasId = remaining.first?.id
+            store.tempMessages = []
             if let nextId = store.selectedTempAliasId {
                 await store.selectTempAlias(nextId)
-            } else {
-                store.tempMessages = []
             }
         }
 
@@ -296,6 +339,7 @@ private struct TempAliasRowView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(alias.address)
 
                 Spacer(minLength: 4)
 
@@ -461,6 +505,10 @@ package struct TempMailMessagesDetailView: View {
             }
         }
         .background(palette.canvasDetail)
+        .onChange(of: store.selectedTempAliasId) {
+            copyAddressTask?.cancel()
+            copiedAddress = false
+        }
         .onDisappear { copyAddressTask?.cancel() }
     }
 
@@ -486,6 +534,7 @@ package struct TempMailMessagesDetailView: View {
                     .textSelection(.enabled)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(alias.address)
 
                 HStack(spacing: PlumeMetrics.space2) {
                     if let n = alias.note, !n.isEmpty {

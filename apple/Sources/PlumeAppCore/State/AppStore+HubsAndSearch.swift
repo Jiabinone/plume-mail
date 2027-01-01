@@ -297,11 +297,39 @@ package extension AppStore {
         }
     }
 
-    func selectTempAlias(_ aliasId: String) async {
-        selectedTempAliasId = aliasId
+    func applyTempAliases(_ aliases: [TempAlias], replacing previous: [TempAlias]) -> Bool {
+        // 拉取期间用户可能已经创建或删除地址，迟到的列表不能覆盖当前结果。
+        guard tempAliases == previous else { return false }
+        tempAliases = aliases
+        if let current = selectedTempAliasId {
+            if previous.contains(where: { $0.id == current }), !aliases.contains(where: { $0.id == current }) {
+                selectedTempAliasId = nil
+                tempMessages = []
+            }
+        } else if previous.isEmpty {
+            // 只在首次获得地址时选择第一项。筛选造成的空选择在刷新后仍应保留。
+            selectedTempAliasId = aliases.first?.id
+            tempMessages = []
+        }
+        return true
+    }
+
+    func selectTempAlias(_ aliasId: String, loadGeneration: Int? = nil) async {
+        func selectionIsCurrent() -> Bool {
+            !Task.isCancelled
+                && selectedTempAliasId == aliasId
+                && tempAliases.contains { $0.id == aliasId }
+                && (loadGeneration == nil || loadGeneration == loadMessagesGeneration)
+        }
+
+        // 演示地址只在界面中存在，已取消选择的地址也不需要请求。
+        guard selectionIsCurrent() else { return }
         do {
-            tempMessages = try await client.listTempMessages(aliasId: aliasId)
+            let fetched = try await client.listTempMessages(aliasId: aliasId)
+            guard selectionIsCurrent() else { return }
+            tempMessages = fetched.filter { $0.aliasId == aliasId }
         } catch {
+            guard selectionIsCurrent(), selection == .smart(.tempMail) else { return }
             showError(error.localizedDescription)
         }
     }
@@ -312,10 +340,9 @@ package extension AppStore {
             tempAliases.removeAll { $0.id == aliasId }
             if selectedTempAliasId == aliasId {
                 selectedTempAliasId = tempAliases.first?.id
+                tempMessages = []
                 if let next = selectedTempAliasId {
-                    tempMessages = (try? await client.listTempMessages(aliasId: next)) ?? []
-                } else {
-                    tempMessages = []
+                    await selectTempAlias(next)
                 }
             }
             showActionToast(l("toast.alias_deleted"))

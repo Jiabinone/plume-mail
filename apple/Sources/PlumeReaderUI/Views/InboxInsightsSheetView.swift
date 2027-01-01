@@ -9,9 +9,8 @@ package struct InboxInsightsSheetView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedWindow: InboxInsightsWindow = .days30
-    @State private var report: InboxInsightsReport? = nil
-    @State private var isLoading: Bool = false
-    @State private var errorMessage: String? = nil
+    @State private var requestRevision = UUID()
+    @State private var result: InboxInsightsReportResult?
     @State private var hoveredDayKey: String? = nil
     @State private var hoveredHour: Int? = nil
     @State private var hoveredSenderAddr: String? = nil
@@ -25,6 +24,11 @@ package struct InboxInsightsSheetView: View {
         return nil
     }
 
+    private var request: InboxInsightsReportRequest {
+        InboxInsightsReportRequest(window: selectedWindow, accountId: scopedAccountId, revision: requestRevision)
+    }
+
+    private var phase: InboxInsightsReportPhase { result?.phase(for: request) ?? .loading }
 
     package init(
         store: AppStore
@@ -32,6 +36,7 @@ package struct InboxInsightsSheetView: View {
         self.store = store
     }
     package var body: some View {
+        let activeRequest = request
         VStack(spacing: 0) {
             headerBar
 
@@ -45,8 +50,8 @@ package struct InboxInsightsSheetView: View {
         }
         .frame(width: 760, height: 560)
         .background(palette.canvasDetail)
-        .task(id: selectedWindow) {
-            await loadInsights()
+        .task(id: activeRequest) {
+            await loadInsights(activeRequest)
         }
     }
 
@@ -72,9 +77,9 @@ package struct InboxInsightsSheetView: View {
                 Text(InboxInsightsL10n.string("insights.sheet.title", localeCode: localeCode))
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
-                Text(InboxInsightsL10n.string("insights.sheet.subtitle", localeCode: localeCode))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
+                if case .loaded(let report) = phase {
+                    reportContextLine(report)
+                }
             }
 
             Spacer()
@@ -82,7 +87,7 @@ package struct InboxInsightsSheetView: View {
             windowSwitcher
 
             Button {
-                Task { await loadInsights() }
+                requestRevision = UUID()
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11.5, weight: .medium))
@@ -98,7 +103,7 @@ package struct InboxInsightsSheetView: View {
                     )
             }
             .buttonStyle(PlumePressButtonStyle())
-            .disabled(isLoading)
+            .disabled(phase == .loading)
             .help(InboxInsightsL10n.string("insights.sheet.refresh", localeCode: localeCode))
             .accessibilityLabel(InboxInsightsL10n.string("insights.sheet.refresh", localeCode: localeCode))
 
@@ -128,6 +133,24 @@ package struct InboxInsightsSheetView: View {
         .background(palette.canvasDetail)
     }
 
+    private func reportContextLine(_ report: InboxInsightsReport) -> some View {
+        let context = InboxInsightsReportContext(report: report, accounts: store.accounts, localeCode: localeCode)
+        let fullContext = "\(context.scope) · \(context.window) · \(context.updated)"
+
+        return HStack(spacing: 4) {
+            Text(context.scope)
+                .truncationMode(.middle)
+            Text("· \(context.window) · \(context.updated)")
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .lineLimit(1)
+        .plumeFont(PlumeTypography.caption)
+        .foregroundStyle(palette.inkSecondary)
+        .help(fullContext)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(fullContext))
+    }
+
     private var windowSwitcher: some View {
         HStack(spacing: 2) {
             ForEach(InboxInsightsWindow.allCases) { window in
@@ -135,6 +158,7 @@ package struct InboxInsightsSheetView: View {
                 Button {
                     guard selectedWindow != window else { return }
                     selectedWindow = window
+                    requestRevision = UUID()
                 } label: {
                     Text(window.shortLabel(localeCode: localeCode))
                         .plumeFont(PlumeTypography.caption)
@@ -154,6 +178,7 @@ package struct InboxInsightsSheetView: View {
                 }
                 .buttonStyle(PlumePressButtonStyle())
                 .focusEffectDisabled()
+                .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
         .padding(2.5)
@@ -167,7 +192,8 @@ package struct InboxInsightsSheetView: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        if isLoading && report == nil {
+        switch phase {
+        case .loading:
             VStack(spacing: PlumeMetrics.space3) {
                 ProgressView()
                     .controlSize(.regular)
@@ -176,7 +202,7 @@ package struct InboxInsightsSheetView: View {
                     .foregroundStyle(palette.inkSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let errorMessage, report == nil {
+        case .failed:
             VStack(spacing: PlumeMetrics.space3) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 24, weight: .medium))
@@ -184,13 +210,13 @@ package struct InboxInsightsSheetView: View {
                 Text(InboxInsightsL10n.string("insights.error.title", localeCode: localeCode))
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
-                Text(errorMessage)
+                Text(InboxInsightsL10n.string("insights.error.subtitle", localeCode: localeCode))
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
                 Button {
-                    Task { await loadInsights() }
+                    requestRevision = UUID()
                 } label: {
                     Text(InboxInsightsL10n.string("insights.error.retry", localeCode: localeCode))
                         .plumeFont(PlumeTypography.caption)
@@ -203,7 +229,7 @@ package struct InboxInsightsSheetView: View {
                 .buttonStyle(PlumePressButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let report, report.isEmpty {
+        case .loaded(let report) where report.isEmpty:
             VStack(spacing: PlumeMetrics.space2) {
                 Image(systemName: "chart.bar.xaxis")
                     .font(.system(size: 28, weight: .light))
@@ -216,7 +242,7 @@ package struct InboxInsightsSheetView: View {
                     .foregroundStyle(palette.inkSecondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let report {
+        case .loaded(let report):
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
                     InboxInsightsDigestCardView(
@@ -282,7 +308,7 @@ package struct InboxInsightsSheetView: View {
             kpiCard(
                 title: InboxInsightsL10n.string("insights.kpi.avg_per_day", localeCode: localeCode),
                 value: overview.formattedAvgPerDay,
-                subtitle: InboxInsightsL10n.format("insights.kpi.avg_window", localeCode: localeCode, Int64(overview.windowDays)),
+                subtitle: nil,
                 icon: "calendar",
                 tint: palette.accentOtp,
                 softTint: palette.accentOtpSoft
@@ -301,7 +327,7 @@ package struct InboxInsightsSheetView: View {
     private func kpiCard(
         title: String,
         value: String,
-        subtitle: String,
+        subtitle: String?,
         icon: String,
         tint: Color,
         softTint: Color
@@ -324,10 +350,16 @@ package struct InboxInsightsSheetView: View {
                 .monospacedDigit()
                 .foregroundStyle(palette.inkPrimary)
 
-            Text(subtitle)
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .lineLimit(1)
+            if let subtitle {
+                Text(subtitle)
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+                    .lineLimit(1)
+            } else {
+                Text(verbatim: " ")
+                    .plumeFont(PlumeTypography.timestamp)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)
@@ -689,21 +721,23 @@ package struct InboxInsightsSheetView: View {
         }
     }
 
-    private func loadInsights() async {
-        isLoading = true
-        errorMessage = nil
+    private func loadInsights(_ activeRequest: InboxInsightsReportRequest) async {
+        guard !Task.isCancelled, activeRequest == request else { return }
+        // 每次请求独立显示进度，避免切换范围后沿用旧报表。
+        result = nil
         do {
             let fetched = try await store.client.getInboxInsights(
-                windowDays: selectedWindow.rawValue,
-                accountId: scopedAccountId
+                windowDays: activeRequest.window.rawValue,
+                accountId: activeRequest.accountId
             )
+            guard !Task.isCancelled, activeRequest == request else { return }
             withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
-                report = fetched
+                result = InboxInsightsReportResult(request: activeRequest, phase: .loaded(fetched))
             }
         } catch {
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled, activeRequest == request else { return }
+            result = InboxInsightsReportResult(request: activeRequest, phase: .failed)
         }
-        isLoading = false
     }
 
     private func drillDown(to sender: TopSenderInsight) {

@@ -71,7 +71,7 @@ struct InboxInsightsDigestCardView: View {
                                     .fill(recommendationTint(rec.severity))
                                     .frame(width: 5.5, height: 5.5)
                                     .offset(y: -1)
-                                Text("\(rec.title) — \(rec.actionHint)")
+                                Text(shortRecommendation(rec))
                                     .plumeFont(PlumeTypography.caption)
                                     .foregroundStyle(palette.inkSecondary)
                                     .lineLimit(2)
@@ -493,6 +493,12 @@ struct InboxInsightsDigestCardView: View {
         case .d: return palette.accentWarningSoft
         case .f: return palette.accentDangerSoft
         }
+    }
+
+    private func shortRecommendation(_ recommendation: InboxHealthRecommendation) -> String {
+        let key = "insights.digest.tip.\(recommendation.id)"
+        guard InboxInsightsDigestL10n.enTable[key] != nil else { return recommendation.actionHint }
+        return InboxInsightsDigestL10n.string(key, localeCode: localeCode)
     }
 
     private func recommendationTint(_ severity: InboxHealthRecommendationSeverity) -> Color {

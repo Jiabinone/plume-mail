@@ -243,6 +243,7 @@ struct ComposeRecipientRowsBlock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var groupStore: ContactGroupsStore
     @State private var groupsRevision: Int = 0
+    @State private var showCcField: Bool
 
     private var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
@@ -260,6 +261,7 @@ struct ComposeRecipientRowsBlock: View {
         _autocompleteRevision = autocompleteRevision
         _showBccField = showBccField
         self.onMutated = onMutated
+        _showCcField = State(initialValue: ComposeRecipientDisclosure.initiallyExpanded(value: store.composeState.cc))
         let demo = store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
         let initial = ContactGroupsStore(storageURL: ContactGroupsStore.defaultStorageURL(isDemoMode: demo))
         _ = initial.seedDemoGroupsIfEmpty(isDemoMode: demo)
@@ -270,30 +272,44 @@ struct ComposeRecipientRowsBlock: View {
         let toEmails = ContactGroupExpander.extractEmails(from: store.composeState.to)
         let ccEmails = ContactGroupExpander.extractEmails(from: store.composeState.cc)
         let bccEmails = ContactGroupExpander.extractEmails(from: store.composeState.bcc)
+        let showsCcField = ComposeRecipientDisclosure.isVisible(value: store.composeState.cc, isExpanded: showCcField)
+        let showsBccField = ComposeRecipientDisclosure.isVisible(value: store.composeState.bcc, isExpanded: showBccField)
 
         Group {
             divider
             row(label: store.l("compose.to")) {
-                PlumeRecipientField(
-                    text: $store.composeState.to,
-                    placeholder: store.l("compose.to_placeholder"),
-                    removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
-                    localeCode: store.effectiveLocaleCode,
-                    fieldRole: .to,
-                    otherFieldEmails: ccEmails.union(bccEmails),
-                    contactStore: contactStore,
-                    groupStore: groupStore,
-                    autocompleteRevision: $autocompleteRevision,
-                    groupsRevision: $groupsRevision,
-                    onExpandIntoBcc: { expandGroupIntoBcc($0) },
-                    onValueChanged: onMutated
-                )
+                HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
+                    PlumeRecipientField(
+                        text: $store.composeState.to,
+                        placeholder: store.l("compose.to_placeholder"),
+                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
+                        localeCode: store.effectiveLocaleCode,
+                        fieldRole: .to,
+                        otherFieldEmails: ccEmails.union(bccEmails),
+                        contactStore: contactStore,
+                        groupStore: groupStore,
+                        autocompleteRevision: $autocompleteRevision,
+                        groupsRevision: $groupsRevision,
+                        onExpandIntoBcc: { expandGroupIntoBcc($0) },
+                        onValueChanged: onMutated
+                    )
+                    if !showsCcField {
+                        disclosureButton(labelKey: "compose.cc_toggle", helpKey: "compose.cc_toggle_help") {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showCcField = true }
+                        }
+                    }
+                    if !showsBccField {
+                        disclosureButton(labelKey: "compose.bcc_toggle", helpKey: "compose.bcc_toggle_help") {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showBccField = true }
+                        }
+                    }
+                }
             }
             .zIndex(4)
 
-            divider
-            row(label: store.l("compose.cc")) {
-                HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
+            if showsCcField {
+                divider
+                row(label: store.l("compose.cc")) {
                     PlumeRecipientField(
                         text: $store.composeState.cc,
                         placeholder: store.l("compose.cc_placeholder"),
@@ -308,28 +324,12 @@ struct ComposeRecipientRowsBlock: View {
                         onExpandIntoBcc: { expandGroupIntoBcc($0) },
                         onValueChanged: onMutated
                     )
-                    if !showBccField {
-                        Button {
-                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showBccField = true }
-                        } label: {
-                            Text(store.l("compose.bcc_toggle"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(palette.inkSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2).fill(palette.surfaceSubtle))
-                                .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2).strokeBorder(palette.borderSubtle, lineWidth: 1))
-                        }
-                        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-                        .help(store.l("compose.bcc_toggle_help"))
-                        .fixedSize()
-                    }
                 }
+                .zIndex(3)
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
-            .zIndex(3)
 
-            if showBccField {
+            if showsBccField {
                 divider
                 row(label: store.l("compose.bcc")) {
                     PlumeRecipientField(
@@ -355,6 +355,14 @@ struct ComposeRecipientRowsBlock: View {
             groupStore.reload()
             groupsRevision += 1
         }
+        .onChange(of: store.composeState.sessionId) { _, _ in
+            showCcField = ComposeRecipientDisclosure.initiallyExpanded(value: store.composeState.cc)
+        }
+        .onChange(of: store.composeState.cc) { _, newValue in
+            if ComposeRecipientDisclosure.initiallyExpanded(value: newValue) && !showCcField {
+                showCcField = true
+            }
+        }
         .onChange(of: isDemoActive) { _, demo in
             let next = ContactGroupsStore(storageURL: ContactGroupsStore.defaultStorageURL(isDemoMode: demo))
             _ = next.seedDemoGroupsIfEmpty(isDemoMode: demo)
@@ -365,6 +373,22 @@ struct ComposeRecipientRowsBlock: View {
 
     private var divider: some View {
         Rectangle().fill(palette.borderSubtle).frame(height: 1)
+    }
+
+    private func disclosureButton(labelKey: String, helpKey: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(store.l(labelKey))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2).fill(palette.surfaceSubtle))
+                .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2).strokeBorder(palette.borderSubtle, lineWidth: 1))
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+        .help(store.l(helpKey))
+        .fixedSize()
     }
 
     @ViewBuilder

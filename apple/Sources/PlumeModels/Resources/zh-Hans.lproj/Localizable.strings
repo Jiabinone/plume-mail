@@ -328,6 +328,8 @@
 "compose.to" = "收件人：";
 "compose.to_placeholder" = "输入收件人邮箱，回车或逗号分隔";
 "compose.cc" = "抄送：";
+"compose.cc_toggle" = "+ 抄送";
+"compose.cc_toggle_help" = "显示抄送收件人栏";
 "compose.cc_placeholder" = "选填，输入抄送邮箱";
 "compose.bcc" = "密送：";
 "compose.bcc_placeholder" = "选填，输入密送邮箱";

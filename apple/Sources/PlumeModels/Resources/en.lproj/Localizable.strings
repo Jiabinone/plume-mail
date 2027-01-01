@@ -328,6 +328,8 @@
 "compose.to" = "To:";
 "compose.to_placeholder" = "recipient@example.com, ...";
 "compose.cc" = "Cc:";
+"compose.cc_toggle" = "+ Cc";
+"compose.cc_toggle_help" = "Show Cc recipient field";
 "compose.cc_placeholder" = "optional";
 "compose.bcc" = "Bcc:";
 "compose.bcc_placeholder" = "optional";

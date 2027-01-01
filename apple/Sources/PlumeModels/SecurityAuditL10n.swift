@@ -5,8 +5,10 @@ import Foundation
 public enum SecurityAuditL10n: Sendable {
     public static let enTable: [String: String] = [
         "security.audit.section_title": "Inbox Security Audit",
-        "security.audit.section_footer": "Single-pass local audit over cached SPF/DKIM/DMARC headers, IDN/Punycode domains, Reply-To mismatches, and domain trust policies. Zero cloud telemetry.",
+        "security.audit.section_footer": "Checks run on this Mac using cached mail.",
         "security.audit.score_of_100": "%lld / 100",
+        "security.audit.high_risk.one": "%lld high-risk email",
+        "security.audit.high_risk.many": "%lld high-risk emails",
         "security.audit.scanned_messages": "Scanned %lld recent inbox messages",
         "security.audit.rescan": "Rescan",
         "security.audit.copy_markdown": "Copy Report",
@@ -40,7 +42,7 @@ public enum SecurityAuditL10n: Sendable {
         "security.audit.empty_title": "Inbox posture looks clean",
         "security.audit.empty_desc": "No authentication failures, Punycode spoofing, or active high-risk findings in the scanned inbox window.",
         "security.audit.filter_empty": "No findings match this severity filter.",
-        "security.audit.findings_count": "Findings (%lld) · Identified messages (%lld)",
+        "security.audit.findings_count": "Findings %lld · Messages identified %lld",
         "security.audit.no_subject": "(No Subject)",
         "security.audit.md.title": "Plume Mail Inbox Security Audit Report",
         "security.audit.md.grade_line": "Grade: **%@** (%lld/100) · Scanned %lld messages",
@@ -51,8 +53,10 @@ public enum SecurityAuditL10n: Sendable {
 
     public static let zhHansTable: [String: String] = [
         "security.audit.section_title": "收件箱安全体检",
-        "security.audit.section_footer": "单次本地扫描缓存邮件的 SPF/DKIM/DMARC 认证、IDN/Punycode 仿冒域名、Reply-To 偏移与域名信任策略，零云端上报。",
+        "security.audit.section_footer": "仅在本机检查已缓存的邮件",
         "security.audit.score_of_100": "%lld / 100",
+        "security.audit.high_risk.one": "高危邮件 %lld 封",
+        "security.audit.high_risk.many": "高危邮件 %lld 封",
         "security.audit.scanned_messages": "已扫描最近 %lld 封收件箱邮件",
         "security.audit.rescan": "重新扫描",
         "security.audit.copy_markdown": "复制报告",
@@ -86,7 +90,7 @@ public enum SecurityAuditL10n: Sendable {
         "security.audit.empty_title": "收件箱安全状态良好",
         "security.audit.empty_desc": "在已扫描的收件箱范围内未发现认证失败、Punycode 仿冒或高风险异常。",
         "security.audit.filter_empty": "当前风险等级下暂无告警项。",
-        "security.audit.findings_count": "风险（%lld）· 已识别邮件（%lld）",
+        "security.audit.findings_count": "%lld 项风险 · 已识别 %lld 封邮件",
         "security.audit.no_subject": "（无主题）",
         "security.audit.md.title": "Plume Mail 收件箱安全审计报告",
         "security.audit.md.grade_line": "评级：**%@**（%lld/100）· 已扫描 %lld 封邮件",
@@ -106,6 +110,11 @@ public enum SecurityAuditL10n: Sendable {
     public static func format(_ key: String, localeCode: String, _ args: CVarArg...) -> String {
         let template = string(key, localeCode: localeCode)
         return String(format: template, arguments: args)
+    }
+
+    public static func highRiskMailCount(_ count: Int, localeCode: String) -> String {
+        let key = count == 1 ? "security.audit.high_risk.one" : "security.audit.high_risk.many"
+        return format(key, localeCode: localeCode, Int64(count))
     }
 
     public static func severityLabel(_ severity: SecurityAuditSeverity, localeCode: String) -> String {

@@ -32,6 +32,17 @@ struct ReaderBodyLayoutTests {
         #expect(layout.headerScrollHeight + layout.navigationHeight + layout.readerBodyHeight == 500)
     }
 
+    @Test func assistantAnchorUsesTheVisibleSectionWhenChoosingAHeaderBoundary() {
+        let rows: [ClosedRange<CGFloat>] = [0...108, 108...346, 346...378, 386...418]
+        let fromTop = ReaderBodyLayoutMetrics(availableHeight: 500, topContentHeight: 620, rowBounds: rows)
+        let fromResult = ReaderBodyLayoutMetrics(
+            availableHeight: 500, topContentHeight: 620, rowBounds: rows, targetOffset: 108
+        )
+        #expect(fromTop.headerScrollHeight == 296)
+        #expect(fromResult.headerScrollHeight == 278)
+        #expect(fromResult.readerBodyHeight == 198)
+    }
+
     @Test func oversizedPanelsStayScrollableWithoutHidingTheirEntireHeader() {
         let layout = ReaderBodyLayoutMetrics(
             availableHeight: 500, topContentHeight: 790, rowBounds: [32...780]

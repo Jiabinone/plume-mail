@@ -600,9 +600,9 @@
 "settings.ai.enable" = "启用 AI 助手";
 "settings.ai.disabled_hint" = "开启后可使用邮件摘要、待办提取、智能起草回复与 AI 模型翻译。";
 "settings.ai.backend.api" = "API 接口";
-"settings.ai.backend.api_desc" = "支持 OpenAI Chat 与 Responses 双协议自动回退。";
+"settings.ai.backend.api_desc" = "连接兼容 OpenAI 的服务";
 "settings.ai.backend.cli" = "本机 CLI";
-"settings.ai.backend.cli_desc" = "优先走 ACP 协议（agy / codex-acp），支持自动回退无头 CLI，无需 API Key。";
+"settings.ai.backend.cli_desc" = "使用已安装的命令行工具";
 "settings.ai.protocol_label" = "接口协议";
 "settings.ai.protocol.auto" = "自动（双协议回退）";
 "settings.ai.protocol.chat_completions" = "Chat Completions (/chat/completions)";
@@ -653,8 +653,8 @@
 "settings.ai.save" = "保存 AI 设置";
 "settings.ai.saving" = "正在保存…";
 "settings.ai.save_failed" = "保存 AI 配置失败：%@";
-"settings.ai.badge.openai_dual" = "OpenAI 双协议";
-"settings.ai.badge.acp_first" = "ACP 优先";
+"settings.ai.badge.openai_dual" = "Chat 与 Responses";
+"settings.ai.badge.acp_first" = "优先使用 ACP";
 
 /* Command Palette */
 "palette.placeholder" = "跳转视图、账户或执行操作...";

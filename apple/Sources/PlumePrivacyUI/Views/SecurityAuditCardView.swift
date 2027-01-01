@@ -160,7 +160,7 @@ struct SecurityAuditCardView: View {
                     .fixedSize(horizontal: true, vertical: false)
 
                     if let report, report.summary.highRiskCount > 0 {
-                        Text("\(report.summary.highRiskCount) \(SecurityAuditL10n.severityLabel(.high, localeCode: localeCode))")
+                        Text(SecurityAuditL10n.highRiskMailCount(report.summary.highRiskCount, localeCode: localeCode))
                             .plumeFont(PlumeTypography.timestamp)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.accentDanger)
@@ -378,6 +378,7 @@ struct SecurityAuditCardView: View {
                     }
 
                     Text(group.remediationDomain ?? group.sender)
+                        .help(group.sender)
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -388,7 +389,7 @@ struct SecurityAuditCardView: View {
                 groupActions(group)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(group.findings.enumerated()), id: \.offset) { _, finding in
                     findingRow(finding)
                 }
@@ -474,8 +475,8 @@ struct SecurityAuditCardView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(finding.detail)
-                    .plumeFont(PlumeTypography.timestamp)
+                Text(verbatim: finding.detail)
+                    .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

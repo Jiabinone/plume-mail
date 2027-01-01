@@ -405,6 +405,7 @@ struct MessageDetailView: View {
                         }
                         .padding(.horizontal, PlumeMetrics.space6)
                         .padding(.bottom, PlumeMetrics.space2)
+                        .readerHeaderRow(isResult: true)
                         .id(ReaderResultPresentation.Destination.result)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion),
                                    value: resultPresentation.showsCard)
@@ -424,6 +425,7 @@ struct MessageDetailView: View {
                     }
                     .padding(.horizontal, PlumeMetrics.space6)
                     .padding(.bottom, PlumeMetrics.space2)
+                    .readerHeaderRow()
 
                     if readAloudService.isActive(for: detail.summary.id) {
                         readAloudPlayerBar(detail)

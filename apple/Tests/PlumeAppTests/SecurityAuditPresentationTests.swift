@@ -3,6 +3,12 @@ import PlumePrivacyUI
 import Testing
 
 struct SecurityAuditPresentationTests {
+    @Test func highRiskCountRefersToMessagesInsteadOfFindings() {
+        #expect(SecurityAuditL10n.highRiskMailCount(1, localeCode: "en") == "1 high-risk email")
+        #expect(SecurityAuditL10n.highRiskMailCount(3, localeCode: "en") == "3 high-risk emails")
+        #expect(SecurityAuditL10n.highRiskMailCount(1, localeCode: "zh-Hans") == "高危邮件 1 封")
+    }
+
     @Test func groupsSameMessageAndKeepsEveryFindingInOrder() throws {
         let dmarc = finding(category: "dmarc_fail", detail: "DMARC rejected the sender.")
         let spf = finding(.medium, category: "spf_fail", detail: "SPF rejected the sending host.")

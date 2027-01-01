@@ -600,9 +600,9 @@
 "settings.ai.enable" = "Enable AI Assistant";
 "settings.ai.disabled_hint" = "Enable to unlock AI summaries, action-item extraction, reply drafts, and LLM translation.";
 "settings.ai.backend.api" = "API Endpoint";
-"settings.ai.backend.api_desc" = "OpenAI-compatible Chat & Responses dual protocol.";
+"settings.ai.backend.api_desc" = "Use an OpenAI-compatible service.";
 "settings.ai.backend.cli" = "Local CLI";
-"settings.ai.backend.cli_desc" = "ACP-first (agy / codex-acp) with headless fallback, no API key needed.";
+"settings.ai.backend.cli_desc" = "Run an installed command-line tool.";
 "settings.ai.protocol_label" = "API Protocol";
 "settings.ai.protocol.auto" = "Auto (Dual-Protocol Fallback)";
 "settings.ai.protocol.chat_completions" = "Chat Completions (/chat/completions)";
@@ -653,8 +653,8 @@
 "settings.ai.save" = "Save AI Settings";
 "settings.ai.saving" = "Saving…";
 "settings.ai.save_failed" = "Failed to save AI settings: %@";
-"settings.ai.badge.openai_dual" = "OpenAI Dual Protocol";
-"settings.ai.badge.acp_first" = "ACP First";
+"settings.ai.badge.openai_dual" = "Chat + Responses";
+"settings.ai.badge.acp_first" = "Prefer ACP";
 
 /* Command Palette */
 "palette.placeholder" = "Jump to view, account, or action...";

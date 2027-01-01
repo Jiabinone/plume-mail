@@ -23,6 +23,10 @@ public enum SpotlightIndexingL10n {
         "spotlight.toast.cleared": "Spotlight index cleared",
         "spotlight.toast.disabled_cleared": "Spotlight search disabled and index cleared",
         "spotlight.error.open_failed": "Couldn't open message from Spotlight",
+        "spotlight.error.remote_connection": "macOS Spotlight rejected the indexing connection (CSIndexError -1003). Re-sign Plume Mail with an Apple Development certificate and restart the app.",
+        "spotlight.error.index_unavailable": "macOS Spotlight index is temporarily unavailable (CSIndexError -1000). Check System Settings › Spotlight and try again.",
+        "spotlight.error.quota_exceeded": "Spotlight index quota was exceeded (CSIndexError -1004). Clear the index and rebuild.",
+        "spotlight.error.indexing_unsupported": "Spotlight indexing is not supported on this volume (CSIndexError -1005).",
     ]
 
     public static let zhHans: [String: String] = [
@@ -44,6 +48,10 @@ public enum SpotlightIndexingL10n {
         "spotlight.toast.cleared": "已清空 Spotlight 索引",
         "spotlight.toast.disabled_cleared": "已停用 Spotlight 搜索并清空索引",
         "spotlight.error.open_failed": "无法从 Spotlight 打开该邮件",
+        "spotlight.error.remote_connection": "macOS Spotlight 拒绝了索引连接（CSIndexError -1003）。请使用 Apple Development 证书重新签名安装并重启 Plume Mail。",
+        "spotlight.error.index_unavailable": "macOS Spotlight 索引服务暂时不可用（CSIndexError -1000），请检查「系统设置 › 聚焦」后重试。",
+        "spotlight.error.quota_exceeded": "Spotlight 索引配额已满（CSIndexError -1004），请先清空索引后再重建。",
+        "spotlight.error.indexing_unsupported": "当前系统或磁盘不支持 Spotlight 索引（CSIndexError -1005）。",
     ]
 
     public static func resolvedLocaleCode(from localeCode: String) -> String {
@@ -71,5 +79,38 @@ public enum SpotlightIndexingL10n {
         let resolved = resolvedLocaleCode(from: localeCode)
         let template = string(key, localeCode: resolved)
         return String(format: template, locale: Locale(identifier: resolved), arguments: args)
+    }
+
+    public static func userFacingErrorMessage(
+        domain: String,
+        code: Int,
+        fallbackDescription: String,
+        localeCode: String
+    ) -> String {
+        if domain == "CSIndexErrorDomain" {
+            switch code {
+            case -1003:
+                return string("spotlight.error.remote_connection", localeCode: localeCode)
+            case -1000:
+                return string("spotlight.error.index_unavailable", localeCode: localeCode)
+            case -1004:
+                return string("spotlight.error.quota_exceeded", localeCode: localeCode)
+            case -1005:
+                return string("spotlight.error.indexing_unsupported", localeCode: localeCode)
+            default:
+                break
+            }
+        }
+        return fallbackDescription
+    }
+
+    public static func userFacingErrorMessage(for error: Error, localeCode: String) -> String {
+        let nsError = error as NSError
+        return userFacingErrorMessage(
+            domain: nsError.domain,
+            code: nsError.code,
+            fallbackDescription: error.localizedDescription,
+            localeCode: localeCode
+        )
     }
 }

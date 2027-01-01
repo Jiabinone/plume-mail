@@ -8,7 +8,7 @@
   - Rust clippy & tests: `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
   - Swift tests (includes EN/ZH localization parity): `swift test --package-path apple --disable-xctest`
 - **UI & animation changes**: still run visual verification (Zero-Hijack combo + `decision-gate`) whenever layout, styling, or motion changes.
-- **Routine app install (dev & UI iteration default)**: `bash scripts/build-macos-app.sh --fast --install` (incremental debug build + `Plume Mail Local Dev` signing; skips Swift WMO full rebuild).
+- **Routine app install (dev & UI iteration default)**: `bash scripts/build-macos-app.sh --fast --install` (incremental debug build + auto `Apple Development` / `Plume Mail Local Dev` signing; skips Swift WMO full rebuild).
 - **Release / distribution app build**: use `bash scripts/build-macos-app.sh --install` (parallel release) or `bash scripts/build-macos-app.sh --dist --no-install` (Thin-LTO stripped bundle) only when preparing a release or verifying release performance.
 
 ## Apple SwiftPM Targets

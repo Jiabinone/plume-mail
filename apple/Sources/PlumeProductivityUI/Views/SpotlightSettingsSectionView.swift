@@ -176,7 +176,7 @@ package struct SpotlightSettingsSectionView: View {
 
                     Button(l("spotlight.action.clear")) {
                         Task {
-                            await spotlight.clearIndex()
+                            await spotlight.clearIndex(localeCode: localeCode)
                             if let err = spotlight.lastError, !err.isEmpty {
                                 showFeedback(err, isError: true)
                             } else {
@@ -216,12 +216,14 @@ package struct SpotlightSettingsSectionView: View {
                     Text(feedback.message)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(feedback.isError ? palette.accentWarning : palette.accentSuccess)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else if let err = spotlight.lastError, !err.isEmpty {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(palette.accentDanger)
                         .font(.system(size: 12))
+                        .padding(.top, 1)
                     Text(err)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.accentDanger)

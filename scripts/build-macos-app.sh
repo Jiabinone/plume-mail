@@ -284,9 +284,21 @@ PLIST
 DEFAULT_LOCAL_CERT="Plume Mail Local Dev"
 SIGN_IDENTITY="${PLUME_SIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"${DEFAULT_LOCAL_CERT}\""; then
+  AVAILABLE_IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  extract_first_identity() {
+    printf '%s\n' "$AVAILABLE_IDENTITIES" \
+      | { grep -F "\"$1" || true; } \
+      | sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*[0-9A-Fa-f]*[[:space:]]*"\([^"]*\)".*/\1/p' \
+      | head -n 1
+  }
+  SIGN_IDENTITY="$(extract_first_identity "Developer ID Application:")"
+  if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY="$(extract_first_identity "Apple Development:")"
+  fi
+  if [ -z "$SIGN_IDENTITY" ] && printf '%s\n' "$AVAILABLE_IDENTITIES" | grep -qF "\"${DEFAULT_LOCAL_CERT}\""; then
     SIGN_IDENTITY="$DEFAULT_LOCAL_CERT"
-  else
+  fi
+  if [ -z "$SIGN_IDENTITY" ]; then
     SIGN_IDENTITY="-"
   fi
 fi
@@ -352,7 +364,22 @@ if [ "$INSTALL_ENABLED" = "1" ]; then
   codesign --verify --deep --strict "$INSTALL_APP"
   LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
   if [ -x "$LSREGISTER" ]; then
+    "$LSREGISTER" -u "$APP_DIR" >/dev/null 2>&1 || true
+    while IFS= read -r stale_app; do
+      if [ -n "$stale_app" ] && [ "$stale_app" != "$INSTALL_APP" ]; then
+        "$LSREGISTER" -u "$stale_app" >/dev/null 2>&1 || true
+      fi
+    done < <(
+      "$LSREGISTER" -dump 2>/dev/null \
+        | awk '/^path:/{p=$0} /identifier:[[:space:]]+com\.plume\.mail/{print p}' \
+        | sed -n 's/^path:[[:space:]]*\(.*\) (0x[0-9a-fA-F]*)$/\1/p' \
+        | sort -u
+    )
     "$LSREGISTER" -f "$INSTALL_APP" >/dev/null 2>&1 || true
+  fi
+  if [ "$APP_DIR" != "$INSTALL_APP" ] && [ -d "$APP_DIR" ]; then
+    rm -rf "$APP_DIR"
+    echo "Removed staging bundle: $APP_DIR"
   fi
   echo "Installed successfully: $INSTALL_APP"
 

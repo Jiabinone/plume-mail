@@ -237,7 +237,7 @@ package final class SpotlightIndexingService {
                 self.lastError = nil
             } catch {
                 guard generation == self.operationGeneration else { return }
-                self.lastError = error.localizedDescription
+                self.lastError = SpotlightIndexingL10n.userFacingErrorMessage(for: error, localeCode: localeCode)
             }
         }
     }
@@ -280,12 +280,12 @@ package final class SpotlightIndexingService {
                 self.lastError = nil
             } catch {
                 guard generation == self.operationGeneration else { return }
-                self.lastError = error.localizedDescription
+                self.lastError = SpotlightIndexingL10n.userFacingErrorMessage(for: error, localeCode: localeCode)
             }
         }
     }
 
-    package func clearIndex() async {
+    package func clearIndex(localeCode: String = "en") async {
         let generation = beginNextGeneration(cancelDebounce: true)
 
         await enqueueSerializedOperation(generation: generation) { [weak self] in
@@ -301,7 +301,7 @@ package final class SpotlightIndexingService {
                 self.lastError = nil
             } catch {
                 guard generation == self.operationGeneration else { return }
-                self.lastError = error.localizedDescription
+                self.lastError = SpotlightIndexingL10n.userFacingErrorMessage(for: error, localeCode: localeCode)
             }
         }
     }
@@ -312,7 +312,7 @@ package final class SpotlightIndexingService {
         if enabled {
             await reindexNow(messages: messages, localeCode: localeCode)
         } else {
-            await clearIndex()
+            await clearIndex(localeCode: localeCode)
         }
     }
 

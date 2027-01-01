@@ -222,3 +222,29 @@ private func makeSampleSummary(
     #expect(SpotlightIndexingL10n.format("spotlight.status.indexed", localeCode: "en", Int64(42)) == "42 Indexed")
     #expect(SpotlightIndexingL10n.format("spotlight.status.indexed", localeCode: "zh-Hans", Int64(42)) == "已索引 42 封")
 }
+
+@Test func spotlightErrorFormattingMapsKnownCSIndexErrorsAndPreservesUnknown() {
+    let remoteErr = NSError(domain: "CSIndexErrorDomain", code: -1003, userInfo: [NSLocalizedDescriptionKey: "raw -1003"])
+    let zhRemote = SpotlightIndexingL10n.userFacingErrorMessage(for: remoteErr, localeCode: "zh-Hans")
+    let enRemote = SpotlightIndexingL10n.userFacingErrorMessage(for: remoteErr, localeCode: "en")
+    #expect(zhRemote.contains("-1003"))
+    #expect(zhRemote.contains("Apple Development"))
+    #expect(enRemote.contains("-1003"))
+    #expect(enRemote.contains("Apple Development"))
+
+    let unavailableErr = NSError(domain: "CSIndexErrorDomain", code: -1000, userInfo: [NSLocalizedDescriptionKey: "raw -1000"])
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: unavailableErr, localeCode: "zh-Hans").contains("-1000"))
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: unavailableErr, localeCode: "en").contains("-1000"))
+
+    let quotaErr = NSError(domain: "CSIndexErrorDomain", code: -1004, userInfo: [NSLocalizedDescriptionKey: "raw -1004"])
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: quotaErr, localeCode: "zh-Hans").contains("-1004"))
+
+    let unsupportedErr = NSError(domain: "CSIndexErrorDomain", code: -1005, userInfo: [NSLocalizedDescriptionKey: "raw -1005"])
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: unsupportedErr, localeCode: "en").contains("-1005"))
+
+    let unknownCSErr = NSError(domain: "CSIndexErrorDomain", code: -9999, userInfo: [NSLocalizedDescriptionKey: "custom cs failure"])
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: unknownCSErr, localeCode: "en") == "custom cs failure")
+
+    let otherErr = NSError(domain: "NSPOSIXErrorDomain", code: 2, userInfo: [NSLocalizedDescriptionKey: "No such file"])
+    #expect(SpotlightIndexingL10n.userFacingErrorMessage(for: otherErr, localeCode: "zh-Hans") == "No such file")
+}

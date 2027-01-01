@@ -1047,6 +1047,19 @@
         "--view sent",
         "--view otp"
       ]
+    },
+    {
+      "id": "sync-retry-timing-01",
+      "slug": "sync-retry-timing",
+      "title": "连接设置中的重试时间过期后正确显示等待状态",
+      "commit_sha": "a34da87a8c0a503820dadd09c2ad921f8ebd8fc2",
+      "gate": "swift-targeted(1)",
+      "duration": "672.3s",
+      "touches_ui": true,
+      "summary": "连接页同步与离线队列仅更新可见文案，重试到点显示等待，无计划与处理中根据原状态显示。6 项定向测试通过，覆盖到期前后、失败、无计划与两套语言资源。",
+      "ui_qa_views": [
+        "--open-settings connection"
+      ]
     }
   ],
   "blacklist": [],
@@ -1257,7 +1270,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "reader-toolbar-status-01",
@@ -1286,6 +1299,19 @@
         "--view unified_inbox",
         "--view sent",
         "--view otp"
+      ]
+    },
+    {
+      "id": "sync-retry-timing-01",
+      "slug": "sync-retry-timing",
+      "title": "连接设置中的重试时间过期后正确显示等待状态",
+      "commit_sha": "a34da87a8c0a503820dadd09c2ad921f8ebd8fc2",
+      "gate": "swift-targeted(1)",
+      "duration": "672.3s",
+      "touches_ui": true,
+      "summary": "连接页同步与离线队列仅更新可见文案，重试到点显示等待，无计划与处理中根据原状态显示。6 项定向测试通过，覆盖到期前后、失败、无计划与两套语言资源。",
+      "ui_qa_views": [
+        "--open-settings connection"
       ]
     }
   ],
@@ -1318,6 +1344,19 @@
         "--view sent",
         "--view otp"
       ]
+    },
+    {
+      "id": "sync-retry-timing-01",
+      "slug": "sync-retry-timing",
+      "title": "连接设置中的重试时间过期后正确显示等待状态",
+      "commit_sha": "a34da87a8c0a503820dadd09c2ad921f8ebd8fc2",
+      "gate": "swift-targeted(1)",
+      "duration": "672.3s",
+      "touches_ui": true,
+      "summary": "连接页同步与离线队列仅更新可见文案，重试到点显示等待，无计划与处理中根据原状态显示。6 项定向测试通过，覆盖到期前后、失败、无计划与两套语言资源。",
+      "ui_qa_views": [
+        "--open-settings connection"
+      ]
     }
   ]
 }
@@ -1328,7 +1367,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`25`
-- **已交付项数**：`77`
+- **已交付项数**：`78`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`1`
@@ -1413,6 +1452,7 @@ LEDGER_STATE_END -->
 | 75 | `feed-action-targets-01` | 订阅阅读流的标读和退订能辨认操作范围 | `43338827` | swift-targeted(1) | 495.0s | 阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。 |
 | 76 | `reader-toolbar-status-01` | 窄窗收起更多操作时保留当前邮件状态 | `04d8a58a` | swift-targeted(1) | 480.9s | 窄阅读栏的更多操作保留单行，以圆环、帮助和读屏显示隐藏的活动状态。展开收起名称明确，草稿按实际按钮汇总。三套 9 项测试通过。 |
 | 77 | `message-row-reading-context-01` | 邮件列表能核对完整主题和收发时间 | `a7b2e874` | swift-targeted(1) | 607.6s | 普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。 |
+| 78 | `sync-retry-timing-01` | 连接设置中的重试时间过期后正确显示等待状态 | `a34da87a` | swift-targeted(1) | 672.3s | 连接页同步与离线队列仅更新可见文案，重试到点显示等待，无计划与处理中根据原状态显示。6 项定向测试通过，覆盖到期前后、失败、无计划与两套语言资源。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [UI QA #24] 收件箱定位深处邮件并打开快捷回复时，偶发已选行仍在视口外。等待列表就绪后核对实际位置，多次复测且避免干扰用户滚动。

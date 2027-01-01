@@ -846,6 +846,7 @@
 "subscriptions.filter.inactive" = "建议退订";
 "subscriptions.filter.unsubscribed" = "已退订";
 "subscriptions.header.count" = "%lld 个发件人";
+"subscriptions.header.count.one" = "%lld 个发件人";
 "subscriptions.ai_digest.button" = "AI 速览";
 "subscriptions.ai_digest.loading" = "生成中…";
 "subscriptions.ai_digest.title" = "AI 订阅速览";

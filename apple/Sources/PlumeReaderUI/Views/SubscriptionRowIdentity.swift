@@ -43,6 +43,13 @@ package struct SubscriptionFilterCounts {
     private let inactive: Int
     private let unsubscribed: Int
 
+    package static func description(for count: Int, localeCode: String) -> String {
+        L10n.format(
+            count == 1 ? "subscriptions.header.count.one" : "subscriptions.header.count",
+            localeCode: localeCode, Int64(count)
+        )
+    }
+
     package init(_ senders: [SubscriptionSenderSummary]) {
         all = senders.count
         inactive = senders.count { $0.isInactive && !$0.isUnsubscribed }

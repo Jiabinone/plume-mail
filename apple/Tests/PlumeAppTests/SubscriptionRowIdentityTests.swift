@@ -3,6 +3,13 @@ import PlumeReaderUI
 import Testing
 
 @Suite struct SubscriptionRowIdentityTests {
+    @Test func labelsUseTheRightNumberOfSenders() {
+        #expect(SubscriptionFilterCounts.description(for: 1, localeCode: "en") == "1 sender")
+        #expect(SubscriptionFilterCounts.description(for: 0, localeCode: "en") == "0 senders")
+        #expect(SubscriptionFilterCounts.description(for: 2, localeCode: "en") == "2 senders")
+        #expect(SubscriptionFilterCounts.description(for: 1, localeCode: "zh-Hans") == "1 个发件人")
+    }
+
     @Test func sameSenderNameExposesEachFullAddress() {
         let promotions = SubscriptionRowIdentity(sender("deals@promo.ateliergoods.io", name: " Atelier Goods "))
         let newsletter = SubscriptionRowIdentity(sender("news@ateliergoods.io", name: "Atelier Goods"))

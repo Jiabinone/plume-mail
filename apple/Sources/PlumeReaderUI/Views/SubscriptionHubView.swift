@@ -397,7 +397,7 @@ package struct SubscriptionHubListView: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
-                Text(store.lf("subscriptions.header.count", Int64(store.subscriptions.count)))
+                Text(SubscriptionFilterCounts.description(for: store.subscriptions.count, localeCode: store.effectiveLocaleCode))
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkTertiary)
                     .lineLimit(1)
@@ -507,7 +507,7 @@ package struct SubscriptionHubListView: View {
         .buttonStyle(PlumePressButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(store.lf("subscriptions.header.count", Int64(count))))
+        .accessibilityValue(Text(SubscriptionFilterCounts.description(for: count, localeCode: store.effectiveLocaleCode)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
@@ -547,7 +547,11 @@ private struct SubscriptionSenderRowView: View {
     }
 
     var accessibilityLabel: String {
-        [identity.accessibilityLabel, status, recentActivity, readRate, unreadCount]
+        // 行合并为单个读屏元素后，仍需保留底部的活跃度和退订支持信息。
+        let tier = SubscriptionHubFilterEngine.engagementTier(for: sender)
+        let activity = tier == .unsubscribed ? nil : tier.localizedTitle(localeCode: store.effectiveLocaleCode)
+        let oneClick = sender.unsubscribeOneClick && !sender.isUnsubscribed ? store.l("subscriptions.badge.one_click") : nil
+        return [identity.accessibilityLabel, status, recentActivity, readRate, unreadCount, oneClick, activity]
             .compactMap { $0 }
             .joined(separator: ", ")
     }
@@ -668,9 +672,10 @@ private struct SubscriptionSenderRowView: View {
         .contentShape(shape)
         .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .onHover { isHovered = $0 }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityLabel))
-        .accessibilityAddTraits(selection.isSingleSelected ? .isSelected : [])
+        .accessibilityRepresentation {
+            Text(verbatim: accessibilityLabel)
+                .accessibilityAddTraits(selection.isSingleSelected ? .isSelected : [])
+        }
     }
 
     private func statusPill(text: String, fg: Color, bg: Color) -> some View {

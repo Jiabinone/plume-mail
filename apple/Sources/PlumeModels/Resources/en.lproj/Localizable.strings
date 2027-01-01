@@ -846,6 +846,7 @@
 "subscriptions.filter.inactive" = "Suggest Unsub";
 "subscriptions.filter.unsubscribed" = "Unsubscribed";
 "subscriptions.header.count" = "%lld senders";
+"subscriptions.header.count.one" = "%lld sender";
 "subscriptions.ai_digest.button" = "AI Digest";
 "subscriptions.ai_digest.loading" = "Summarizing…";
 "subscriptions.ai_digest.title" = "AI Newsletter Digest";

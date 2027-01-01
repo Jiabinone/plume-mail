@@ -69,11 +69,15 @@ package struct ComposeMarkdownToolbarView: View {
     package var body: some View {
         ViewThatFits(in: .horizontal) {
             toolbarRow(compact: false)
+            // 先收起预览和检查项的文字，仍然放不下时才收纳次要排版操作。
             toolbarRow(compact: true)
+            if mode == .markdown {
+                toolbarRow(compact: true, overflowFormatting: true)
+            }
         }
     }
 
-    private func toolbarRow(compact: Bool) -> some View {
+    private func toolbarRow(compact: Bool, overflowFormatting: Bool = false) -> some View {
         HStack(spacing: PlumeMetrics.space2) {
             modeSwitcher
 
@@ -82,7 +86,7 @@ package struct ComposeMarkdownToolbarView: View {
                     .fill(palette.borderSubtle)
                     .frame(width: 1, height: 16)
 
-                formattingActions(compact: compact)
+                formattingActions(compact: overflowFormatting)
 
                 Spacer(minLength: compact ? 2 : 4)
 
@@ -255,7 +259,7 @@ package struct ComposeMarkdownToolbarView: View {
                     .contentShape(segmentShape)
                 }
                 .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-                .focusEffectDisabled()
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .fixedSize()
             }
         }
@@ -309,7 +313,7 @@ package struct ComposeMarkdownToolbarView: View {
                     .contentShape(segmentShape)
                 }
                 .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-                .focusEffectDisabled()
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .fixedSize()
                 .help(title)
                 .accessibilityLabel(title)

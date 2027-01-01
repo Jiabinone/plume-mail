@@ -356,9 +356,10 @@ struct ComposeWindowView: View {
         // Seamless integrated titlebar strip (shares Tier-1 surface with header fields)
         ZStack {
             Text(store.l("window.compose"))
-                .plumeFont(PlumeTypography.caption)
+                .plumeFont(PlumeTypography.callout)
                 .fontWeight(.semibold)
-                .foregroundStyle(palette.inkSecondary)
+                .foregroundStyle(palette.inkPrimary)
+                .accessibilityAddTraits(.isHeader)
 
             HStack {
                 Spacer()

@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 5,
+  "last_completed_round": 6,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -297,53 +297,19 @@
       "visual_qa": "PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。",
       "delivered_total": 15,
       "at": "2027-01-01T16:05:00+08:00"
+    },
+    {
+      "round": 6,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0。稍后处理 3.397/3.494，已发送与多人回复 3.396/3.542。首轮中文写信 2.833，合并标题栏并让窄窗默认单栏后 3.445，600 点英文 3.464，深色中文 3.423。抄送密送分别点开、回复全部收起再展开、转入独立写信窗口后收件人、抄送与正文实测保留。未发送。",
+      "delivered_total": 18,
+      "at": "2027-01-01T16:25:37+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "compose-recipient-disclosure-01",
-      "slug": "compose-recipient-disclosure",
-      "title": "按需展开抄送和密送，留出写信空间",
-      "commit_sha": "2191b76b8bd45999171d1b3e9f17308d3f869fcb",
-      "gate": "swift-targeted(1)",
-      "duration": "772.2s",
-      "touches_ui": true,
-      "summary": "抄送和密送可分别展开，含地址时自动显示，切换草稿会刷新展开状态。4 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "quick-reply-target-01",
-      "slug": "quick-reply-target",
-      "title": "快捷回复始终显示真实的回复对象",
-      "commit_sha": "13462b8391682f9c919b65aa3092e7710a631efd",
-      "gate": "swift-targeted(1)",
-      "duration": "734.0s",
-      "touches_ui": true,
-      "summary": "按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view sent --open-quick-reply",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "snoozed-queue-fit-01",
-      "slug": "snoozed-queue-fit",
-      "title": "稍后处理列表完整显示时间筛选和操作",
-      "commit_sha": "4c75a099d2248c942b251897e678309ae9ad3f64",
-      "gate": "swift-targeted(1)",
-      "duration": "607.3s",
-      "touches_ui": true,
-      "summary": "时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。",
-      "ui_qa_views": [
-        "--view snoozed"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -352,7 +318,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`5`
+- **最近完成轮次**：`6`
 - **已交付项数**：`18`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -397,3 +363,4 @@ LEDGER_STATE_END -->
 | R3 | 3 | PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。 | 9 | `2027-01-01T15:26:35+08:00` |
 | R4 | 3 | PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。 | 12 | `2027-01-01T15:41:45+08:00` |
 | R5 | 3 | PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。 | 15 | `2027-01-01T16:05:00+08:00` |
+| R6 | 3 | PASS: PASS/0。稍后处理 3.397/3.494，已发送与多人回复 3.396/3.542。首轮中文写信 2.833，合并标题栏并让窄窗默认单栏后 3.445，600 点英文 3.464，深色中文 3.423。抄送密送分别点开、回复全部收起再展开、转入独立写信窗口后收件人、抄送与正文实测保留。未发送。 | 18 | `2027-01-01T16:25:37+08:00` |

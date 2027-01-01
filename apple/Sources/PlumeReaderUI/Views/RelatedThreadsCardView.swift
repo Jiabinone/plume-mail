@@ -20,23 +20,9 @@ package struct RelatedThreadsCardView: View {
         store.effectiveLocaleCode
     }
 
-    private var headerHighlights: [RelatedThreadReason] {
-        var collected: [RelatedThreadReason] = []
-        for candidate in candidates {
-            for reason in candidate.reasons where !collected.contains(reason) {
-                collected.append(reason)
-                if collected.count >= 2 {
-                    return collected
-                }
-            }
-        }
-        return collected
-    }
-
     private var searchAllQuery: String {
         RelatedThreadsEngine.buildSearchQuery(for: candidates, detail: detail)
     }
-
 
     package init(
         store: AppStore,
@@ -49,7 +35,16 @@ package struct RelatedThreadsCardView: View {
         self.candidates = candidates
         self._isCollapsed = isCollapsed
     }
+
     package var body: some View {
+        if isCollapsed {
+            collapsedSummary
+        } else {
+            expandedCard
+        }
+    }
+
+    private var expandedCard: some View {
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
             padding: EdgeInsets(top: 9, leading: 14, bottom: 9, trailing: 14),
@@ -57,18 +52,16 @@ package struct RelatedThreadsCardView: View {
             accentBarColor: palette.accentPrimary,
             tint: palette.accentPrimary
         ) {
-            VStack(alignment: .leading, spacing: isCollapsed ? 0 : PlumeMetrics.space2 + 2) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
                 headerRow
 
-                if !isCollapsed {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(candidates) { candidate in
-                            candidateRow(candidate)
-                        }
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(candidates) { candidate in
+                        candidateRow(candidate)
                     }
-
-                    footerRow
                 }
+
+                footerRow
             }
         }
     }
@@ -77,71 +70,71 @@ package struct RelatedThreadsCardView: View {
 
     private var headerRow: some View {
         HStack(spacing: 7) {
-            Button(action: toggleCollapsed) {
-                HStack(spacing: 7) {
-                    HStack(spacing: 4.5) {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(
-                            RelatedThreadsL10n.format(
-                                "related_threads.summary.count",
-                                localeCode: localeCode,
-                                Int64(candidates.count)
-                            )
-                        )
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    }
-                    .foregroundStyle(palette.accentPrimary)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(palette.accentPrimarySoft))
-                    .fixedSize(horizontal: true, vertical: false)
+            summaryCount
+            Spacer(minLength: PlumeMetrics.space2)
+            collapseButton
+        }
+    }
 
-                    if isCollapsed {
-                        ForEach(Array(headerHighlights.enumerated()), id: \.offset) { _, reason in
-                            reasonPill(reason, compact: true)
-                        }
+    private var collapsedSummary: some View {
+        Button(action: toggleCollapsed) {
+            HStack(spacing: PlumeMetrics.space2) {
+                summaryCount
 
-                        if let topSubject = candidates.first?.message.subject.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !topSubject.isEmpty {
-                            Text(topSubject)
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(palette.inkSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
+                Text(RelatedThreadSummary.displaySubject(
+                    from: candidates.map { $0.message.subject },
+                    fallback: store.l("common.no_subject")
+                ))
+                .plumeFont(PlumeTypography.caption)
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Spacer(minLength: PlumeMetrics.space2)
-                }
-                .contentShape(Rectangle())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .accessibilityLabel(
+            .padding(.horizontal, PlumeMetrics.space3)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceSubtle))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(RelatedThreadsL10n.string("related_threads.action.expand", localeCode: localeCode))
+        .accessibilityHint(RelatedThreadsL10n.string("related_threads.action.expand", localeCode: localeCode))
+    }
+
+    private var summaryCount: some View {
+        HStack(spacing: 4.5) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .foregroundStyle(palette.accentPrimary)
+                .accessibilityHidden(true)
+            Text(
                 RelatedThreadsL10n.format(
-                    "related_threads.accessibility.card_summary",
+                    "related_threads.summary.count",
                     localeCode: localeCode,
                     Int64(candidates.count)
                 )
             )
-
-            PlumeIconButton(
-                systemImage: isCollapsed ? "chevron.down" : "chevron.up",
-                size: 22,
-                iconSize: 10,
-                helpText: RelatedThreadsL10n.string(
-                    isCollapsed ? "related_threads.action.expand" : "related_threads.action.collapse",
-                    localeCode: localeCode
-                ),
-                accessibilityLabelText: RelatedThreadsL10n.string(
-                    isCollapsed ? "related_threads.action.expand" : "related_threads.action.collapse",
-                    localeCode: localeCode
-                ),
-                action: toggleCollapsed
-            )
+            .fontWeight(.semibold)
+            .foregroundStyle(palette.inkPrimary)
+            .monospacedDigit()
         }
+        .plumeFont(PlumeTypography.caption)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var collapseButton: some View {
+        PlumeIconButton(
+            systemImage: "chevron.up",
+            size: 22,
+            iconSize: 10,
+            helpText: RelatedThreadsL10n.string("related_threads.action.collapse", localeCode: localeCode),
+            accessibilityLabelText: RelatedThreadsL10n.string("related_threads.action.collapse", localeCode: localeCode),
+            action: toggleCollapsed
+        )
     }
 
     // MARK: - Candidate Row
@@ -157,43 +150,46 @@ package struct RelatedThreadsCardView: View {
         return Button {
             Task { await store.openMessageById(msg.id) }
         } label: {
-            HStack(alignment: .center, spacing: PlumeMetrics.space2 + 1) {
-                PlumeAvatarBadge(
-                    name: senderTitle.isEmpty ? msg.from.address : senderTitle,
-                    color: deterministicAvatarColor(for: msg.from.address),
-                    size: 22,
-                    shape: .circle
-                )
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 7) {
+                    PlumeAvatarBadge(
+                        name: senderTitle.isEmpty ? msg.from.address : senderTitle,
+                        color: deterministicAvatarColor(for: msg.from.address),
+                        size: 22,
+                        shape: .circle
+                    )
 
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(alignment: .center, spacing: 5) {
-                        Text(senderTitle.isEmpty ? msg.from.address : senderTitle)
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
+                    Text(senderTitle.isEmpty ? msg.from.address : senderTitle)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
+                    Text(relativeTime)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .fixedSize()
+                }
+
+                HStack(alignment: .center, spacing: PlumeMetrics.space2) {
+                    Text(displaySubject)
+                        .plumeFont(PlumeTypography.callout)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    strengthIndicator(candidate.strength)
+                }
+
+                if !candidate.reasons.isEmpty {
+                    HStack(spacing: 4) {
                         ForEach(Array(candidate.reasons.prefix(2).enumerated()), id: \.offset) { _, reason in
-                            reasonPill(reason, compact: false)
+                            reasonPill(reason)
                         }
-
-                        Spacer(minLength: PlumeMetrics.space2)
-
-                        Text(relativeTime)
-                            .plumeFont(PlumeTypography.timestamp)
-                            .foregroundStyle(palette.inkTertiary)
-                            .fixedSize()
-                    }
-
-                    HStack(alignment: .center, spacing: PlumeMetrics.space2) {
-                        Text(displaySubject)
-                            .plumeFont(PlumeTypography.callout)
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        strengthIndicator(candidate.strength)
+                        Spacer(minLength: 0)
                     }
                 }
             }
@@ -235,7 +231,7 @@ package struct RelatedThreadsCardView: View {
 
     // MARK: - Reason Pill & Strength Bar
 
-    private func reasonPill(_ reason: RelatedThreadReason, compact: Bool) -> some View {
+    private func reasonPill(_ reason: RelatedThreadReason) -> some View {
         let label = RelatedThreadsL10n.reasonLabel(for: reason, localeCode: localeCode)
         let style: (fg: Color, bg: Color) = switch reason {
         case .sharedReference:
@@ -249,13 +245,14 @@ package struct RelatedThreadsCardView: View {
         }
 
         return Text(label)
-            .font(.system(size: compact ? 10 : 10, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(style.fg)
             .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
+            .frame(maxWidth: 112)
             .background(Capsule().fill(style.bg))
-            .fixedSize(horizontal: true, vertical: false)
     }
 
     private func strengthIndicator(_ strength: Double) -> some View {

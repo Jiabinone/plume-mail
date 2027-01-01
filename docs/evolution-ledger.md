@@ -539,7 +539,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "otp-row-freshness-01",
@@ -582,48 +582,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "otp-row-freshness-01",
-      "slug": "otp-row-freshness",
-      "title": "验证码列表明确区分新旧邮件",
-      "commit_sha": "97780069b0309f7b06de6026aae4bdd87d8d3c8b",
-      "gate": "swift-targeted(1)",
-      "duration": "601.1s",
-      "touches_ui": true,
-      "summary": "沿用时间分类给验证码胶囊标注新到、近期和较早，旧邮件弱化显示并保留复制动作和辅助说明。4 项定向测试通过。",
-      "ui_qa_views": [
-        "--view otp",
-        "--view otp --density compact"
-      ]
-    },
-    {
-      "id": "attachment-list-metadata-01",
-      "slug": "attachment-list-metadata",
-      "title": "让附件列表中的来源和文件日期更易辨认",
-      "commit_sha": "b5ba585c5a02ac138ddcd148c4deffc53b59009b",
-      "gate": "swift-targeted(1)",
-      "duration": "642.1s",
-      "touches_ui": true,
-      "summary": "附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    },
-    {
-      "id": "reader-web-loading-01",
-      "slug": "reader-web-loading",
-      "title": "首封邮件加载时显示阅读进度",
-      "commit_sha": "9b5063aaa636a108fa41860d5282e1e5b20deaef",
-      "gate": "swift-targeted(1)",
-      "duration": "800.1s",
-      "touches_ui": true,
-      "summary": "首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

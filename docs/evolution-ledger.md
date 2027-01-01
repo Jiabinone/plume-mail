@@ -1074,7 +1074,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "otp-live-groups-01",
@@ -1120,51 +1120,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "otp-live-groups-01",
-      "slug": "otp-live-groups",
-      "title": "验证码跨过时间分界后列表和计数同步更新",
-      "commit_sha": "a8063d4b4994185ee299583002cfd357c292de8b",
-      "gate": "swift-targeted(1)",
-      "duration": "791.6s",
-      "touches_ui": true,
-      "summary": "验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。",
-      "ui_qa_views": [
-        "--view otp"
-      ]
-    },
-    {
-      "id": "reader-security-context-01",
-      "slug": "reader-security-context",
-      "title": "窄窗能完整看清邮件风险和认证结果",
-      "commit_sha": "02342e88990aedf69c58c157d90bfa0d7f114653",
-      "gate": "swift-targeted(1)",
-      "duration": "486.2s",
-      "touches_ui": true,
-      "summary": "窄窗允许安全标题、策略和 SPF、DKIM、DMARC 分行，读屏名称、值和悬停带实际风险与策略。没有风险信息时仅说明入口。双语和布局共 12 项测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--select-subject-contains \"Unusual PayPal\""
-      ]
-    },
-    {
-      "id": "reader-compact-toolbar-01",
-      "slug": "reader-compact-toolbar",
-      "title": "窄窗默认给正文多留一行空间",
-      "commit_sha": "e675363a9ce20dc7bb6f286f503505d6c6fbff44",
-      "gate": "swift-targeted(1)",
-      "duration": "531.7s",
-      "touches_ui": true,
-      "summary": "窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view drafts",
-        "--open-ai",
-        "--open-translation"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

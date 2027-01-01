@@ -829,6 +829,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "temp-alias-selection-01",
+      "slug": "temp-alias-selection",
+      "title": "临时邮箱只显示筛选范围内的地址和验证码",
+      "commit_sha": "26a52c6d1e9627473afb3ee1ccf43fa4d819bd88",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.3s",
+      "touches_ui": true,
+      "summary": "筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
     }
   ],
   "blacklist": [],
@@ -997,7 +1010,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "attachment-empty-recovery-01",
@@ -1010,6 +1023,19 @@
       "summary": "附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。",
       "ui_qa_views": [
         "--view attachments"
+      ]
+    },
+    {
+      "id": "temp-alias-selection-01",
+      "slug": "temp-alias-selection",
+      "title": "临时邮箱只显示筛选范围内的地址和验证码",
+      "commit_sha": "26a52c6d1e9627473afb3ee1ccf43fa4d819bd88",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.3s",
+      "touches_ui": true,
+      "summary": "筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。",
+      "ui_qa_views": [
+        "--view tempmail"
       ]
     }
   ],
@@ -1026,6 +1052,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "temp-alias-selection-01",
+      "slug": "temp-alias-selection",
+      "title": "临时邮箱只显示筛选范围内的地址和验证码",
+      "commit_sha": "26a52c6d1e9627473afb3ee1ccf43fa4d819bd88",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.3s",
+      "touches_ui": true,
+      "summary": "筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
     }
   ]
 }
@@ -1036,7 +1075,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`20`
-- **已交付项数**：`61`
+- **已交付项数**：`62`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1105,6 +1144,7 @@ LEDGER_STATE_END -->
 | 59 | `subscription-feed-scope-01` | 订阅阅读流分清全局与当前来源的未读数 | `8897f435` | swift-targeted(1) | 474.0s | 全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。 |
 | 60 | `general-picker-labels-01` | 通用设置的选项菜单同时报告名称和当前值 | `66b7d022` | swift-targeted(1) | 1152.3s | 将七个原生选择器与现有标题关联，分段按钮保留独立名称和状态，菜单保留值。7 项中英、布局与设置测试通过。 |
 | 61 | `attachment-empty-recovery-01` | 附件中心的空结果可以直接恢复 | `ca445428` | swift-targeted(1) | 1083.4s | 附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。 |
+| 62 | `temp-alias-selection-01` | 临时邮箱只显示筛选范围内的地址和验证码 | `26a52c6d` | swift-targeted(1) | 1083.3s | 筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

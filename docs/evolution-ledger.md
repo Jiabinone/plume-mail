@@ -105,7 +105,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "inbox-filter-fit-01",
@@ -149,49 +149,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "inbox-filter-fit-01",
-      "slug": "inbox-filter-fit",
-      "title": "让搜索范围和批量操作在窄列中完整可用",
-      "commit_sha": "16a436a41c5eff8ae971f0789cd57c62b095cb9a",
-      "gate": "swift-targeted(1)",
-      "duration": "898.5s",
-      "touches_ui": true,
-      "summary": "搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。",
-      "ui_qa_views": [
-        "--search GitHub",
-        "--inbox-tab promotions",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "palette-selection-context-01",
-      "slug": "palette-selection-context",
-      "title": "让命令面板只显示一次所选邮件主题",
-      "commit_sha": "1c630cb0e518c0d610343ed22e928b2eacd679ac",
-      "gate": "swift-targeted(1)",
-      "duration": "694.0s",
-      "touches_ui": true,
-      "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-palette"
-      ]
-    },
-    {
-      "id": "outbox-error-disclosure-01",
-      "slug": "outbox-error-disclosure",
-      "title": "精简发件失败提示并按需展开技术详情",
-      "commit_sha": "0284914b2b9536360de8bd782d0a29dfa7d399f6",
-      "gate": "swift-targeted(1)",
-      "duration": "650.4s",
-      "touches_ui": true,
-      "summary": "失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。",
-      "ui_qa_views": [
-        "--view scheduled"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

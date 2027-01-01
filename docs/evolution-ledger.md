@@ -62,11 +62,14 @@
     "[tracker-radar-hierarchy-and-row-fit-01] 按隔离分支契约，未在分支内打 App 包或执行 peekaboo Zero-Hijack 视觉截图，需合入主仓后统一跑增量编译与中英文/明暗模式 Radar Studio 视觉验收。",
     "[tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。",
     "[meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.",
-    "[meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges."
+    "[meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges.",
+    "[UI QA #1] 未执行二次 Zero-Hijack 视觉重拍验证（本轮仅做最小 UI 修复与编译校验），可在主控合入或下次视觉回归时复核 KPI 条带与暗色模式滚动渐隐效果。",
+    "[UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN (\"Elevated Tracki...\", \"Significant marke...\") and ZH (\"拦截到较多营销自...\"). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.",
+    "[UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact)."
   ],
   "rounds": [],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "triage-sprint-layout-and-keycap-hardening-01",
@@ -115,54 +118,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "triage-sprint-layout-and-keycap-hardening-01",
-      "slug": "triage-sprint-layout-and-keycap-hardening",
-      "title": "修复「收件箱清零冲刺」底栏按钮挤压与共享键帽折行，优化正文滚动裁切观感",
-      "commit_sha": "37ac0b66855ac2313113701b9efb788cf2e51848",
-      "gate": "swift-targeted(5)",
-      "duration": "731.2s",
-      "touches_ui": true,
-      "summary": "Hardened PlumeKeycapBadge against vertical wrapping, split TriageSprintSheetView (down to 574 lines) into TriageSprintActionBarModel + TriageSprintActionBarView (two-tier footer with primary triage row and Space/Z/Esc controls row) + TriageSprintDeckCardView (PlumeFlowLayout badges + bottom scroll padding & fade mask), widened the sheet to 760x580, added symmetric EN/ZH localization keys, wired --open-triage-sprint / PLUME_OPEN_TRIAGE_SPRINT launch options, verified all 14 TriageSprint tests and PlumeApp build, and exported the verified git bundle.",
-      "ui_qa_views": [
-        "--demo --lang zh-Hans --open-triage-sprint",
-        "--demo --lang en --open-triage-sprint",
-        "--demo --lang zh-Hans --appearance dark --open-triage-sprint",
-        "--demo --lang zh-Hans --open-shortcuts"
-      ]
-    },
-    {
-      "id": "tracker-radar-hierarchy-and-row-fit-01",
-      "slug": "tracker-radar-hierarchy-and-row-fit",
-      "title": "重构「追踪器监控雷达」分类图例与域名/厂商两层卡片布局，消除徽章与策略按钮碰撞",
-      "commit_sha": "1ff01648e9d48601c14ed95820406ecd87962653",
-      "gate": "swift-targeted(1)",
-      "duration": "765.1s",
-      "touches_ui": true,
-      "summary": "完成单票 tracker-radar-hierarchy-and-row-fit-01：新增纯呈现模型 TrackerRadarRowPresentation（精确/继承策略紧凑胶囊与完整父域 tooltip、排序后分类图例项及策略按钮状态），对称补齐 TrackerRadarL10n EN/ZH-Hans 键，拆分出 TrackerRadarControlsView.swift（含 KPI 条、PlumeFlowLayout 换行分类图例及防折行控制栏）与 TrackerRadarRowViews.swift（域名/厂商两层卡片布局与 ViewThatFits 防碰撞策略操作区），将 TrackerRadarSheetView.swift 精简至 375 行并保护头尾按钮与底部滚动留白；已通过 check-file-lines.sh、PlumePrivacyUI 编译及 TrackerRadar 定向单元测试（15/15 通过），并导出且校验隔离 bundle（6534eb8020f03f8b333f893be527fa43a83850b8）。",
-      "ui_qa_views": [
-        "--demo --lang zh-Hans --open-settings privacy",
-        "--demo --lang en --open-settings privacy",
-        "--demo --lang zh-Hans --appearance dark --open-settings privacy"
-      ]
-    },
-    {
-      "id": "meetings-agenda-responsive-controls-and-cards-01",
-      "slug": "meetings-agenda-responsive-controls-and-cards",
-      "title": "重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断",
-      "commit_sha": "06c2558fb4137554342531462da7da580541937a",
-      "gate": "swift-targeted(4)",
-      "duration": "1279.8s",
-      "touches_ui": true,
-      "summary": "Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPresentation and MeetingAgendaFilterStateSummary in PlumeProductivityKit/MeetingsAgendaLayoutModel.swift, symmetric EN/ZH-Hans key meetings.badge.conflict_count in MeetingsAgendaL10n.swift, two-row responsive MeetingsAgendaControlsBarView.swift (minWidth 260 search, clearable Conflicts Only chip, non-truncating Show Hidden toggle, and PlumeFlowLayout bucket pills), wrapping MeetingsAgendaCardView.swift (PlumeFlowLayout badges + metadata, fixedSize timestamp & buttons, ViewThatFits responsive action bar), and refactored MeetingsAgendaHubView.swift (435 lines, 780x590 sheet with space4 bottom scroll inset). Verified check-file-lines.sh (1232 files OK), PlumeProductivityUI compilation, and all 14 tests in MeetingsAgendaLayoutTests|MeetingsAgendaTests.",
-      "ui_qa_views": [
-        "--demo --lang zh-Hans --view unified_inbox",
-        "--demo --lang en --view unified_inbox",
-        "--demo --lang zh-Hans --appearance dark --view unified_inbox"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 
@@ -174,7 +130,7 @@ LEDGER_STATE_END -->
 - **已交付项数**：`3`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
-- **待收官清零挂账数**：`6`
+- **待收官清零挂账数**：`9`
 
 ## 已交付的功能
 | # | ID | 标题 | Commit | 门禁 | 耗时 | 说明 |
@@ -190,6 +146,9 @@ LEDGER_STATE_END -->
 4. [tracker-radar-hierarchy-and-row-fit-01] --demo 模式下的继承策略徽章展示依赖 PrivacyPolicyDashboardView 传入的 policies（不在本票 owned_paths 内）；当前演示数据在无本地策略时展示完整 5 分类样本，若需在 --demo 默认态直接展示继承策略胶囊，可后续在演示策略种子中补充一条父域规则。
 5. [meetings-agenda-responsive-controls-and-cards-01] Zero-Hijack macOS UI visual verification (--demo --lang zh-Hans / en with peekaboo + decision-gate ui-qa), full app bundle build (scripts/build-macos-app.sh), and full-repo test-all.sh gate are deferred to the coordinator post-merge per worker isolation contract.
 6. [meetings-agenda-responsive-controls-and-cards-01] Consider capping extremely long displayName strings in accountDisplayLabel with a subtle max width container if real-world account labels exceed ~240pt alongside 5+ wrapped header badges.
+7. [UI QA #1] 未执行二次 Zero-Hijack 视觉重拍验证（本轮仅做最小 UI 修复与编译校验），可在主控合入或下次视觉回归时复核 KPI 条带与暗色模式滚动渐隐效果。
+8. [UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN ("Elevated Tracki...", "Significant marke...") and ZH ("拦截到较多营销自..."). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.
+9. [UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).
 
 ## 已剥离黑名单
 （暂无）

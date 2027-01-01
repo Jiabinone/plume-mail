@@ -14,7 +14,8 @@ extension MessageDetailView {
             query: store.searchText,
             isLoading: store.isLoadingMessages,
             messageCount: store.messages.count,
-            visibleMessageCount: store.messages.count,
+            // 列表内的分组筛选不改变底层邮件数量，空状态须与当前可见行一致。
+            visibleMessageCount: store.visibleMessageOrder?.ids.count ?? store.messages.count,
             hasActiveFilter: store.unreadOnly || (
                 store.selection == .smart(.unifiedInbox) && store.inboxTriageFilter != .all
             ),

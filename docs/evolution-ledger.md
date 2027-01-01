@@ -1102,6 +1102,19 @@
         "--view sent",
         "--view drafts"
       ]
+    },
+    {
+      "id": "draft-cleanup-review-01",
+      "slug": "draft-cleanup-review",
+      "title": "清理旧草稿前核对将移入废纸篓的具体邮件",
+      "commit_sha": "6c0108011278dee09bef9c7f9057a2c01c15a491",
+      "gate": "swift-targeted(2)",
+      "duration": "521.0s",
+      "touches_ui": true,
+      "summary": "草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
     }
   ],
   "blacklist": [],
@@ -1326,9 +1339,37 @@
     }
   ],
   "cleanup_batches_done": 1,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "draft-cleanup-review-01",
+      "slug": "draft-cleanup-review",
+      "title": "清理旧草稿前核对将移入废纸篓的具体邮件",
+      "commit_sha": "6c0108011278dee09bef9c7f9057a2c01c15a491",
+      "gate": "swift-targeted(2)",
+      "duration": "521.0s",
+      "touches_ui": true,
+      "summary": "草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "draft-cleanup-review-01",
+      "slug": "draft-cleanup-review",
+      "title": "清理旧草稿前核对将移入废纸篓的具体邮件",
+      "commit_sha": "6c0108011278dee09bef9c7f9057a2c01c15a491",
+      "gate": "swift-targeted(2)",
+      "duration": "521.0s",
+      "touches_ui": true,
+      "summary": "草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -1337,7 +1378,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`27`
-- **已交付项数**：`81`
+- **已交付项数**：`82`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1426,6 +1467,7 @@ LEDGER_STATE_END -->
 | 79 | `inbox-reveal-lifecycle-01` | 刷新与手动滚动交错时保留用户选择位置 | `80d0aebc` | swift-targeted(1) | 632.7s | 定位与补核按最新选择和加载状态分别跟踪。刷新后只补未完成的定位，用户滚动或旧行宿主消失不会误操作新行。4 套 21 项测试通过，覆盖取消、换信和失效回调。 |
 | 80 | `subscription-bulk-review-01` | 批量整理订阅时预览实际作用的来源 | `fca134fd` | swift-targeted(1) | 596.6s | 订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。 |
 | 81 | `reader-recipient-disclosure-01` | 在邮件信头展开核对收件人和抄送地址 | `a349dfe5` | swift-targeted(1) | 492.8s | 普通邮件及已发送信头用原生按钮展开主送和抄送，按完整邮箱分行。草稿保留独立展示，密送不参与。5 套 28 项定向测试通过。 |
+| 82 | `draft-cleanup-review-01` | 清理旧草稿前核对将移入废纸篓的具体邮件 | `6c010801` | swift-targeted(2) | 521.0s | 草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -832,7 +832,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "settings-toggle-labels-01",
@@ -879,52 +879,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "settings-toggle-labels-01",
-      "slug": "settings-toggle-labels",
-      "title": "让设置开关读出名称和开关状态",
-      "commit_sha": "47e43ac1743fc37316f04208a08cf8d7c53c3422",
-      "gate": "swift-targeted(1)",
-      "duration": "836.8s",
-      "touches_ui": true,
-      "summary": "通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。",
-      "ui_qa_views": [
-        "--open-settings general",
-        "--open-settings privacy"
-      ]
-    },
-    {
-      "id": "keyboard-visible-order-01",
-      "slug": "keyboard-visible-order",
-      "title": "上一封和下一封按屏幕上的邮件顺序移动",
-      "commit_sha": "fa341d45208053a0290ccf049a0979ebfe494336",
-      "gate": "swift-targeted(1)",
-      "duration": "533.2s",
-      "touches_ui": true,
-      "summary": "导航和菜单共用画面实际显示的邮件顺序，保留普通置顶和边界行为，不进入被筛掉的邮件。三套定向测试共 13 项通过，含六类邮箱正反向移动、空分组和过期顺序。",
-      "ui_qa_views": [
-        "--view needs_reply",
-        "--view sent",
-        "--view otp"
-      ]
-    },
-    {
-      "id": "empty-mailbox-context-01",
-      "slug": "empty-mailbox-context",
-      "title": "空邮箱不再提示选择不存在的邮件",
-      "commit_sha": "6620ef90f68ecbff27eff25933189b2969df2d86",
-      "gate": "swift-targeted(1)",
-      "duration": "550.0s",
-      "touches_ui": true,
-      "summary": "将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。",
-      "ui_qa_views": [
-        "--view trash",
-        "--view scheduled",
-        "--view unified_inbox"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

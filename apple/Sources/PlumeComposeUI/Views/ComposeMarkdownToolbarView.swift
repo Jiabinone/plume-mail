@@ -67,6 +67,13 @@ package struct ComposeMarkdownToolbarView: View {
         self.onOpenTableStudio = onOpenTableStudio
     }
     package var body: some View {
+        ViewThatFits(in: .horizontal) {
+            toolbarRow(compact: false)
+            toolbarRow(compact: true)
+        }
+    }
+
+    private func toolbarRow(compact: Bool) -> some View {
         HStack(spacing: PlumeMetrics.space2) {
             modeSwitcher
 
@@ -75,82 +82,21 @@ package struct ComposeMarkdownToolbarView: View {
                     .fill(palette.borderSubtle)
                     .frame(width: 1, height: 16)
 
-                HStack(spacing: 2) {
-                    ForEach(MarkdownFormattingAction.allCases) { action in
-                        PlumeIconButton(
-                            systemImage: action.sfSymbol,
-                            size: 24,
-                            iconSize: 11,
-                            helpText: helpText(for: action),
-                            accessibilityLabelText: labelText(for: action)
-                        ) {
-                            onFormattingAction(action)
-                        }
-                    }
+                formattingActions(compact: compact)
 
-                    if let onOpenTableStudio {
-                        Rectangle()
-                            .fill(palette.borderSubtle)
-                            .frame(width: 1, height: 14)
-                            .padding(.horizontal, 2)
-
-                        PlumeIconButton(
-                            systemImage: "tablecells",
-                            size: 24,
-                            iconSize: 11,
-                            helpText: ComposeTableStudioL10n.string("table_studio.toolbar.help", localeCode: localeCode),
-                            accessibilityLabelText: ComposeTableStudioL10n.string("table_studio.toolbar.button", localeCode: localeCode)
-                        ) {
-                            onOpenTableStudio()
-                        }
-                    }
-                }
-
-                Spacer(minLength: 4)
+                Spacer(minLength: compact ? 2 : 4)
 
                 if clarityReport != nil || visibleDeliverabilityReport != nil {
-                    ViewThatFits(in: .horizontal) {
-                        markdownTrailingControls(
-                            showDemo: showDemoSampleButton,
-                            compactLayout: false,
-                            clarityReport: clarityReport,
-                            compactClarity: false,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: false
-                        )
-                        markdownTrailingControls(
-                            showDemo: showDemoSampleButton,
-                            compactLayout: false,
-                            clarityReport: clarityReport,
-                            compactClarity: true,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: false
-                        )
-                        markdownTrailingControls(
-                            showDemo: showDemoSampleButton,
-                            compactLayout: false,
-                            clarityReport: clarityReport,
-                            compactClarity: true,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: true
-                        )
-                        markdownTrailingControls(
-                            showDemo: false,
-                            compactLayout: false,
-                            clarityReport: clarityReport,
-                            compactClarity: true,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: true
-                        )
-                        markdownTrailingControls(
-                            showDemo: false,
-                            compactLayout: true,
-                            clarityReport: clarityReport,
-                            compactClarity: true,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: true
-                        )
-                    }
+                    markdownTrailingControls(
+                        showDemo: compact ? false : showDemoSampleButton,
+                        compactLayout: compact,
+                        clarityReport: clarityReport,
+                        compactClarity: compact,
+                        deliverabilityReport: visibleDeliverabilityReport,
+                        compactDeliverability: compact
+                    )
+                } else if compact {
+                    layoutSegmentedControl(compact: true)
                 } else {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: PlumeMetrics.space2) {
@@ -169,42 +115,82 @@ package struct ComposeMarkdownToolbarView: View {
                         .fill(palette.borderSubtle)
                         .frame(width: 1, height: 16)
 
-                    tableStudioButton(action: onOpenTableStudio)
+                    tableStudioButton(action: onOpenTableStudio, compact: compact)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: compact ? 2 : 4)
 
                 if clarityReport != nil || visibleDeliverabilityReport != nil {
-                    ViewThatFits(in: .horizontal) {
-                        plainTrailingControls(
-                            clarityReport: clarityReport,
-                            compactClarity: false,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: false
-                        )
-                        plainTrailingControls(
-                            clarityReport: clarityReport,
-                            compactClarity: false,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: true
-                        )
-                        plainTrailingControls(
-                            clarityReport: clarityReport,
-                            compactClarity: true,
-                            deliverabilityReport: visibleDeliverabilityReport,
-                            compactDeliverability: true
-                        )
-                    }
+                    plainTrailingControls(
+                        clarityReport: clarityReport,
+                        compactClarity: compact,
+                        deliverabilityReport: visibleDeliverabilityReport,
+                        compactDeliverability: compact
+                    )
                 }
             }
         }
-        .padding(.horizontal, PlumeMetrics.space5)
+        .padding(.horizontal, compact ? PlumeMetrics.space3 : PlumeMetrics.space5)
         .padding(.vertical, 6)
         .background(palette.canvasList)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
+        }
+    }
+
+    private func formattingActions(compact: Bool) -> some View {
+        let secondaryActions = ComposeFormatToolbarLayout.overflow
+        return HStack(spacing: 2) {
+            ForEach(compact ? ComposeFormatToolbarLayout.primary : MarkdownFormattingAction.allCases) { action in
+                PlumeIconButton(
+                    systemImage: action.sfSymbol,
+                    size: 24,
+                    iconSize: 11,
+                    helpText: helpText(for: action),
+                    accessibilityLabelText: labelText(for: action)
+                ) {
+                    onFormattingAction(action)
+                }
+            }
+
+            if compact {
+                Menu {
+                    ForEach(secondaryActions) { action in
+                        Button {
+                            onFormattingAction(action)
+                        } label: {
+                            Label(labelText(for: action), systemImage: action.sfSymbol)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .accessibilityLabel(secondaryActions.map { labelText(for: $0) }.joined(separator: ", "))
+                .help(secondaryActions.map { helpText(for: $0) }.joined(separator: ", "))
+            }
+
+            if let onOpenTableStudio {
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(width: 1, height: 14)
+                    .padding(.horizontal, 2)
+
+                PlumeIconButton(
+                    systemImage: "tablecells",
+                    size: 24,
+                    iconSize: 11,
+                    helpText: ComposeTableStudioL10n.string("table_studio.toolbar.help", localeCode: localeCode),
+                    accessibilityLabelText: ComposeTableStudioL10n.string("table_studio.toolbar.button", localeCode: localeCode)
+                ) {
+                    onOpenTableStudio()
+                }
+            }
         }
     }
 
@@ -412,16 +398,18 @@ package struct ComposeMarkdownToolbarView: View {
         )
     }
 
-    private func tableStudioButton(action: @escaping () -> Void) -> some View {
+    private func tableStudioButton(action: @escaping () -> Void, compact: Bool) -> some View {
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
         return Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: "tablecells")
                     .font(.system(size: 10, weight: .medium))
-                Text(ComposeTableStudioL10n.string("table_studio.toolbar.button", localeCode: localeCode))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
+                if !compact {
+                    Text(ComposeTableStudioL10n.string("table_studio.toolbar.button", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                }
             }
             .foregroundStyle(palette.inkSecondary)
             .padding(.horizontal, 7.5)
@@ -434,6 +422,7 @@ package struct ComposeMarkdownToolbarView: View {
         .focusEffectDisabled()
         .fixedSize()
         .help(ComposeTableStudioL10n.string("table_studio.toolbar.help", localeCode: localeCode))
+        .accessibilityLabel(ComposeTableStudioL10n.string("table_studio.toolbar.button", localeCode: localeCode))
     }
 
     private func demoSampleButton(action: @escaping () -> Void) -> some View {

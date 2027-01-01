@@ -1,6 +1,7 @@
 import AppKit
 import EventKit
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 import UniformTypeIdentifiers
 

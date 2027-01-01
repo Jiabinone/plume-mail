@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumePrivacyKit
 import SwiftUI
 
 struct ServiceFootprintSettingsCardView: View {

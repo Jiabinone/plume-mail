@@ -1,5 +1,7 @@
 import AppKit
 import PlumeModels
+import PlumeReaderKit
+import PlumeTriageKit
 import SwiftUI
 
 /// Dedicated reading-pane workbench displayed when 2 or more messages are selected,

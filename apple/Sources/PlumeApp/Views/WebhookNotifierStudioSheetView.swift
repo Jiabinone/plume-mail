@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 /// Double-pane Atelier studio sheet (780×580) for configuring outbound webhook rules,

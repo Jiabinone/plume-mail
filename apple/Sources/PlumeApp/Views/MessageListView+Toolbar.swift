@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 // MARK: - Search & Triage Header Toolbar

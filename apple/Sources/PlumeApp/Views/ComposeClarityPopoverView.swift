@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Compact toolbar pill displaying live reading time and clarity grade, opening

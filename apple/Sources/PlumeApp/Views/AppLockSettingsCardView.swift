@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier settings card for configuring native Touch ID / biometric App Lock and privacy veil options.

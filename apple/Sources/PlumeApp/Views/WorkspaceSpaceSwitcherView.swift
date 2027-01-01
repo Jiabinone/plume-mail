@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 func workspaceSpaceAccentColor(_ hex: String) -> Color {

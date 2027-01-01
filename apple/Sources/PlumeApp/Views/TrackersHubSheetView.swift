@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumePrivacyKit
 import SwiftUI
 
 struct TrackersHubSheetView: View {

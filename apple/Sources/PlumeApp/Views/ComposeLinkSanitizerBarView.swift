@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Non-intrusive conditional bar mounted above `ComposeSlashSnippetBarView`.

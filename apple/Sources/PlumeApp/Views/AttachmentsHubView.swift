@@ -1,5 +1,7 @@
 import AppKit
 import PlumeModels
+import PlumeAttachmentsKit
+import PlumeReaderKit
 import SwiftUI
 
 private struct AttachmentFilterTaskKey: Equatable {

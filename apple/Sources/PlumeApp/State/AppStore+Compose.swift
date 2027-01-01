@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 extension AppStore {

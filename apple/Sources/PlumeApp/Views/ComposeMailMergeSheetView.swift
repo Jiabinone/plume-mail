@@ -1,6 +1,7 @@
 import AppKit
 import PlumeClient
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 import UniformTypeIdentifiers
 

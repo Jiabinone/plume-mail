@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Floating Plume Atelier pill at the bottom of the message list offering one-click

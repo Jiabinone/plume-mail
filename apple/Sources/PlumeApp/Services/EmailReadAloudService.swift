@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import PlumeModels
+import PlumeReaderKit
 
 private final class ReadAloudUtterance: AVSpeechUtterance {
     let playbackToken: UUID

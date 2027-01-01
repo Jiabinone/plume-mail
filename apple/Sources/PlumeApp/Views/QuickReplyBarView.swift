@@ -1,5 +1,7 @@
 import AppKit
 import PlumeModels
+import PlumeComposeKit
+import PlumeProductivityKit
 import SwiftUI
 
 private final class WeakQuickReplyWindowBox {

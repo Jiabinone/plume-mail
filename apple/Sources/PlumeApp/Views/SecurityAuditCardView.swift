@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import PlumeModels
+import PlumePrivacyKit
 import SwiftUI
 
 struct SecurityAuditCardView: View {

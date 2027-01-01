@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Tiered Focus Catch-Up & Batch Triage deck inside `FocusModePopoverView`.

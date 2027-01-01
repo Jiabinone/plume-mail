@@ -3,6 +3,7 @@ import CoreSpotlight
 import Foundation
 import Observation
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 import UniformTypeIdentifiers
 

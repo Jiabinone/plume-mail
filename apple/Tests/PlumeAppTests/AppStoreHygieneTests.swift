@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import PlumeModels
+import PlumeTriageKit
 import PlumeClient
 @testable import PlumeApp
 

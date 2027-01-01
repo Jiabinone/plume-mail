@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 // MARK: - Settings Card Entry for Custom Labels Manager & Health Studio

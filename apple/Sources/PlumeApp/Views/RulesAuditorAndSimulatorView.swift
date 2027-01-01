@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 // MARK: - Smart Mail Rules Conflict Auditor & Live Dry-Run Simulator

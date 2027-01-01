@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Interactive Atelier popover listing all unique thread participants grouped by

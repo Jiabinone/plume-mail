@@ -9,6 +9,22 @@ public struct AttachmentMeta: Codable, Sendable, Identifiable, Hashable {
     public var contentId: String?
     public var isInline: Bool
 
+    public init(
+        partId: String,
+        filename: String,
+        contentType: String,
+        sizeBytes: UInt64,
+        contentId: String? = nil,
+        isInline: Bool = false
+    ) {
+        self.partId = partId
+        self.filename = filename
+        self.contentType = contentType
+        self.sizeBytes = sizeBytes
+        self.contentId = contentId
+        self.isInline = isInline
+    }
+
     enum CodingKeys: String, CodingKey {
         case filename
         case partId = "part_id"

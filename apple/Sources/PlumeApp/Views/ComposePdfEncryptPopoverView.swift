@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Compact capsule chip rendered inside `ComposeAttachmentBudgetBarView` when PDF attachments

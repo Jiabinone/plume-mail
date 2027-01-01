@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Compact Atelier filter, search, participant-chip, and Markdown digest bar

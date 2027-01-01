@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier Follow-Up Radar triage bar shown at the top of `--view follow_up`.

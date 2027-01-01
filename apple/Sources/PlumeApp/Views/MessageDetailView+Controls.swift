@@ -1,5 +1,6 @@
 import Foundation
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 extension MessageDetailView {

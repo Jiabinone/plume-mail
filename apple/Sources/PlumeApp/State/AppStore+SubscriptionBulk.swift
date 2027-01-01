@@ -1,6 +1,7 @@
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeReaderKit
 
 extension AppStore {
     @discardableResult

@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Full-window frosted Atelier privacy shield presented while Plume Mail is locked or in preview mode.

@@ -1,6 +1,7 @@
 import Foundation
 import LocalAuthentication
 import PlumeModels
+import PlumeTriageKit
 
 /// Production `LocalAuthentication` adapter backed by Touch ID / Apple Watch / macOS login password.
 struct LocalAuthenticationAppLockAuthenticator: AppLockAuthenticating {

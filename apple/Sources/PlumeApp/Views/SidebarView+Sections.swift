@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumePrivacyKit
+import PlumeTriageKit
 import SwiftUI
 
 extension SidebarView {

@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import PlumeClient
 import PlumeModels
+import PlumeAttachmentsKit
 
 @MainActor
 @Observable

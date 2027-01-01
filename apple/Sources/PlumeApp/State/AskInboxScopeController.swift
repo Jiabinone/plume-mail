@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PlumeModels
+import PlumeProductivityKit
 
 @MainActor
 @Observable

@@ -1,5 +1,6 @@
 import Foundation
 import PlumeModels
+import PlumeProductivityKit
 
 /// Delegate that unconditionally rejects HTTP redirects to prevent SSRF bypasses
 /// (e.g. an allowed HTTPS endpoint returning `302 Location: http://169.254.169.254/`).

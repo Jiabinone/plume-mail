@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumePrivacyKit
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier Sent Reply-Tracking Radar bar shown at the top of `--view sent`.

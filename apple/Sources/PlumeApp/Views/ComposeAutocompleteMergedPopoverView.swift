@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumeComposeKit
+import PlumeProductivityKit
 import SwiftUI
 
 enum ComposeAutocompleteMergedLayout: Sendable {

@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Compact, zero-intrusion recipient timezone & polite-send radar mounted under the compose identity banner.

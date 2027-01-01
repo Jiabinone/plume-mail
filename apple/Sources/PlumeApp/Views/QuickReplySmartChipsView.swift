@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 /// Compact single-row horizontal strip of zero-latency Smart Reply Chips

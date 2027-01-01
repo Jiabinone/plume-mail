@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumePrivacyKit
 import SwiftUI
 
 /// Inline Atelier diagnostic card rendered at the top of `MessageDetailView`

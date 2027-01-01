@@ -1,6 +1,7 @@
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeTriageKit
 
 extension AppStore {
     func loadScreenerPending(limit: Int = 50) async {

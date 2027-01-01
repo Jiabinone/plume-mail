@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeComposeKit
 
 private func makeTempDir(prefix: String) throws -> URL {
     let url = FileManager.default.temporaryDirectory

@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeAttachmentsKit
 import SwiftUI
 
 /// Compact Atelier snippet card displaying a highlighted full-text search match inside an attachment row or detail view.

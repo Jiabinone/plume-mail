@@ -9,6 +9,24 @@ public struct TempAlias: Codable, Sendable, Identifiable, Hashable {
     public var createdAtTs: Int64
     public var messageCount: UInt64
 
+    public init(
+        id: String,
+        address: String,
+        domain: String,
+        note: String? = nil,
+        expiresAtTs: Int64,
+        createdAtTs: Int64,
+        messageCount: UInt64 = 0
+    ) {
+        self.id = id
+        self.address = address
+        self.domain = domain
+        self.note = note
+        self.expiresAtTs = expiresAtTs
+        self.createdAtTs = createdAtTs
+        self.messageCount = messageCount
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, address, domain, note
         case expiresAtTs = "expires_at_ts"
@@ -26,6 +44,26 @@ public struct TempMessage: Codable, Sendable, Identifiable, Hashable {
     public var htmlBody: String?
     public var otpCode: String?
     public var receivedAtTs: Int64
+
+    public init(
+        id: String,
+        aliasId: String,
+        fromAddr: String,
+        subject: String,
+        textBody: String,
+        htmlBody: String? = nil,
+        otpCode: String? = nil,
+        receivedAtTs: Int64
+    ) {
+        self.id = id
+        self.aliasId = aliasId
+        self.fromAddr = fromAddr
+        self.subject = subject
+        self.textBody = textBody
+        self.htmlBody = htmlBody
+        self.otpCode = otpCode
+        self.receivedAtTs = receivedAtTs
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, subject

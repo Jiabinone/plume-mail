@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier SLA & Triage Bar shown at the top of `--view needs_reply`.

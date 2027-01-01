@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Compact segmented `Manage | Feed` switcher rendered in Subscription Hub's header.

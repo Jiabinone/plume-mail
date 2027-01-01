@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 private let skippedRowsDisplayCap = 100

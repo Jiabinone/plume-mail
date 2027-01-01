@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Collapsible Plume Atelier card displaying locally-computed related conversations

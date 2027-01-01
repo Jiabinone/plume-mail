@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PlumeModels
+import PlumeReaderKit
 import UniformTypeIdentifiers
 import WebKit
 

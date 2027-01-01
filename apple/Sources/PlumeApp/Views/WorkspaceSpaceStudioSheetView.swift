@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 import UniformTypeIdentifiers
 

@@ -1,6 +1,7 @@
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Session-scoped state tracker for compose PDF password encryption & anti-leak guard.

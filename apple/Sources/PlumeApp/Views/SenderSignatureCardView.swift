@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 /// Compact inline business card rendered inside `SenderDossierPopover`

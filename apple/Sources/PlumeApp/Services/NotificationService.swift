@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import PlumeModels
+import PlumeTriageKit
 import UserNotifications
 
 enum NotificationTestResult: Sendable, Equatable {

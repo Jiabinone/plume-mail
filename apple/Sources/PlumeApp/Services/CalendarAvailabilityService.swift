@@ -3,6 +3,7 @@ import EventKit
 import Foundation
 import Observation
 import PlumeModels
+import PlumeComposeKit
 
 enum CalendarAvailabilityStatus: Equatable, Sendable {
     case loading

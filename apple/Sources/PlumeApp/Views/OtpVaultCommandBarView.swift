@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier OTP Vault Live Command Bar shown at the top of `--view otp`.

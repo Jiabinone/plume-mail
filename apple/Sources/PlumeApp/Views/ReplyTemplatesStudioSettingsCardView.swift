@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Compact Atelier settings card inside Settings → General summarizing reply templates,

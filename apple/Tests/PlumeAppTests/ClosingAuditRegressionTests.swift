@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import Testing
 import PlumeModels
+import PlumeProductivityKit
+import PlumeReaderKit
 @testable import PlumeApp
 
 private actor ControlledSpotlightBackend: SpotlightIndexBackend {

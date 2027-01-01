@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Distraction-free, keyboard-first Inbox Zero Speed-Triage Deck (`⇧⌘I`).

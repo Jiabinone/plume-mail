@@ -1,5 +1,6 @@
 import Foundation
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 extension AppStore {

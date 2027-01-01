@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Native 820×580 dual-pane Atelier studio for compiling emails into an

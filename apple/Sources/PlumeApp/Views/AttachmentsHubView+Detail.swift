@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeAttachmentsKit
 import QuickLookUI
 import SwiftUI
 

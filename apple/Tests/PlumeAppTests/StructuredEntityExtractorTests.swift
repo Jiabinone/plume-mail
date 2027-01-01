@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumePrivacyKit
 
 @Test func extractsEnglishStripeReceiptBillFromDemoFormat() {
     let entities = StructuredEntityExtractor.extract(

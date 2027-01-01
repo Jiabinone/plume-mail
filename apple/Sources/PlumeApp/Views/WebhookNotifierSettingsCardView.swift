@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 /// Compact Atelier settings card inside Settings → General summarizing outbound

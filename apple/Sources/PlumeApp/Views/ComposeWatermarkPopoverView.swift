@@ -1,5 +1,6 @@
 import CoreGraphics
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Observable in-memory 2-page PDF fixture used when `PLUME_DEMO_ATTACHMENTS=budget` is active

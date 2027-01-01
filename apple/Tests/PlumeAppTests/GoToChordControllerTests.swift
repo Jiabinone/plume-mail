@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import PlumeModels
+import PlumeTriageKit
 @testable import PlumeApp
 
 @Suite("GoToChordController Tests")

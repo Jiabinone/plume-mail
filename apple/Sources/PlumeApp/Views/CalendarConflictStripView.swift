@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 /// Compact Atelier conflict radar, mini day-timeline bar, and one-click reschedule strip

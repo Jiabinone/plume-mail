@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Atelier Drafts Readiness & Stale Triage bar shown at the top of `--view drafts`.

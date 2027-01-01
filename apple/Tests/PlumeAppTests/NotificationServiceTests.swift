@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import UserNotifications
 import PlumeModels
+import PlumeTriageKit
 @testable import PlumeApp
 
 private enum MockNotificationError: LocalizedError {

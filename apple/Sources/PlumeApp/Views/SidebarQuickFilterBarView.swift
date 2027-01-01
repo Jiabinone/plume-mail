@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Compact Atelier quick filter bar pinned at the top of the sidebar scroll content.

@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 struct SubscriptionHubListView: View {

@@ -1,6 +1,7 @@
 import EventKit
 import Foundation
 import PlumeModels
+import PlumeProductivityKit
 
 enum RemindersExportResult: Equatable, Sendable {
     case exported(count: Int)

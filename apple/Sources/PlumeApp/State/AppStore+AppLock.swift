@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import PlumeModels
+import PlumeTriageKit
 
 @MainActor
 @Observable

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeComposeKit
 
 // MARK: - Test Fixtures
 

@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Compact inline Atelier player bar for navigating and controlling email Read-Aloud synthesis.

@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PlumeClient
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 @MainActor

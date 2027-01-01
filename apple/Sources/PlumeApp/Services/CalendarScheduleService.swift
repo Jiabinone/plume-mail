@@ -1,6 +1,7 @@
 import EventKit
 import Foundation
 import PlumeModels
+import PlumeProductivityKit
 
 /// Outcome of loading same-day events from Apple Calendar (or `--demo` fixtures).
 enum CalendarScheduleLoadResult: Equatable, Sendable {

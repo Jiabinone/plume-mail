@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 struct SubscriptionHubSearchAndSortToolbar: View {

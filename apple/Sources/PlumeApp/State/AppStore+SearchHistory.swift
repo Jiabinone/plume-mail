@@ -1,6 +1,7 @@
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Isolated session state for recent search history.

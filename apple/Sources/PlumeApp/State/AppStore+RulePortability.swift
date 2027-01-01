@@ -1,5 +1,6 @@
 import Foundation
 import PlumeModels
+import PlumeTriageKit
 
 @MainActor
 extension AppStore {

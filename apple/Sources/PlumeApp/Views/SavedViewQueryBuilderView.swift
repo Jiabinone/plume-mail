@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Visual Search 2.0 builder controls: Starter Presets strip, Quick Toggle chips,

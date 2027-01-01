@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 /// Compact Atelier settings card inside Settings → General summarizing the active

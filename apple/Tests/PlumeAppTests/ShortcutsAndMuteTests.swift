@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeTriageKit
 
 @Test func messageSummaryDecodesMutedAndDefaultsMissingToFalse() throws {
     let mutedJson = """

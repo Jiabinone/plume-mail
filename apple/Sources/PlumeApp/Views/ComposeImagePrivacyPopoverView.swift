@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeComposeKit
 import SwiftUI
 
 /// Observable in-memory photo fixture used when `PLUME_DEMO_ATTACHMENTS=budget` is active

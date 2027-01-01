@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumeAttachmentsKit
+import PlumeReaderKit
 import SwiftUI
 
 /// Atelier settings card inside Connection Settings providing one-click access

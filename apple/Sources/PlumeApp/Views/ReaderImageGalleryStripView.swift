@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 
 /// Loaded raster image payload with decoded `NSImage`, pixel dimensions, and raw bytes for export/clipboard.

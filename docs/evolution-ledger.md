@@ -239,6 +239,19 @@
         "--view sent --open-quick-reply",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "snoozed-queue-fit-01",
+      "slug": "snoozed-queue-fit",
+      "title": "稍后处理列表完整显示时间筛选和操作",
+      "commit_sha": "4c75a099d2248c942b251897e678309ae9ad3f64",
+      "gate": "swift-targeted(1)",
+      "duration": "607.3s",
+      "touches_ui": true,
+      "summary": "时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。",
+      "ui_qa_views": [
+        "--view snoozed"
+      ]
     }
   ],
   "blacklist": [],
@@ -287,7 +300,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "compose-recipient-disclosure-01",
@@ -315,6 +328,19 @@
         "--view sent",
         "--view sent --open-quick-reply",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "snoozed-queue-fit-01",
+      "slug": "snoozed-queue-fit",
+      "title": "稍后处理列表完整显示时间筛选和操作",
+      "commit_sha": "4c75a099d2248c942b251897e678309ae9ad3f64",
+      "gate": "swift-targeted(1)",
+      "duration": "607.3s",
+      "touches_ui": true,
+      "summary": "时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。",
+      "ui_qa_views": [
+        "--view snoozed"
       ]
     }
   ],
@@ -346,6 +372,19 @@
         "--view sent --open-quick-reply",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "snoozed-queue-fit-01",
+      "slug": "snoozed-queue-fit",
+      "title": "稍后处理列表完整显示时间筛选和操作",
+      "commit_sha": "4c75a099d2248c942b251897e678309ae9ad3f64",
+      "gate": "swift-targeted(1)",
+      "duration": "607.3s",
+      "touches_ui": true,
+      "summary": "时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。",
+      "ui_qa_views": [
+        "--view snoozed"
+      ]
     }
   ]
 }
@@ -356,7 +395,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`5`
-- **已交付项数**：`17`
+- **已交付项数**：`18`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -381,6 +420,7 @@ LEDGER_STATE_END -->
 | 15 | `palette-shortcut-parity-01` | 让命令面板的快捷键与用户配置一致 | `34cac4b5` | swift-targeted(1) | 771.2s | 面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。 |
 | 16 | `compose-recipient-disclosure-01` | 按需展开抄送和密送，留出写信空间 | `2191b76b` | swift-targeted(1) | 772.2s | 抄送和密送可分别展开，含地址时自动显示，切换草稿会刷新展开状态。4 项定向测试通过。 |
 | 17 | `quick-reply-target-01` | 快捷回复始终显示真实的回复对象 | `13462b83` | swift-targeted(1) | 734.0s | 按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。 |
+| 18 | `snoozed-queue-fit-01` | 稍后处理列表完整显示时间筛选和操作 | `4c75a099` | swift-targeted(1) | 607.3s | 时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

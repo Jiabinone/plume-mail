@@ -855,6 +855,19 @@
       "ui_qa_views": [
         "--open-settings connection"
       ]
+    },
+    {
+      "id": "otp-live-groups-01",
+      "slug": "otp-live-groups",
+      "title": "验证码跨过时间分界后列表和计数同步更新",
+      "commit_sha": "a8063d4b4994185ee299583002cfd357c292de8b",
+      "gate": "swift-targeted(1)",
+      "duration": "791.6s",
+      "touches_ui": true,
+      "summary": "验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
+      ]
     }
   ],
   "blacklist": [],
@@ -1031,9 +1044,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "otp-live-groups-01",
+      "slug": "otp-live-groups",
+      "title": "验证码跨过时间分界后列表和计数同步更新",
+      "commit_sha": "a8063d4b4994185ee299583002cfd357c292de8b",
+      "gate": "swift-targeted(1)",
+      "duration": "791.6s",
+      "touches_ui": true,
+      "summary": "验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "otp-live-groups-01",
+      "slug": "otp-live-groups",
+      "title": "验证码跨过时间分界后列表和计数同步更新",
+      "commit_sha": "a8063d4b4994185ee299583002cfd357c292de8b",
+      "gate": "swift-targeted(1)",
+      "duration": "791.6s",
+      "touches_ui": true,
+      "summary": "验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -1042,7 +1083,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`21`
-- **已交付项数**：`63`
+- **已交付项数**：`64`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1113,6 +1154,7 @@ LEDGER_STATE_END -->
 | 61 | `attachment-empty-recovery-01` | 附件中心的空结果可以直接恢复 | `ca445428` | swift-targeted(1) | 1083.4s | 附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。 |
 | 62 | `temp-alias-selection-01` | 临时邮箱只显示筛选范围内的地址和验证码 | `26a52c6d` | swift-targeted(1) | 1083.3s | 筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。 |
 | 63 | `sync-action-context-01` | 重试和丢弃操作可核对具体账号与邮件 | `92f0915c` | swift-targeted(1) | 547.1s | 账号同步和单项重试、丢弃的读屏名称带有账号和操作目标。长主题和账号补全悬停信息，去掉无主题时的内部编号，保持按钮可用条件。8 项测试通过。 |
+| 64 | `otp-live-groups-01` | 验证码跨过时间分界后列表和计数同步更新 | `a8063d4b` | swift-targeted(1) | 791.6s | 验证码列表统一 15 秒时间，分组、快捷码、行标记与可见导航同步。修复跨界时多选仅剩一封可能在空详情下保留可删除目标的问题，单选及仍然有效的多选均保留。31 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

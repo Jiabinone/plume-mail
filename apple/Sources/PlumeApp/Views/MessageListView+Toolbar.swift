@@ -155,7 +155,7 @@ extension MessageListView {
                     filterTools
                     Spacer(minLength: 0)
                     let count = visibleItemCount
-                    let fullCount = store.lf("list.item_count", Int64(count))
+                    let fullCount = count == 1 ? store.l("list.one_item") : store.lf("list.item_count", Int64(count))
                     ViewThatFits(in: .horizontal) {
                         Text(fullCount).fixedSize()
                         Text(String(count)).monospacedDigit().fixedSize()

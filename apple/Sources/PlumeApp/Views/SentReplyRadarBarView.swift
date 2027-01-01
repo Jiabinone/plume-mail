@@ -312,16 +312,16 @@ struct SentReplyRadarBarView: View {
 
     private func emptySelectionRow(compactSort: Bool) -> some View {
         HStack(spacing: 6) {
-            PlumeKeycapBadge(
-                text: SentReplyRadarL10n.string("sent.radar.shortcut.nav_badge", localeCode: localeCode)
-            )
-            .help(SentReplyRadarL10n.string("sent.radar.shortcut.nav_help", localeCode: localeCode))
-
-            Text(SentReplyRadarL10n.string("sent.radar.select_hint", localeCode: localeCode))
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if summary.count(for: filter) > 0 {
+                ViewThatFits(in: .horizontal) {
+                    Text(SentReplyRadarL10n.string("sent.radar.select_hint", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize()
+                    PlumeKeycapBadge(text: SentReplyRadarL10n.string("sent.radar.shortcut.nav_badge", localeCode: localeCode))
+                }
+                .help(SentReplyRadarL10n.string("sent.radar.shortcut.nav_help", localeCode: localeCode))
+            }
 
             Spacer(minLength: 4)
 

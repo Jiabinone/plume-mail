@@ -182,13 +182,12 @@ struct SnoozedQueueBarView: View {
                     countdownText: countdownText
                 )
             }
-        } else {
+        } else if counts.count(for: filter) > 0 {
             HStack(spacing: 6) {
                 Text(SnoozedQueueL10n.string("snoozed.queue.select_hint", localeCode: localeCode))
                     .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 4)
 

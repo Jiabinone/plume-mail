@@ -190,17 +190,16 @@ struct FollowUpRadarBarView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        } else {
+        } else if summary.count(for: filter) > 0 {
             HStack(spacing: 6) {
-                PlumeKeycapBadge(
-                    text: FollowUpRadarL10n.string("followup.radar.shortcut.nav_badge", localeCode: localeCode)
-                )
+                ViewThatFits(in: .horizontal) {
+                    Text(FollowUpRadarL10n.string("followup.radar.select_hint", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize()
+                    PlumeKeycapBadge(text: FollowUpRadarL10n.string("followup.radar.shortcut.nav_badge", localeCode: localeCode))
+                }
                 .help(FollowUpRadarL10n.string("followup.radar.shortcut.nav_help", localeCode: localeCode))
-                Text(FollowUpRadarL10n.string("followup.radar.select_hint", localeCode: localeCode))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
                 Spacer(minLength: 4)
                 sortToggleButton(compact: false)
             }

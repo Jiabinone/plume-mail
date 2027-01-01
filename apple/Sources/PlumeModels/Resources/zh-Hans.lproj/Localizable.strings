@@ -232,6 +232,7 @@
 "search.scope.local" = "本地";
 "search.scope.remote" = "云端";
 "list.item_count" = "%lld 封邮件";
+"list.one_item" = "1 封邮件";
 "list.empty.title" = "全部处理完毕";
 "list.empty.description" = "当前视图暂无待处理邮件。";
 "list.search_empty.title" = "未找到匹配邮件";

@@ -232,6 +232,7 @@
 "search.scope.local" = "Local";
 "search.scope.remote" = "Remote";
 "list.item_count" = "%lld items";
+"list.one_item" = "1 item";
 "list.empty.title" = "All Caught Up";
 "list.empty.description" = "Nothing waiting in this view.";
 "list.search_empty.title" = "No Matching Emails";

@@ -438,6 +438,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "reader-web-loading-01",
+      "slug": "reader-web-loading",
+      "title": "首封邮件加载时显示阅读进度",
+      "commit_sha": "9b5063aaa636a108fa41860d5282e1e5b20deaef",
+      "gate": "swift-targeted(1)",
+      "duration": "800.1s",
+      "touches_ui": true,
+      "summary": "首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -526,7 +539,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "otp-row-freshness-01",
@@ -553,6 +566,19 @@
       "summary": "附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。",
       "ui_qa_views": [
         "--view attachments"
+      ]
+    },
+    {
+      "id": "reader-web-loading-01",
+      "slug": "reader-web-loading",
+      "title": "首封邮件加载时显示阅读进度",
+      "commit_sha": "9b5063aaa636a108fa41860d5282e1e5b20deaef",
+      "gate": "swift-targeted(1)",
+      "duration": "800.1s",
+      "touches_ui": true,
+      "summary": "首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
       ]
     }
   ],
@@ -583,6 +609,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "reader-web-loading-01",
+      "slug": "reader-web-loading",
+      "title": "首封邮件加载时显示阅读进度",
+      "commit_sha": "9b5063aaa636a108fa41860d5282e1e5b20deaef",
+      "gate": "swift-targeted(1)",
+      "duration": "800.1s",
+      "touches_ui": true,
+      "summary": "首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -593,7 +632,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`10`
-- **已交付项数**：`32`
+- **已交付项数**：`33`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -633,6 +672,7 @@ LEDGER_STATE_END -->
 | 30 | `privacy-audit-groups-01` | 隐私体检把同一邮件的风险集中呈现 | `fefec277` | swift-targeted(1) | 469.0s | 同一邮件、发件人和处置目标的风险归在一起，保留每条证据和原有操作，区分邮件数与风险项数，6 项定向检查通过。 |
 | 31 | `otp-row-freshness-01` | 验证码列表明确区分新旧邮件 | `97780069` | swift-targeted(1) | 601.1s | 沿用时间分类给验证码胶囊标注新到、近期和较早，旧邮件弱化显示并保留复制动作和辅助说明。4 项定向测试通过。 |
 | 32 | `attachment-list-metadata-01` | 让附件列表中的来源和文件日期更易辨认 | `b5ba585c` | swift-targeted(1) | 642.1s | 附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。 |
+| 33 | `reader-web-loading-01` | 首封邮件加载时显示阅读进度 | `9b5063aa` | swift-targeted(1) | 800.1s | 首封 HTML 邮件加载 250 毫秒后显示原生进度，保留减少动态效果和读屏说明，结束后清理，9 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -6,7 +6,7 @@ import SwiftUI
 
 package struct SubscriptionHubDetailView: View {
     @Bindable package var store: AppStore
-    private let searchQuery: String
+    private let scope: SubscriptionHubScope
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDigestExpanded: Bool = true
@@ -28,29 +28,42 @@ package struct SubscriptionHubDetailView: View {
     }
 
 
-    private var showsSelectionPrompt: Bool {
-        let hasVisibleSubscriptions = !SubscriptionHubFilterEngine.filterAndSort(
+    private var visibleSubscriptions: [SubscriptionSenderSummary] {
+        SubscriptionHubFilterEngine.filterAndSort(
             store.subscriptions,
             filter: store.subscriptionFilter,
-            query: searchQuery,
-            sort: .recent
-        ).isEmpty
+            query: scope.searchQuery,
+            sort: scope.sort
+        )
+    }
+
+    private var showsSelectionPrompt: Bool {
         return SubscriptionEmptyPresentation(
             hasSubscriptions: !store.subscriptions.isEmpty,
-            hasVisibleSubscriptions: hasVisibleSubscriptions,
+            hasVisibleSubscriptions: !visibleSubscriptions.isEmpty,
             isLoading: store.isLoadingSubscriptions,
-            query: searchQuery
+            query: scope.searchQuery
         ).showsSelectionPrompt
     }
 
-    package init(store: AppStore, searchQuery: String) {
+    package init(store: AppStore, scope: SubscriptionHubScope) {
         self.store = store
-        self.searchQuery = searchQuery
+        self.scope = scope
     }
+
     package var body: some View {
         Group {
             if feedController.mode == .feed {
                 SubscriptionFeedView(store: store, controller: feedController)
+            } else if scope.isSelecting {
+                SubscriptionBulkReviewView(
+                    review: SubscriptionBulkReview(
+                        senders: store.subscriptions,
+                        visibleSenders: visibleSubscriptions,
+                        selectedAddresses: scope.selectedAddresses
+                    ),
+                    localeCode: store.effectiveLocaleCode
+                )
             } else if selectedSender != nil || shouldShowDigestCard {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space4) {

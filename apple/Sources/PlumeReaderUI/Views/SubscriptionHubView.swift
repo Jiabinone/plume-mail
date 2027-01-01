@@ -10,10 +10,7 @@ package struct SubscriptionHubListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @Binding private var searchQuery: String
-    @State private var sortOption: SubscriptionSortOption = .recent
-    @State private var isMultiSelectMode: Bool = false
-    @State private var selectedBulkSenders: Set<String> = []
+    @Binding private var scope: SubscriptionHubScope
     @State private var showBulkUnsubscribeConfirm: Bool = false
     @State private var showDigestIssue: Bool = false
     @State private var senderToReveal: String?
@@ -30,8 +27,8 @@ package struct SubscriptionHubListView: View {
         SubscriptionHubFilterEngine.filterAndSort(
             store.subscriptions,
             filter: store.subscriptionFilter,
-            query: searchQuery,
-            sort: sortOption
+            query: scope.searchQuery,
+            sort: scope.sort
         )
     }
 
@@ -40,7 +37,7 @@ package struct SubscriptionHubListView: View {
             hasSubscriptions: !store.subscriptions.isEmpty,
             hasVisibleSubscriptions: !filteredSubscriptions.isEmpty,
             isLoading: store.isLoadingSubscriptions,
-            query: searchQuery
+            query: scope.searchQuery
         )
     }
 
@@ -48,27 +45,25 @@ package struct SubscriptionHubListView: View {
         SubscriptionHubFilterEngine.inactiveSelectableAddresses(in: filteredSubscriptions)
     }
 
-    private var bulkStats: SubscriptionBulkSelectionStats {
-        SubscriptionHubFilterEngine.selectionStats(
-            for: store.subscriptions,
-            selectedAddresses: selectedBulkSenders
+    private var bulkReview: SubscriptionBulkReview {
+        SubscriptionBulkReview(
+            senders: store.subscriptions,
+            visibleSenders: filteredSubscriptions,
+            selectedAddresses: scope.selectedAddresses
         )
     }
 
-    private var selectedBulkSenderModels: [SubscriptionSenderSummary] {
-        store.subscriptions.filter { selectedBulkSenders.contains($0.senderAddr) }
-    }
-
-
-    package init(
-        store: AppStore,
-        searchQuery: Binding<String>
-    ) {
+    package init(store: AppStore, scope: Binding<SubscriptionHubScope>) {
         self.store = store
-        self._searchQuery = searchQuery
+        self._scope = scope
     }
+
     package var body: some View {
         let presentation = emptyPresentation
+        let bulkStats = SubscriptionHubFilterEngine.selectionStats(
+            for: store.subscriptions,
+            selectedAddresses: scope.selectedAddresses
+        )
         VStack(spacing: 0) {
             hubHeader
 
@@ -105,16 +100,16 @@ package struct SubscriptionHubListView: View {
                         localeCode: store.effectiveLocaleCode
                     ),
                     action: {
-                        recovery.apply(query: $searchQuery, filter: $store.subscriptionFilter)
+                        recovery.apply(query: $scope.searchQuery, filter: $store.subscriptionFilter)
                     }
                 )
                 .disabled(isBulkProcessing)
-            } else if isMultiSelectMode {
+            } else if scope.isSelecting {
                 List {
                     ForEach(filteredSubscriptions) { sender in
                         let row = SubscriptionSenderRowView(
                             sender: sender,
-                            selection: .bulk(isChecked: selectedBulkSenders.contains(sender.senderAddr)),
+                            selection: .bulk(isChecked: scope.selectedAddresses.contains(sender.senderAddr)),
                             store: store
                         )
                         Button {
@@ -128,9 +123,9 @@ package struct SubscriptionHubListView: View {
                             Toggle(
                                 row.accessibilityLabel,
                                 isOn: Binding(
-                                    get: { selectedBulkSenders.contains(sender.senderAddr) },
+                                    get: { scope.selectedAddresses.contains(sender.senderAddr) },
                                     set: { isChecked in
-                                        if isChecked != selectedBulkSenders.contains(sender.senderAddr) {
+                                        if isChecked != scope.selectedAddresses.contains(sender.senderAddr) {
                                             toggleBulkSelection(sender.senderAddr)
                                         }
                                     }
@@ -150,7 +145,7 @@ package struct SubscriptionHubListView: View {
                 singleSelectionList
             }
 
-            if feedController.mode == .manage && isMultiSelectMode {
+            if feedController.mode == .manage && scope.isSelecting {
                 SubscriptionBulkActionBar(
                     stats: bulkStats,
                     inactiveSelectableCount: inactiveSelectableInFiltered.count,
@@ -158,21 +153,20 @@ package struct SubscriptionHubListView: View {
                     localeCode: store.effectiveLocaleCode,
                     onSelectInactive: {
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            selectedBulkSenders.formUnion(inactiveSelectableInFiltered)
+                            scope.selectedAddresses.formUnion(inactiveSelectableInFiltered)
                         }
                     },
                     onClearSelection: {
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            selectedBulkSenders.removeAll()
+                            scope.selectedAddresses.removeAll()
                         }
                     },
                     onBatchArchive: {
-                        let addrs = Array(selectedBulkSenders)
+                        guard let session = scope.bulkSession else { return }
+                        let addresses = bulkReview.selectedSenders.map(\.senderAddr)
                         Task {
-                            let result = await store.batchArchiveSubscriptionSenders(addrs)
-                            if result.failedCount == 0 && result.processedCount > 0 {
-                                selectedBulkSenders.removeAll()
-                            }
+                            let result = await store.batchArchiveSubscriptionSenders(addresses)
+                            scope.completeBulkAction(result, session: session)
                         }
                     },
                     onRequestBatchUnsubscribe: {
@@ -199,15 +193,14 @@ package struct SubscriptionHubListView: View {
                 ),
                 role: .destructive
             ) {
-                let targets = selectedBulkSenderModels
+                guard let session = scope.bulkSession else { return }
+                let targets = bulkReview.selectedSenders
                 Task {
                     let result = await store.batchUnsubscribeSubscriptionSenders(
                         targets,
                         archiveExisting: true
                     )
-                    if result.failedCount == 0 && result.processedCount > 0 {
-                        selectedBulkSenders.removeAll()
-                    }
+                    scope.completeBulkAction(result, session: session)
                 }
             }
             Button(
@@ -244,9 +237,13 @@ package struct SubscriptionHubListView: View {
                 senderToReveal = nil
             }
         }
-        .onChange(of: store.subscriptions) { _, updated in
-            let validAddrs = Set(updated.map(\.senderAddr))
-            selectedBulkSenders.formIntersection(validAddrs)
+        .onChange(of: store.subscriptions, initial: true) { _, updated in
+            scope.retainSelection(in: updated)
+        }
+        .onChange(of: feedController.mode, initial: true) { _, mode in
+            if mode == .feed {
+                endBulkSelection()
+            }
         }
     }
 
@@ -256,10 +253,10 @@ package struct SubscriptionHubListView: View {
             visibleAddresses: filteredSubscriptions.map(\.senderAddr),
             selectedAddress: store.selectedSubscriptionSender,
             filter: store.subscriptionFilter,
-            query: searchQuery,
-            sort: sortOption,
+            query: scope.searchQuery,
+            sort: scope.sort,
             mode: feedController.mode,
-            isMultiSelectMode: isMultiSelectMode,
+            isMultiSelectMode: scope.isSelecting,
             isWaitingForSenders: store.isLoadingSubscriptions && store.subscriptions.isEmpty
         )
     }
@@ -298,13 +295,18 @@ package struct SubscriptionHubListView: View {
 
     private func toggleBulkSelection(_ senderAddr: String) {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-            if selectedBulkSenders.contains(senderAddr) {
-                selectedBulkSenders.remove(senderAddr)
+            if scope.selectedAddresses.contains(senderAddr) {
+                scope.selectedAddresses.remove(senderAddr)
             } else {
-                selectedBulkSenders.insert(senderAddr)
+                scope.selectedAddresses.insert(senderAddr)
             }
             store.selectedSubscriptionSender = senderAddr
         }
+    }
+
+    private func endBulkSelection() {
+        scope.endBulkSelection()
+        showBulkUnsubscribeConfirm = false
     }
 
     private var hubHeader: some View {
@@ -331,12 +333,7 @@ package struct SubscriptionHubListView: View {
             SubscriptionHubModeSwitcher(
                 store: store,
                 controller: feedController,
-                onWillEnterFeed: {
-                    if isMultiSelectMode {
-                        isMultiSelectMode = false
-                        selectedBulkSenders.removeAll()
-                    }
-                }
+                onWillEnterFeed: endBulkSelection
             )
 
             if feedController.mode == .manage {
@@ -349,17 +346,14 @@ package struct SubscriptionHubListView: View {
                 }
 
                 SubscriptionHubSearchAndSortToolbar(
-                    searchQuery: $searchQuery,
-                    sortOption: $sortOption,
-                    isMultiSelectMode: $isMultiSelectMode,
+                    searchQuery: $scope.searchQuery,
+                    sortOption: $scope.sort,
+                    isMultiSelectMode: .constant(scope.isSelecting),
                     localeCode: store.effectiveLocaleCode,
-                    isDisabled: store.subscriptions.isEmpty || isBulkProcessing,
+                    isDisabled: isBulkProcessing || (store.subscriptions.isEmpty && !scope.isSelecting),
                     onToggleMultiSelect: {
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            isMultiSelectMode.toggle()
-                            if !isMultiSelectMode {
-                                selectedBulkSenders.removeAll()
-                            }
+                            scope.toggleBulkSelection()
                         }
                     }
                 )

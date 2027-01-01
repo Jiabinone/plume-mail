@@ -18,7 +18,7 @@ struct MainSplitView: View {
     @State private var snoozeController = SmartSnoozeController.shared
     @State var goToChordController = GoToChordController()
     @State private var tempMailFilterScope = TempMailFilterScope()
-    @State private var subscriptionSearchQuery = ""
+    @State private var subscriptionHubScope = SubscriptionHubScope()
     @State private var showTriageSprintSheet: Bool = false
 
     var body: some View {
@@ -71,6 +71,7 @@ struct MainSplitView: View {
             installKeyboardMonitorIfNeeded()
         }
         .onDisappear {
+            subscriptionHubScope = SubscriptionHubScope()
             goToChordController.cancel()
             removeKeyboardMonitor()
         }
@@ -102,6 +103,9 @@ struct MainSplitView: View {
             .onChange(of: store.selection) { _, selection in
                 if selection != .smart(.tempMail) {
                     tempMailFilterScope = TempMailFilterScope()
+                }
+                if selection != .smart(.subscriptions) {
+                    subscriptionHubScope = SubscriptionHubScope()
                 }
             }
             .toolbar {
@@ -153,8 +157,7 @@ struct MainSplitView: View {
         if case .smart(.tempMail) = store.selection {
             TempMailAliasListView(store: store)
         } else if case .smart(.subscriptions) = store.selection {
-            SubscriptionHubListView(store: store, searchQuery: $subscriptionSearchQuery)
-                .onDisappear { subscriptionSearchQuery = "" }
+            SubscriptionHubListView(store: store, scope: $subscriptionHubScope)
         } else if case .smart(.attachments) = store.selection {
             AttachmentsHubListView(store: store)
         } else {
@@ -165,7 +168,7 @@ struct MainSplitView: View {
     @ViewBuilder
     private var splitDetailColumn: some View {
         if case .smart(.subscriptions) = store.selection {
-            SubscriptionHubDetailView(store: store, searchQuery: subscriptionSearchQuery)
+            SubscriptionHubDetailView(store: store, scope: subscriptionHubScope)
         } else if case .smart(.attachments) = store.selection {
             AttachmentsHubDetailView(store: store)
         } else {

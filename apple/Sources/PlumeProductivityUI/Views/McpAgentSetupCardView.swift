@@ -9,14 +9,11 @@ package struct McpAgentSetupCardView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var selectedTarget: McpClientTarget = .claudeDesktop
-    @State private var allowTriage: Bool = false
-    @State private var allowSend: Bool = false
+    @State private var disclosure = McpConfigDisclosure()
     @State private var copiedFeedback: Bool = false
     @State private var copiedResetTask: Task<Void, Never>? = nil
 
     private var localeCode: String { store.effectiveLocaleCode }
-
 
     package init(
         store: AppStore
@@ -54,10 +51,10 @@ package struct McpAgentSetupCardView: View {
 
     private var generatedConfigJSON: String {
         McpConfigBuilder.buildJSON(
-            target: selectedTarget,
+            target: disclosure.selectedTarget,
             executablePath: McpConfigBuilder.resolveExecutablePath(),
             connection: connectionTarget,
-            profile: McpPermissionProfile(allowTriage: allowTriage, allowSend: allowSend)
+            profile: disclosure.profile
         )
     }
 
@@ -81,7 +78,7 @@ package struct McpAgentSetupCardView: View {
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                 SettingsControlRow(label: t("mcp.client.label")) {
-                    Picker("", selection: $selectedTarget) {
+                    Picker("", selection: $disclosure.selectedTarget) {
                         ForEach(McpClientTarget.allCases) { target in
                             Text(target.localizedTitle(localeCode: localeCode)).tag(target)
                         }
@@ -112,15 +109,22 @@ package struct McpAgentSetupCardView: View {
 
                     SettingsToggleRow(
                         label: t("mcp.tier.triage.label"),
-                        isOn: $allowTriage
+                        isOn: $disclosure.profile.allowTriage
                     )
 
                     SettingsRowDivider()
 
                     SettingsToggleRow(
                         label: t("mcp.tier.send.label"),
-                        isOn: $allowSend
+                        isOn: $disclosure.profile.allowSend
                     )
+
+                    if let warningKey = disclosure.writeWarningKey {
+                        Label(t(warningKey), systemImage: "exclamationmark.triangle.fill")
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.accentWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 SettingsRowDivider()
@@ -154,56 +158,68 @@ package struct McpAgentSetupCardView: View {
 
                         Spacer(minLength: PlumeMetrics.space2)
 
-                        Button {
-                            copyConfigToPasteboard()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .contentTransition(.symbolEffect(.replace))
-                                Text(copiedFeedback ? t("mcp.action.copied") : t("mcp.action.copy"))
+                        if disclosure.isExpanded {
+                            Button {
+                                copyConfigToPasteboard()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .contentTransition(.symbolEffect(.replace))
+                                    Text(copiedFeedback ? t("mcp.action.copied") : t("mcp.action.copy"))
+                                }
                             }
+                            .buttonStyle(SettingsActionButtonStyle(variant: copiedFeedback ? .primary : .secondary, compact: true))
+                            .fixedSize()
                         }
-                        .buttonStyle(SettingsActionButtonStyle(variant: copiedFeedback ? .primary : .secondary, compact: true))
+
+                        Button {
+                            disclosure.isExpanded.toggle()
+                        } label: {
+                            Text(t(disclosure.isExpanded ? "mcp.preview.collapse" : "mcp.preview.expand"))
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
                         .fixedSize()
                     }
                     .padding(.horizontal, PlumeMetrics.space3)
                     .padding(.vertical, 7)
                     .background(palette.surfaceHover.opacity(palette.isDark ? 0.55 : 0.45))
 
-                    Rectangle()
-                        .fill(palette.borderSubtle)
-                        .frame(height: 1)
+                    if disclosure.isExpanded {
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
 
-                    Text(generatedConfigJSON)
-                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                        .lineSpacing(1.5)
-                        .foregroundStyle(palette.inkPrimary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, PlumeMetrics.space3)
-                        .padding(.vertical, 9)
-
-                    Rectangle()
-                        .fill(palette.borderSubtle.opacity(0.65))
-                        .frame(height: 1)
-
-                    HStack(spacing: 5) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(palette.inkSecondary)
-                        Text(selectedTarget.configPathHint)
-                            .font(.system(size: 10, weight: .regular, design: .monospaced))
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        Text(generatedConfigJSON)
+                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                            .lineSpacing(1.5)
+                            .foregroundStyle(palette.inkPrimary)
                             .textSelection(.enabled)
-                        Spacer(minLength: 0)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, PlumeMetrics.space3)
+                            .padding(.vertical, 9)
+
+                        Rectangle()
+                            .fill(palette.borderSubtle.opacity(0.65))
+                            .frame(height: 1)
+
+                        HStack(spacing: 5) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(palette.inkSecondary)
+                            Text(disclosure.selectedTarget.configPathHint)
+                                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, PlumeMetrics.space3)
+                        .padding(.vertical, 6)
+                        .background(palette.surfaceHover.opacity(palette.isDark ? 0.30 : 0.25))
                     }
-                    .padding(.horizontal, PlumeMetrics.space3)
-                    .padding(.vertical, 6)
-                    .background(palette.surfaceHover.opacity(palette.isDark ? 0.30 : 0.25))
                 }
                 .background(
                     PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)

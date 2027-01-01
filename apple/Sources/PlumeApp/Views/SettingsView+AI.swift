@@ -142,32 +142,6 @@ struct AiSettingsTab: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
-                // Translation Engine
-                SettingsSectionCard(
-                    title: store.l("settings.translation.section"),
-                    footer: store.l("settings.translation.hint")
-                ) {
-                    SettingsControlRow(label: store.l("settings.translation.engine")) {
-                        Picker("", selection: translationEngineBinding) {
-                            ForEach(TranslationEngine.allCases) { engine in
-                                Text(engine.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(engine)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 240, alignment: .trailing)
-                    }
-
-                    SettingsRowDivider()
-
-                    SettingsToggleRow(
-                        label: store.l("settings.translation.auto_foreign"),
-                        isOn: autoTranslateForeignBinding
-                    )
-                }
-
-                // Native MCP Server Setup
-                McpAgentSetupCardView(store: store)
-
                 // AI Assistant Configuration
                 SettingsSectionCard(
                     title: store.l("settings.tab.ai"),
@@ -209,64 +183,6 @@ struct AiSettingsTab: View {
                                 model: $store.settings.ai.model, hasStoredApiKey: store.settings.ai.apiKeyVaultId != nil,
                                 apiKeyInput: apiKeyInput, localeCode: store.effectiveLocaleCode, onMutate: { markDirty() }
                             )
-                            SettingsRowDivider()
-
-                            SettingsControlRow(label: store.l("settings.ai.protocol_label")) {
-                                Picker("", selection: protocolBinding) {
-                                    ForEach(OpenAiProtocol.allCases) { proto in
-                                        Text(proto.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(proto)
-                                    }
-                                }
-                                .labelsHidden()
-                                .frame(width: 280, alignment: .trailing)
-                            }
-
-                            SettingsRowDivider()
-
-                            SettingsInputRow(
-                                label: store.l("settings.ai.base_url"),
-                                placeholder: "https://api.openai.com/v1",
-                                text: Binding(
-                                    get: { store.settings.ai.baseUrl },
-                                    set: {
-                                        store.settings.ai.baseUrl = $0
-                                        markDirty()
-                                    }
-                                )
-                            )
-
-                            SettingsRowDivider()
-
-                            HStack(spacing: PlumeMetrics.space3) {
-                                HStack(spacing: 6) {
-                                    Text(store.l("settings.ai.api_key_short"))
-                                        .plumeFont(PlumeTypography.callout)
-                                        .foregroundStyle(palette.inkPrimary)
-                                    if store.settings.ai.apiKeyVaultId != nil && apiKeyInput.isEmpty {
-                                        Text(store.l("settings.ai.api_key_configured"))
-                                            .plumeFont(PlumeTypography.keycap)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1.5)
-                                            .background(palette.accentSuccessSoft)
-                                            .foregroundStyle(palette.accentSuccess)
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                Spacer(minLength: PlumeMetrics.space2)
-                                SettingsInputField(
-                                    placeholder: store.l("settings.ai.api_key_placeholder"),
-                                    text: Binding(
-                                        get: { apiKeyInput },
-                                        set: {
-                                            apiKeyInput = $0
-                                            markDirty()
-                                        }
-                                    ),
-                                    isSecure: true
-                                )
-                                .frame(width: 280)
-                            }
-
                             SettingsRowDivider()
 
                             VStack(alignment: .leading, spacing: 6) {
@@ -333,6 +249,64 @@ struct AiSettingsTab: View {
                                         .foregroundStyle(palette.accentDanger)
                                         .lineLimit(2)
                                 }
+                            }
+
+                            SettingsRowDivider()
+
+                            SettingsControlRow(label: store.l("settings.ai.protocol_label")) {
+                                Picker("", selection: protocolBinding) {
+                                    ForEach(OpenAiProtocol.allCases) { proto in
+                                        Text(proto.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(proto)
+                                    }
+                                }
+                                .labelsHidden()
+                                .frame(width: 280, alignment: .trailing)
+                            }
+
+                            SettingsRowDivider()
+
+                            SettingsInputRow(
+                                label: store.l("settings.ai.base_url"),
+                                placeholder: "https://api.openai.com/v1",
+                                text: Binding(
+                                    get: { store.settings.ai.baseUrl },
+                                    set: {
+                                        store.settings.ai.baseUrl = $0
+                                        markDirty()
+                                    }
+                                )
+                            )
+
+                            SettingsRowDivider()
+
+                            HStack(spacing: PlumeMetrics.space3) {
+                                HStack(spacing: 6) {
+                                    Text(store.l("settings.ai.api_key_short"))
+                                        .plumeFont(PlumeTypography.callout)
+                                        .foregroundStyle(palette.inkPrimary)
+                                    if store.settings.ai.apiKeyVaultId != nil && apiKeyInput.isEmpty {
+                                        Text(store.l("settings.ai.api_key_configured"))
+                                            .plumeFont(PlumeTypography.keycap)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(palette.accentSuccessSoft)
+                                            .foregroundStyle(palette.accentSuccess)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                Spacer(minLength: PlumeMetrics.space2)
+                                SettingsInputField(
+                                    placeholder: store.l("settings.ai.api_key_placeholder"),
+                                    text: Binding(
+                                        get: { apiKeyInput },
+                                        set: {
+                                            apiKeyInput = $0
+                                            markDirty()
+                                        }
+                                    ),
+                                    isSecure: true
+                                )
+                                .frame(width: 280)
                             }
                         } else {
                             SettingsControlRow(label: store.l("settings.ai.cli_protocol_label")) {
@@ -546,6 +520,31 @@ struct AiSettingsTab: View {
                         }
                     }
                 }
+
+                // Translation Engine
+                SettingsSectionCard(
+                    title: store.l("settings.translation.section"),
+                    footer: store.l("settings.translation.hint")
+                ) {
+                    SettingsControlRow(label: store.l("settings.translation.engine")) {
+                        Picker("", selection: translationEngineBinding) {
+                            ForEach(TranslationEngine.allCases) { engine in
+                                Text(engine.localizedTitle(localeCode: store.effectiveLocaleCode)).tag(engine)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 240, alignment: .trailing)
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsToggleRow(
+                        label: store.l("settings.translation.auto_foreign"),
+                        isOn: autoTranslateForeignBinding
+                    )
+                }
+
+                McpAgentSetupCardView(store: store)
 
                 AiCustomPromptsSettingsCardView(store: store)
             }

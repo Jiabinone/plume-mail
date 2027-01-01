@@ -491,7 +491,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "reader-result-reveal-01",
@@ -533,47 +533,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "reader-result-reveal-01",
-      "slug": "reader-result-reveal",
-      "title": "在阅读区直接看到刚请求的摘要或待办",
-      "commit_sha": "2de1de99fb94c2acf953a5a3de2fe0e9be53a798",
-      "gate": "swift-targeted(1)",
-      "duration": "639.9s",
-      "touches_ui": true,
-      "summary": "手动打开智能助手时定位结果开头，生成中更新和自动摘要不抢滚动位置。关闭返回信头，保留隐私提示。16 项阅读区测试通过。",
-      "ui_qa_views": [
-        "--open-ai"
-      ]
-    },
-    {
-      "id": "ai-settings-hierarchy-01",
-      "slug": "ai-settings-hierarchy",
-      "title": "AI 设置优先展示助手开关和模型选择",
-      "commit_sha": "2e55647ecd9291d58ad58aa3255b87d56da48cdc",
-      "gate": "swift-targeted(1)",
-      "duration": "485.0s",
-      "touches_ui": true,
-      "summary": "助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-settings ai"
-      ]
-    },
-    {
-      "id": "privacy-audit-groups-01",
-      "slug": "privacy-audit-groups",
-      "title": "隐私体检把同一邮件的风险集中呈现",
-      "commit_sha": "fefec27714e89d12acc3f70e30f8f2e1da460a0b",
-      "gate": "swift-targeted(1)",
-      "duration": "469.0s",
-      "touches_ui": true,
-      "summary": "同一邮件、发件人和处置目标的风险归在一起，保留每条证据和原有操作，区分邮件数与风险项数，6 项定向检查通过。",
-      "ui_qa_views": [
-        "--open-settings privacy"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

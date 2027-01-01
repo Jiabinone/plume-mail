@@ -1032,6 +1032,21 @@
         "--view unified_inbox",
         "--view drafts"
       ]
+    },
+    {
+      "id": "message-row-reading-context-01",
+      "slug": "message-row-reading-context",
+      "title": "邮件列表能核对完整主题和收发时间",
+      "commit_sha": "a7b2e8748d561a386d37aecaf84d3b63a5df16ea",
+      "gate": "swift-targeted(1)",
+      "duration": "607.6s",
+      "touches_ui": true,
+      "summary": "普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent",
+        "--view otp"
+      ]
     }
   ],
   "blacklist": [],
@@ -1242,7 +1257,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "reader-toolbar-status-01",
@@ -1256,6 +1271,21 @@
       "ui_qa_views": [
         "--view unified_inbox",
         "--view drafts"
+      ]
+    },
+    {
+      "id": "message-row-reading-context-01",
+      "slug": "message-row-reading-context",
+      "title": "邮件列表能核对完整主题和收发时间",
+      "commit_sha": "a7b2e8748d561a386d37aecaf84d3b63a5df16ea",
+      "gate": "swift-targeted(1)",
+      "duration": "607.6s",
+      "touches_ui": true,
+      "summary": "普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent",
+        "--view otp"
       ]
     }
   ],
@@ -1273,6 +1303,21 @@
         "--view unified_inbox",
         "--view drafts"
       ]
+    },
+    {
+      "id": "message-row-reading-context-01",
+      "slug": "message-row-reading-context",
+      "title": "邮件列表能核对完整主题和收发时间",
+      "commit_sha": "a7b2e8748d561a386d37aecaf84d3b63a5df16ea",
+      "gate": "swift-targeted(1)",
+      "duration": "607.6s",
+      "touches_ui": true,
+      "summary": "普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent",
+        "--view otp"
+      ]
     }
   ]
 }
@@ -1283,7 +1328,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`25`
-- **已交付项数**：`76`
+- **已交付项数**：`77`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`1`
@@ -1367,6 +1412,7 @@ LEDGER_STATE_END -->
 | 74 | `temp-mail-empty-context-01` | 临时邮箱空结果区分还没有地址和没有匹配 | `4230331b` | swift-targeted(1) | 1368.0s | 临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。 |
 | 75 | `feed-action-targets-01` | 订阅阅读流的标读和退订能辨认操作范围 | `43338827` | swift-targeted(1) | 495.0s | 阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。 |
 | 76 | `reader-toolbar-status-01` | 窄窗收起更多操作时保留当前邮件状态 | `04d8a58a` | swift-targeted(1) | 480.9s | 窄阅读栏的更多操作保留单行，以圆环、帮助和读屏显示隐藏的活动状态。展开收起名称明确，草稿按实际按钮汇总。三套 9 项测试通过。 |
+| 77 | `message-row-reading-context-01` | 邮件列表能核对完整主题和收发时间 | `a7b2e874` | swift-targeted(1) | 607.6s | 普通行和验证码行均可在稳定的主题区域核对完整主题、日期和时分。沿用阅读器空主题规则，留出右侧操作空间。3 套 12 项测试通过，覆盖跨年、时区及中英文。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [UI QA #24] 收件箱定位深处邮件并打开快捷回复时，偶发已选行仍在视口外。等待列表就绪后核对实际位置，多次复测且避免干扰用户滚动。

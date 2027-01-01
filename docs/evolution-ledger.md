@@ -1115,6 +1115,19 @@
       "ui_qa_views": [
         "--view drafts"
       ]
+    },
+    {
+      "id": "attachment-search-scope-01",
+      "slug": "attachment-search-scope",
+      "title": "附件搜索能辨明当前账号和是否包含正文",
+      "commit_sha": "91eed02194cf3222d7300f4743355304168c0a4e",
+      "gate": "swift-targeted(1)",
+      "duration": "522.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示和状态标明是否包含已索引正文，账号菜单可核对邮箱，索引操作和进度独立表达。15 项定向测试通过，未执行建索引。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -1339,7 +1352,7 @@
     }
   ],
   "cleanup_batches_done": 1,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "draft-cleanup-review-01",
@@ -1352,6 +1365,19 @@
       "summary": "草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。",
       "ui_qa_views": [
         "--view drafts"
+      ]
+    },
+    {
+      "id": "attachment-search-scope-01",
+      "slug": "attachment-search-scope",
+      "title": "附件搜索能辨明当前账号和是否包含正文",
+      "commit_sha": "91eed02194cf3222d7300f4743355304168c0a4e",
+      "gate": "swift-targeted(1)",
+      "duration": "522.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示和状态标明是否包含已索引正文，账号菜单可核对邮箱，索引操作和进度独立表达。15 项定向测试通过，未执行建索引。",
+      "ui_qa_views": [
+        "--view attachments"
       ]
     }
   ],
@@ -1368,6 +1394,19 @@
       "ui_qa_views": [
         "--view drafts"
       ]
+    },
+    {
+      "id": "attachment-search-scope-01",
+      "slug": "attachment-search-scope",
+      "title": "附件搜索能辨明当前账号和是否包含正文",
+      "commit_sha": "91eed02194cf3222d7300f4743355304168c0a4e",
+      "gate": "swift-targeted(1)",
+      "duration": "522.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示和状态标明是否包含已索引正文，账号菜单可核对邮箱，索引操作和进度独立表达。15 项定向测试通过，未执行建索引。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ]
 }
@@ -1378,7 +1417,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`27`
-- **已交付项数**：`82`
+- **已交付项数**：`83`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1468,6 +1507,7 @@ LEDGER_STATE_END -->
 | 80 | `subscription-bulk-review-01` | 批量整理订阅时预览实际作用的来源 | `fca134fd` | swift-targeted(1) | 596.6s | 订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。 |
 | 81 | `reader-recipient-disclosure-01` | 在邮件信头展开核对收件人和抄送地址 | `a349dfe5` | swift-targeted(1) | 492.8s | 普通邮件及已发送信头用原生按钮展开主送和抄送，按完整邮箱分行。草稿保留独立展示，密送不参与。5 套 28 项定向测试通过。 |
 | 82 | `draft-cleanup-review-01` | 清理旧草稿前核对将移入废纸篓的具体邮件 | `6c010801` | swift-targeted(2) | 521.0s | 草稿清理按钮先列出当前旧草稿并可取消，确认前重新校验预览范围、目标和会话状态，清楚显示被分组隐藏的数量。10 项定向测试通过，未执行删除或移动。 |
+| 83 | `attachment-search-scope-01` | 附件搜索能辨明当前账号和是否包含正文 | `91eed021` | swift-targeted(1) | 522.1s | 附件搜索提示和状态标明是否包含已索引正文，账号菜单可核对邮箱，索引操作和进度独立表达。15 项定向测试通过，未执行建索引。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -142,6 +142,21 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "outgoing-row-recipients-01",
+      "slug": "outgoing-row-recipients",
+      "title": "在已发送与草稿列表里优先显示收件人",
+      "commit_sha": "ea8683c4d3c7a51966109a46ec5a80e47b477ff4",
+      "gate": "swift-targeted(1)",
+      "duration": "942.7s",
+      "touches_ui": true,
+      "summary": "已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -174,7 +189,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "tempmail-alias-toolbar-01",
@@ -187,6 +202,21 @@
       "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
       "ui_qa_views": [
         "--view tempmail"
+      ]
+    },
+    {
+      "id": "outgoing-row-recipients-01",
+      "slug": "outgoing-row-recipients",
+      "title": "在已发送与草稿列表里优先显示收件人",
+      "commit_sha": "ea8683c4d3c7a51966109a46ec5a80e47b477ff4",
+      "gate": "swift-targeted(1)",
+      "duration": "942.7s",
+      "touches_ui": true,
+      "summary": "已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view unified_inbox"
       ]
     }
   ],
@@ -203,6 +233,21 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "outgoing-row-recipients-01",
+      "slug": "outgoing-row-recipients",
+      "title": "在已发送与草稿列表里优先显示收件人",
+      "commit_sha": "ea8683c4d3c7a51966109a46ec5a80e47b477ff4",
+      "gate": "swift-targeted(1)",
+      "duration": "942.7s",
+      "touches_ui": true,
+      "summary": "已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -213,7 +258,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`3`
-- **已交付项数**：`10`
+- **已交付项数**：`11`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -231,6 +276,7 @@ LEDGER_STATE_END -->
 | 8 | `composer-format-fit-01` | 让小窗写信的格式工具栏完整显示 | `59bb9845` | swift-targeted(1) | 938.2s | 写信格式栏按整体宽度收纳次要命令，保留加粗、斜体、链接和预览检查。4 项定向测试覆盖工具可达性、580 至 760 点布局和中英文。 |
 | 9 | `related-thread-summary-01` | 给相关会话的主题留出可读空间 | `476976c7` | swift-targeted(2) | 778.6s | 折叠摘要只显示数量和第一条有意义的主题，展开后可查看推荐依据及完整会话。长主题与空主题 2 项测试通过。 |
 | 10 | `tempmail-alias-toolbar-01` | 让临时邮箱在最窄栏也能生成地址 | `c0569829` | swift-targeted(1) | 732.7s | 临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。 |
+| 11 | `outgoing-row-recipients-01` | 在已发送与草稿列表里优先显示收件人 | `ea8683c4` | swift-targeted(1) | 942.7s | 已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

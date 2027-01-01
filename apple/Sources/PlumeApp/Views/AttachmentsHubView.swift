@@ -30,14 +30,6 @@ struct AttachmentsHubListView: View {
         return max(Int64(visibleCount), Int64(store.smartCounts.attachments))
     }
 
-    private var selectedAccountDisplayName: String {
-        guard let aid = store.attachmentAccountFilter,
-              let acct = store.accounts.first(where: { $0.id == aid }) else {
-            return store.l("attachments.filter.all_accounts")
-        }
-        return acct.displayName
-    }
-
     var body: some View {
         let visibleAttachments = store.combinedVisibleAttachments()
         let presentation = store.attachmentEmptyPresentation(visibleAttachments: visibleAttachments)
@@ -139,7 +131,11 @@ struct AttachmentsHubListView: View {
     }
 
     private func hubHeader(visibleCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
+        let scope = AttachmentSearchScope(
+            includeIndexedContent: store.includeAttachmentContentSearch,
+            localeCode: store.effectiveLocaleCode
+        )
+        return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             HStack(spacing: PlumeMetrics.space2) {
                 ZStack {
                     PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
@@ -177,14 +173,15 @@ struct AttachmentsHubListView: View {
                         .foregroundStyle(store.attachmentSearchQuery.isEmpty ? palette.inkTertiary : palette.accentPrimary)
 
                     TextField(
-                        store.l("attachments.search.help"),
+                        store.l("attachments.search.placeholder"),
                         text: $store.attachmentSearchQuery,
-                        prompt: Text(store.l("attachments.search.placeholder"))
+                        prompt: Text(scope.prompt)
                     )
                     .textFieldStyle(.plain)
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkPrimary)
                     .frame(minWidth: 0, maxWidth: .infinity)
+                    .accessibilityHint(Text(scope.help))
 
                     if !store.attachmentSearchQuery.isEmpty {
                         Button {
@@ -209,7 +206,7 @@ struct AttachmentsHubListView: View {
                 .overlay(
                     Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
                 )
-                .help(store.l("attachments.search.help"))
+                .help(scope.help)
 
                 AttachmentContentSearchToggleChip(store: store)
             }
@@ -291,41 +288,45 @@ struct AttachmentsHubListView: View {
     }
 
     private var accountFilterMenu: some View {
-        Menu {
+        let allAccounts = store.l("attachments.filter.all_accounts")
+        let selected = store.accounts.first { $0.id == store.attachmentAccountFilter }
+        let selectedLabel = selected.map { AttachmentSearchScope.AccountLabel(account: $0, accounts: store.accounts) }
+
+        return Menu {
             Button {
                 store.attachmentAccountFilter = nil
             } label: {
                 if store.attachmentAccountFilter == nil {
-                    Label(store.l("attachments.filter.all_accounts"), systemImage: "checkmark")
+                    Label(allAccounts, systemImage: "checkmark")
                 } else {
-                    Text(store.l("attachments.filter.all_accounts"))
+                    Text(allAccounts)
                 }
             }
             Divider()
-            ForEach(store.accounts) { acct in
+            ForEach(store.accounts) { account in
+                let label = AttachmentSearchScope.AccountLabel(account: account, accounts: store.accounts)
                 Button {
-                    store.attachmentAccountFilter = acct.id
+                    store.attachmentAccountFilter = account.id
                 } label: {
-                    if store.attachmentAccountFilter == acct.id {
-                        Label(acct.displayName, systemImage: "checkmark")
+                    if store.attachmentAccountFilter == account.id {
+                        Label(label.full, systemImage: "checkmark")
                     } else {
-                        Text(acct.displayName)
+                        Text(label.full)
                     }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                if let aid = store.attachmentAccountFilter,
-                   let acct = store.accounts.first(where: { $0.id == aid }) {
+                if let selected {
                     Circle()
-                        .fill(acct.color.swiftUIColor)
+                        .fill(selected.color.swiftUIColor)
                         .frame(width: 6, height: 6)
                 }
-                Text(selectedAccountDisplayName)
+                Text(selectedLabel?.compact ?? allAccounts)
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
             }
@@ -346,6 +347,11 @@ struct AttachmentsHubListView: View {
         .menuIndicator(.hidden)
         .focusEffectDisabled()
         .frame(maxWidth: 160, alignment: .trailing)
+        .help(selectedLabel?.full ?? allAccounts)
+        .accessibilityLabel(Text(AttachmentContentIndexL10n.string(
+            "attachment_index.search.account", localeCode: store.effectiveLocaleCode
+        )))
+        .accessibilityValue(Text(selectedLabel?.full ?? allAccounts))
     }
 
     @ViewBuilder

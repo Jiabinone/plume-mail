@@ -398,16 +398,19 @@ package struct AttachmentContentSearchToggleChip: View {
     }
     package var body: some View {
         let isActive = store.includeAttachmentContentSearch
+        let localeCode = store.effectiveLocaleCode
         Button {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 store.includeAttachmentContentSearch.toggle()
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "text.magnifyingglass")
+                Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(isActive ? palette.accentPrimary : palette.inkTertiary)
-                Text(AttachmentContentIndexL10n.string("attachment_index.toggle.content", localeCode: store.effectiveLocaleCode))
+                    .frame(width: 12)
+                    .accessibilityHidden(true)
+                Text(AttachmentContentIndexL10n.string("attachment_index.toggle.content", localeCode: localeCode))
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(isActive ? .semibold : .medium)
                     .foregroundStyle(isActive ? palette.inkPrimary : palette.inkSecondary)
@@ -426,7 +429,11 @@ package struct AttachmentContentSearchToggleChip: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
-        .help(AttachmentContentIndexL10n.string("attachment_index.toggle.content_help", localeCode: store.effectiveLocaleCode))
+        .help(AttachmentContentIndexL10n.string("attachment_index.toggle.content_help", localeCode: localeCode))
+        .accessibilityLabel(Text(AttachmentContentIndexL10n.string(
+            "attachment_index.toggle.content_label", localeCode: localeCode
+        )))
+        .accessibilityValue(Text(AttachmentContentIndexL10n.searchToggleValue(isOn: isActive, localeCode: localeCode)))
     }
 }
 
@@ -445,33 +452,30 @@ package struct AttachmentIndexContentsButton: View {
     package var body: some View {
         let isIndexing = store.isIndexingAttachmentContents
         let progress = store.attachmentIndexingProgress
+        let action = AttachmentContentIndexL10n.BatchAction(
+            isIndexing: isIndexing, done: progress.done, total: progress.total, localeCode: store.effectiveLocaleCode
+        )
         Button {
             store.startOrToggleBatchAttachmentContentIndexing()
         } label: {
             HStack(spacing: 4.5) {
-                if isIndexing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.65)
+                if let progressText = action.progress {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accentPrimary)
                         .frame(width: 11, height: 11)
-                    Text(
-                        AttachmentContentIndexL10n.format(
-                            "attachment_index.progress.running",
-                            localeCode: store.effectiveLocaleCode,
-                            Int64(progress.done),
-                            Int64(progress.total)
-                        )
-                    )
-                    .plumeFont(PlumeTypography.timestamp)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.accentPrimary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                        .accessibilityHidden(true)
+                    Text(progressText)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.accentPrimary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                 } else {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.inkSecondary)
-                    Text(AttachmentContentIndexL10n.string("attachment_index.action.index_contents", localeCode: store.effectiveLocaleCode))
+                    Text(action.title)
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(palette.inkPrimary)
@@ -491,11 +495,8 @@ package struct AttachmentIndexContentsButton: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
-        .help(
-            AttachmentContentIndexL10n.string(
-                isIndexing ? "attachment_index.action.cancel" : "attachment_index.action.index_contents_help",
-                localeCode: store.effectiveLocaleCode
-            )
-        )
+        .help(action.help)
+        .accessibilityLabel(Text(action.title))
+        .accessibilityValue(Text(action.progress ?? ""))
     }
 }

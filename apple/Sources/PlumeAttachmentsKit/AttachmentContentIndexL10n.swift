@@ -6,13 +6,20 @@ import PlumeModels
 public enum AttachmentContentIndexL10n: Sendable {
     public static let enTable: [String: String] = [
         "attachment_index.toggle.content": "Content",
-        "attachment_index.toggle.content_help": "Include extracted attachment text when searching",
+        "attachment_index.toggle.content_label": "Search indexed attachment text",
+        "attachment_index.toggle.content_help": "Include indexed attachment text in searches",
+        "attachment_index.toggle.on": "On",
+        "attachment_index.toggle.off": "Off",
+        "attachment_index.search.details_prompt": "File, sender, subject",
+        "attachment_index.search.content_prompt": "Details + indexed text",
+        "attachment_index.search.content_help": "Search by filename, sender, subject, or indexed attachment text",
+        "attachment_index.search.account": "Attachment account",
         "attachment_index.toggle.ocr": "OCR",
         "attachment_index.toggle.ocr_help": "Recognize text in scanned PDFs and image attachments locally using Apple Vision",
 
         "attachment_index.action.index_contents": "Index Contents",
         "attachment_index.action.index_contents_help": "Extract and index text locally from supported attachments",
-        "attachment_index.action.cancel": "Cancel",
+        "attachment_index.action.cancel": "Cancel Indexing",
         "attachment_index.action.index_now": "Index Now",
         "attachment_index.action.reindex": "Re-index",
         "attachment_index.action.copy_text": "Copy Text",
@@ -51,13 +58,20 @@ public enum AttachmentContentIndexL10n: Sendable {
 
     public static let zhHansTable: [String: String] = [
         "attachment_index.toggle.content": "搜正文",
-        "attachment_index.toggle.content_help": "搜索时同时匹配已索引的附件正文内容",
+        "attachment_index.toggle.content_label": "搜索已索引的附件正文",
+        "attachment_index.toggle.content_help": "搜索时同时匹配已索引的附件正文",
+        "attachment_index.toggle.on": "已开启",
+        "attachment_index.toggle.off": "已关闭",
+        "attachment_index.search.details_prompt": "文件名、发件人、主题",
+        "attachment_index.search.content_prompt": "资料及已索引正文",
+        "attachment_index.search.content_help": "按文件名、发件人、主题或已索引的附件正文搜索",
+        "attachment_index.search.account": "附件账户",
         "attachment_index.toggle.ocr": "OCR",
         "attachment_index.toggle.ocr_help": "使用本地 Apple Vision 识别扫描件 PDF 与图片附件中的文字",
 
         "attachment_index.action.index_contents": "索引正文",
         "attachment_index.action.index_contents_help": "在本地从支持的附件中抽取并索引文本内容",
-        "attachment_index.action.cancel": "取消",
+        "attachment_index.action.cancel": "取消索引",
         "attachment_index.action.index_now": "立即索引",
         "attachment_index.action.reindex": "重新索引",
         "attachment_index.action.copy_text": "复制正文",
@@ -118,5 +132,32 @@ public enum AttachmentContentIndexL10n: Sendable {
     public static func format(_ key: String, localeCode: String, _ arguments: CVarArg...) -> String {
         let template = string(key, localeCode: localeCode)
         return String(format: template, locale: Locale(identifier: localeCode), arguments: arguments)
+    }
+}
+
+package extension AttachmentContentIndexL10n {
+    static func searchToggleValue(isOn: Bool, localeCode: String) -> String {
+        string(isOn ? "attachment_index.toggle.on" : "attachment_index.toggle.off", localeCode: localeCode)
+    }
+
+    struct BatchAction {
+        package let title: String
+        package let progress: String?
+        package let help: String
+
+        package init(isIndexing: Bool, done: Int, total: Int, localeCode: String) {
+            if isIndexing {
+                let progressText = AttachmentContentIndexL10n.format(
+                    "attachment_index.progress.running", localeCode: localeCode, Int64(done), Int64(total)
+                )
+                title = AttachmentContentIndexL10n.string("attachment_index.action.cancel", localeCode: localeCode)
+                progress = progressText
+                help = "\(title) · \(progressText)"
+            } else {
+                title = AttachmentContentIndexL10n.string("attachment_index.action.index_contents", localeCode: localeCode)
+                progress = nil
+                help = AttachmentContentIndexL10n.string("attachment_index.action.index_contents_help", localeCode: localeCode)
+            }
+        }
     }
 }

@@ -157,6 +157,19 @@
         "--view drafts",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "attachment-detail-facts-01",
+      "slug": "attachment-detail-facts",
+      "title": "让附件类型、大小和来源一眼可辨",
+      "commit_sha": "60f47aa728b80412ca6d05c2584c1967cd282cac",
+      "gate": "swift-targeted(1)",
+      "duration": "725.7s",
+      "touches_ui": true,
+      "summary": "附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -189,7 +202,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "tempmail-alias-toolbar-01",
@@ -217,6 +230,19 @@
         "--view sent",
         "--view drafts",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "attachment-detail-facts-01",
+      "slug": "attachment-detail-facts",
+      "title": "让附件类型、大小和来源一眼可辨",
+      "commit_sha": "60f47aa728b80412ca6d05c2584c1967cd282cac",
+      "gate": "swift-targeted(1)",
+      "duration": "725.7s",
+      "touches_ui": true,
+      "summary": "附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
       ]
     }
   ],
@@ -248,6 +274,19 @@
         "--view drafts",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "attachment-detail-facts-01",
+      "slug": "attachment-detail-facts",
+      "title": "让附件类型、大小和来源一眼可辨",
+      "commit_sha": "60f47aa728b80412ca6d05c2584c1967cd282cac",
+      "gate": "swift-targeted(1)",
+      "duration": "725.7s",
+      "touches_ui": true,
+      "summary": "附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ]
 }
@@ -258,7 +297,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`3`
-- **已交付项数**：`11`
+- **已交付项数**：`12`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -277,6 +316,7 @@ LEDGER_STATE_END -->
 | 9 | `related-thread-summary-01` | 给相关会话的主题留出可读空间 | `476976c7` | swift-targeted(2) | 778.6s | 折叠摘要只显示数量和第一条有意义的主题，展开后可查看推荐依据及完整会话。长主题与空主题 2 项测试通过。 |
 | 10 | `tempmail-alias-toolbar-01` | 让临时邮箱在最窄栏也能生成地址 | `c0569829` | swift-targeted(1) | 732.7s | 临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。 |
 | 11 | `outgoing-row-recipients-01` | 在已发送与草稿列表里优先显示收件人 | `ea8683c4` | swift-targeted(1) | 942.7s | 已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。 |
+| 12 | `attachment-detail-facts-01` | 让附件类型、大小和来源一眼可辨 | `60f47aa7` | swift-targeted(1) | 725.7s | 附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

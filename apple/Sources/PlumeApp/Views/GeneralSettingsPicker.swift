@@ -39,21 +39,17 @@ struct GeneralSettingsPicker<Selection: Hashable, Options: View>: View {
                 .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space3)
 
+            // 原生 Picker 将标题同时传给菜单和分段组，隐藏重复的可见标签即可。
+            let picker = Picker(title, selection: selection, content: options).labelsHidden()
             switch style {
             case .menu:
-                Picker("", selection: selection, content: options)
-                    .labelsHidden()
+                picker
                     .pickerStyle(.menu)
                     .frame(width: width, alignment: .trailing)
-                    .accessibilityLabel(Text(verbatim: title))
             case .segmented:
-                Picker("", selection: selection, content: options)
-                    .labelsHidden()
+                picker
                     .pickerStyle(.segmented)
                     .frame(width: width)
-                    // 在组层命名，保留每个原生分段的名称和选中状态。
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(Text(verbatim: title))
             }
         }
     }

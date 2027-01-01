@@ -1,13 +1,14 @@
 import Testing
 import PlumeModels
 import PlumeComposeKit
+import PlumeAppCore
 @testable import PlumeApp
 
 @Suite("Quick reply target presentation")
 struct QuickReplyTargetTests {
     @Test func quickReplyTargetUsesResolvedRecipientsForSentMessages() {
         let detail = makeDetail(
-            from: EmailAddress(name: "Jiab in", address: "jiabin@example.com"),
+            from: EmailAddress(name: "Jiabin", address: "jiabin@example.com"),
             to: [EmailAddress(name: "Lin Zhiyao", address: "lin@example.com")]
         )
         let plan = QuickReplyHelper.buildPlan(
@@ -52,6 +53,27 @@ struct QuickReplyTargetTests {
         let presentation = QuickReplyTargetPresentation(plan: plan)
         #expect(presentation.summary == nil)
         #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == nil)
+    }
+
+    @Test @MainActor func openingComposeTransfersTheDraftAndOnlyTheChosenRecipients() {
+        let detail = makeDetail(
+            from: EmailAddress(name: "Lin", address: "lin@example.com"),
+            to: [],
+            cc: [EmailAddress(name: "Product", address: "product@example.com")]
+        )
+        let body = "I will review this today."
+        for replyAll in [true, false] {
+            let store = AppStore()
+            store.quickReplyDrafts[detail.summary.id] = body
+            store.quickReplyDrafts["other"] = "Keep this draft."
+            store.expandQuickReplyToCompose(detail: detail, replyAll: replyAll, body: body)
+
+            #expect(store.composeState.to == "lin@example.com")
+            #expect(store.composeState.cc == (replyAll ? "product@example.com" : ""))
+            #expect(store.composeState.body.hasPrefix(body))
+            #expect(store.quickReplyDrafts[detail.summary.id] == nil)
+            #expect(store.quickReplyDrafts["other"] == "Keep this draft.")
+        }
     }
 }
 

@@ -21,10 +21,6 @@ struct SnoozedQueueBarView: View {
     @Namespace private var filterNamespace
     @State private var hoveredFilter: SnoozedQueueFilter? = nil
 
-    private var visibleFilters: [SnoozedQueueFilter] {
-        SnoozedQueueFilter.allCases
-    }
-
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
 
@@ -49,47 +45,35 @@ struct SnoozedQueueBarView: View {
     // MARK: - Wake Bucket Segmented Pills
 
     private var filterSegmentedBar: some View {
-        ViewThatFits(in: .horizontal) {
+        let filters = SnoozedQueueFilter.allCases
+        let surface = PlumeMetrics.roundedShape(13)
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 3) {
-                ForEach(visibleFilters) { item in
-                    filterPillButton(for: item, stretch: true)
-                }
+                ForEach(filters) { filterPillButton(for: $0) }
             }
-            .padding(2.5)
-            .background(Capsule().fill(palette.surfaceSubtle))
-            .overlay(
-                Capsule().strokeBorder(
-                    palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
-
-            VStack(spacing: 3) {
-                ForEach(Array(SnoozedQueueBarPresentation.filterRows(for: visibleFilters).enumerated()), id: \.offset) { entry in
+            VStack(spacing: 2) {
+                ForEach(SnoozedQueueBarPresentation.filterRows(for: filters), id: \.self) { row in
                     HStack(spacing: 3) {
-                        ForEach(entry.element) { item in
-                            filterPillButton(for: item, stretch: true)
-                        }
+                        ForEach(row) { filterPillButton(for: $0) }
                     }
                 }
-                .padding(2.5)
             }
-            .background(Capsule().fill(palette.surfaceSubtle))
-            .overlay(
-                Capsule().strokeBorder(
-                    palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        .padding(2.5)
+        .background(surface.fill(palette.surfaceSubtle))
+        .overlay(
+            surface.strokeBorder(
+                palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
         .animation(
             PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
             value: filter
         )
     }
 
-    private func filterPillButton(for item: SnoozedQueueFilter, stretch: Bool) -> some View {
+    private func filterPillButton(for item: SnoozedQueueFilter) -> some View {
         let isActive = filter == item
         let isHovered = hoveredFilter == item
         let count = counts.count(for: item)
@@ -130,8 +114,8 @@ struct SnoozedQueueBarView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .frame(maxWidth: stretch ? .infinity : nil, minHeight: 22)
-            .padding(.horizontal, stretch ? 5 : 7)
+            .frame(maxWidth: .infinity, minHeight: 22)
+            .padding(.horizontal, 5)
             .padding(.vertical, 2)
             .background {
                 if isActive {
@@ -155,11 +139,12 @@ struct SnoozedQueueBarView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
-        .fixedSize(horizontal: !stretch, vertical: false)
         .onHover { hovering in
             hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
         }
         .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Selected Actions & Sort Toggle Row
@@ -228,7 +213,10 @@ struct SnoozedQueueBarView: View {
                 wakeNowButton(msg)
                 pushButton(msg, days: 1)
                 pushButton(msg, days: 7)
-                rescheduleButton(for: msg, compact: true)
+                ViewThatFits(in: .horizontal) {
+                    rescheduleButton(for: msg, compact: false)
+                    rescheduleButton(for: msg, compact: true)
+                }
             }
         }
     }

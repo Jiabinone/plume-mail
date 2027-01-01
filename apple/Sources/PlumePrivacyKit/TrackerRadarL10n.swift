@@ -54,6 +54,7 @@ public enum TrackerRadarL10n: Sendable {
         "tracker_radar.grade.f.desc": "Widespread spy pixels and ad retargeting across inbox.",
 
         "tracker_radar.distribution.title": "Category Breakdown",
+        "tracker_radar.distribution.reset_filter": "Clear filter",
         "tracker_radar.view_mode.hosts": "By Host",
         "tracker_radar.view_mode.vendors": "By Vendor",
         "tracker_radar.search.placeholder": "Filter host, vendor, or category…",
@@ -62,6 +63,7 @@ public enum TrackerRadarL10n: Sendable {
         "tracker_radar.row.hits_summary": "%lld hits · %lld msg · %@",
         "tracker_radar.row.vendor_summary": "%lld hosts · %lld hits · %lld msg · %@",
         "tracker_radar.row.policy_inherited": "via %@",
+        "tracker_radar.row.policy_inherited_short": "Inherited",
 
         "tracker_radar.action.block": "Block",
         "tracker_radar.action.suspicious": "Suspicious",
@@ -159,6 +161,7 @@ public enum TrackerRadarL10n: Sendable {
         "tracker_radar.grade.f.desc": "收件箱内广泛存在销售偷窥像素与广告再营销追踪。",
 
         "tracker_radar.distribution.title": "追踪网络分类占比",
+        "tracker_radar.distribution.reset_filter": "清除筛选",
         "tracker_radar.view_mode.hosts": "按域名",
         "tracker_radar.view_mode.vendors": "按厂商",
         "tracker_radar.search.placeholder": "搜索域名、追踪厂商或分类…",
@@ -167,6 +170,7 @@ public enum TrackerRadarL10n: Sendable {
         "tracker_radar.row.hits_summary": "拦截 %lld 次 · %lld 封 · %@",
         "tracker_radar.row.vendor_summary": "%lld 个域名 · 拦截 %lld 次 · %lld 封 · %@",
         "tracker_radar.row.policy_inherited": "继承自 %@",
+        "tracker_radar.row.policy_inherited_short": "继承策略",
 
         "tracker_radar.action.block": "拦截",
         "tracker_radar.action.suspicious": "可疑",

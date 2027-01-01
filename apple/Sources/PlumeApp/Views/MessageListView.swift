@@ -108,6 +108,32 @@ struct MessageListView: View {
         return MessageListFilterSelection(mailbox: mailbox, group: group)
     }
 
+    var showsUnreadEmptyRecovery: Bool {
+        let hasLocalGroup = switch store.selection {
+        case .smart(.drafts): draftsFilter != .all
+        case .smart(.followUp): followUpFilter != .all
+        case .smart(.needsReply): needsReplyFilter != .all
+        case .smart(.sent): sentFilter != .all
+        case .smart(.snoozed): snoozedFilter != .all
+        case .smart(.verificationCodes): otpFilter != .all
+        default: false
+        }
+        return UnreadEmptyPresentation.shouldShow(
+            query: store.searchText,
+            unreadOnly: store.unreadOnly,
+            isLoading: store.isLoadingMessages,
+            messageCount: store.messages.count,
+            hasLocalGroup: hasLocalGroup
+        )
+    }
+
+    func setUnreadOnly(_ enabled: Bool) {
+        guard store.unreadOnly != enabled else { return }
+        let isRecoveringFromEmpty = !enabled && showsUnreadEmptyRecovery
+        store.unreadOnly = enabled
+        Task { await store.loadMessages(automaticallySelectMessage: !isRecoveringFromEmpty) }
+    }
+
     var isApplyingLocalFilterSelection: Bool {
         localFilterSelection?.isChange(from: appliedLocalFilterSelection) == true
     }
@@ -463,6 +489,13 @@ struct MessageListView: View {
                 subtitle: nil,
                 actionTitle: store.l("list.search.clear"),
                 action: { store.clearSearch() }
+            )
+        } else if showsUnreadEmptyRecovery {
+            PlumeListEmptyState(
+                systemImage: "line.3.horizontal.decrease.circle",
+                title: UnreadEmptyPresentation.title(localeCode: store.effectiveLocaleCode),
+                actionTitle: UnreadEmptyPresentation.showAll(localeCode: store.effectiveLocaleCode),
+                action: { setUnreadOnly(false) }
             )
         } else if InboxZeroEligibility.shouldShowInboxZero(
             isUnifiedInbox: store.selection == .smart(.unifiedInbox),

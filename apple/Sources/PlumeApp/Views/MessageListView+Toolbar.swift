@@ -408,9 +408,12 @@ extension MessageListView {
     }
 
     private var unreadFilterPill: some View {
-        Button {
-            store.unreadOnly.toggle()
-            Task { await store.loadMessages() }
+        let helpText = UnreadEmptyPresentation.filterHelp(
+            isActive: store.unreadOnly,
+            localeCode: store.effectiveLocaleCode
+        )
+        return Button {
+            setUnreadOnly(!store.unreadOnly)
         } label: {
             HStack(spacing: 4.5) {
                 Image(systemName: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -439,6 +442,9 @@ extension MessageListView {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityHint(helpText)
+        .accessibilityAddTraits(store.unreadOnly ? .isSelected : [])
     }
 
     private var aiSearchParseButton: some View {

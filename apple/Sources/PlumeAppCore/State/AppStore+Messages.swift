@@ -165,7 +165,10 @@ package extension AppStore {
         }
     }
 
-    func loadMessages(preservingMessageId: String? = nil) async {
+    func loadMessages(
+        preservingMessageId: String? = nil,
+        automaticallySelectMessage: Bool = true
+    ) async {
         loadMessagesGeneration += 1
         let generation = loadMessagesGeneration
         let targetSelection = selection
@@ -279,6 +282,8 @@ package extension AppStore {
                 }
             } else if let sel = selectedMessageId, validIds.contains(sel) {
                 selectedMessageIds = [sel]
+            } else if !automaticallySelectMessage {
+                selectSingleMessage(nil)
             } else if targetSelection == .smart(.followUp),
                       let preferred = FollowUpRadarEngine.preferredInitialSelection(in: messages) {
                 selectSingleMessage(preferred.id)

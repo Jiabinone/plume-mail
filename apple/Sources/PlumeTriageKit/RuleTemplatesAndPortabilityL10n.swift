@@ -5,10 +5,13 @@ import PlumeModels
 /// Smart Mail Rules Templates Gallery and JSON Import/Export portability.
 public enum RuleTemplatesAndPortabilityL10n: Sendable {
     public static let enTable: [String: String] = [
-        "rules.gallery.section": "Curated Rule Templates",
-        "rules.gallery.subtitle": "One-click deterministic filters — no AI key required.",
-        "rules.gallery.toggle_expand": "Show Templates",
-        "rules.gallery.toggle_collapse": "Hide Templates",
+        "rules.list.loading": "Loading rules…",
+        "rules.empty.shortcut_invoice": "Star Invoices",
+        "rules.empty.shortcut_promotions": "Archive Promos",
+        "rules.gallery.section": "Rule Templates",
+        "rules.gallery.subtitle": "Add a template or customize it first.",
+        "rules.gallery.toggle_expand": "Show",
+        "rules.gallery.toggle_collapse": "Hide",
         "rules.gallery.add": "Add",
         "rules.gallery.added": "Added",
         "rules.gallery.customize": "Customize",
@@ -57,10 +60,13 @@ public enum RuleTemplatesAndPortabilityL10n: Sendable {
     ]
 
     public static let zhHansTable: [String: String] = [
-        "rules.gallery.section": "精选规则模板库",
-        "rules.gallery.subtitle": "开箱即用的确定性过滤模板，无需配置 AI 密钥。",
-        "rules.gallery.toggle_expand": "展开模板",
-        "rules.gallery.toggle_collapse": "收起模板",
+        "rules.list.loading": "正在加载规则…",
+        "rules.empty.shortcut_invoice": "发票加星",
+        "rules.empty.shortcut_promotions": "归档推广",
+        "rules.gallery.section": "规则模板",
+        "rules.gallery.subtitle": "可直接添加或先自定义",
+        "rules.gallery.toggle_expand": "展开",
+        "rules.gallery.toggle_collapse": "收起",
         "rules.gallery.add": "添加",
         "rules.gallery.added": "已添加",
         "rules.gallery.customize": "自定义",
@@ -80,8 +86,8 @@ public enum RuleTemplatesAndPortabilityL10n: Sendable {
         "rules.tpl.meetings.title": "重要会议邀请加星",
         "rules.tpl.meetings.subtitle": "将日历与会议邀请自动标星并标记为待回复。",
 
-        "rules.portability.import_button": "导入 JSON",
-        "rules.portability.export_button": "导出 JSON",
+        "rules.portability.import_button": "导入",
+        "rules.portability.export_button": "导出",
         "rules.portability.export_panel_title": "导出邮件规则",
         "rules.portability.export_default_filename": "plume-mail-rules.json",
         "rules.portability.import_panel_title": "导入邮件规则 JSON",

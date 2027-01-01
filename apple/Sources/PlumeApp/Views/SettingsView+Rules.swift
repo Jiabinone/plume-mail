@@ -6,9 +6,36 @@ import SwiftUI
 
 // MARK: - Smart Mail Rules
 
+struct RulesSettingsPresentation {
+    enum SavedRules: Equatable {
+        case loading, empty, available
+    }
+
+    private var initialRefreshFinished = false
+    private var templatesExpandedByUser: Bool?
+
+    func savedRules(hasRules: Bool) -> SavedRules {
+        if hasRules { return .available }
+        return initialRefreshFinished ? .empty : .loading
+    }
+
+    func showsTemplates(hasRules: Bool) -> Bool {
+        templatesExpandedByUser ?? (savedRules(hasRules: hasRules) == .empty)
+    }
+
+    mutating func didFinishInitialRefresh() {
+        initialRefreshFinished = true
+    }
+
+    mutating func setTemplatesExpanded(_ isExpanded: Bool) {
+        templatesExpandedByUser = isExpanded
+    }
+}
+
 struct RulesSettingsTab: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @State private var presentation = RulesSettingsPresentation()
     @State private var aiPrompt: String = ""
     @State private var pendingDeleteRule: MailRule? = nil
     @State private var pendingImportPreview: MailRuleImportPreview? = nil
@@ -114,6 +141,16 @@ struct RulesSettingsTab: View {
                     }
                 }
 
+                savedRulesCard
+
+                RuleTemplatesGalleryView(
+                    store: store,
+                    isExpanded: Binding(
+                        get: { presentation.showsTemplates(hasRules: !store.mailRules.isEmpty) },
+                        set: { presentation.setTemplatesExpanded($0) }
+                    )
+                )
+
                 // Inline AI Rule Builder Card
                 SettingsSectionCard(
                     title: store.l("rules.ai.section"),
@@ -151,25 +188,6 @@ struct RulesSettingsTab: View {
                     }
                 }
 
-                // Curated Rule Templates Gallery
-                RuleTemplatesGalleryView(store: store)
-
-                // Saved Rules List Card
-                SettingsSectionCard(
-                    title: store.lf("rules.list.section", Int64(store.mailRules.count))
-                ) {
-                    if store.mailRules.isEmpty {
-                        emptyRulesState
-                    } else {
-                        ForEach(Array(store.mailRules.enumerated()), id: \.element.id) { index, rule in
-                            if index > 0 {
-                                SettingsRowDivider()
-                            }
-                            ruleRow(rule)
-                        }
-                    }
-                }
-
                 // Conflict Auditor & Live Dry-Run Simulator
                 RulesAuditorAndSimulatorView(store: store)
 
@@ -195,7 +213,10 @@ struct RulesSettingsTab: View {
             }
         }
         .onAppear {
-            Task { await store.refreshMailRules() }
+            Task {
+                await store.refreshMailRules()
+                presentation.didFinishInitialRefresh()
+            }
         }
         .sheet(item: $store.mailRuleEditorSession, onDismiss: {
             store.dismissRuleEditor()
@@ -286,55 +307,52 @@ struct RulesSettingsTab: View {
         .overlay(shape.strokeBorder(tint.opacity(0.28), lineWidth: 1))
     }
 
-    private var emptyRulesState: some View {
-        let templates = MailRuleHelper.starterTemplates(localeCode: store.effectiveLocaleCode)
-        return VStack(spacing: PlumeMetrics.space3) {
-            ZStack {
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                    .fill(palette.accentPrimarySoft)
-                    .frame(width: 44, height: 44)
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(palette.accentPrimary)
-            }
-
-            VStack(spacing: 4) {
-                Text(store.l("rules.empty.title"))
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Text(store.l("rules.empty.desc"))
+    @ViewBuilder
+    private var savedRulesCard: some View {
+        switch presentation.savedRules(hasRules: !store.mailRules.isEmpty) {
+        case .loading:
+            HStack(spacing: PlumeMetrics.space2) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(rulePresentationText("rules.list.loading"))
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
             }
-
-            VStack(spacing: PlumeMetrics.space2) {
-                Text(store.l("rules.empty.templates_label"))
-                    .plumeFont(PlumeTypography.sectionHeader)
-                    .foregroundStyle(palette.inkTertiary)
-
-                HStack(spacing: PlumeMetrics.space2) {
-                    ForEach(Array(templates.enumerated()), id: \.offset) { _, tpl in
-                        Button {
-                            store.openNewRuleEditor(template: tpl)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "plus.circle")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text(tpl.name)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
-                        .focusEffectDisabled()
+            .padding(.horizontal, PlumeMetrics.space1)
+        case .empty:
+            SettingsSectionCard(title: store.l("rules.empty.title")) {
+                emptyRuleShortcuts
+            }
+        case .available:
+            SettingsSectionCard(title: store.lf("rules.list.section", Int64(store.mailRules.count))) {
+                ForEach(Array(store.mailRules.enumerated()), id: \.element.id) { index, rule in
+                    if index > 0 {
+                        SettingsRowDivider()
                     }
+                    ruleRow(rule)
                 }
             }
-            .padding(.top, PlumeMetrics.space1)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, PlumeMetrics.space4)
+    }
+
+    private var emptyRuleShortcuts: some View {
+        let templates = MailRuleHelper.starterTemplates(localeCode: store.effectiveLocaleCode)
+        let shortcutKeys = ["rules.empty.shortcut_invoice", "rules.empty.shortcut_promotions"]
+        return HStack(spacing: PlumeMetrics.space2) {
+            ForEach(Array(zip(templates, shortcutKeys)), id: \.1) { template, shortcutKey in
+                Button {
+                    store.openNewRuleEditor(template: template)
+                } label: {
+                    Label(rulePresentationText(shortcutKey), systemImage: "plus.circle")
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .focusEffectDisabled()
+            }
+        }
+    }
+
+    private func rulePresentationText(_ key: String) -> String {
+        RuleTemplatesAndPortabilityL10n.string(key, localeCode: store.effectiveLocaleCode)
     }
 
     private func ruleRow(_ rule: MailRule) -> some View {

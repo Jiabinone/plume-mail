@@ -12,17 +12,17 @@ package struct RuleTemplatesGalleryView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var isExpanded: Bool = true
+    @Binding private var isExpanded: Bool
     @State private var installingTemplateId: String? = nil
 
     private var locale: String { store.effectiveLocaleCode }
 
 
-    package init(
-        store: AppStore
-    ) {
+    package init(store: AppStore, isExpanded: Binding<Bool>) {
         self.store = store
+        self._isExpanded = isExpanded
     }
+
     private func t(_ key: String) -> String {
         RuleTemplatesAndPortabilityL10n.string(key, localeCode: locale)
     }

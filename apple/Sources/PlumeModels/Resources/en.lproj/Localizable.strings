@@ -935,8 +935,6 @@
 "rules.delete_confirm.title" = "Delete Mail Rule?";
 "rules.delete_confirm.message" = "Delete \"%@\"? Existing emails will not be reverted.";
 "rules.empty.title" = "No Mail Rules Yet";
-"rules.empty.desc" = "Automate starring, archiving, categorizing, or marking messages as read based on deterministic local conditions.";
-"rules.empty.templates_label" = "Quick Starter Templates";
 "rules.status.saved" = "Rule saved";
 "rules.status.deleted" = "Rule deleted";
 "rules.status.run_none" = "Rule ran — no matching Inbox emails found.";

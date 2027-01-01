@@ -935,8 +935,6 @@
 "rules.delete_confirm.title" = "删除邮件规则？";
 "rules.delete_confirm.message" = "确定删除规则「%@」吗？已处理的邮件不会被还原。";
 "rules.empty.title" = "暂无邮件规则";
-"rules.empty.desc" = "通过本地确定性条件，自动完成标星、归档、分类或标记已读等整理工作。";
-"rules.empty.templates_label" = "快速从模板创建";
 "rules.status.saved" = "规则已保存";
 "rules.status.deleted" = "规则已删除";
 "rules.status.run_none" = "规则已执行，当前收件箱暂无匹配邮件。";

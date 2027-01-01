@@ -6,6 +6,7 @@ import SwiftUI
 extension CommandPaletteView {
     var filteredItems: [PaletteItem] {
         let localeCode = store.effectiveLocaleCode
+        let shortcutBindings = KeyboardShortcutStore.shared.resolvedBindings
         let selectedTargets = store.selectedMessages
         var selectionCommands: [PaletteItem] = []
 
@@ -48,7 +49,10 @@ extension CommandPaletteView {
                         ? "move inbox restore 移回收件箱 恢复"
                         : "archive done triage 归档 完成 整理",
                     icon: allInTrashOrArchive ? "tray.and.arrow.down" : "archivebox",
-                    shortcut: allInTrashOrArchive ? nil : "⌘E"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(
+                        actionId: allInTrashOrArchive ? nil : .archive,
+                        bindings: shortcutBindings
+                    )
                 ) {
                     Task {
                         if allInTrashOrArchive {
@@ -71,7 +75,7 @@ extension CommandPaletteView {
                     subtitle: selectionSubtitle,
                     searchKeywords: "mark read unread 已读 未读 标记",
                     icon: shouldMarkRead ? "envelope.open" : "envelope.badge",
-                    shortcut: "⌘U"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .toggleRead, bindings: shortcutBindings)
                 ) {
                     Task { await store.setMessagesRead(selectedTargets, isRead: shouldMarkRead) }
                 }
@@ -88,7 +92,7 @@ extension CommandPaletteView {
                     subtitle: selectionSubtitle,
                     searchKeywords: "star unstar favorite flag 星标 取消星标 收藏",
                     icon: allStarred ? "star.slash" : "star",
-                    shortcut: "⇧⌘L"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .toggleStar, bindings: shortcutBindings)
                 ) {
                     Task { await store.toggleStar(selectedTargets) }
                 }
@@ -103,7 +107,7 @@ extension CommandPaletteView {
                         subtitle: selectionSubtitle,
                         searchKeywords: "mute unmute ignore thread silence 静音 忽略 会话 取消静音",
                         icon: only.isMuted ? "bell" : "bell.slash",
-                        shortcut: "⇧⌘M"
+                        shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .toggleMute, bindings: shortcutBindings)
                     ) {
                         Task { await store.toggleThreadMute(for: only) }
                     }
@@ -149,7 +153,7 @@ extension CommandPaletteView {
                         ? "delete permanently purge 永久删除 删除"
                         : "delete trash remove 删除 废纸篓",
                     icon: "trash",
-                    shortcut: "⌘⌫"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .delete, bindings: shortcutBindings)
                 ) {
                     Task { await store.deleteMessages(selectedTargets) }
                 }
@@ -189,7 +193,7 @@ extension CommandPaletteView {
                 subtitle: store.l("palette.compose.subtitle"),
                 searchKeywords: "compose new message write 写邮件 新建",
                 icon: "square.and.pencil",
-                shortcut: "⌘N"
+                shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .compose, bindings: shortcutBindings)
             ) {
                 store.prepareNewCompose()
                 openWindow(id: "compose")
@@ -201,7 +205,7 @@ extension CommandPaletteView {
                 subtitle: store.l("palette.sync.subtitle"),
                 searchKeywords: "refresh sync reload 刷新 同步",
                 icon: "arrow.clockwise",
-                shortcut: "⇧⌘N"
+                shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .syncAll, bindings: shortcutBindings)
             ) {
                 Task { await store.syncAllAccounts() }
             },
@@ -382,7 +386,7 @@ extension CommandPaletteView {
                 subtitle: store.l("shortcuts.subtitle"),
                 searchKeywords: "keyboard shortcuts cheatsheet help hotkeys 快捷键 指南 帮助 ?",
                 icon: "keyboard",
-                shortcut: "?"
+                shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .cheatSheet, bindings: shortcutBindings)
             ) {
                 PlumeMotion.perform(PlumeMotion.keyboard) {
                     store.showShortcutsSheet = true
@@ -470,10 +474,10 @@ extension CommandPaletteView {
                     id: "print-message",
                     group: .action,
                     title: store.l("palette.action.print"),
-                    subtitle: store.l("export.print_help"),
+                    subtitle: "",
                     searchKeywords: "print message paper pdf 打印 邮件",
                     icon: "printer",
-                    shortcut: "⌘P"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .print, bindings: shortcutBindings)
                 ) {
                     Task {
                         do {
@@ -580,7 +584,7 @@ extension CommandPaletteView {
                         : AppLockL10n.string("app_lock.palette.subtitle", localeCode: localeCode),
                     searchKeywords: "lock app privacy touch id biometric shield security 锁定 应用锁 隐私 触控 锁屏",
                     icon: "lock.fill",
-                    shortcut: "⌃⌘L"
+                    shortcut: CommandPaletteShortcutPresentation.shortcut(actionId: .lockApp, bindings: shortcutBindings)
                 ) {
                     if store.isAppLockDemoActive {
                         store.enterLockPreview()

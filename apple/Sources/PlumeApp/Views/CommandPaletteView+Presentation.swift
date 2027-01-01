@@ -57,6 +57,16 @@ enum CommandPaletteSelectionPresentation {
     }
 }
 
+enum CommandPaletteShortcutPresentation {
+    static func shortcut(
+        actionId: KeyboardActionId?,
+        bindings: [KeyboardActionId: KeyBindingCombo]
+    ) -> String? {
+        guard let actionId, let combo = bindings[actionId], !combo.key.isEmpty else { return nil }
+        return combo.displayString
+    }
+}
+
 /// 首屏以完整命令为边界。分组标题必须和第一条结果一起出现。
 enum CommandPaletteViewport {
     static let header: CGFloat = 22

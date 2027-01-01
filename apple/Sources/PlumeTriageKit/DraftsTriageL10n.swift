@@ -6,6 +6,10 @@ import PlumeModels
 /// bulk stale cleanup action, and filtered empty state.
 public enum DraftsTriageL10n: Sendable {
     public static let enTable: [String: String] = [
+        "drafts.reader.to": "To",
+        "drafts.reader.cc": "Cc",
+        "drafts.reader.no_to": "None added",
+        "drafts.reader.from": "From: %@",
         "drafts.triage.filter.all": "All",
         "drafts.triage.filter.ready": "Ready",
         "drafts.triage.filter.needs_attention": "Needs Info",
@@ -27,6 +31,10 @@ public enum DraftsTriageL10n: Sendable {
     ]
 
     public static let zhHansTable: [String: String] = [
+        "drafts.reader.to": "主送",
+        "drafts.reader.cc": "抄送",
+        "drafts.reader.no_to": "未填写",
+        "drafts.reader.from": "发件人：%@",
         "drafts.triage.filter.all": "全部",
         "drafts.triage.filter.ready": "可发送",
         "drafts.triage.filter.needs_attention": "待完善",

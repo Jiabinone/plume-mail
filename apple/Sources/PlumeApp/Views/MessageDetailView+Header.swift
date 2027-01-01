@@ -484,9 +484,8 @@ extension MessageDetailView {
     // MARK: - Editorial Subject & Sender Header
 
     func detailHeader(_ detail: MessageDetail) -> some View {
-        let subjectText = detail.summary.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? store.l("common.no_subject")
-            : detail.summary.subject
+        let subjectText = detail.summary.readerSubject(localeCode: store.effectiveLocaleCode)
+        let isDraft = isDraftDetail(detail)
         let translatedSubjectText: String? = {
             guard store.showTranslationBar,
                   store.translationDisplayMode != .original,
@@ -546,6 +545,10 @@ extension MessageDetailView {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+            }
+
+            if isDraft {
+                draftRecipientRows(detail)
             }
 
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
@@ -679,14 +682,14 @@ extension MessageDetailView {
                     }
 
                     HStack(alignment: .center, spacing: 6) {
-                        Text(detail.summary.from.address)
+                        Text(isDraft ? draftSenderAddress(detail.summary.from.address) : detail.summary.from.address)
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkTertiary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .padding(.leading, 4)
 
-                        if !recipients.isEmpty {
+                        if !isDraft && !recipients.isEmpty {
                             Text("·")
                                 .plumeFont(PlumeTypography.caption)
                                 .foregroundStyle(palette.inkTertiary)

@@ -383,15 +383,23 @@ struct QuickReplyBarView: View {
             ccPrefix: store.l("quick_reply.cc_prefix")
         ) ?? ""
         return HStack(alignment: .center, spacing: PlumeMetrics.space2) {
-            modeSelector
+            if canReplyAll {
+                modeSelector
+            } else {
+                Image(systemName: "arrowshape.turn.up.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.inkSecondary)
+                    .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(store.l("quick_reply.to_prefix"))
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkSecondary)
                     Text(verbatim: presentation.toSummary)
                         .plumeFont(PlumeTypography.caption)
+                        .fontWeight(detail.security.requiresReplyReview ? .medium : .regular)
                         .foregroundStyle(detail.security.requiresReplyReview ? palette.inkPrimary : palette.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -440,14 +448,12 @@ struct QuickReplyBarView: View {
                 }
             }
 
-            if canReplyAll {
-                modePillButton(
-                    label: store.l("quick_reply.mode.reply_all"),
-                    isSelected: effectiveReplyAll
-                ) {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        replyAll = true
-                    }
+            modePillButton(
+                label: store.l("quick_reply.mode.reply_all"),
+                isSelected: effectiveReplyAll
+            ) {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    replyAll = true
                 }
             }
         }

@@ -780,7 +780,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "mailbox-filter-accessibility-01",
@@ -827,52 +827,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "mailbox-filter-accessibility-01",
-      "slug": "mailbox-filter-accessibility",
-      "title": "让读屏能识别各分组数量和当前选项",
-      "commit_sha": "594f14c02ab30ff467421825214282768c30e71a",
-      "gate": "swift-targeted(1)",
-      "duration": "524.8s",
-      "touches_ui": true,
-      "summary": "为待回复、草稿和已发送各分组提供真实数值和原生选中标记，保留现有布局与筛选动作。3 项 6 组中英文紧凑布局测试均通过，包含零封与三位数计数。",
-      "ui_qa_views": [
-        "--view needs_reply",
-        "--view sent",
-        "--view drafts"
-      ]
-    },
-    {
-      "id": "sidebar-selected-folder-01",
-      "slug": "sidebar-selected-folder",
-      "title": "跳转邮箱后侧栏始终看得见当前位置",
-      "commit_sha": "ae6ec16f80a2222bf512eca85c74a6cb2ea78dca",
-      "gate": "swift-targeted(1)",
-      "duration": "644.6s",
-      "touches_ui": true,
-      "summary": "侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view drafts",
-        "--view attachments",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "search-chip-clarity-01",
-      "slug": "search-chip-clarity",
-      "title": "长搜索条件可辨认且能准确移除",
-      "commit_sha": "eb77acd0c9c16a3914f1344ad85ae44c88128cb4",
-      "gate": "swift-targeted(1)",
-      "duration": "474.7s",
-      "touches_ui": true,
-      "summary": "长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。",
-      "ui_qa_views": [
-        "--search \"from:release-coordination-team@example.test has:attachment\""
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

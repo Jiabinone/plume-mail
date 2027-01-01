@@ -1023,7 +1023,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "attachment-empty-recovery-01",
@@ -1065,47 +1065,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "attachment-empty-recovery-01",
-      "slug": "attachment-empty-recovery",
-      "title": "附件中心的空结果可以直接恢复",
-      "commit_sha": "ca4454288ed0ab08029fdf69c2aa2e9c5757a57b",
-      "gate": "swift-targeted(1)",
-      "duration": "1083.4s",
-      "touches_ui": true,
-      "summary": "附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    },
-    {
-      "id": "temp-alias-selection-01",
-      "slug": "temp-alias-selection",
-      "title": "临时邮箱只显示筛选范围内的地址和验证码",
-      "commit_sha": "26a52c6d1e9627473afb3ee1ccf43fa4d819bd88",
-      "gate": "swift-targeted(1)",
-      "duration": "1083.3s",
-      "touches_ui": true,
-      "summary": "筛选或搜索隐藏地址时移除操作和旧验证码，抑制过时选择与异步结果；普通刷新不重新选中已清空的地址。中英文数量可读。补测后 22 项通过。",
-      "ui_qa_views": [
-        "--view tempmail"
-      ]
-    },
-    {
-      "id": "sync-action-context-01",
-      "slug": "sync-action-context",
-      "title": "重试和丢弃操作可核对具体账号与邮件",
-      "commit_sha": "92f0915c0cecd6b6fefdd93a5a2ee47b171e555f",
-      "gate": "swift-targeted(1)",
-      "duration": "547.1s",
-      "touches_ui": true,
-      "summary": "账号同步和单项重试、丢弃的读屏名称带有账号和操作目标。长主题和账号补全悬停信息，去掉无主题时的内部编号，保持按钮可用条件。8 项测试通过。",
-      "ui_qa_views": [
-        "--open-settings connection"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

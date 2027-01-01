@@ -65,6 +65,7 @@ struct AttachmentsHubDetailView: View {
             contentType: item.contentType,
             sizeBytes: item.sizeBytes
         )
+        let detailFacts = AttachmentDetailFacts(report: safetyReport, rawContentType: item.contentType)
 
         return PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -128,23 +129,22 @@ struct AttachmentsHubDetailView: View {
                     Spacer(minLength: PlumeMetrics.space2)
                 }
 
-                // 3 Crisp Metadata Pills
-                HStack(spacing: PlumeMetrics.space3) {
-                    metadataPill(
-                        label: store.l("attachments.stat.size"),
-                        value: item.formattedSize(locale: store.effectiveLocale),
-                        monospaced: true
-                    )
-                    metadataPill(
-                        label: store.l("attachments.stat.type"),
-                        value: item.contentType,
-                        monospaced: false
-                    )
-                    metadataPill(
-                        label: store.l("attachments.stat.category"),
-                        value: item.category.localizedTitle(localeCode: store.effectiveLocaleCode),
-                        monospaced: false
-                    )
+                // 类型可能跨行。保留完整 MIME 参数供查看，不影响安全判定。
+                HStack(alignment: .top, spacing: PlumeMetrics.space3) {
+                    metadataPill(label: store.l("attachments.stat.size")) {
+                        Text(item.formattedSize(locale: store.effectiveLocale))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    metadataPill(label: store.l("attachments.stat.type")) {
+                        AttachmentDetailTypeValue(
+                            displayType: detailFacts.displayType,
+                            fullContentType: detailFacts.fullContentType ?? detailFacts.displayType
+                        )
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                    }
                 }
 
                 AttachmentSafetyBannerView(
@@ -329,31 +329,6 @@ struct AttachmentsHubDetailView: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(isBusy)
 
-                    Button {
-                        Task { await store.openSourceMessage(for: item) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(store.l("attachments.action.open_source"))
-                        }
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.inkSecondary)
-                        .padding(.horizontal, PlumeMetrics.space3)
-                        .padding(.vertical, 7)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                                .fill(Color.clear)
-                        )
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .focusEffectDisabled()
-                    .fixedSize(horizontal: true, vertical: false)
                 }
             }
         }
@@ -438,26 +413,15 @@ struct AttachmentsHubDetailView: View {
         }
     }
 
-    private func metadataPill(label: String, value: String, monospaced: Bool) -> some View {
+    private func metadataPill<Value: View>(
+        label: String, @ViewBuilder value: () -> Value
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .lineLimit(1)
-            Group {
-                if monospaced {
-                    Text(value)
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                } else {
-                    Text(value)
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                }
-            }
-            .foregroundStyle(palette.inkPrimary)
-            .lineLimit(1)
-            .truncationMode(.middle)
+                .foregroundStyle(palette.inkSecondary)
+            value()
+                .foregroundStyle(palette.inkPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PlumeMetrics.space3)

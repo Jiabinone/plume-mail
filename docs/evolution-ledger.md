@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 17,
+  "last_completed_round": 18,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -876,51 +876,19 @@
       "visual_qa": "PASS: PASS/0。6 张中英深浅色快照 3.324–3.440，核对标准设置 7 个开关，5 个专用开关另列。补充 ad8be10 后跟进列表实测 2→0→2，空废纸篓可返回收件箱。主仓 30 项回归通过，按键导航用例覆盖、未注入全局按键。",
       "delivered_total": 51,
       "at": "2027-01-01T20:20:24+08:00"
+    },
+    {
+      "round": 18,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0。中英通用设置 12 个开关名称与状态均正确。验证码切换 6 次，分组及管理行保持在 146.5、182 点。订阅详情 960/1200 点阅读按钮位于管理区上方。补充侧栏 3408a6a 后 6 张复验 3.327–3.465，正文绘制后 3.404。37 项主仓用例通过，未执行退订、归档、复制和设置修改。",
+      "delivered_total": 54,
+      "at": "2027-01-01T20:41:47+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "specialized-settings-labels-01",
-      "slug": "specialized-settings-labels",
-      "title": "补全专注、滑动与系统搜索选项的读屏名称",
-      "commit_sha": "db793278916b0d060a20e56d8e071dfec410c8fc",
-      "gate": "swift-targeted(1)",
-      "duration": "707.9s",
-      "touches_ui": true,
-      "summary": "专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。",
-      "ui_qa_views": [
-        "--open-settings general"
-      ]
-    },
-    {
-      "id": "otp-stable-controls-01",
-      "slug": "otp-stable-controls",
-      "title": "切换验证码分组时操作栏保持原位",
-      "commit_sha": "9df6a5c1093889e997c3c4ffc37fd79a776df499",
-      "gate": "swift-targeted(1)",
-      "duration": "749.5s",
-      "touches_ui": true,
-      "summary": "验证码分组和管理操作固定在快捷码上方，较早组收起快捷码并回收空间。固定窗口顶对齐验证两种栏宽位置相同，空提示和筛选上下文共 9 项通过。",
-      "ui_qa_views": [
-        "--view otp"
-      ]
-    },
-    {
-      "id": "subscription-action-priority-01",
-      "slug": "subscription-action-priority",
-      "title": "订阅详情将阅读邮件与管理操作区分开",
-      "commit_sha": "a8314ab45ef6ddd695548cb6f5003d49f8ec3daa",
-      "gate": "swift-targeted(1)",
-      "duration": "814.2s",
-      "touches_ui": true,
-      "summary": "最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -929,7 +897,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`17`
+- **最近完成轮次**：`18`
 - **已交付项数**：`54`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -1022,3 +990,4 @@ LEDGER_STATE_END -->
 | R15 | 3 | PASS: PASS/0。洞察双语 3.451/3.443，设置与跳转 3.377–3.401，筛选 3.303–3.476。实测 5 类邮箱保留可见选择、清除隐藏操作；修复筛选提示截断和英文单数。跳转至发信设置和回到顶部均有效。报表弹窗仅可截图，范围切换由测试覆盖。 | 45 | `2027-01-01T19:43:05+08:00` |
 | R16 | 3 | PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。 | 48 | `2027-01-01T20:03:44+08:00` |
 | R17 | 3 | PASS: PASS/0。6 张中英深浅色快照 3.324–3.440，核对标准设置 7 个开关，5 个专用开关另列。补充 ad8be10 后跟进列表实测 2→0→2，空废纸篓可返回收件箱。主仓 30 项回归通过，按键导航用例覆盖、未注入全局按键。 | 51 | `2027-01-01T20:20:24+08:00` |
+| R18 | 3 | PASS: PASS/0。中英通用设置 12 个开关名称与状态均正确。验证码切换 6 次，分组及管理行保持在 146.5、182 点。订阅详情 960/1200 点阅读按钮位于管理区上方。补充侧栏 3408a6a 后 6 张复验 3.327–3.465，正文绘制后 3.404。37 项主仓用例通过，未执行退订、归档、复 | 54 | `2027-01-01T20:41:47+08:00` |

@@ -128,7 +128,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "trackers-hub-controls-and-card-layout-01",
@@ -176,53 +176,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "trackers-hub-controls-and-card-layout-01",
-      "slug": "trackers-hub-controls-and-card-layout",
-      "title": "Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout",
-      "commit_sha": "d1b167cf7e5968a4c683b815d2f8919b79b7d60f",
-      "gate": "swift-targeted(6)",
-      "duration": "826.2s",
-      "touches_ui": true,
-      "summary": "Implemented Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout (`trackers-hub-controls-and-card-layout-01`): added pure `Sendable` presentation models (`TrackersHubCardPresentation`, `TrackersHubControlsPresentation`, badge/copy/source descriptors) in `TrackersHubPresentationModel.swift` and symmetric EN/ZH control keys in `TrackersHubL10n.swift`; extracted two-row `TrackersHubControlsBarView` (full-width search + non-truncating `Show Hidden (N)` toggle, `PlumeFlowLayout` category tabs with inline active filter count and reset pill) and non-colliding `TrackersHubCardView` (`PlumeFlowLayout` wrapping header badges with protected timestamp, protected ETA/departure/amount highlights, and `ViewThatFits(in: .horizontal)` responsive footer keeping buttons untruncated); slimmed `TrackersHubSheetView.swift` to 372 lines and resized sheet to 780x590 with `PlumeMetrics.space4` bottom scroll padding. Verified with `check-file-lines.sh` (1236 files OK), `PlumePrivacyUI` target build, and `PlumePrivacyKitTests` (50 tests passed, including 6 new presentation & L10n tests), then exported and verified isolated git bundle from `9bdbfafaec1ee4f82ecf3f9864ff0038375f4be3..HEAD`.",
-      "ui_qa_views": [
-        "--view unified_inbox --lang zh-Hans --appearance light",
-        "--view unified_inbox --lang en --appearance light",
-        "--view unified_inbox --lang zh-Hans --appearance dark"
-      ]
-    },
-    {
-      "id": "schedule-hub-responsive-toolbar-and-cards-01",
-      "slug": "schedule-hub-responsive-toolbar-and-cards",
-      "title": "Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards",
-      "commit_sha": "9f1defd8746b370ba479e101090a6c86342b8ae9",
-      "gate": "swift-targeted(1)",
-      "duration": "481.8s",
-      "touches_ui": true,
-      "summary": "Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested UnifiedScheduleToolbarView with responsive ViewThatFits navigation/search/stats + wrapping PlumeFlowLayout kind filters, and extracted UnifiedScheduleEventCardView supporting .regular and .compactSidePane (340pt Month pane) densities. Verified check-file-lines.sh, PlumeProductivityUI debug build, 11/11 UnifiedSchedule unit tests, commit 232cb2a09898c7ef039a1f8fec664ea6e376898d, and git bundle export.",
-      "ui_qa_views": [
-        "--view unified_inbox --lang zh-Hans --appearance light",
-        "--view unified_inbox --lang en --appearance light",
-        "--view unified_inbox --lang en --appearance dark"
-      ]
-    },
-    {
-      "id": "recurring-studio-responsive-editor-and-footer-01",
-      "slug": "recurring-studio-responsive-editor-and-footer",
-      "title": "Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer",
-      "commit_sha": "54407a1f8ca32e0ced60b63f753ef05efdfab42b",
-      "gate": "swift-targeted(5)",
-      "duration": "383.7s",
-      "touches_ui": true,
-      "summary": "Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, RecurringFooterState, RecurringTimeFormatter) with unit tests, added symmetric EN/ZH localization keys in RecurringEmailL10n, extracted RecurringEmailsSidebarView (256pt width with count badge and protected status capsules) and RecurringEmailsEditorCardsView (separated Cadence/Time rows with full-width automatic scheduling toggle, two stacked Stop Conditions rows for End Date and Max Sends, protected Delivery History pills, and dedicated full-width validation warning strip above footer buttons), slimmed RecurringEmailsStudioSheetView to 319 lines at 820x590, verified file line limits, built PlumeProductivityUI, passed all 9 targeted RecurringEmail/RecurringEmailsPresentation tests, and exported & verified the isolated git bundle.",
-      "ui_qa_views": [
-        "--view unified_inbox --lang zh-Hans --appearance light",
-        "--view unified_inbox --lang en --appearance light",
-        "--view unified_inbox --lang zh-Hans --appearance dark"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

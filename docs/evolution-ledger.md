@@ -300,7 +300,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "compose-recipient-disclosure-01",
@@ -344,49 +344,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "compose-recipient-disclosure-01",
-      "slug": "compose-recipient-disclosure",
-      "title": "按需展开抄送和密送，留出写信空间",
-      "commit_sha": "2191b76b8bd45999171d1b3e9f17308d3f869fcb",
-      "gate": "swift-targeted(1)",
-      "duration": "772.2s",
-      "touches_ui": true,
-      "summary": "抄送和密送可分别展开，含地址时自动显示，切换草稿会刷新展开状态。4 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "quick-reply-target-01",
-      "slug": "quick-reply-target",
-      "title": "快捷回复始终显示真实的回复对象",
-      "commit_sha": "13462b8391682f9c919b65aa3092e7710a631efd",
-      "gate": "swift-targeted(1)",
-      "duration": "734.0s",
-      "touches_ui": true,
-      "summary": "按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view sent --open-quick-reply",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "snoozed-queue-fit-01",
-      "slug": "snoozed-queue-fit",
-      "title": "稍后处理列表完整显示时间筛选和操作",
-      "commit_sha": "4c75a099d2248c942b251897e678309ae9ad3f64",
-      "gate": "swift-targeted(1)",
-      "duration": "607.3s",
-      "touches_ui": true,
-      "summary": "时间筛选和选中邮件的操作在窄栏按需分行，宽栏保持单行。3 项定向布局测试通过，包含长倒计时和中英文大计数。",
-      "ui_qa_views": [
-        "--view snoozed"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

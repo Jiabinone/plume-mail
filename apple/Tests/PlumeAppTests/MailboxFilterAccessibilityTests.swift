@@ -34,17 +34,20 @@ struct MailboxFilterAccessibilityTests {
         ))
     }
 
-    @Test(arguments: ["en", "zh-Hans"])
-    @MainActor func draftsFitsWithAnEmptySelectedGroupAndAThreeDigitTotal(locale: String) {
+    @Test(arguments: ["en", "zh-Hans"], [0, 127])
+    @MainActor func draftsFitsWithAnEmptySelectedGroupAndAThreeDigitTotal(locale: String, staleCount: Int) {
         expectCompactFit(DraftsTriageBarView(
-            summary: .init(totalCount: 127, readyCount: 127, needsAttentionCount: 0,
-                           staleCount: 0, staleDraftIds: []),
+            summary: .init(totalCount: 127, readyCount: 127 - staleCount, needsAttentionCount: 0,
+                           staleCount: staleCount, staleDraftIds: []),
+            staleCleanupCount: staleCount,
             filter: .constant(.needsAttention),
             sort: .constant(.newestEdited),
             selectedMessage: nil,
             isCleaningStale: false,
+            isCleanupAvailable: true,
             localeCode: locale,
-            onCleanStale: {}
+            currentReview: { nil },
+            onMoveToTrash: { _ in }
         ))
     }
 

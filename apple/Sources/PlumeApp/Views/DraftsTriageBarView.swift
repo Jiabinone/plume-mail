@@ -5,23 +5,29 @@ import SwiftUI
 
 /// Atelier Drafts Readiness & Stale Triage bar shown at the top of `--view drafts`.
 /// Provides readiness filter pills with live counts, a compact sort menu,
-/// and a one-click Clean Stale action pill to move >7d drafts to Trash.
+/// and a review sheet for drafts last edited at least seven days ago.
 struct DraftsTriageBarView: View {
     let summary: DraftsTriageSummary
+    let staleCleanupCount: Int
     @Binding var filter: DraftsTriageFilter
     @Binding var sort: DraftsTriageSort
     let selectedMessage: MessageSummary?
     let isCleaningStale: Bool
+    let isCleanupAvailable: Bool
     let localeCode: String
-    let onCleanStale: () -> Void
+    let currentReview: @MainActor () -> DraftCleanupReview?
+    let onMoveToTrash: @MainActor ([MessageSummary]) async -> Void
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterNamespace
+    @State private var cleanupReview: DraftCleanupReview?
+    @State private var needsNewReview = false
     @State private var hoveredFilter: DraftsTriageFilter? = nil
 
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let current = cleanupReview.flatMap { _ in currentReview() }
 
         VStack(alignment: .leading, spacing: 7) {
             filterSegmentedBar
@@ -39,6 +45,16 @@ struct DraftsTriageBarView: View {
         .padding(.horizontal, PlumeMetrics.space2)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, 2)
+        .sheet(item: $cleanupReview) { review in
+            DraftCleanupReviewSheet(
+                review: review,
+                canConfirm: !needsNewReview && review.confirmedTargets(in: current) != nil,
+                localeCode: localeCode,
+                onCancel: { cleanupReview = nil },
+                onConfirm: { confirmCleanup(review) }
+            )
+        }
+        .onDisappear { cleanupReview = nil }
     }
 
     // MARK: - Readiness Filter Segmented Pills
@@ -179,7 +195,7 @@ struct DraftsTriageBarView: View {
 
     private var actionAndSortRow: some View {
         HStack(spacing: 6) {
-            if summary.staleCount > 0 {
+            if staleCleanupCount > 0 || isCleaningStale {
                 cleanStaleButton
             } else if let selectedMessage {
                 selectedReadinessBadge(for: selectedMessage)
@@ -198,13 +214,18 @@ struct DraftsTriageBarView: View {
     }
 
     private var cleanStaleButton: some View {
-        let count = Int64(summary.staleCount)
+        let count = Int64(staleCleanupCount)
         let title = isCleaningStale
             ? DraftsTriageL10n.string("drafts.triage.action.cleaning_stale", localeCode: localeCode)
             : DraftsTriageL10n.format("drafts.triage.action.clean_stale", localeCode: localeCode, count)
         let helpText = DraftsTriageL10n.format("drafts.triage.action.clean_stale_help", localeCode: localeCode, count)
 
-        return Button(action: onCleanStale) {
+        return Button {
+            guard cleanupReview == nil, !isCleaningStale,
+                  let review = currentReview(), !review.targets.isEmpty else { return }
+            needsNewReview = false
+            cleanupReview = review
+        } label: {
             HStack(spacing: 4) {
                 if isCleaningStale {
                     ProgressView()
@@ -212,7 +233,7 @@ struct DraftsTriageBarView: View {
                         .scaleEffect(0.68)
                         .frame(width: 11, height: 11)
                 } else {
-                    Image(systemName: "trash")
+                    Image(systemName: "list.bullet.rectangle")
                         .font(.system(size: 10, weight: .semibold))
                 }
                 Text(title)
@@ -232,10 +253,24 @@ struct DraftsTriageBarView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
-        .disabled(isCleaningStale)
+        .disabled(isCleaningStale || !isCleanupAvailable)
         .fixedSize(horizontal: true, vertical: false)
         .help(helpText)
-        .accessibilityLabel(helpText)
+        .accessibilityLabel(title)
+        .accessibilityHint(helpText)
+    }
+
+    private func confirmCleanup(_ review: DraftCleanupReview) {
+        Task { @MainActor in
+            // 在发起写入前重新读取列表，关闭预览后旧按钮也不能重复提交。
+            guard cleanupReview?.id == review.id, !isCleaningStale, !needsNewReview else { return }
+            guard let targets = review.confirmedTargets(in: currentReview()) else {
+                needsNewReview = true
+                return
+            }
+            cleanupReview = nil
+            await onMoveToTrash(targets)
+        }
     }
 
     private func selectedReadinessBadge(for msg: MessageSummary) -> some View {
@@ -338,25 +373,39 @@ struct DraftsTriageBarView: View {
 
 extension MessageListView {
     var draftsTriageBar: some View {
-        DraftsTriageBarView(
-            summary: DraftsTriageEngine.summarize(store.messages),
+        let summary = DraftsTriageEngine.summarize(store.messages)
+        let staleIDs = Set(summary.staleDraftIds)
+        let staleCleanupCount = store.messages.count {
+            staleIDs.contains($0.id) && DraftCleanupReview.isEligibleDraft($0, folders: store.folders)
+        }
+
+        return DraftsTriageBarView(
+            summary: summary,
+            staleCleanupCount: staleCleanupCount,
             filter: $draftsFilter,
             sort: $draftsSort,
             selectedMessage: store.selectedMessages.first,
             isCleaningStale: isCleaningStaleDrafts,
+            isCleanupAvailable: !store.isLoadingMessages && store.visibleMessageOrder != nil,
             localeCode: store.effectiveLocaleCode,
-            onCleanStale: {
-                Task { await cleanStaleDrafts() }
-            }
+            currentReview: {
+                guard isDraftsView, !store.isLoadingMessages,
+                      store.visibleMessageOrder != nil else { return nil }
+                return DraftCleanupReview(
+                    messages: store.messages,
+                    filter: draftsFilter,
+                    folders: store.folders,
+                    searchText: store.searchText,
+                    unreadOnly: store.unreadOnly,
+                    remoteSearch: store.remoteSearch
+                )
+            },
+            onMoveToTrash: cleanStaleDrafts
         )
     }
 
-    func cleanStaleDrafts() async {
-        guard !isCleaningStaleDrafts else { return }
-        let staleIds = Set(DraftsTriageEngine.summarize(store.messages).staleDraftIds)
-        let targets = store.messages.filter { staleIds.contains($0.id) }
-        guard !targets.isEmpty else { return }
-
+    private func cleanStaleDrafts(_ targets: [MessageSummary]) async {
+        guard isDraftsView, !isCleaningStaleDrafts else { return }
         isCleaningStaleDrafts = true
         defer { isCleaningStaleDrafts = false }
         await store.moveMessages(targets, toFolder: "Trash")

@@ -55,6 +55,14 @@ struct MessageRowView: View {
             || message.category != .primary
     }
 
+    private var metadataPresentation: MessageRowMetadataPresentation {
+        MessageRowMetadataPresentation.make(labels: message.labels)
+    }
+
+    private var hoverRailReservedWidth: CGFloat {
+        110
+    }
+
     private var hasSnippet: Bool {
         !message.snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -85,37 +93,36 @@ struct MessageRowView: View {
 
                     Spacer(minLength: 6)
 
-                    // Trailing metadata recedes cleanly under the frosted hover rail
-                    HStack(spacing: 5) {
-                        if message.isMuted {
-                            Image(systemName: "bell.slash.fill")
-                                .font(.system(size: 10, weight: .semibold))
+                    if showHoverRail {
+                        Color.clear
+                            .frame(width: hoverRailReservedWidth, height: 1)
+                    } else {
+                        HStack(spacing: 5) {
+                            if message.isMuted {
+                                Image(systemName: "bell.slash.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.inkTertiary)
+                            }
+                            if message.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.accentPrimary)
+                            }
+                            if message.hasAttachments {
+                                Image(systemName: "paperclip")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(palette.inkTertiary)
+                            }
+                            if message.isStarred {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(palette.accentStar)
+                            }
+                            Text(relativeTimeString(for: message.date, localeCode: localeCode))
+                                .plumeFont(PlumeTypography.timestamp)
                                 .foregroundStyle(palette.inkTertiary)
                         }
-                        if message.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(palette.accentPrimary)
-                        }
-                        if message.hasAttachments {
-                            Image(systemName: "paperclip")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.inkTertiary)
-                        }
-                        if message.isStarred {
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.accentStar)
-                        }
-                        Text(relativeTimeString(for: message.date, localeCode: localeCode))
-                            .plumeFont(PlumeTypography.timestamp)
-                            .foregroundStyle(palette.inkTertiary)
                     }
-                    .opacity(showHoverRail ? 0 : 1)
-                    .animation(
-                        PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion),
-                        value: showHoverRail
-                    )
                 }
 
                 Text(message.subject.isEmpty ? L10n.string("common.no_subject", localeCode: localeCode) : message.subject)
@@ -123,6 +130,7 @@ struct MessageRowView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
 
                 if hasSnippet {
                     Text(message.snippet)
@@ -132,8 +140,8 @@ struct MessageRowView: View {
                         .truncationMode(.tail)
                 }
 
-                if hasBadges {
-                    HStack(spacing: 6) {
+                if hasBadges || !metadataPresentation.visibleLabels.isEmpty || metadataPresentation.overflowCount > 0 {
+                    PlumeFlowLayout(horizontalSpacing: 4, verticalSpacing: 4) {
                         if let code = message.otpCode {
                             otpPill(code: code)
                         }
@@ -192,21 +200,16 @@ struct MessageRowView: View {
                             .lineLimit(1)
                             .help(L10n.string("badge.follow_up", localeCode: localeCode))
                         }
-                    }
-                    .padding(.top, density == .compact ? 1 : 2.5)
-                }
 
-                if !message.labels.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(message.labels.prefix(2))) { label in
+                        ForEach(metadataPresentation.visibleLabels) { label in
                             MailLabelPillView(label: label, compact: true)
                         }
-                        if message.labels.count > 2 {
+                        if metadataPresentation.overflowCount > 0 {
                             Text(
                                 L10n.format(
                                     "labels.overflow_count",
                                     localeCode: localeCode,
-                                    Int64(message.labels.count - 2)
+                                    Int64(metadataPresentation.overflowCount)
                                 )
                             )
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -218,9 +221,8 @@ struct MessageRowView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                         }
-                        Spacer(minLength: 0)
                     }
-                    .padding(.top, density == .compact ? 1 : 2)
+                    .padding(.top, density == .compact ? 1 : 2.5)
                 }
             }
         }

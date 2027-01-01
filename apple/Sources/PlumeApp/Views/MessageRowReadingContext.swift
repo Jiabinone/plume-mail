@@ -6,6 +6,7 @@ struct MessageRowReadingContext {
     let absoluteTime: String
 
     var tooltip: String { absoluteTime + "\n" + subject }
+    var accessibilityText: String { subject + " · " + absoluteTime }
 
     init(message: MessageSummary, localeCode: String, timeZone: TimeZone = .autoupdatingCurrent) {
         subject = message.readerSubject(localeCode: localeCode)

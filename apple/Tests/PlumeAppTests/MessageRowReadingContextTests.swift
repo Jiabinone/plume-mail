@@ -24,6 +24,7 @@ struct MessageRowReadingContextTests {
 
         #expect(context.subject == subject)
         #expect(context.tooltip.hasSuffix("\n" + subject))
+        #expect(context.accessibilityText == subject + " · " + context.absoluteTime)
         #expect(context.tooltip.contains("Dec 31, 2025"))
         #expect(context.tooltip.contains("11:07"))
     }
@@ -38,6 +39,8 @@ struct MessageRowReadingContextTests {
 
         #expect(context.absoluteTime.contains("2026年1月1日"))
         #expect(context.absoluteTime.contains("7:07"))
+        #expect(context.accessibilityText.hasPrefix("跨年邮件 · "))
+        #expect(context.accessibilityText.hasSuffix(context.absoluteTime))
     }
 
     private func makeMessage(subject: String) -> MessageSummary {

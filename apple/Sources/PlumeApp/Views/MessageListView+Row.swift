@@ -98,9 +98,10 @@ struct MessageRowView: View {
                     }
                     .plumeFont(message.isRead ? PlumeTypography.rowSenderRead : PlumeTypography.rowSenderUnread)
                     .foregroundStyle(message.isRead ? palette.inkSecondary : palette.inkPrimary)
-                    .help(correspondent.accessibilityLabel)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(correspondent.accessibilityLabel)
+                    .accessibilityRepresentation {
+                        Text(verbatim: correspondent.accessibilityLabel)
+                    }
+                    .help(Text(verbatim: correspondent.accessibilityLabel))
 
                     Spacer(minLength: 6)
 
@@ -146,10 +147,11 @@ struct MessageRowView: View {
                     // 主题左侧始终可悬停，动作栏替换相对时间时仍能核对日期。
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
+                    // macOS 的合并元素会丢失单独设置的值，用原生文本同时读出完整主题和时间。
+                    .accessibilityRepresentation {
+                        Text(verbatim: readingContext.accessibilityText)
+                    }
                     .help(Text(verbatim: readingContext.tooltip))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: readingContext.subject))
-                    .accessibilityValue(Text(verbatim: readingContext.absoluteTime))
                     .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
 
                 if OtpListPreview.shouldShow(

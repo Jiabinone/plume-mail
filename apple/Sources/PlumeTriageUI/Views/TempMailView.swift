@@ -126,10 +126,13 @@ package struct TempMailAliasListView: View {
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(palette.canvasList)
                                 .contextMenu {
-                                    Button(store.l("tempmail.copy_address")) {
+                                    let copyTitle = store.l("tempmail.copy_address")
+                                    let deleteTitle = store.l("tempmail.delete_alias")
+                                    Button(copyTitle) {
                                         store.copyTempAlias(alias.address)
                                     }
-                                    Button(store.l("tempmail.delete_alias"), role: .destructive) {
+                                    .accessibilityLabel(TempAlias.actionLabel(copyTitle, address: alias.address))
+                                    Button(deleteTitle, role: .destructive) {
                                         Task {
                                             await demoState.deleteAlias(
                                                 alias.id,
@@ -139,6 +142,7 @@ package struct TempMailAliasListView: View {
                                             )
                                         }
                                     }
+                                    .accessibilityLabel(TempAlias.actionLabel(deleteTitle, address: alias.address))
                                 }
                             }
                         }
@@ -353,7 +357,9 @@ private struct TempAliasRowView: View {
                     size: 22,
                     iconSize: 11,
                     helpText: copied ? store.l("action.copied") : store.l("tempmail.copy_address"),
-                    accessibilityLabelText: store.l("tempmail.copy_address")
+                    accessibilityLabelText: TempAlias.actionLabel(
+                        store.l("tempmail.copy_address"), address: alias.address
+                    )
                 ) {
                     store.copyTempAlias(alias.address)
                     triggerCopiedFeedback()
@@ -516,46 +522,12 @@ package struct TempMailMessagesDetailView: View {
     }
 
     private func aliasHeader(_ alias: TempAlias, nowTs: Int64) -> some View {
-        HStack(spacing: PlumeMetrics.space3) {
-            ZStack {
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                    .fill(palette.accentAiSoft)
-                Image(systemName: "envelope.badge.shield.half.filled")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.accentAi)
-            }
-            .frame(width: 36, height: 36)
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                    .strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.34 : 0.20), lineWidth: 1)
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(alias.address)
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.inkPrimary)
-                    .textSelection(.enabled)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(alias.address)
-
-                HStack(spacing: PlumeMetrics.space2) {
-                    if let n = alias.note, !n.isEmpty {
-                        Text(n)
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                    }
-                    TempMailLiveExpiryBadge(
-                        expiresAtTs: alias.expiresAtTs,
-                        nowTs: nowTs,
-                        localeCode: store.effectiveLocaleCode
-                    )
-                }
-            }
-
-            Spacer(minLength: PlumeMetrics.space2)
-
-            Button {
+        TempAliasHeader(
+            alias: alias,
+            nowTs: nowTs,
+            localeCode: store.effectiveLocaleCode,
+            copied: copiedAddress,
+            onCopy: {
                 store.copyTempAlias(alias.address)
                 copyAddressTask?.cancel()
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -568,37 +540,8 @@ package struct TempMailMessagesDetailView: View {
                         copiedAddress = false
                     }
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: copiedAddress ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(copiedAddress ? store.l("action.copied") : store.l("tempmail.copy_address"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.medium)
-                }
-                .foregroundStyle(copiedAddress ? palette.accentSuccess : palette.inkPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .fill(copiedAddress ? palette.accentSuccessSoft : palette.surfaceSubtle)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .strokeBorder(
-                            copiedAddress ? palette.accentSuccess.opacity(0.35) : palette.borderSubtle,
-                            lineWidth: 1
-                        )
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-
-            PlumeIconButton(
-                systemImage: "trash",
-                isDestructive: true,
-                helpText: store.l("tempmail.delete_alias"),
-                accessibilityLabelText: store.l("tempmail.delete_alias")
-            ) {
+            },
+            onDelete: {
                 Task {
                     await demoState.deleteAlias(
                         alias.id,
@@ -608,10 +551,7 @@ package struct TempMailMessagesDetailView: View {
                     )
                 }
             }
-        }
-        .padding(.horizontal, PlumeMetrics.space5)
-        .padding(.vertical, PlumeMetrics.space3 + 2)
-        .background(palette.canvasDetail)
+        )
     }
 }
 

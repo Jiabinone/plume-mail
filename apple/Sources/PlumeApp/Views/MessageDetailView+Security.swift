@@ -7,6 +7,7 @@ extension MessageDetailView {
 
     func securityWarningBanner(_ detail: MessageDetail) -> some View {
         let report = detail.security
+        let security = ReaderSecurityContext(report: report, localeCode: store.effectiveLocaleCode)
         let isHigh = report.riskLevel == .high
         let accent = isHigh ? palette.accentDanger : palette.accentWarning
         let punycodeSignals = report.signals.filter {
@@ -28,38 +29,27 @@ extension MessageDetailView {
             tint: accent
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                HStack(alignment: .center, spacing: PlumeMetrics.space2 + 2) {
-                    Image(systemName: isHigh ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(accent)
+                if let riskTitle = security.riskTitle {
+                    HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2 + 2) {
+                        Image(systemName: isHigh ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .accessibilityHidden(true)
 
-                    Text(store.l(isHigh ? "security.banner.high_title" : "security.banner.caution_title"))
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    if let applied = report.appliedPolicy, let dom = report.policyDomain {
-                        policyStatusBadge(level: applied, domain: dom)
+                        Text(riskTitle)
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.inkPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                }
 
-                    Spacer(minLength: PlumeMetrics.space2)
+                if let applied = report.appliedPolicy, let policyTitle = security.policyTitle {
+                    policyStatusBadge(level: applied, title: policyTitle)
+                }
 
-                    if report.auth.hasAnyResult {
-                        HStack(spacing: 5) {
-                            if report.auth.spf != .none {
-                                authStatusPill(label: "SPF", status: report.auth.spf)
-                            }
-                            if report.auth.dkim != .none {
-                                authStatusPill(label: "DKIM", status: report.auth.dkim)
-                            }
-                            if report.auth.dmarc != .none {
-                                authStatusPill(label: "DMARC", status: report.auth.dmarc)
-                            }
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
+                if report.auth.hasAnyResult {
+                    authenticationPills(report.auth)
                 }
 
                 if !uniqueSignals.isEmpty {
@@ -188,22 +178,17 @@ extension MessageDetailView {
         }
     }
 
-    func policyStatusBadge(level: DomainTrustLevel, domain: String) -> some View {
+    func policyStatusBadge(level: DomainTrustLevel, title: String) -> some View {
         let fg = policyColor(for: level)
         let bg = policySoftBackground(for: level)
         return HStack(spacing: 4) {
             Image(systemName: level.symbolName)
                 .font(.system(size: 9.5, weight: .semibold))
-            Text(
-                store.lf(
-                    "security.policy.badge.applied",
-                    level.localizedTitle(localeCode: store.effectiveLocaleCode),
-                    domain
-                )
-            )
-            .plumeFont(PlumeTypography.timestamp)
-            .fontWeight(.semibold)
-            .lineLimit(1)
+                .accessibilityHidden(true)
+            Text(title)
+                .plumeFont(PlumeTypography.timestamp)
+                .fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(fg)
         .padding(.horizontal, 7)
@@ -213,11 +198,11 @@ extension MessageDetailView {
             PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
                 .strokeBorder(fg.opacity(0.24), lineWidth: 1)
         )
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     func securityShieldPillButton(_ detail: MessageDetail) -> some View {
         let report = detail.security
+        let security = ReaderSecurityContext(report: report, localeCode: store.effectiveLocaleCode)
         let (icon, tint, softBg): (String, Color, Color) = {
             if report.riskLevel == .high || report.appliedPolicy == .blocked {
                 return ("exclamationmark.shield.fill", palette.accentDanger, palette.accentDangerSoft)
@@ -258,7 +243,9 @@ extension MessageDetailView {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
-        .help(store.l("security.policy.shield.title"))
+        .accessibilityLabel(Text(security.shieldTitle))
+        .accessibilityValue(Text(security.shieldValue))
+        .help(security.shieldHelp)
         .popover(isPresented: $showSecurityShieldPopover, arrowEdge: .bottom) {
             securityShieldPopoverContent(detail)
         }
@@ -266,6 +253,7 @@ extension MessageDetailView {
 
     func securityShieldPopoverContent(_ detail: MessageDetail) -> some View {
         let report = detail.security
+        let security = ReaderSecurityContext(report: report, localeCode: store.effectiveLocaleCode)
         let senderDomain = DomainTrustPolicyHelper.extractSenderDomain(from: detail.summary.from.address)
             .flatMap { DomainTrustPolicyHelper.normalizeDomainInput($0) }
         let targetDomain = report.policyDomain ?? senderDomain
@@ -275,7 +263,7 @@ extension MessageDetailView {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.accentPrimary)
-                Text(store.l("security.policy.shield.title"))
+                Text(security.shieldTitle)
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
                 Spacer()
@@ -291,17 +279,7 @@ extension MessageDetailView {
                         .plumeFont(PlumeTypography.timestamp)
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.inkTertiary)
-                    HStack(spacing: 6) {
-                        if report.auth.spf != .none {
-                            authStatusPill(label: "SPF", status: report.auth.spf)
-                        }
-                        if report.auth.dkim != .none {
-                            authStatusPill(label: "DKIM", status: report.auth.dkim)
-                        }
-                        if report.auth.dmarc != .none {
-                            authStatusPill(label: "DMARC", status: report.auth.dmarc)
-                        }
-                    }
+                    authenticationPills(report.auth)
                 }
             }
 
@@ -327,8 +305,8 @@ extension MessageDetailView {
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.inkTertiary)
 
-                    if let applied = report.appliedPolicy, let matchedDom = report.policyDomain {
-                        policyStatusBadge(level: applied, domain: matchedDom)
+                    if let applied = report.appliedPolicy, let policyTitle = security.policyTitle {
+                        policyStatusBadge(level: applied, title: policyTitle)
                     } else {
                         Text(store.l("security.policy.shield.no_policy"))
                             .plumeFont(PlumeTypography.caption)
@@ -450,6 +428,20 @@ extension MessageDetailView {
             }
         } catch {
             store.showError(error.localizedDescription)
+        }
+    }
+
+    private func authenticationPills(_ auth: EmailAuthResults) -> some View {
+        PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+            if auth.spf != .none {
+                authStatusPill(label: "SPF", status: auth.spf)
+            }
+            if auth.dkim != .none {
+                authStatusPill(label: "DKIM", status: auth.dkim)
+            }
+            if auth.dmarc != .none {
+                authStatusPill(label: "DMARC", status: auth.dmarc)
+            }
         }
     }
 

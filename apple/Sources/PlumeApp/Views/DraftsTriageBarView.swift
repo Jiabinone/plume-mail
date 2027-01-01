@@ -171,6 +171,8 @@ struct DraftsTriageBarView: View {
             hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
         }
         .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Stale Cleanup Action & Sort Menu Row

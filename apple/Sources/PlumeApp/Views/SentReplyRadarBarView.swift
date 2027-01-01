@@ -194,6 +194,8 @@ struct SentReplyRadarBarView: View {
             hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
         }
         .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Selected Message Context Row & Sort Toggle

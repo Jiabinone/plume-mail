@@ -166,6 +166,8 @@ package struct NeedsReplySlaBarView: View {
             hoveredBucket = hovering ? bucket : (hoveredBucket == bucket ? nil : hoveredBucket)
         }
         .accessibilityLabel(bucket.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - SLA Summary, Batch Cleanup & Sort Micro-Row

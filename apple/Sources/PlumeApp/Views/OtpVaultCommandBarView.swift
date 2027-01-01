@@ -3,10 +3,7 @@ import PlumeAppCore
 import PlumeTriageKit
 import SwiftUI
 
-/// Atelier OTP Vault Live Command Bar shown at the top of `--view otp`.
-/// Surfaces the highest-priority active verification code in a live-updating Hero card,
-/// non-truncating freshness filter pills, sort toggle, copy-and-archive automation,
-/// and one-click batch cleanup for expired codes.
+/// 验证码邮件按到达时间与已读状态分组。复制与归档始终使用原始邮件。
 struct OtpVaultCommandBarView: View {
     let messages: [MessageSummary]
     @Binding var filter: OtpVaultFilter
@@ -101,8 +98,8 @@ struct OtpVaultCommandBarView: View {
             now: now,
             localeCode: localeCode
         )
-        let badgeTint = isFresh ? palette.accentOtp : palette.accentWarning
-        let badgeFill = isFresh ? palette.accentOtpSoft : palette.accentWarningSoft
+        let badgeTint = isFresh ? palette.accentOtp : palette.inkSecondary
+        let badgeFill = isFresh ? palette.accentOtpSoft : palette.surfaceSubtle
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -204,22 +201,6 @@ struct OtpVaultCommandBarView: View {
                         localeCode: localeCode
                     )
                 )
-            }
-
-            if isFresh {
-                GeometryReader { proxy in
-                    let clamped = min(1.0, max(0.0, hero.freshnessProgress))
-                    let fillWidth = max(4, proxy.size.width * clamped)
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(palette.surfaceSubtle)
-                            .frame(height: 2.5)
-                        Capsule()
-                            .fill(palette.accentOtp)
-                            .frame(width: fillWidth, height: 2.5)
-                    }
-                }
-                .frame(height: 2.5)
             }
         }
         .padding(.horizontal, 9)
@@ -357,6 +338,8 @@ struct OtpVaultCommandBarView: View {
             hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
         }
         .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Hygiene & Sort Controls Strip
@@ -431,7 +414,7 @@ struct OtpVaultCommandBarView: View {
             onCleanExpired(expiredTargets)
         } label: {
             HStack(spacing: 3.5) {
-                Image(systemName: "sparkles")
+                Image(systemName: "archivebox")
                     .font(.system(size: 9.5, weight: .semibold))
                 Text(label)
                     .font(.system(size: 10.5, weight: .semibold))

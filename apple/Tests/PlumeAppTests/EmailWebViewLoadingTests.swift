@@ -1,8 +1,27 @@
-import PlumeAppCore
+import AppKit
+@testable import PlumeAppCore
 import Testing
+import WebKit
 
 struct EmailWebViewLoadingTests {
     private final class Navigation {}
+
+    @Test @MainActor func spinnerDoesNotObstructTextOrPersistAfterLoading() throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let container = EmailWebViewContainer(webView: webView)
+        let progress = try #require(container.subviews.compactMap { $0 as? NSProgressIndicator }.first)
+        #expect(progress.isHidden)
+        container.reduceMotion = true
+        container.showProgress(true)
+        #expect(!progress.isHidden)
+        #expect(progress.hitTest(.zero) == nil)
+        #expect(webView.superview === container)
+        container.showProgress(false)
+        #expect(progress.isHidden)
+    }
 
     @Test func fastLoadNeverShowsProgress() {
         var loading = EmailWebViewLoading<Navigation>()

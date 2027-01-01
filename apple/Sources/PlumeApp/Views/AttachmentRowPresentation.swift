@@ -50,7 +50,10 @@ struct AttachmentRowMetadataView: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            // 在标准窄栏统一省略当年年份，避免同一天的条目使用两种日期格式。
             inline(sender: presentation.sender, date: presentation.fullDate)
+                .frame(minWidth: 240)
+            inline(sender: presentation.sender, date: presentation.compactDate)
             inline(sender: presentation.compactSender, date: presentation.compactDate)
             VStack(alignment: .leading, spacing: 3) {
                 if !presentation.compactSender.isEmpty {

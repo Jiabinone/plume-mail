@@ -313,7 +313,7 @@ public enum OtpVaultEngine {
         messages.filter { classify($0, now: now) == .expired }
     }
 
-    /// Formats a localized countdown or age badge for an OTP message.
+    /// 只描述邮件到达时间。新旧分组是本地估算，不能推断服务端的实际有效期。
     public static func freshnessBadgeLabel(
         dateTs: Int64,
         isRead: Bool,
@@ -322,21 +322,14 @@ public enum OtpVaultEngine {
     ) -> String {
         let clampedAge = max(0, now.timeIntervalSince1970 - TimeInterval(dateTs))
         switch classify(dateTs: dateTs, isRead: isRead, now: now) {
-        case .fresh:
-            let remainingSeconds = max(0, freshWindowSeconds - clampedAge)
-            if remainingSeconds < 60 {
-                return OtpVaultL10n.string("otp.vault.fresh.expiring_soon", localeCode: localeCode)
-            }
-            let minutesLeft = max(1, Int64((remainingSeconds / 60.0).rounded(.down)))
-            return OtpVaultL10n.format("otp.vault.fresh.minutes_left", localeCode: localeCode, minutesLeft)
-        case .recent:
+        case .fresh, .recent:
             if clampedAge < 60 {
                 return OtpVaultL10n.string("otp.vault.recent.just_now", localeCode: localeCode)
             }
             let minutesAgo = max(1, Int64((clampedAge / 60.0).rounded(.down)))
             return OtpVaultL10n.format("otp.vault.recent.minutes_ago", localeCode: localeCode, minutesAgo)
         case .expired:
-            return OtpVaultL10n.string("otp.vault.expired.badge", localeCode: localeCode)
+            return OtpVaultL10n.string("otp.vault.row.older", localeCode: localeCode)
         }
     }
 

@@ -58,8 +58,8 @@ private func makeOtpMessage(
         #expect(enMatches == zhMatches, "Placeholder mismatch for key: \(key)")
     }
 
-    #expect(OtpVaultL10n.format("otp.vault.clean_expired", localeCode: "en", Int64(3)) == "Clean Expired (3)")
-    #expect(OtpVaultL10n.format("otp.vault.clean_expired", localeCode: "zh-Hans", Int64(3)) == "清理已过期 (3)")
+    #expect(OtpVaultL10n.format("otp.vault.clean_expired", localeCode: "en", Int64(3)) == "Archive Older (3)")
+    #expect(OtpVaultL10n.format("otp.vault.clean_expired", localeCode: "zh-Hans", Int64(3)) == "归档旧信 (3)")
 }
 
 @Test func classifyFreshRecentExpiredBoundariesAndFutureClamping() {
@@ -159,20 +159,23 @@ private func makeOtpMessage(
     let expiredRead = makeOtpMessage(id: "m3", dateTs: nowTs - 1200, isRead: true, otpCode: "111222")
     let expiredOld = makeOtpMessage(id: "m4", dateTs: nowTs - 7200, isRead: false, otpCode: "839201")
 
+    #expect(OtpVaultEngine.freshnessBadgeLabel(dateTs: nowTs + 10, isRead: false, now: now, localeCode: "en") == "Just now")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(dateTs: nowTs - 120, isRead: true, now: now, localeCode: "en") == "2m ago")
+
     let sweepIds = OtpVaultEngine.expiredSweepMessageIds(in: [fresh, recent, expiredRead, expiredOld], now: now)
     #expect(sweepIds == ["m3", "m4"])
     #expect(OtpVaultEngine.expiredSweepIds(in: [fresh, recent, expiredRead, expiredOld], now: now) == ["m3", "m4"])
 
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: fresh, now: now, localeCode: "en") == "13m left")
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: fresh, now: now, localeCode: "zh-Hans") == "剩余 13 分钟")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: fresh, now: now, localeCode: "en") == "2m ago")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: fresh, now: now, localeCode: "zh-Hans") == "2 分钟前")
     #expect(OtpVaultEngine.freshnessBadgeLabel(for: recent, now: now, localeCode: "en") == "30m ago")
     #expect(OtpVaultEngine.freshnessBadgeLabel(for: recent, now: now, localeCode: "zh-Hans") == "30 分钟前")
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiredOld, now: now, localeCode: "en") == "Expired")
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiredOld, now: now, localeCode: "zh-Hans") == "已过期")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiredOld, now: now, localeCode: "en") == "Older")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiredOld, now: now, localeCode: "zh-Hans") == "较早")
 
-    let expiringSoon = makeOtpMessage(id: "m5", dateTs: nowTs - 870, isRead: false, otpCode: "555666")
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiringSoon, now: now, localeCode: "en") == "<1m left")
-    #expect(OtpVaultEngine.freshnessBadgeLabel(for: expiringSoon, now: now, localeCode: "zh-Hans") == "不足 1 分钟")
+    let nearlyFifteenMinutes = makeOtpMessage(id: "m5", dateTs: nowTs - 870, isRead: false, otpCode: "555666")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: nearlyFifteenMinutes, now: now, localeCode: "en") == "14m ago")
+    #expect(OtpVaultEngine.freshnessBadgeLabel(for: nearlyFifteenMinutes, now: now, localeCode: "zh-Hans") == "14 分钟前")
 }
 
 @Test func demoModePreferenceIsolationFromUserDefaults() {

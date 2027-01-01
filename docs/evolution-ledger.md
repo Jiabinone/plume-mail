@@ -816,6 +816,19 @@
       "ui_qa_views": [
         "--open-settings general"
       ]
+    },
+    {
+      "id": "attachment-empty-recovery-01",
+      "slug": "attachment-empty-recovery",
+      "title": "附件中心的空结果可以直接恢复",
+      "commit_sha": "ca4454288ed0ab08029fdf69c2aa2e9c5757a57b",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.4s",
+      "touches_ui": true,
+      "summary": "附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -984,9 +997,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "attachment-empty-recovery-01",
+      "slug": "attachment-empty-recovery",
+      "title": "附件中心的空结果可以直接恢复",
+      "commit_sha": "ca4454288ed0ab08029fdf69c2aa2e9c5757a57b",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.4s",
+      "touches_ui": true,
+      "summary": "附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "attachment-empty-recovery-01",
+      "slug": "attachment-empty-recovery",
+      "title": "附件中心的空结果可以直接恢复",
+      "commit_sha": "ca4454288ed0ab08029fdf69c2aa2e9c5757a57b",
+      "gate": "swift-targeted(1)",
+      "duration": "1083.4s",
+      "touches_ui": true,
+      "summary": "附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -995,7 +1036,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`20`
-- **已交付项数**：`60`
+- **已交付项数**：`61`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1063,6 +1104,7 @@ LEDGER_STATE_END -->
 | 58 | `otp-list-density-01` | 验证码列表优先展示发件人、主题和复制入口 | `15316988` | swift-targeted(1) | 599.6s | 只在验证码专用列表省去与复制徽标完全重复含码的预览行，保留原始主题、完整悬停与非重复内容。15 项测试通过，涵盖前导零、长编号、字母数字及中英文与非验证码场景。 |
 | 59 | `subscription-feed-scope-01` | 订阅阅读流分清全局与当前来源的未读数 | `8897f435` | swift-targeted(1) | 474.0s | 全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。 |
 | 60 | `general-picker-labels-01` | 通用设置的选项菜单同时报告名称和当前值 | `66b7d022` | swift-targeted(1) | 1152.3s | 将七个原生选择器与现有标题关联，分段按钮保留独立名称和状态，菜单保留值。7 项中英、布局与设置测试通过。 |
+| 61 | `attachment-empty-recovery-01` | 附件中心的空结果可以直接恢复 | `ca445428` | swift-targeted(1) | 1083.4s | 附件中心根据加载、清空、有无匹配和当前选择展示详情，支持清除查询、账号与类型，保留全文搜索偏好和原筛选框。15 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

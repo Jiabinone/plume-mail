@@ -26,6 +26,8 @@ struct MessageListView: View {
     @State var showInsightsSheet: Bool = false
     @State var showActionItemsHub: Bool = false
     @State var followUpFilter: FollowUpRadarFilter = .all
+    @State var hasChangedFollowUpFilter = false
+    @State private var appliedLocalFilterSelection: MessageListFilterSelection?
     @State var followUpSort: FollowUpRadarSort = .mostUrgent
     @State var snoozedFilter: SnoozedQueueFilter = .all
     @State var snoozedSort: SnoozedQueueSort = .soonestWake
@@ -90,6 +92,24 @@ struct MessageListView: View {
             }
         }
         return vips
+    }
+
+    private var localFilterSelection: MessageListFilterSelection? {
+        guard case .smart(let mailbox) = store.selection else { return nil }
+        let group: String
+        switch mailbox {
+        case .needsReply: group = needsReplyFilter.rawValue
+        case .drafts: group = draftsFilter.rawValue
+        case .sent: group = sentFilter.rawValue
+        case .snoozed: group = snoozedFilter.rawValue
+        case .followUp: group = followUpFilter.rawValue
+        default: return nil
+        }
+        return MessageListFilterSelection(mailbox: mailbox, group: group)
+    }
+
+    var isApplyingLocalFilterSelection: Bool {
+        localFilterSelection?.isChange(from: appliedLocalFilterSelection) == true
     }
 
     var displayedMessages: [MessageSummary] {
@@ -255,28 +275,32 @@ struct MessageListView: View {
                 if case .smart(.scheduled) = store.selection { await store.refreshOutboxWithFailures() }
             }
         }
-        .onChange(of: store.selection) { _, newSelection in
+        .onChange(of: store.selection) { oldSelection, newSelection in
             if case .smart(.scheduled) = newSelection, store.isConnected { Task { await store.refreshOutboxWithFailures() } }
             if case .smart(.unifiedInbox) = newSelection, store.isConnected {
                 Task { await store.loadScreenerPending() }
             }
-            if case .smart(.followUp) = newSelection {
-                followUpFilter = .all
-            }
-            if case .smart(.snoozed) = newSelection {
-                snoozedFilter = .all
-            }
-            if case .smart(.sent) = newSelection {
-                sentFilter = .all
-            }
             if case .smart(.verificationCodes) = newSelection {
                 otpFilter = .all
             }
-            if case .smart(.needsReply) = newSelection {
-                needsReplyFilter = .all
+            // 离开邮箱时重置本地分组，避免进入邮箱时被识别为手动切换。
+            switch oldSelection {
+            case .smart(.followUp):
+                followUpFilter = .all
+                hasChangedFollowUpFilter = false
+            case .smart(.snoozed): snoozedFilter = .all
+            case .smart(.sent): sentFilter = .all
+            case .smart(.needsReply): needsReplyFilter = .all
+            case .smart(.drafts): draftsFilter = .all
+            default: break
             }
-            if case .smart(.drafts) = newSelection {
-                draftsFilter = .all
+        }
+        .onChange(of: localFilterSelection, initial: true) { previous, current in
+            defer { appliedLocalFilterSelection = current }
+            if let current,
+               current.reconcileChange(from: previous, in: store, visibleIds: Set(displayedMessages.map(\.id))),
+               current.mailbox == .followUp {
+                hasChangedFollowUpFilter = true
             }
         }
         .animation(

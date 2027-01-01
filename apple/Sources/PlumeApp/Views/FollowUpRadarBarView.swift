@@ -413,13 +413,14 @@ extension MessageListView {
 
     private var followUpAutoSelectKey: String {
         let ids = store.messages.map(\.id).joined(separator: ",")
-        return "\(isFollowUpView):\(followUpFilter.rawValue):\(ids)"
+        return "\(isFollowUpView):\(ids)"
     }
 
     private func ensurePreferredFollowUpSelectionIfNeeded() {
-        guard isFollowUpView, !store.messages.isEmpty, store.selectedMessageIds.isEmpty else { return }
-        let pool = displayedMessages.isEmpty ? store.messages : displayedMessages
-        guard let preferred = FollowUpRadarEngine.preferredInitialSelection(in: pool) else { return }
+        guard isFollowUpView, !hasChangedFollowUpFilter, !isApplyingLocalFilterSelection, followUpFilter == .all,
+              store.selectedMessageId == nil, store.selectedMessageIds.isEmpty,
+              let preferred = FollowUpRadarEngine.preferredInitialSelection(in: displayedMessages)
+        else { return }
         store.selectSingleMessage(preferred.id)
     }
 

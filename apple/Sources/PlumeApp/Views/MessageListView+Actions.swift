@@ -47,8 +47,17 @@ extension MessageListView {
         let useUrgencyFlatList = usesUrgencyFlatList
         let sections = useUrgencyFlatList ? [] : MessageDateGroup.groupMessages(flatItems)
 
+        let selection = Binding(
+            get: { store.selectedMessageIds },
+            set: { ids in
+                // 先用原始多选计算交集，避免 List 提前把多选缩成单选。
+                guard !isApplyingLocalFilterSelection else { return }
+                store.selectedMessageIds = ids
+            }
+        )
+
         return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
-            List(selection: $store.selectedMessageIds) {
+            List(selection: selection) {
             if useUrgencyFlatList {
                 ForEach(flatItems) { msg in
                     messageRowView(
@@ -106,6 +115,7 @@ extension MessageListView {
             }
         }
         .onChange(of: store.selectedMessageIds) { _, newIds in
+            guard !isApplyingLocalFilterSelection, store.selectedMessageIds == newIds else { return }
             store.syncSelectionFromMultiSelect(newIds)
         }
         }

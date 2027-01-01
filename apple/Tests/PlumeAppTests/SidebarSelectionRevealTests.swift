@@ -16,6 +16,28 @@ struct SidebarSelectionRevealTests {
         #expect(reveal.update(layout(.smart(.unifiedInbox), row: 40...68)) == nil)
     }
 
+    @Test func automaticScrollingDoesNotCutThroughAWorkspaceOrAccount() {
+        let bands: [ClosedRange<CGFloat>] = [0...22, 27.5...48.5, 59...81]
+        let cases: [(CGFloat, CGFloat)] = [(5, 22), (26, 26), (41, 48.5), (60, 81)]
+        for (offset, expected) in cases {
+            var reveal = SidebarSelectionReveal()
+            var target = layout(.smart(.verificationCodes), row: (460 + offset)...(488 + offset))
+            target.rowBands = bands
+            #expect(reveal.update(target) == expected)
+        }
+    }
+
+    @Test func userScrollKeepsItsExactPositionEvenInsideAnAccountRow() {
+        var reveal = SidebarSelectionReveal()
+        var target = layout(.smart(.verificationCodes), row: 501...529)
+        target.rowBands = [27.5...48.5]
+        #expect(reveal.update(target) == 48.5)
+        reveal.userDidScroll()
+        target = layout(.smart(.verificationCodes), row: 501...529, offset: 31, height: 475)
+        target.rowBands = [27.5...48.5]
+        #expect(reveal.update(target) == nil)
+    }
+
     @Test func selectionChangeScrollsUpJustEnoughAndOffsetUpdatesDoNotRepeatIt() {
         var reveal = SidebarSelectionReveal()
         #expect(reveal.update(layout(.smart(.sent), row: 530...558)) == 70)

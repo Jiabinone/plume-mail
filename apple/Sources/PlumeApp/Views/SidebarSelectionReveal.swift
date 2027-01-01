@@ -19,6 +19,7 @@ struct SidebarSelectionReveal {
         let filterQuery: String
         let selectedRow: Row?
         let viewport: Viewport
+        var rowBands: [ClosedRange<CGFloat>] = []
     }
 
     private var previousLayout: Layout?
@@ -59,7 +60,12 @@ struct SidebarSelectionReveal {
             return max(0, rowBounds.lowerBound)
         }
         if rowBounds.upperBound > layout.viewport.offset + usableHeight {
-            return max(0, rowBounds.upperBound - usableHeight)
+            let offset = max(0, rowBounds.upperBound - usableHeight)
+            // 向下定位时让顶部落在行间，避免账号、空间或文件夹被搜索框切掉半行。
+            if let clipped = layout.rowBands.first(where: { $0.lowerBound < offset && offset < $0.upperBound }) {
+                return min(clipped.upperBound, rowBounds.lowerBound)
+            }
+            return offset
         }
         return nil
     }
@@ -69,29 +75,35 @@ private enum SidebarScrollCoordinateSpace {
     static let content = "sidebarScrollContent"
 }
 
-private struct SidebarSelectedRowPreference: PreferenceKey {
-    static let defaultValue: SidebarSelectionReveal.Row? = nil
+private struct SidebarRowMeasurements: Equatable, Sendable {
+    var selected: SidebarSelectionReveal.Row?
+    var bands: [ClosedRange<CGFloat>] = []
+}
 
-    static func reduce(value: inout SidebarSelectionReveal.Row?, nextValue: () -> SidebarSelectionReveal.Row?) {
-        if let next = nextValue() { value = next }
+private struct SidebarRowsPreference: PreferenceKey {
+    static let defaultValue = SidebarRowMeasurements()
+
+    static func reduce(value: inout SidebarRowMeasurements, nextValue: () -> SidebarRowMeasurements) {
+        let next = nextValue()
+        value.bands.append(contentsOf: next.bands)
+        if let selected = next.selected { value.selected = selected }
     }
 }
 
 extension View {
-    @ViewBuilder
-    func sidebarRevealRow(_ selection: SidebarSelection, isSelected: Bool) -> some View {
+    func sidebarRevealRow(_ selection: SidebarSelection? = nil, isSelected: Bool = false) -> some View {
         background {
-            if isSelected {
-                GeometryReader { proxy in
-                    let frame = proxy.frame(in: .named(SidebarScrollCoordinateSpace.content))
-                    Color.clear.preference(
-                        key: SidebarSelectedRowPreference.self,
-                        value: SidebarSelectionReveal.Row(
-                            selection: selection,
-                            verticalBounds: frame.minY...frame.maxY
-                        )
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .named(SidebarScrollCoordinateSpace.content))
+                let bounds = frame.minY...frame.maxY
+                let selected = isSelected ? selection : nil
+                Color.clear.preference(
+                    key: SidebarRowsPreference.self,
+                    value: SidebarRowMeasurements(
+                        selected: selected.map { SidebarSelectionReveal.Row(selection: $0, verticalBounds: bounds) },
+                        bands: [bounds]
                     )
-                }
+                )
             }
         }
     }
@@ -104,21 +116,22 @@ struct SidebarSelectionScrollView<Content: View>: View {
 
     @State private var position = ScrollPosition()
     @State private var reveal = SidebarSelectionReveal()
-    @State private var selectedRow: SidebarSelectionReveal.Row?
+    @State private var rows = SidebarRowMeasurements()
     @State private var viewport = SidebarSelectionReveal.Viewport(offset: 0, height: 0)
 
     var body: some View {
         let layout = SidebarSelectionReveal.Layout(
             selection: selection,
             filterQuery: filterQuery,
-            selectedRow: selectedRow,
-            viewport: viewport
+            selectedRow: rows.selected,
+            viewport: viewport,
+            rowBands: rows.bands
         )
         ScrollView(.vertical) {
             content.coordinateSpace(name: SidebarScrollCoordinateSpace.content)
         }
         .scrollPosition($position)
-        .onPreferenceChange(SidebarSelectedRowPreference.self) { selectedRow = $0 }
+        .onPreferenceChange(SidebarRowsPreference.self) { rows = $0 }
         .onScrollGeometryChange(for: SidebarSelectionReveal.Viewport.self) { geometry in
             SidebarSelectionReveal.Viewport(
                 offset: max(0, geometry.contentOffset.y + geometry.contentInsets.top),

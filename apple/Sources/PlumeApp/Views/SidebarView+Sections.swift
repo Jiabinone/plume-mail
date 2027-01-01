@@ -137,6 +137,7 @@ extension SidebarView {
                 hoveredSavedViewId = hovering ? saved.id : (hoveredSavedViewId == saved.id ? nil : hoveredSavedViewId)
             }
         )
+        .sidebarRevealRow()
     }
 
     private func savedViewTint(for color: String) -> Color {
@@ -344,6 +345,7 @@ extension SidebarView {
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985, pressedOpacity: 0.94))
         .focusEffectDisabled()
         .help(acct.email.address)
+        .sidebarRevealRow()
         .onHover { hovering in
             hoveredAccountId = hovering ? acct.id : (hoveredAccountId == acct.id ? nil : hoveredAccountId)
         }

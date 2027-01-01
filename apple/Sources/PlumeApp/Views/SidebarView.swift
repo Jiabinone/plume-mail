@@ -86,6 +86,7 @@ struct SidebarView: View {
                             onSelectSpace: selectWorkspaceSpace,
                             onOpenStudio: { showWorkspaceSpacesStudio = true }
                         )
+                        .sidebarRevealRow()
                         .padding(.bottom, 3)
 
                         SidebarAccountRollupStripView(
@@ -96,6 +97,7 @@ struct SidebarView: View {
                             localeCode: store.effectiveLocaleCode,
                             onSelectAccount: selectAccountInbox
                         )
+                        .sidebarRevealRow()
                         .padding(.bottom, 4)
                     }
 
@@ -225,6 +227,7 @@ struct SidebarView: View {
         .onHover { isHovering in
             hoveredSectionKey = isHovering ? key : (hoveredSectionKey == key ? nil : hoveredSectionKey)
         }
+        .sidebarRevealRow()
         .padding(.top, topPadding)
         .padding(.bottom, 2)
         .accessibilityLabel(title)

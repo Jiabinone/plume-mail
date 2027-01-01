@@ -681,6 +681,21 @@
         "--view sent",
         "--view otp"
       ]
+    },
+    {
+      "id": "empty-mailbox-context-01",
+      "slug": "empty-mailbox-context",
+      "title": "空邮箱不再提示选择不存在的邮件",
+      "commit_sha": "6620ef90f68ecbff27eff25933189b2969df2d86",
+      "gate": "swift-targeted(1)",
+      "duration": "550.0s",
+      "touches_ui": true,
+      "summary": "将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。",
+      "ui_qa_views": [
+        "--view trash",
+        "--view scheduled",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -817,7 +832,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "settings-toggle-labels-01",
@@ -846,6 +861,21 @@
         "--view needs_reply",
         "--view sent",
         "--view otp"
+      ]
+    },
+    {
+      "id": "empty-mailbox-context-01",
+      "slug": "empty-mailbox-context",
+      "title": "空邮箱不再提示选择不存在的邮件",
+      "commit_sha": "6620ef90f68ecbff27eff25933189b2969df2d86",
+      "gate": "swift-targeted(1)",
+      "duration": "550.0s",
+      "touches_ui": true,
+      "summary": "将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。",
+      "ui_qa_views": [
+        "--view trash",
+        "--view scheduled",
+        "--view unified_inbox"
       ]
     }
   ],
@@ -878,6 +908,21 @@
         "--view sent",
         "--view otp"
       ]
+    },
+    {
+      "id": "empty-mailbox-context-01",
+      "slug": "empty-mailbox-context",
+      "title": "空邮箱不再提示选择不存在的邮件",
+      "commit_sha": "6620ef90f68ecbff27eff25933189b2969df2d86",
+      "gate": "swift-targeted(1)",
+      "duration": "550.0s",
+      "touches_ui": true,
+      "summary": "将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。",
+      "ui_qa_views": [
+        "--view trash",
+        "--view scheduled",
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -888,7 +933,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`16`
-- **已交付项数**：`50`
+- **已交付项数**：`51`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -946,6 +991,7 @@ LEDGER_STATE_END -->
 | 48 | `search-chip-clarity-01` | 长搜索条件可辨认且能准确移除 | `eb77acd0` | swift-targeted(1) | 474.7s | 长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。 |
 | 49 | `settings-toggle-labels-01` | 让设置开关读出名称和开关状态 | `47e43ac1` | swift-targeted(1) | 836.8s | 通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。 |
 | 50 | `keyboard-visible-order-01` | 上一封和下一封按屏幕上的邮件顺序移动 | `fa341d45` | swift-targeted(1) | 533.2s | 导航和菜单共用画面实际显示的邮件顺序，保留普通置顶和边界行为，不进入被筛掉的邮件。三套定向测试共 13 项通过，含六类邮箱正反向移动、空分组和过期顺序。 |
+| 51 | `empty-mailbox-context-01` | 空邮箱不再提示选择不存在的邮件 | `6620ef90` | swift-targeted(1) | 550.0s | 将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

@@ -498,6 +498,7 @@ extension MessageDetailView {
             return cleaned
         }()
         let recipients = detail.summary.to
+        let senderIdentity = SenderProfileIdentity(sender: detail.summary.from, localeCode: store.effectiveLocaleCode)
 
         return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             VStack(alignment: .leading, spacing: store.translationDisplayMode == .bilingual ? 6 : 4) {
@@ -573,7 +574,8 @@ extension MessageDetailView {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help(store.l("dossier.button_help"))
+                .help(senderIdentity.hoverHelp)
+                .accessibilityHidden(true)
                 .onHover { hovering in
                     withAnimation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion)) {
                         isAvatarHovered = hovering
@@ -617,7 +619,9 @@ extension MessageDetailView {
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
                         .layoutPriority(1)
-                        .help(store.l("dossier.button_help"))
+                        .help(senderIdentity.hoverHelp)
+                        .accessibilityLabel(Text(verbatim: senderIdentity.accessibilityLabel))
+                        .accessibilityHint(Text(verbatim: senderIdentity.actionHint))
                         .onHover { hovering in
                             withAnimation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion)) {
                                 isSenderNameHovered = hovering
@@ -667,6 +671,7 @@ extension MessageDetailView {
                         .accessibilityLabel(store.l(isVipSender ? "vip.action.remove" : "vip.action.add"))
 
                         securityShieldPillButton(detail)
+                            .fixedSize(horizontal: true, vertical: false)
 
                         Spacer(minLength: PlumeMetrics.space2)
 
@@ -688,6 +693,8 @@ extension MessageDetailView {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .padding(.leading, 4)
+                            .help(senderIdentity.fullIdentity)
+                            .accessibilityHidden(true)
 
                         if !isDraft && !recipients.isEmpty {
                             Text("·")

@@ -17,6 +17,7 @@ struct MainSplitView: View {
     @State private var focusController = FocusModeController.shared
     @State private var snoozeController = SmartSnoozeController.shared
     @State var goToChordController = GoToChordController()
+    @State private var subscriptionSearchQuery = ""
     @State private var showTriageSprintSheet: Bool = false
 
     var body: some View {
@@ -145,7 +146,8 @@ struct MainSplitView: View {
         if case .smart(.tempMail) = store.selection {
             TempMailAliasListView(store: store)
         } else if case .smart(.subscriptions) = store.selection {
-            SubscriptionHubListView(store: store)
+            SubscriptionHubListView(store: store, searchQuery: $subscriptionSearchQuery)
+                .onDisappear { subscriptionSearchQuery = "" }
         } else if case .smart(.attachments) = store.selection {
             AttachmentsHubListView(store: store)
         } else {
@@ -156,7 +158,7 @@ struct MainSplitView: View {
     @ViewBuilder
     private var splitDetailColumn: some View {
         if case .smart(.subscriptions) = store.selection {
-            SubscriptionHubDetailView(store: store)
+            SubscriptionHubDetailView(store: store, searchQuery: subscriptionSearchQuery)
         } else if case .smart(.attachments) = store.selection {
             AttachmentsHubDetailView(store: store)
         } else {

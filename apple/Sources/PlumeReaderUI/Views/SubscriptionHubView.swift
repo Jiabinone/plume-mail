@@ -10,7 +10,7 @@ package struct SubscriptionHubListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @State private var searchQuery: String = ""
+    @Binding private var searchQuery: String
     @State private var sortOption: SubscriptionSortOption = .recent
     @State private var isMultiSelectMode: Bool = false
     @State private var selectedBulkSenders: Set<String> = []
@@ -26,10 +26,6 @@ package struct SubscriptionHubListView: View {
         store.isUnsubscribingSender == "__bulk__"
     }
 
-    private var hasActiveSearch: Bool {
-        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
     private var inactiveCount: Int {
         store.subscriptions.filter { $0.isInactive && !$0.isUnsubscribed }.count
     }
@@ -40,6 +36,15 @@ package struct SubscriptionHubListView: View {
             filter: store.subscriptionFilter,
             query: searchQuery,
             sort: sortOption
+        )
+    }
+
+    private var emptyPresentation: SubscriptionEmptyPresentation {
+        SubscriptionEmptyPresentation(
+            hasSubscriptions: !store.subscriptions.isEmpty,
+            hasVisibleSubscriptions: !filteredSubscriptions.isEmpty,
+            isLoading: store.isLoadingSubscriptions,
+            query: searchQuery
         )
     }
 
@@ -60,11 +65,14 @@ package struct SubscriptionHubListView: View {
 
 
     package init(
-        store: AppStore
+        store: AppStore,
+        searchQuery: Binding<String>
     ) {
         self.store = store
+        self._searchQuery = searchQuery
     }
     package var body: some View {
+        let presentation = emptyPresentation
         VStack(spacing: 0) {
             hubHeader
 
@@ -74,34 +82,37 @@ package struct SubscriptionHubListView: View {
 
             if feedController.mode == .feed {
                 SubscriptionFeedSidebarPanel(store: store, controller: feedController)
-            } else if store.isLoadingSubscriptions && store.subscriptions.isEmpty {
+            } else if presentation == .loading {
                 VStack(spacing: PlumeMetrics.space3) {
                     ProgressView()
                         .controlSize(.regular)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if store.subscriptions.isEmpty {
+            } else if presentation == .noSubscriptions {
                 SubscriptionHubEmptyState(
                     icon: "newspaper",
                     title: store.l("subscriptions.empty_list.title"),
                     subtitle: store.l("subscriptions.empty_list.subtitle")
                 )
-            } else if filteredSubscriptions.isEmpty {
+            } else if let recovery = presentation.recovery {
+                let isSearch = presentation == .noSearchResults
                 SubscriptionHubEmptyState(
-                    icon: hasActiveSearch ? "magnifyingglass" : "line.3.horizontal.decrease.circle",
-                    title: hasActiveSearch
+                    icon: isSearch ? "magnifyingglass" : "line.3.horizontal.decrease.circle",
+                    title: isSearch
                         ? SubscriptionBulkCleanupL10n.string(
                             "subs_bulk.empty_search.title",
                             localeCode: store.effectiveLocaleCode
                         )
                         : store.l("subscriptions.empty_filter.title"),
-                    subtitle: hasActiveSearch
-                        ? SubscriptionBulkCleanupL10n.string(
-                            "subs_bulk.empty_search.subtitle",
-                            localeCode: store.effectiveLocaleCode
-                        )
-                        : store.l("subscriptions.empty_list.subtitle")
+                    actionTitle: SubscriptionBulkCleanupL10n.string(
+                        recovery.titleKey,
+                        localeCode: store.effectiveLocaleCode
+                    ),
+                    action: {
+                        recovery.apply(query: $searchQuery, filter: $store.subscriptionFilter)
+                    }
                 )
+                .disabled(isBulkProcessing)
             } else if isMultiSelectMode {
                 List {
                     ForEach(filteredSubscriptions) { sender in
@@ -650,9 +661,25 @@ private struct SubscriptionSenderRowView: View {
 struct SubscriptionHubEmptyState: View {
     let icon: String
     let title: String
-    let subtitle: String
+    private let subtitle: String?
+    private let actionTitle: String?
+    private let action: (() -> Void)?
 
     @Environment(\.plumePalette) private var palette
+
+    init(
+        icon: String,
+        title: String,
+        subtitle: String? = nil,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.icon = icon
+        self.title = title
+        self.subtitle = subtitle
+        self.actionTitle = actionTitle
+        self.action = action
+    }
 
     var body: some View {
         VStack(spacing: PlumeMetrics.space3) {
@@ -672,11 +699,19 @@ struct SubscriptionHubEmptyState: View {
                 Text(title)
                     .plumeFont(PlumeTypography.cardTitle)
                     .foregroundStyle(palette.inkPrimary)
-                Text(subtitle)
-                    .plumeFont(PlumeTypography.callout)
-                    .foregroundStyle(palette.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
+                if let subtitle {
+                    Text(subtitle)
+                        .plumeFont(PlumeTypography.callout)
+                        .foregroundStyle(palette.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
+                }
+            }
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

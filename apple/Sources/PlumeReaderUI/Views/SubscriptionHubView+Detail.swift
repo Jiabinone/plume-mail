@@ -6,6 +6,7 @@ import SwiftUI
 
 package struct SubscriptionHubDetailView: View {
     @Bindable package var store: AppStore
+    private let searchQuery: String
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDigestExpanded: Bool = true
@@ -27,10 +28,24 @@ package struct SubscriptionHubDetailView: View {
     }
 
 
-    package init(
-        store: AppStore
-    ) {
+    private var showsSelectionPrompt: Bool {
+        let hasVisibleSubscriptions = !SubscriptionHubFilterEngine.filterAndSort(
+            store.subscriptions,
+            filter: store.subscriptionFilter,
+            query: searchQuery,
+            sort: .recent
+        ).isEmpty
+        return SubscriptionEmptyPresentation(
+            hasSubscriptions: !store.subscriptions.isEmpty,
+            hasVisibleSubscriptions: hasVisibleSubscriptions,
+            isLoading: store.isLoadingSubscriptions,
+            query: searchQuery
+        ).showsSelectionPrompt
+    }
+
+    package init(store: AppStore, searchQuery: String) {
         self.store = store
+        self.searchQuery = searchQuery
     }
     package var body: some View {
         Group {
@@ -51,12 +66,14 @@ package struct SubscriptionHubDetailView: View {
                     .padding(PlumeMetrics.space5)
                 }
                 .background(palette.canvasDetail)
-            } else {
+            } else if showsSelectionPrompt {
                 SubscriptionHubEmptyState(
                     icon: "newspaper",
                     title: store.l("subscriptions.empty_detail.title"),
                     subtitle: store.l("subscriptions.empty_detail.subtitle")
                 )
+            } else {
+                Color.clear
             }
         }
         .background(palette.canvasDetail)

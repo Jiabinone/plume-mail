@@ -427,6 +427,9 @@ struct PlumeMailApp: App {
                 .plumeThemeScope()
                 .modifier(AppLockSecondaryWindowModifier(store: store))
         }
+        // 演示启动只按明确的写信请求打开窗口，避免恢复上次演示的空草稿窗。
+        .restorationBehavior(store.launchDemoMode ? .disabled : .automatic)
+        .defaultLaunchBehavior(store.launchDemoMode ? .suppressed : .automatic)
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 720, height: 560)
 

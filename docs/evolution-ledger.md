@@ -67,6 +67,21 @@
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang zh-Hans --appearance dark"
       ]
+    },
+    {
+      "id": "schedule-hub-responsive-toolbar-and-cards-01",
+      "slug": "schedule-hub-responsive-toolbar-and-cards",
+      "title": "Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards",
+      "commit_sha": "9f1defd8746b370ba479e101090a6c86342b8ae9",
+      "gate": "swift-targeted(1)",
+      "duration": "481.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested UnifiedScheduleToolbarView with responsive ViewThatFits navigation/search/stats + wrapping PlumeFlowLayout kind filters, and extracted UnifiedScheduleEventCardView supporting .regular and .compactSidePane (340pt Month pane) densities. Verified check-file-lines.sh, PlumeProductivityUI debug build, 11/11 UnifiedSchedule unit tests, commit 232cb2a09898c7ef039a1f8fec664ea6e376898d, and git bundle export.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang en --appearance dark"
+      ]
     }
   ],
   "blacklist": [],
@@ -81,7 +96,9 @@
     "[UI QA #1] 未执行二次 Zero-Hijack 视觉重拍验证（本轮仅做最小 UI 修复与编译校验），可在主控合入或下次视觉回归时复核 KPI 条带与暗色模式滚动渐隐效果。",
     "[UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN (\"Elevated Tracki...\", \"Significant marke...\") and ZH (\"拦截到较多营销自...\"). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.",
     "[UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).",
-    "[trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace."
+    "[trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.",
+    "[schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.",
+    "[schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy."
   ],
   "rounds": [
     {
@@ -94,7 +111,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "trackers-hub-controls-and-card-layout-01",
@@ -109,6 +126,21 @@
         "--view unified_inbox --lang zh-Hans --appearance light",
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang zh-Hans --appearance dark"
+      ]
+    },
+    {
+      "id": "schedule-hub-responsive-toolbar-and-cards-01",
+      "slug": "schedule-hub-responsive-toolbar-and-cards",
+      "title": "Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards",
+      "commit_sha": "9f1defd8746b370ba479e101090a6c86342b8ae9",
+      "gate": "swift-targeted(1)",
+      "duration": "481.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested UnifiedScheduleToolbarView with responsive ViewThatFits navigation/search/stats + wrapping PlumeFlowLayout kind filters, and extracted UnifiedScheduleEventCardView supporting .regular and .compactSidePane (340pt Month pane) densities. Verified check-file-lines.sh, PlumeProductivityUI debug build, 11/11 UnifiedSchedule unit tests, commit 232cb2a09898c7ef039a1f8fec664ea6e376898d, and git bundle export.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang en --appearance dark"
       ]
     }
   ],
@@ -127,6 +159,21 @@
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang zh-Hans --appearance dark"
       ]
+    },
+    {
+      "id": "schedule-hub-responsive-toolbar-and-cards-01",
+      "slug": "schedule-hub-responsive-toolbar-and-cards",
+      "title": "Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards",
+      "commit_sha": "9f1defd8746b370ba479e101090a6c86342b8ae9",
+      "gate": "swift-targeted(1)",
+      "duration": "481.8s",
+      "touches_ui": true,
+      "summary": "Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested UnifiedScheduleToolbarView with responsive ViewThatFits navigation/search/stats + wrapping PlumeFlowLayout kind filters, and extracted UnifiedScheduleEventCardView supporting .regular and .compactSidePane (340pt Month pane) densities. Verified check-file-lines.sh, PlumeProductivityUI debug build, 11/11 UnifiedSchedule unit tests, commit 232cb2a09898c7ef039a1f8fec664ea6e376898d, and git bundle export.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang en --appearance dark"
+      ]
     }
   ]
 }
@@ -137,10 +184,10 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-02T01:00:00+08:00`
 - **最近完成轮次**：`1`
-- **已交付项数**：`4`
+- **已交付项数**：`5`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
-- **待收官清零挂账数**：`10`
+- **待收官清零挂账数**：`12`
 
 ## 已交付的功能
 | # | ID | 标题 | Commit | 门禁 | 耗时 | 说明 |
@@ -149,6 +196,7 @@ LEDGER_STATE_END -->
 | 2 | `tracker-radar-hierarchy-and-row-fit-01` | 重构「追踪器监控雷达」分类图例与域名/厂商两层卡片布局，消除徽章与策略按钮碰撞 | `1ff01648` | swift-targeted(1) | 765.1s | 完成单票 tracker-radar-hierarchy-and-row-fit-01：新增纯呈现模型 TrackerRadarRowPresentation（精确/继承策略紧凑胶囊与完整父域 tooltip、排序后分类图例项及策略按钮状态），对称补齐 TrackerRadarL10n EN/ZH-Hans 键，拆分出 TrackerRadarControlsView.swift（含 KPI 条、 |
 | 3 | `meetings-agenda-responsive-controls-and-cards-01` | 重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断 | `06c2558f` | swift-targeted(4) | 1279.8s | Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPrese |
 | 4 | `trackers-hub-controls-and-card-layout-01` | Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout | `d1b167cf` | swift-targeted(6) | 826.2s | Implemented Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout (`trackers-hub-controls-and-card-layout-01`): added pure `Sendable` presentation models (`TrackersHubCardPresentation`, `T |
+| 5 | `schedule-hub-responsive-toolbar-and-cards-01` | Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards | `9f1defd8` | swift-targeted(1) | 481.8s | Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.
@@ -161,6 +209,8 @@ LEDGER_STATE_END -->
 8. [UI QA #1] tracker-radar-hierarchy-and-row-fit-01: Top KPI card #3 (Exposure Grade / 隐私暴露评级) renders ~8pt shorter vertically than the adjacent 3 KPI cards and truncates its risk label/subtitle with ellipses in EN ("Elevated Tracki...", "Significant marke...") and ZH ("拦截到较多营销自..."). Adding equal-height stretch across the KPI HStack and slightly wider/2-line allowance for the grade summary would polish the header strip.
 9. [UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).
 10. [trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.
+11. [schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.
+12. [schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy.
 
 ## 已剥离黑名单
 （暂无）

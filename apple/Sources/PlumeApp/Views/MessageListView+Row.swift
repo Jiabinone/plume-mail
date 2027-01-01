@@ -15,6 +15,7 @@ struct MessageRowView: View {
     let isInTrashOrArchive: Bool
     let isInTrash: Bool
     let localeCode: String
+    let isOtpView: Bool
     let isOutgoingView: Bool
     let onCopyOtp: (String) -> Void
     let onArchiveOrRestore: () -> Void
@@ -60,8 +61,19 @@ struct MessageRowView: View {
         110
     }
 
-    private var hasSnippet: Bool {
-        !message.snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    @ViewBuilder
+    private var subjectView: some View {
+        let subject = message.subject.isEmpty
+            ? L10n.string("common.no_subject", localeCode: localeCode)
+            : message.subject
+
+        if isOtpView {
+            Text(subject)
+                .help(Text(verbatim: subject))
+                .accessibilityLabel(Text(verbatim: subject))
+        } else {
+            Text(subject)
+        }
     }
 
     var body: some View {
@@ -138,14 +150,18 @@ struct MessageRowView: View {
                     }
                 }
 
-                Text(message.subject.isEmpty ? L10n.string("common.no_subject", localeCode: localeCode) : message.subject)
+                subjectView
                     .plumeFont(message.isRead ? PlumeTypography.rowSubjectRead : PlumeTypography.rowSubjectUnread)
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
 
-                if hasSnippet {
+                if OtpListPreview.shouldShow(
+                    snippet: message.snippet,
+                    otpCode: message.otpCode,
+                    isOtpView: isOtpView
+                ) {
                     Text(message.snippet)
                         .plumeFont(PlumeTypography.rowSnippet)
                         .foregroundStyle(palette.inkSecondary)

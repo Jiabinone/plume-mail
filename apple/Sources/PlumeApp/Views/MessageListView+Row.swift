@@ -62,23 +62,9 @@ struct MessageRowView: View {
         110
     }
 
-    @ViewBuilder
-    private var subjectView: some View {
-        let subject = message.subject.isEmpty
-            ? L10n.string("common.no_subject", localeCode: localeCode)
-            : message.subject
-
-        if isOtpView {
-            Text(subject)
-                .help(Text(verbatim: subject))
-                .accessibilityLabel(Text(verbatim: subject))
-        } else {
-            Text(subject)
-        }
-    }
-
     var body: some View {
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+        let readingContext = MessageRowReadingContext(message: message, localeCode: localeCode)
         let metadataPresentation = MessageRowMetadataPresentation.make(labels: message.labels)
         let correspondent = MessageRowCorrespondent.presentation(
             for: message,
@@ -147,15 +133,23 @@ struct MessageRowView: View {
                                 .plumeFont(PlumeTypography.timestamp)
                                 .foregroundStyle(palette.inkTertiary)
                                 .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityHidden(true)
                         }
                     }
                 }
 
-                subjectView
+                Text(verbatim: readingContext.subject)
                     .plumeFont(message.isRead ? PlumeTypography.rowSubjectRead : PlumeTypography.rowSubjectUnread)
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    // 主题左侧始终可悬停，动作栏替换相对时间时仍能核对日期。
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .help(Text(verbatim: readingContext.tooltip))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: readingContext.subject))
+                    .accessibilityValue(Text(verbatim: readingContext.absoluteTime))
                     .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
 
                 if OtpListPreview.shouldShow(

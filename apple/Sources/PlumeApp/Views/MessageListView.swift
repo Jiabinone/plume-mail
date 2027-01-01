@@ -41,6 +41,7 @@ struct MessageListView: View {
     @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
     @State var replyQueueReveal = ReplyQueueReveal()
     @State private var revealViewport = CGRect.zero
+    @State private var isScrollingForReveal = false
     @State var draftsFilter: DraftsTriageFilter = .all
     @State var draftsSort: DraftsTriageSort = .newestEdited
     @State var isCleaningStaleDrafts: Bool = false
@@ -191,6 +192,7 @@ struct MessageListView: View {
             now: isOtpView ? otpClock.now : .now
         )
         let order = store.renderedMessageOrder(rows: rows, sections: sections)
+        let revealSnapshot = selectionRevealSnapshot(displayedIds: order.ids)
 
         VStack(spacing: 0) {
             if case .smart(.scheduled) = store.selection {
@@ -246,7 +248,7 @@ struct MessageListView: View {
             }
 
             ZStack(alignment: .bottom) {
-                contentBody(rows: rows, sections: sections, displayedIds: order.ids)
+                contentBody(rows: rows, sections: sections, revealSnapshot: revealSnapshot)
 
                 VStack(spacing: PlumeMetrics.space2) {
                     if let undoEntry = store.activeTriageUndoEntry {
@@ -280,6 +282,9 @@ struct MessageListView: View {
                 PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
                 value: store.activeTriageUndoEntry?.id
             )
+        }
+        .onChange(of: revealSnapshot, initial: true) { _, snapshot in
+            replyQueueReveal.observe(snapshot)
         }
         .environment(\.otpListClock, isOtpView ? otpClock : nil)
         .background(palette.canvasList)
@@ -431,63 +436,48 @@ struct MessageListView: View {
     private func messageListWithSelectionReveal(
         _ rows: [MessageSummary],
         sections: [MessageDateSection<MessageSummary>]?,
-        displayedIds: [String]
+        snapshot: ReplyQueueReveal.Snapshot
     ) -> some View {
-        let mailbox = store.selection
-        let queueScope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
-            .needsReply(needsReplyFilter, needsReplySort)
-        } else if usesUrgencyFlatList {
-            .urgency(store.selection)
-        } else {
-            nil
-        }
-        let scope = queueScope ?? ReplyQueueReveal.Scope.ordinaryMailbox(mailbox)
-        let snapshot = ReplyQueueReveal.Snapshot(
-            scope: scope,
-            selectedMessageId: scope == nil ? nil : store.selectedMessageId,
-            selectedMessageIds: scope == nil ? [] : store.selectedMessageIds,
-            displayedIds: displayedIds,
-            isLoading: scope != nil && store.isLoadingMessages,
-            isRouting: queueScope == nil && !store.hasCompletedLaunchRouting
-                && (store.launchSelectMessageId != nil || store.launchSelectSubjectContains != nil)
-        )
-
-        return ScrollViewReader { proxy in
+        ScrollViewReader { proxy in
             messageList(rows, sections: sections)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
                     let old = revealViewport
                     revealViewport = new
-                    guard scope != nil, let id = replyQueueReveal.resizeTarget(
-                        selectedId: snapshot.selectedId, from: old, to: new
-                    ) else { return }
+                    guard !isScrollingForReveal, canRunReveal(snapshot),
+                          let id = replyQueueReveal.resizeTarget(
+                            selectedId: snapshot.selectedId, from: old, to: new
+                          ) else { return }
+                    let revision = replyQueueReveal.revision
                     Task { @MainActor in
                         await Task.yield()
-                        guard store.selectedMessageIds == [id] else { return }
+                        guard replyQueueReveal.revision == revision, canRunReveal(snapshot) else { return }
                         proxy.scrollTo(id, anchor: new.maxY < old.maxY ? .bottom : .top)
                     }
                 }
                 .onScrollPhaseChange { _, phase in
-                    if phase == .interacting || phase == .decelerating {
-                        replyQueueReveal.userDidScroll()
-                    }
+                    isScrollingForReveal = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if isScrollingForReveal { replyQueueReveal.userDidScroll() }
+                }
+                .onDisappear {
+                    isScrollingForReveal = false
+                    revealViewport = .zero
+                    replyQueueReveal.listDidDisappear()
                 }
                 .task(id: snapshot) {
                     await Task.yield()
-                    guard !Task.isCancelled, store.selection == mailbox else { return }
-                    if let id = snapshot.selectedId {
-                        guard store.selectedMessageId == id, store.selectedMessageIds == [id] else { return }
-                    }
-                    guard let id = replyQueueReveal.target(for: snapshot) else { return }
-                    // 省略锚点时，只滚动到足以让选中行完整可见的位置。
+                    guard !Task.isCancelled, !isScrollingForReveal, canRunReveal(snapshot) else { return }
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
-                    withTransaction(transaction) { proxy.scrollTo(id) }
-                    guard case .mailbox = scope else { return }
-                    // 给分组列表一次完成布局的机会。任务随选择和加载状态变化自动取消。
+                    if let id = replyQueueReveal.target(for: snapshot) {
+                        // 省略锚点时，只滚动到足以让选中行完整可见的位置。
+                        withTransaction(transaction) { proxy.scrollTo(id) }
+                    }
+                    guard let request = replyQueueReveal.correctionRequest(for: snapshot) else { return }
+                    // 给分组列表一次完成布局的机会，重载后只补尚未执行的核对。
                     try? await Task.sleep(for: .milliseconds(120))
-                    guard !Task.isCancelled, store.selection == mailbox,
-                          store.selectedMessageId == id, store.selectedMessageIds == [id],
-                          let correction = replyQueueReveal.correction(in: revealViewport, selectedId: id) else { return }
+                    guard !Task.isCancelled, canRunReveal(snapshot),
+                          let correction = replyQueueReveal.correction(in: revealViewport, request: request)
+                    else { return }
                     withTransaction(transaction) { proxy.scrollTo(correction) }
                 }
         }
@@ -497,7 +487,7 @@ struct MessageListView: View {
     private func contentBody(
         rows: [MessageSummary],
         sections: [MessageDateSection<MessageSummary>]?,
-        displayedIds: [String]
+        revealSnapshot: ReplyQueueReveal.Snapshot
     ) -> some View {
         if case .smart(.scheduled) = store.selection {
             scheduledOutboxList
@@ -509,7 +499,7 @@ struct MessageListView: View {
             if rows.isEmpty {
                 contextualEmptyStateView
             } else {
-                messageListWithSelectionReveal(rows, sections: sections, displayedIds: displayedIds)
+                messageListWithSelectionReveal(rows, sections: sections, snapshot: revealSnapshot)
             }
         }
     }

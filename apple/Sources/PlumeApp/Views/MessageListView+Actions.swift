@@ -41,6 +41,37 @@ extension MessageListView {
         )
     }
 
+    var selectionRevealScope: ReplyQueueReveal.Scope? {
+        if isNeedsReplyView { return .needsReply(needsReplyFilter, needsReplySort) }
+        if usesUrgencyFlatList { return .urgency(store.selection) }
+        return ReplyQueueReveal.Scope.ordinaryMailbox(store.selection)
+    }
+
+    private var isRoutingSelectionReveal: Bool {
+        guard case .mailbox = selectionRevealScope else { return false }
+        return !store.hasCompletedLaunchRouting
+            && (store.launchSelectMessageId != nil || store.launchSelectSubjectContains != nil)
+    }
+
+    func selectionRevealSnapshot(displayedIds: [String]) -> ReplyQueueReveal.Snapshot {
+        .init(
+            scope: selectionRevealScope,
+            selectedMessageId: store.selectedMessageId,
+            selectedMessageIds: store.selectedMessageIds,
+            displayedIds: displayedIds,
+            isLoading: store.isLoadingMessages,
+            isRouting: isRoutingSelectionReveal
+        )
+    }
+
+    func canRunReveal(_ snapshot: ReplyQueueReveal.Snapshot) -> Bool {
+        guard snapshot.scope != nil, snapshot.scope == selectionRevealScope,
+              snapshot.containsSelection, !snapshot.isLoading,
+              !store.isLoadingMessages, !isRoutingSelectionReveal,
+              let id = snapshot.selectedId else { return false }
+        return store.selectedMessageId == id && store.selectedMessageIds == [id]
+    }
+
     func messageList(
         _ flatItems: [MessageSummary],
         sections: [MessageDateSection<MessageSummary>]?
@@ -182,14 +213,13 @@ extension MessageListView {
             }
         )
         .background {
-            if isSelected, !bulkMode,
-               isNeedsReplyView || usesUrgencyFlatList || ReplyQueueReveal.Scope.ordinaryMailbox(store.selection) != nil {
+            if isSelected, !bulkMode, let scope = selectionRevealScope {
                 // macOS List 行有独立的宿主视图，只与外层列表共享窗口坐标。
-                Color.clear
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                        replyQueueReveal.measure(msg.id, frame: $0)
+                SelectionRevealRowMeasurement { frame, source in
+                    if frame == nil || (scope == selectionRevealScope && store.selectedMessageIds == [msg.id]) {
+                        replyQueueReveal.measure(msg.id, frame: frame, source: source)
                     }
-                    .onDisappear { replyQueueReveal.measure(msg.id, frame: nil) }
+                }
             }
         }
         .tag(msg.id)
@@ -708,5 +738,19 @@ private struct SwipeTriageListContainer<Content: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: .plumeSwipeTriageConfigDidChange)) { _ in
                 config = SwipeTriagePreferences.load(isDemoMode: isDemoMode)
             }
+    }
+}
+
+
+private struct SelectionRevealRowMeasurement: View {
+    @State private var source = UUID()
+    let onMeasure: (CGRect?, UUID) -> Void
+
+    var body: some View {
+        Color.clear
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                onMeasure($0, source)
+            }
+            .onDisappear { onMeasure(nil, source) }
     }
 }

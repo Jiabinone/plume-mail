@@ -82,6 +82,21 @@
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang en --appearance dark"
       ]
+    },
+    {
+      "id": "recurring-studio-responsive-editor-and-footer-01",
+      "slug": "recurring-studio-responsive-editor-and-footer",
+      "title": "Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer",
+      "commit_sha": "54407a1f8ca32e0ced60b63f753ef05efdfab42b",
+      "gate": "swift-targeted(5)",
+      "duration": "383.7s",
+      "touches_ui": true,
+      "summary": "Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, RecurringFooterState, RecurringTimeFormatter) with unit tests, added symmetric EN/ZH localization keys in RecurringEmailL10n, extracted RecurringEmailsSidebarView (256pt width with count badge and protected status capsules) and RecurringEmailsEditorCardsView (separated Cadence/Time rows with full-width automatic scheduling toggle, two stacked Stop Conditions rows for End Date and Max Sends, protected Delivery History pills, and dedicated full-width validation warning strip above footer buttons), slimmed RecurringEmailsStudioSheetView to 319 lines at 820x590, verified file line limits, built PlumeProductivityUI, passed all 9 targeted RecurringEmail/RecurringEmailsPresentation tests, and exported & verified the isolated git bundle.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang zh-Hans --appearance dark"
+      ]
     }
   ],
   "blacklist": [],
@@ -98,7 +113,9 @@
     "[UI QA #1] triage-sprint-layout-and-keycap-hardening-01: In dark mode (triage_sprint_en_dark.png), the bottom scroll fade overlay inside the deck card shows a faint horizontal shade transition band near the lower border (very subtle, no readability impact).",
     "[trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.",
     "[schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.",
-    "[schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy."
+    "[schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy.",
+    "[recurring-studio-responsive-editor-and-footer-01] Visual Zero-Hijack UI verification (EN/ZH light & dark modes) was deferred to post-merge coordinator inspection per isolated worker contract.",
+    "[recurring-studio-responsive-editor-and-footer-01] If extremely long account display names are introduced later, consider verifying Picker truncation behavior inside the 195-245pt account picker frame."
   ],
   "rounds": [
     {
@@ -111,7 +128,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "trackers-hub-controls-and-card-layout-01",
@@ -141,6 +158,21 @@
         "--view unified_inbox --lang zh-Hans --appearance light",
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang en --appearance dark"
+      ]
+    },
+    {
+      "id": "recurring-studio-responsive-editor-and-footer-01",
+      "slug": "recurring-studio-responsive-editor-and-footer",
+      "title": "Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer",
+      "commit_sha": "54407a1f8ca32e0ced60b63f753ef05efdfab42b",
+      "gate": "swift-targeted(5)",
+      "duration": "383.7s",
+      "touches_ui": true,
+      "summary": "Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, RecurringFooterState, RecurringTimeFormatter) with unit tests, added symmetric EN/ZH localization keys in RecurringEmailL10n, extracted RecurringEmailsSidebarView (256pt width with count badge and protected status capsules) and RecurringEmailsEditorCardsView (separated Cadence/Time rows with full-width automatic scheduling toggle, two stacked Stop Conditions rows for End Date and Max Sends, protected Delivery History pills, and dedicated full-width validation warning strip above footer buttons), slimmed RecurringEmailsStudioSheetView to 319 lines at 820x590, verified file line limits, built PlumeProductivityUI, passed all 9 targeted RecurringEmail/RecurringEmailsPresentation tests, and exported & verified the isolated git bundle.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang zh-Hans --appearance dark"
       ]
     }
   ],
@@ -174,6 +206,21 @@
         "--view unified_inbox --lang en --appearance light",
         "--view unified_inbox --lang en --appearance dark"
       ]
+    },
+    {
+      "id": "recurring-studio-responsive-editor-and-footer-01",
+      "slug": "recurring-studio-responsive-editor-and-footer",
+      "title": "Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer",
+      "commit_sha": "54407a1f8ca32e0ced60b63f753ef05efdfab42b",
+      "gate": "swift-targeted(5)",
+      "duration": "383.7s",
+      "touches_ui": true,
+      "summary": "Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, RecurringFooterState, RecurringTimeFormatter) with unit tests, added symmetric EN/ZH localization keys in RecurringEmailL10n, extracted RecurringEmailsSidebarView (256pt width with count badge and protected status capsules) and RecurringEmailsEditorCardsView (separated Cadence/Time rows with full-width automatic scheduling toggle, two stacked Stop Conditions rows for End Date and Max Sends, protected Delivery History pills, and dedicated full-width validation warning strip above footer buttons), slimmed RecurringEmailsStudioSheetView to 319 lines at 820x590, verified file line limits, built PlumeProductivityUI, passed all 9 targeted RecurringEmail/RecurringEmailsPresentation tests, and exported & verified the isolated git bundle.",
+      "ui_qa_views": [
+        "--view unified_inbox --lang zh-Hans --appearance light",
+        "--view unified_inbox --lang en --appearance light",
+        "--view unified_inbox --lang zh-Hans --appearance dark"
+      ]
     }
   ]
 }
@@ -184,10 +231,10 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-02T01:00:00+08:00`
 - **最近完成轮次**：`1`
-- **已交付项数**：`5`
+- **已交付项数**：`6`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
-- **待收官清零挂账数**：`12`
+- **待收官清零挂账数**：`14`
 
 ## 已交付的功能
 | # | ID | 标题 | Commit | 门禁 | 耗时 | 说明 |
@@ -197,6 +244,7 @@ LEDGER_STATE_END -->
 | 3 | `meetings-agenda-responsive-controls-and-cards-01` | 重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断 | `06c2558f` | swift-targeted(4) | 1279.8s | Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure MeetingsAgendaCardPrese |
 | 4 | `trackers-hub-controls-and-card-layout-01` | Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout | `d1b167cf` | swift-targeted(6) | 826.2s | Implemented Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout (`trackers-hub-controls-and-card-layout-01`): added pure `Sendable` presentation models (`TrackersHubCardPresentation`, `T |
 | 5 | `schedule-hub-responsive-toolbar-and-cards-01` | Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards | `9f1defd8` | swift-targeted(1) | 481.8s | Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 382 lines, decongested |
+| 6 | `recurring-studio-responsive-editor-and-footer-01` | Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer | `54407a1f` | swift-targeted(5) | 383.7s | Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSidebarSummary, Recurrin |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [triage-sprint-layout-and-keycap-hardening-01] Visual UI verification (--demo --open-triage-sprint in zh-Hans/en, light/dark, and --open-shortcuts via Zero-Hijack peekaboo + decision-gate ui-qa) is deferred to post-merge integration per isolated branch execution contract.
@@ -211,6 +259,8 @@ LEDGER_STATE_END -->
 10. [trackers-hub-controls-and-card-layout-01] Full app bundle build (`scripts/build-macos-app.sh`) and Zero-Hijack Peekaboo + `decision-gate` `ui-qa` visual verification in EN/ZH light & dark modes were skipped in the isolated worker branch per execution contract and should run after integrating into the main workspace.
 11. [schedule-hub-responsive-toolbar-and-cards-01] Zero-Hijack macOS UI visual verification (peekaboo + decision-gate ui-qa in EN/ZH light & dark across Week, Month, and Agenda tabs) is deferred to post-merge on the main workspace per isolated worker execution contract.
 12. [schedule-hub-responsive-toolbar-and-cards-01] Full PlumeProductivityKitTests suite (beyond --filter UnifiedSchedule) and full scripts/test-all.sh were not run in this isolated branch per build-lock concurrency policy.
+13. [recurring-studio-responsive-editor-and-footer-01] Visual Zero-Hijack UI verification (EN/ZH light & dark modes) was deferred to post-merge coordinator inspection per isolated worker contract.
+14. [recurring-studio-responsive-editor-and-footer-01] If extremely long account display names are introduced later, consider verifying Picker truncation behavior inside the 195-245pt account picker frame.
 
 ## 已剥离黑名单
 （暂无）

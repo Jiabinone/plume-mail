@@ -56,14 +56,15 @@ struct OtpVaultCommandBarView: View {
             let expiredTargets = OtpVaultEngine.expiredSweepMessages(in: messages, now: now)
 
             VStack(alignment: .leading, spacing: 7) {
+                // 快捷码随分组隐藏时，上方的分组和管理操作保持原位。
+                filterSegmentedBar(counts: counts)
+                controlsStrip(expiredTargets: expiredTargets)
+
                 if let hero {
                     heroCard(for: hero, now: now)
                 } else if filter != .expired {
                     noActiveHeroBanner
                 }
-
-                filterSegmentedBar(counts: counts)
-                controlsStrip(expiredTargets: expiredTargets)
             }
         }
         .padding(.horizontal, 10)

@@ -790,6 +790,19 @@
         "--view otp",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "subscription-feed-scope-01",
+      "slug": "subscription-feed-scope",
+      "title": "订阅阅读流分清全局与当前来源的未读数",
+      "commit_sha": "8897f435c6615d2cae1b9909060940a53b4b5175",
+      "gate": "swift-targeted(1)",
+      "duration": "474.0s",
+      "touches_ui": true,
+      "summary": "全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -950,7 +963,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "otp-list-density-01",
@@ -964,6 +977,19 @@
       "ui_qa_views": [
         "--view otp",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "subscription-feed-scope-01",
+      "slug": "subscription-feed-scope",
+      "title": "订阅阅读流分清全局与当前来源的未读数",
+      "commit_sha": "8897f435c6615d2cae1b9909060940a53b4b5175",
+      "gate": "swift-targeted(1)",
+      "duration": "474.0s",
+      "touches_ui": true,
+      "summary": "全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
       ]
     }
   ],
@@ -981,6 +1007,19 @@
         "--view otp",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "subscription-feed-scope-01",
+      "slug": "subscription-feed-scope",
+      "title": "订阅阅读流分清全局与当前来源的未读数",
+      "commit_sha": "8897f435c6615d2cae1b9909060940a53b4b5175",
+      "gate": "swift-targeted(1)",
+      "duration": "474.0s",
+      "touches_ui": true,
+      "summary": "全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ]
 }
@@ -991,7 +1030,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`19`
-- **已交付项数**：`58`
+- **已交付项数**：`59`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1057,6 +1096,7 @@ LEDGER_STATE_END -->
 | 56 | `lock-settings-controls-01` | 应用锁设置可辨认保护范围和等待时间 | `7d5777a6` | swift-targeted(1) | 752.7s | 用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。 |
 | 57 | `sender-profile-identity-01` | 发件人头像和姓名提供一个清晰的读屏入口 | `f167ee94` | swift-targeted(1) | 548.9s | 名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。 |
 | 58 | `otp-list-density-01` | 验证码列表优先展示发件人、主题和复制入口 | `15316988` | swift-targeted(1) | 599.6s | 只在验证码专用列表省去与复制徽标完全重复含码的预览行，保留原始主题、完整悬停与非重复内容。15 项测试通过，涵盖前导零、长编号、字母数字及中英文与非验证码场景。 |
+| 59 | `subscription-feed-scope-01` | 订阅阅读流分清全局与当前来源的未读数 | `8897f435` | swift-targeted(1) | 474.0s | 全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

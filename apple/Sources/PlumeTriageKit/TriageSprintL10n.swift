@@ -49,6 +49,8 @@ public enum TriageSprintL10n: Sendable {
         "sprint.action.reply": "Reply",
         "sprint.action.skip": "Skip",
         "sprint.action.undo": "Undo",
+        "sprint.action.deck_group_label": "Deck controls",
+        "sprint.hint.esc_exit": "Exit sprint",
         "sprint.hint.bar": "E Archive · U Read · H Snooze · S Star · R Reply · D Delete · Space Skip · Z Undo · Esc Exit",
 
         // Snooze Presets
@@ -134,6 +136,8 @@ public enum TriageSprintL10n: Sendable {
         "sprint.action.reply": "回复",
         "sprint.action.skip": "跳过",
         "sprint.action.undo": "撤销",
+        "sprint.action.deck_group_label": "卡片控制",
+        "sprint.hint.esc_exit": "退出冲刺",
         "sprint.hint.bar": "E 归档 · U 已读 · H 稍后 · S 星标 · R 回复 · D 删除 · 空格 跳过 · Z 撤销 · Esc 退出",
 
         // Snooze Presets

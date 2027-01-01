@@ -295,6 +295,13 @@ struct MainSplitView: View {
             store.launchOpenShortcuts = false
             store.showShortcutsSheet = true
         }
+        if store.launchOpenTriageSprint {
+            store.launchOpenTriageSprint = false
+            store.showCommandPalette = false
+            store.showShortcutsSheet = false
+            snoozeController.dismiss()
+            showTriageSprintSheet = true
+        }
         if store.isDemoMode && store.launchDemoTriggerAiSearch && !store.searchText.isEmpty {
             await store.parseSearchWithAI()
         }

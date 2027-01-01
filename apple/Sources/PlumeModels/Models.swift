@@ -48,6 +48,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
     public var openQuickReply: Bool
     public var selectSubjectContains: String?
     public var openShortcuts: Bool
+    public var openTriageSprint: Bool
 
     public init(
         language: AppLanguage? = nil,
@@ -76,7 +77,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         markReadDelay: MarkAsReadDelay? = nil,
         openQuickReply: Bool = false,
         selectSubjectContains: String? = nil,
-        openShortcuts: Bool = false
+        openShortcuts: Bool = false,
+        openTriageSprint: Bool = false
     ) {
         self.language = language
         self.appearance = appearance
@@ -105,6 +107,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         self.openQuickReply = openQuickReply
         self.selectSubjectContains = selectSubjectContains
         self.openShortcuts = openShortcuts
+        self.openTriageSprint = openTriageSprint
     }
 
     public static func parse(arguments: [String], environment: [String: String]) -> PlumeLaunchOptions {
@@ -176,6 +179,7 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
         let openQuickReply = boolFlag("--open-quick-reply", envKey: "PLUME_OPEN_QUICK_REPLY")
         let selectSubjectContains = value(flag: "--select-subject-contains", envKey: "PLUME_SELECT_SUBJECT_CONTAINS")
         let openShortcuts = boolFlag("--open-shortcuts", envKey: "PLUME_OPEN_SHORTCUTS")
+        let openTriageSprint = boolFlag("--open-triage-sprint", envKey: "PLUME_OPEN_TRIAGE_SPRINT")
 
         return PlumeLaunchOptions(
             language: lang,
@@ -204,7 +208,8 @@ public struct PlumeLaunchOptions: Sendable, Equatable {
             markReadDelay: markReadDelay,
             openQuickReply: openQuickReply,
             selectSubjectContains: selectSubjectContains,
-            openShortcuts: openShortcuts
+            openShortcuts: openShortcuts,
+            openTriageSprint: openTriageSprint
         )
     }
 }

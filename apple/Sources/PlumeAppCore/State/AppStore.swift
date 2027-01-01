@@ -476,6 +476,7 @@ package final class AppStore {
         }
     }
     package var launchOpenShortcuts: Bool = false
+    package var launchOpenTriageSprint: Bool = false
     package var showEmptyTrashConfirm: Bool = false
     package var snoozePopoverTriggerNonce: Int = 0
     package var selectedSettingsTab: SettingsTab = .general
@@ -671,6 +672,7 @@ package final class AppStore {
         self.launchOpenDossier = launchOptions.openDossier
         self.launchOpenQuickReply = launchOptions.openQuickReply
         self.launchOpenShortcuts = launchOptions.openShortcuts
+        self.launchOpenTriageSprint = launchOptions.openTriageSprint
 
         let triageDefaults: UserDefaults
         if launchOptions.demoMode {

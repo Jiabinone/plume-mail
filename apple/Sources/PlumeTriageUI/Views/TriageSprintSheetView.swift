@@ -1,6 +1,6 @@
 import AppKit
-import PlumeModels
 import PlumeAppCore
+import PlumeModels
 import PlumeTriageKit
 import SwiftUI
 
@@ -61,7 +61,7 @@ package struct TriageSprintSheetView: View {
                 actionBar
             }
         }
-        .frame(width: 700, height: 560)
+        .frame(width: 760, height: 580)
         .background(palette.canvasDetail)
         .task { await loadExpandedCandidatePool() }
         .task(id: session.currentMessage?.id) {
@@ -81,22 +81,17 @@ package struct TriageSprintSheetView: View {
     private var headerBar: some View {
         HStack(spacing: PlumeMetrics.space3) {
             ZStack {
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-                    .fill(palette.accentPrimarySoft)
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-                            .strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.22), lineWidth: 1)
-                    )
-                Image(systemName: "bolt.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accentPrimary)
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).fill(palette.accentPrimarySoft)
+                    .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.22), lineWidth: 1))
+                Image(systemName: "bolt.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.accentPrimary)
             }
             .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(l("sprint.title")).plumeFont(PlumeTypography.cardTitle).foregroundStyle(palette.inkPrimary).lineLimit(1)
-                Text(l("sprint.subtitle")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary).lineLimit(1)
+                Text(l("sprint.title")).plumeFont(PlumeTypography.cardTitle).foregroundStyle(palette.inkPrimary).lineLimit(1).truncationMode(.tail)
+                Text(l("sprint.subtitle")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary).lineLimit(1).truncationMode(.tail)
             }
+            .layoutPriority(0)
 
             Spacer(minLength: PlumeMetrics.space2)
             scopeSegmentedControl
@@ -134,6 +129,8 @@ package struct TriageSprintSheetView: View {
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(isSelected ? .semibold : .medium)
                         .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(isSelected ? palette.surfaceCardElevated : .clear))
@@ -145,6 +142,7 @@ package struct TriageSprintSheetView: View {
         }
         .padding(2)
         .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.surfaceSubtle))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var progressAndPacePills: some View {
@@ -155,6 +153,8 @@ package struct TriageSprintSheetView: View {
                 Text(TriageSprintL10n.format("sprint.progress", localeCode: localeCode, Int64(session.displayCardPosition), Int64(session.totalCount)))
                     .plumeFont(PlumeTypography.badgeCount)
                     .foregroundStyle(palette.accentPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(palette.accentPrimarySoft))
@@ -163,11 +163,14 @@ package struct TriageSprintSheetView: View {
                     Text(TriageSprintL10n.format("sprint.pace_pill", localeCode: localeCode, paceText))
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(palette.surfaceSubtle))
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -185,265 +188,37 @@ package struct TriageSprintSheetView: View {
         .frame(height: 3)
     }
 
-    // MARK: - Active Deck Card
+    // MARK: - Active Deck Card & Bottom Action Bar
 
     private func activeDeckView(for msg: MessageSummary) -> some View {
-        let senderName = msg.from.displayLabel.isEmpty ? msg.from.address : msg.from.displayLabel
-        let isVip = msg.isVip || vipAddresses.contains(msg.from.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        let isVip = msg.isVip
+            || vipAddresses.contains(msg.from.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         let accountName = store.accounts.first(where: { $0.id == msg.accountId })?.displayName
         let bodyText = TriageSprintEngine.sanitizedPreviewBody(textBody: previewBodyById[msg.id], snippet: msg.snippet)
 
-        return VStack(spacing: PlumeMetrics.space3) {
-            ZStack(alignment: .top) {
-                if session.nextMessage != nil {
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusLg)
-                        .fill(palette.surfaceSubtle)
-                        .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusLg).strokeBorder(palette.borderSubtle, lineWidth: 1))
-                        .padding(.horizontal, PlumeMetrics.space4)
-                        .offset(y: 10)
-                }
-
-                PlumeGlassCard(
-                    cornerRadius: PlumeMetrics.radiusLg,
-                    padding: EdgeInsets(top: PlumeMetrics.space5, leading: PlumeMetrics.space5, bottom: PlumeMetrics.space4, trailing: PlumeMetrics.space5),
-                    elevation: .floating
-                ) {
-                    VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                        cardSenderRow(msg: msg, senderName: senderName, accountName: accountName)
-                        cardBadgesRow(msg: msg, isVip: isVip)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(msg.subject.isEmpty ? l("sprint.no_subject") : msg.subject)
-                                .font(.system(size: 17.5, weight: .semibold))
-                                .tracking(-0.22)
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if !msg.to.isEmpty {
-                                let recipients = msg.to.map(\.displayLabel).joined(separator: ", ")
-                                Text(TriageSprintL10n.format("sprint.to_prefix", localeCode: localeCode, recipients))
-                                    .plumeFont(PlumeTypography.caption)
-                                    .foregroundStyle(palette.inkTertiary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Rectangle().fill(palette.borderSubtle).frame(height: 1)
-
-                        ScrollView(.vertical) {
-                            Text(bodyText.isEmpty ? l("sprint.no_preview") : bodyText)
-                                .plumeFont(PlumeTypography.body)
-                                .foregroundStyle(bodyText.isEmpty ? palette.inkTertiary : palette.inkSecondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .id(msg.id)
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)), removal: .opacity))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            deckFooterStatusRow
-        }
-        .padding(.horizontal, PlumeMetrics.space5)
-        .padding(.top, PlumeMetrics.space4)
-        .padding(.bottom, PlumeMetrics.space3)
+        return TriageSprintDeckCardView(
+            message: msg,
+            nextMessage: session.nextMessage,
+            accountName: accountName,
+            isVip: isVip,
+            bodyText: bodyText,
+            inlineFeedback: inlineFeedback,
+            remainingCount: session.remainingCount,
+            localeCode: localeCode,
+            onToggleStar: { Task { await handleToggleStar() } }
+        )
     }
-
-    private func cardSenderRow(msg: MessageSummary, senderName: String, accountName: String?) -> some View {
-        HStack(spacing: PlumeMetrics.space3) {
-            PlumeAvatarBadge(name: senderName, color: deterministicAvatarColor(for: msg.from.address), size: 38, shape: .squircle)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(senderName).plumeFont(PlumeTypography.windowTitle).foregroundStyle(palette.inkPrimary).lineLimit(1)
-                    if let accountName, !accountName.isEmpty {
-                        Text(accountName)
-                            .plumeFont(PlumeTypography.timestamp)
-                            .foregroundStyle(palette.inkSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs).fill(palette.surfaceSubtle))
-                            .lineLimit(1)
-                    }
-                }
-                Text(msg.from.address).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkTertiary).lineLimit(1)
-            }
-
-            Spacer(minLength: PlumeMetrics.space2)
-
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(relativeTimeString(for: msg.date, localeCode: localeCode))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-
-                PlumeIconButton(
-                    systemImage: msg.isStarred ? "star.fill" : "star",
-                    isActive: msg.isStarred,
-                    activeTint: palette.accentStar,
-                    size: 24,
-                    iconSize: 12,
-                    helpText: l(msg.isStarred ? "sprint.action.unstar" : "sprint.action.star"),
-                    accessibilityLabelText: l(msg.isStarred ? "sprint.action.unstar" : "sprint.action.star")
-                ) { Task { await handleToggleStar() } }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cardBadgesRow(msg: MessageSummary, isVip: Bool) -> some View {
-        let hasAnyBadge = isVip || msg.needsReply || !msg.isRead || msg.hasAttachments || (msg.otpCode != nil) || msg.isStarred
-        if hasAnyBadge {
-            HStack(spacing: 6) {
-                if isVip { badgePill(icon: "crown.fill", text: l("sprint.badge.vip"), tint: palette.accentStar, soft: palette.accentStarSoft) }
-                if !msg.isRead { badgePill(icon: "circle.fill", text: l("sprint.badge.unread"), tint: palette.accentPrimary, soft: palette.accentPrimarySoft) }
-                if msg.needsReply { badgePill(icon: "arrowshape.turn.up.left.fill", text: l("sprint.badge.needs_reply"), tint: palette.accentAi, soft: palette.accentAiSoft) }
-                if msg.isStarred { badgePill(icon: "star.fill", text: l("sprint.badge.starred"), tint: palette.accentStar, soft: palette.accentStarSoft) }
-                if msg.hasAttachments { badgePill(icon: "paperclip", text: l("sprint.badge.attachment"), tint: palette.inkSecondary, soft: palette.surfaceSubtle) }
-                if let code = msg.otpCode, !code.isEmpty {
-                    badgePill(icon: "key.fill", text: TriageSprintL10n.format("sprint.badge.otp", localeCode: localeCode, code), tint: palette.accentOtp, soft: palette.accentOtpSoft)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
-    private func badgePill(icon: String, text: String, tint: Color, soft: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 9.5, weight: .semibold))
-            Text(text).plumeFont(PlumeTypography.timestamp).fontWeight(.medium)
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(soft))
-    }
-
-    private var deckFooterStatusRow: some View {
-        HStack(spacing: PlumeMetrics.space2) {
-            if let inlineFeedback {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.accentSuccess)
-                    Text(inlineFeedback).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkPrimary)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(palette.accentSuccessSoft))
-                .transition(.opacity)
-            } else if let next = session.nextMessage {
-                let nextTitle = next.subject.isEmpty ? next.from.displayLabel : next.subject
-                Text(TriageSprintL10n.format("sprint.up_next", localeCode: localeCode, nextTitle))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: PlumeMetrics.space2)
-
-            let remaining = session.remainingCount
-            Text(remaining == 1 ? l("sprint.remaining_one") : TriageSprintL10n.format("sprint.remaining_many", localeCode: localeCode, Int64(remaining)))
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-        }
-        .frame(height: 20)
-    }
-
-    // MARK: - Bottom Action Bar
 
     private var actionBar: some View {
-        VStack(spacing: PlumeMetrics.space2) {
-            HStack(spacing: 6) {
-                deckActionButton(key: "E", label: l("sprint.action.archive"), icon: "archivebox", tint: palette.accentPrimary) {
-                    Task { await performDeckAction(.archive) }
-                }
-                deckActionButton(key: "U", label: l("sprint.action.mark_read"), icon: "envelope.open", tint: palette.inkPrimary) {
-                    Task { await performDeckAction(.markRead) }
-                }
-                deckActionButton(key: "H", label: l("sprint.action.snooze"), icon: "clock", tint: palette.accentAi) {
-                    showSnoozePicker.toggle()
-                }
-                .popover(isPresented: $showSnoozePicker, arrowEdge: .top) { snoozePopoverContent }
-
-                let isStarred = session.currentMessage?.isStarred == true
-                deckActionButton(key: "S", label: l(isStarred ? "sprint.action.unstar" : "sprint.action.star"), icon: isStarred ? "star.fill" : "star", tint: palette.accentStar) {
-                    Task { await handleToggleStar() }
-                }
-                deckActionButton(key: "R", label: l("sprint.action.reply"), icon: "arrowshape.turn.up.left", tint: palette.inkPrimary) {
-                    Task { await handleReplyAndExit() }
-                }
-                deckActionButton(key: "D", label: l("sprint.action.delete"), icon: "trash", tint: palette.accentDanger, isDestructive: true) {
-                    Task { await performDeckAction(.delete) }
-                }
-                Spacer(minLength: 4)
-                deckActionButton(key: "Space", label: l("sprint.action.skip"), icon: "forward.frame", tint: palette.inkSecondary) {
-                    Task { await performDeckAction(.skip) }
-                }
-                deckActionButton(key: "Z", label: l("sprint.action.undo"), icon: "arrow.uturn.backward", tint: palette.inkSecondary, disabled: !session.canUndo) {
-                    Task { await handleUndo() }
-                }
-            }
-            .disabled(isApplyingAction)
-
-            Text(l("sprint.hint.bar")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary).lineLimit(1)
-        }
-        .padding(.horizontal, PlumeMetrics.space4)
-        .padding(.vertical, PlumeMetrics.space2 + 2)
-        .background(palette.surfaceCard)
-    }
-
-    private func deckActionButton(
-        key: String,
-        label: String,
-        icon: String,
-        tint: Color,
-        isDestructive: Bool = false,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                PlumeKeycapBadge(text: key, prominent: !disabled && !isDestructive && key == "E")
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
-                Text(label).plumeFont(PlumeTypography.caption).fontWeight(.medium).lineLimit(1)
-            }
-            .foregroundStyle(disabled ? palette.inkTertiary.opacity(0.55) : tint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(isDestructive && !disabled ? palette.accentDangerSoft.opacity(0.6) : palette.surfaceSubtle))
-            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).strokeBorder(palette.borderSubtle, lineWidth: 1))
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .focusEffectDisabled()
-        .disabled(disabled)
-    }
-
-    private var snoozePopoverContent: some View {
-        VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-            Text(l("sprint.snooze.title")).plumeFont(PlumeTypography.sectionHeader).foregroundStyle(palette.inkTertiary).padding(.horizontal, PlumeMetrics.space1)
-            ForEach(Array(TriageSprintSnoozePreset.allCases.enumerated()), id: \.element.id) { idx, preset in
-                Button {
-                    showSnoozePicker = false
-                    Task { await performSnooze(preset: preset) }
-                } label: {
-                    HStack(spacing: PlumeMetrics.space2) {
-                        PlumeKeycapBadge(text: "\(idx + 1)")
-                        Text(preset.localizedTitle(localeCode: localeCode)).plumeFont(PlumeTypography.callout).foregroundStyle(palette.inkPrimary)
-                        Spacer(minLength: PlumeMetrics.space3)
-                    }
-                    .padding(.horizontal, PlumeMetrics.space2)
-                    .padding(.vertical, 6)
-                    .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceSubtle))
-                }
-                .buttonStyle(PlumePressButtonStyle())
-                .focusEffectDisabled()
-            }
-        }
-        .padding(PlumeMetrics.space3)
-        .frame(width: 230)
-        .environment(\.plumePalette, palette)
+        TriageSprintActionBarView(
+            isStarred: session.currentMessage?.isStarred == true,
+            canUndo: session.canUndo,
+            isApplyingAction: isApplyingAction,
+            localeCode: localeCode,
+            showSnoozePicker: $showSnoozePicker,
+            onAction: { kind in Task { await handleActionKind(kind) } },
+            onSnoozePreset: { preset in Task { await performSnooze(preset: preset) } }
+        )
     }
 
     // MARK: - Empty Scope & Completion Scorecard
@@ -561,6 +336,7 @@ package struct TriageSprintSheetView: View {
             Text(title)
                 .plumeFont(verticalPadding <= 6 ? PlumeTypography.caption : PlumeTypography.callout)
                 .fontWeight(isPrimary ? .semibold : .medium)
+                .lineLimit(1)
                 .foregroundStyle(isPrimary ? palette.inkOnAccent : palette.inkPrimary)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.vertical, verticalPadding)
@@ -569,11 +345,25 @@ package struct TriageSprintSheetView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Actions & Data Loading
 
     private func l(_ key: String) -> String { TriageSprintL10n.string(key, localeCode: localeCode) }
+
+    private func handleActionKind(_ kind: TriageSprintActionKind) async {
+        switch kind {
+        case .archive: await performDeckAction(.archive)
+        case .markRead: await performDeckAction(.markRead)
+        case .snooze: showSnoozePicker.toggle()
+        case .toggleStar: await handleToggleStar()
+        case .reply: await handleReplyAndExit()
+        case .delete: await performDeckAction(.delete)
+        case .skip: await performDeckAction(.skip)
+        case .undo: await handleUndo()
+        }
+    }
 
     private func switchScope(to scope: TriageSprintScope) {
         showSnoozePicker = false

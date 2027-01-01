@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 15,
+  "last_completed_round": 16,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -777,56 +777,19 @@
       "visual_qa": "PASS: PASS/0。洞察双语 3.451/3.443，设置与跳转 3.377–3.401，筛选 3.303–3.476。实测 5 类邮箱保留可见选择、清除隐藏操作；修复筛选提示截断和英文单数。跳转至发信设置和回到顶部均有效。报表弹窗仅可截图，范围切换由测试覆盖。",
       "delivered_total": 45,
       "at": "2027-01-01T19:43:05+08:00"
+    },
+    {
+      "round": 16,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。",
+      "delivered_total": 48,
+      "at": "2027-01-01T20:03:44+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "mailbox-filter-accessibility-01",
-      "slug": "mailbox-filter-accessibility",
-      "title": "让读屏能识别各分组数量和当前选项",
-      "commit_sha": "594f14c02ab30ff467421825214282768c30e71a",
-      "gate": "swift-targeted(1)",
-      "duration": "524.8s",
-      "touches_ui": true,
-      "summary": "为待回复、草稿和已发送各分组提供真实数值和原生选中标记，保留现有布局与筛选动作。3 项 6 组中英文紧凑布局测试均通过，包含零封与三位数计数。",
-      "ui_qa_views": [
-        "--view needs_reply",
-        "--view sent",
-        "--view drafts"
-      ]
-    },
-    {
-      "id": "sidebar-selected-folder-01",
-      "slug": "sidebar-selected-folder",
-      "title": "跳转邮箱后侧栏始终看得见当前位置",
-      "commit_sha": "ae6ec16f80a2222bf512eca85c74a6cb2ea78dca",
-      "gate": "swift-targeted(1)",
-      "duration": "644.6s",
-      "touches_ui": true,
-      "summary": "侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view drafts",
-        "--view attachments",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "search-chip-clarity-01",
-      "slug": "search-chip-clarity",
-      "title": "长搜索条件可辨认且能准确移除",
-      "commit_sha": "eb77acd0c9c16a3914f1344ad85ae44c88128cb4",
-      "gate": "swift-targeted(1)",
-      "duration": "474.7s",
-      "touches_ui": true,
-      "summary": "长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。",
-      "ui_qa_views": [
-        "--search \"from:release-coordination-team@example.test has:attachment\""
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -835,7 +798,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`15`
+- **最近完成轮次**：`16`
 - **已交付项数**：`48`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -920,3 +883,4 @@ LEDGER_STATE_END -->
 | R13 | 3 | PASS: 顺手修后复检: 复检全部 PASS/0。待回复 3.336、促销 3.389，会话常规 3.486、窄窗 3.326、手动展开 3.358、收起 3.399。初验会话越界已修复。连续 12 次中英文冷启动正确定位。960×675 缩窗选中行完整，展开收起后信头回到 361.5 点，正文位置不变。定向复测 2 | 39 | `2027-01-01T19:00:50+08:00` |
 | R14 | 3 | PASS: PASS/0。草稿 3.242/3.437、验证码较早分组 3.248/3.471、快捷键总览 3.398/3.385、双键详情 3.386/3.285。中英文 13 个目标与返回、3/2/5 封筛选及失效选择清空均实测。单人草稿直接显示地址，抄送及多人映射由测试覆盖。未发送或操作剪贴板。 | 42 | `2027-01-01T19:22:05+08:00` |
 | R15 | 3 | PASS: PASS/0。洞察双语 3.451/3.443，设置与跳转 3.377–3.401，筛选 3.303–3.476。实测 5 类邮箱保留可见选择、清除隐藏操作；修复筛选提示截断和英文单数。跳转至发信设置和回到顶部均有效。报表弹窗仅可截图，范围切换由测试覆盖。 | 45 | `2027-01-01T19:43:05+08:00` |
+| R16 | 3 | PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。 | 48 | `2027-01-01T20:03:44+08:00` |

@@ -360,10 +360,11 @@ struct RulesSettingsTab: View {
         let isRunning = store.runningRuleIds.contains(rule.id)
         let condSummary = MailRuleHelper.conditionSummary(for: rule, localeCode: locale)
         let actSummary = MailRuleHelper.actionSummary(for: rule, localeCode: locale)
+        let preview = "\(condSummary) → \(actSummary)"
 
         return HStack(alignment: .center, spacing: PlumeMetrics.space3) {
             Toggle(
-                "",
+                rule.name,
                 isOn: Binding(
                     get: { rule.enabled },
                     set: { _ in
@@ -379,9 +380,10 @@ struct RulesSettingsTab: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(rule.name)
+                        .help(rule.name)
                         .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.medium)
-                        .foregroundStyle(rule.enabled ? palette.inkPrimary : palette.inkSecondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
 
                     if rule.hitCount > 0 {
@@ -401,11 +403,10 @@ struct RulesSettingsTab: View {
                     }
                 }
 
-                Text("\(condSummary) → \(actSummary)")
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                RuleConditionPreview(condition: condSummary, action: actSummary)
+                    .help(preview)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(preview)
             }
 
             Spacer(minLength: PlumeMetrics.space2)
@@ -459,5 +460,25 @@ struct RulesSettingsTab: View {
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2)
             .background(Capsule().fill(background))
+    }
+}
+
+/// 条件较长时把动作放到下一行，避免用户只能看见触发条件。
+struct RuleConditionPreview: View {
+    @Environment(\.plumePalette) private var palette
+    let condition: String
+    let action: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text("\(condition) → \(action)").fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(condition).lineLimit(2)
+                Text("→ \(action)").fontWeight(.medium).lineLimit(2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.9) : palette.inkSecondary)
+        .plumeFont(PlumeTypography.caption)
     }
 }

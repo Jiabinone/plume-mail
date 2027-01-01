@@ -924,9 +924,9 @@
 "rules.ai.placeholder" = "例如：把所有来自 Stripe 且主题含 Invoice 的邮件标星";
 "rules.ai.generate" = "生成规则";
 "rules.ai.generating" = "生成中…";
-"rules.ai.hint" = "生成的规则会先预览命中结果，确认后才会保存。";
-"rules.list.section" = "邮件规则 (%lld)";
-"rules.list.footer" = "规则按优先级顺序自动作用于新到达收件箱的邮件。";
+"rules.ai.hint" = "预览匹配结果后再保存";
+"rules.list.section" = "已保存（%lld）";
+"rules.list.footer" = "新邮件按顺序应用规则";
 "rules.badge.hits" = "已命中 %lld 次";
 "rules.badge.stop" = "停止后续";
 "rules.action.run_now_help" = "立即对现有收件箱执行此规则";

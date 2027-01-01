@@ -30,39 +30,48 @@ package struct RuleTemplatesGalleryView: View {
     package var body: some View {
         let templates = MailRuleTemplate.builtInTemplates()
 
-        SettingsSectionCard(
-            title: t("rules.gallery.section"),
-            headerAccessory: {
-                Button {
-                    withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(t(isExpanded ? "rules.gallery.toggle_collapse" : "rules.gallery.toggle_expand"))
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
+        let title = t("rules.gallery.section")
+        let toggle = t(isExpanded ? "rules.gallery.toggle_collapse" : "rules.gallery.toggle_expand")
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    isExpanded.toggle()
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
+            } label: {
+                HStack(spacing: PlumeMetrics.space2) {
+                    Image(systemName: "square.grid.2x2")
+                        .foregroundStyle(palette.accentPrimary)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer(minLength: 4)
+                    Text(toggle)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
             }
-        ) {
-            Text(t("rules.gallery.subtitle"))
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title) · \(toggle)")
 
             if isExpanded {
+                Text(t("rules.gallery.subtitle"))
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 LazyVGrid(
                     columns: [
                         GridItem(.flexible(), spacing: PlumeMetrics.space2),
                         GridItem(.flexible(), spacing: PlumeMetrics.space2),
                     ],
-                    alignment: .leading,
-                    spacing: PlumeMetrics.space2
+                    alignment: .leading, spacing: PlumeMetrics.space2
                 ) {
                     ForEach(templates) { template in
                         templateCard(template)
@@ -70,6 +79,10 @@ package struct RuleTemplatesGalleryView: View {
                 }
             }
         }
+        .padding(.horizontal, PlumeMetrics.space4)
+        .padding(.vertical, PlumeMetrics.space2)
+        .background(shape.fill(palette.surfaceCard))
+        .overlay(shape.strokeBorder(palette.increasedContrast ? palette.borderStrong : palette.borderSubtle, lineWidth: 1))
     }
 
     private func templateCard(_ template: MailRuleTemplate) -> some View {

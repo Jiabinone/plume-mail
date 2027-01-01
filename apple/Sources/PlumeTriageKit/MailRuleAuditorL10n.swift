@@ -2,7 +2,7 @@ import Foundation
 import PlumeModels
 
 /// Self-contained English and Simplified Chinese localization dictionary for
-/// Smart Mail Rules Conflict Auditor and Live Dry-Run Simulator.
+/// Smart Mail Rules Conflict Auditor and Test Rules.
 public enum MailRuleAuditorL10n: Sendable {
     public static let enTable: [String: String] = [
         // Auditor section & health strip
@@ -11,7 +11,7 @@ public enum MailRuleAuditorL10n: Sendable {
         "rules.auditor.badge.empty": "No active rules",
         "rules.auditor.badge.issues_one": "1 issue found",
         "rules.auditor.badge.issues_many": "%lld issues found",
-        "rules.auditor.summary": "Scanned %1$lld active rules (%2$lld disabled)",
+        "rules.auditor.summary": "%1$lld enabled · %2$lld disabled",
         "rules.auditor.toggle_expand": "Show Details",
         "rules.auditor.toggle_collapse": "Hide Details",
         "rules.auditor.edit_rule": "Edit Rule",
@@ -34,10 +34,10 @@ public enum MailRuleAuditorL10n: Sendable {
         "rules.auditor.conflict.trash_vs_keep": "Trash vs. Star/Archive",
 
         // Simulator section & inputs
-        "rules.simulator.section": "Live Dry-Run Simulator",
-        "rules.simulator.subtitle": "Test how your ordered rules evaluate a sample message in 0 ms without touching real mail.",
-        "rules.simulator.toggle_expand": "Show Simulator",
-        "rules.simulator.toggle_collapse": "Hide Simulator",
+        "rules.simulator.section": "Test Rules",
+        "rules.simulator.subtitle": "Try your rules without changing any mail.",
+        "rules.simulator.toggle_expand": "Expand",
+        "rules.simulator.toggle_collapse": "Collapse",
         "rules.simulator.use_selected": "Use Selected Email",
         "rules.simulator.use_selected_help": "Populate simulator fields from the currently selected email",
         "rules.simulator.presets_label": "Quick Samples",
@@ -85,7 +85,7 @@ public enum MailRuleAuditorL10n: Sendable {
         "rules.auditor.badge.empty": "暂无启用规则",
         "rules.auditor.badge.issues_one": "发现 1 处问题",
         "rules.auditor.badge.issues_many": "发现 %lld 处问题",
-        "rules.auditor.summary": "已扫描 %1$lld 条启用规则（%2$lld 条已停用）",
+        "rules.auditor.summary": "已启用 %1$lld 条 · 已停用 %2$lld 条",
         "rules.auditor.toggle_expand": "展开详情",
         "rules.auditor.toggle_collapse": "收起详情",
         "rules.auditor.edit_rule": "编辑规则",
@@ -108,11 +108,11 @@ public enum MailRuleAuditorL10n: Sendable {
         "rules.auditor.conflict.trash_vs_keep": "移至废纸篓与标星/归档冲突",
 
         // Simulator section & inputs
-        "rules.simulator.section": "实时规则沙盒模拟器",
-        "rules.simulator.subtitle": "输入测试邮件或导入当前选中邮件，在 0 ms 内纯本地演练规则执行链与最终状态。",
-        "rules.simulator.toggle_expand": "展开模拟器",
-        "rules.simulator.toggle_collapse": "收起模拟器",
-        "rules.simulator.use_selected": "使用当前选中邮件",
+        "rules.simulator.section": "规则测试",
+        "rules.simulator.subtitle": "预演规则，不改动邮件",
+        "rules.simulator.toggle_expand": "展开",
+        "rules.simulator.toggle_collapse": "收起",
+        "rules.simulator.use_selected": "选中邮件",
         "rules.simulator.use_selected_help": "将当前预览邮件的发件人、主题与附件状态填入模拟器",
         "rules.simulator.presets_label": "快速样本",
         "rules.simulator.preset.github": "GitHub 安全提醒",

@@ -924,9 +924,9 @@
 "rules.ai.placeholder" = "e.g. Star all Stripe emails with Invoice in subject";
 "rules.ai.generate" = "Generate";
 "rules.ai.generating" = "Generating…";
-"rules.ai.hint" = "Generated rules open with a live match preview and are never saved without your confirmation.";
-"rules.list.section" = "Mail Rules (%lld)";
-"rules.list.footer" = "Rules run automatically on newly arrived Inbox messages in priority order.";
+"rules.ai.hint" = "Preview matches before saving.";
+"rules.list.section" = "Saved Rules (%lld)";
+"rules.list.footer" = "New inbox mail follows these rules in order.";
 "rules.badge.hits" = "%lld hits";
 "rules.badge.stop" = "Stop";
 "rules.action.run_now_help" = "Run rule on existing Inbox emails";

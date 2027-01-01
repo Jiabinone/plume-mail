@@ -33,98 +33,25 @@ extension MessageDetailView {
             let summary = threadParticipantsSummary(for: detail)
             if summary.shouldDisplay {
                 let localeCode = store.effectiveLocaleCode
-                let countText = ThreadParticipantsL10n.stripCountLabel(
-                    count: summary.totalCount,
-                    localeCode: localeCode
+                let presentation = ParticipantStripPresentation(
+                    total: summary.totalCount, externalCount: summary.externalCount, localeCode: localeCode
                 )
-                let helpText = ThreadParticipantsL10n.string(
-                    "participants.strip.help",
-                    localeCode: localeCode
-                )
-                let a11yBase = ThreadParticipantsL10n.string(
-                    "participants.strip.accessibility",
-                    localeCode: localeCode
-                )
-                let hasExternal = summary.hasExternalParticipants
-                let externalText = hasExternal
-                    ? ThreadParticipantsL10n.externalBadgeLabel(
-                        count: summary.externalCount,
-                        localeCode: localeCode
-                    )
-                    : nil
 
                 Button {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                         showParticipantsPopover.toggle()
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        overlappingParticipantAvatars(summary.participants)
-
-                        Text(countText)
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.medium)
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                showParticipantsPopover ? palette.accentPrimary : palette.inkSecondary
-                            )
-                            .lineLimit(1)
-
-                        if let externalText {
-                            HStack(spacing: 3.5) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                Text(externalText)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(palette.accentWarning)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(palette.accentWarningSoft))
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    palette.accentWarning.opacity(palette.isDark ? 0.36 : 0.26),
-                                    lineWidth: 0.75
-                                )
-                            )
-                        }
-
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(
-                                showParticipantsPopover ? palette.accentPrimary : palette.inkTertiary
-                            )
-                    }
-                    .padding(.leading, 6)
-                    .padding(.trailing, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule().fill(
-                            showParticipantsPopover
-                                ? palette.accentPrimarySoft
-                                : (hasExternal ? palette.accentWarningSoft.opacity(0.32) : palette.surfaceSubtle)
-                        )
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            showParticipantsPopover
-                                ? palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.28)
-                                : (hasExternal
-                                    ? palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24)
-                                    : palette.borderSubtle),
-                            lineWidth: 1
-                        )
+                    ThreadParticipantStripLabel(
+                        avatars: overlappingParticipantAvatars(summary.participants),
+                        presentation: presentation,
+                        isExpanded: showParticipantsPopover
                     )
                 }
                 .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
                 .focusEffectDisabled()
-                .help(helpText)
-                .accessibilityLabel(
-                    externalText.map { "\(a11yBase): \(countText), \($0)" }
-                        ?? "\(a11yBase): \(countText)"
-                )
+                .help(ThreadParticipantsL10n.string("participants.strip.help", localeCode: localeCode))
+                .accessibilityLabel(presentation.accessibility)
                 .popover(isPresented: $showParticipantsPopover, arrowEdge: .bottom) {
                     ThreadParticipantsPopoverView(
                         summary: summary,

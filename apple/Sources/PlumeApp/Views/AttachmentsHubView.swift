@@ -170,8 +170,9 @@ struct AttachmentsHubListView: View {
                         .foregroundStyle(store.attachmentSearchQuery.isEmpty ? palette.inkTertiary : palette.accentPrimary)
 
                     TextField(
-                        store.l("attachments.search.placeholder"),
-                        text: $store.attachmentSearchQuery
+                        store.l("attachments.search.help"),
+                        text: $store.attachmentSearchQuery,
+                        prompt: Text(store.l("attachments.search.placeholder"))
                     )
                     .textFieldStyle(.plain)
                     .plumeFont(PlumeTypography.caption)
@@ -201,6 +202,7 @@ struct AttachmentsHubListView: View {
                 .overlay(
                     Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
                 )
+                .help(store.l("attachments.search.help"))
 
                 AttachmentContentSearchToggleChip(store: store)
             }
@@ -445,6 +447,7 @@ private struct AttachmentRowView: View {
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(safetyReport.sanitizedDisplayName)
 
                     if safetyReport.level != .safe {
                         AttachmentSafetyBadge(
@@ -462,37 +465,10 @@ private struct AttachmentRowView: View {
                         .lineLimit(1)
                 }
 
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(accountColor)
-                        .frame(width: 6, height: 6)
-
-                    Text(item.displaySender)
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkTertiary)
-                        .lineLimit(1)
-
-                    Text("·")
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkTertiary)
-
-                    Text(AttachmentSizeFormatter.format(bytes: item.sizeBytes, locale: store.effectiveLocale))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkSecondary)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    Spacer(minLength: 4)
-
-                    Text(
-                        item.messageDate.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .omitted, locale: store.effectiveLocale)
-                        )
-                    )
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
+                AttachmentRowMetadataView(
+                    presentation: AttachmentRowPresentation(item: item, locale: store.effectiveLocale),
+                    accountColor: accountColor
+                )
 
                 if let contentMatch = store.matchedContentSnippet(
                     for: item.id,

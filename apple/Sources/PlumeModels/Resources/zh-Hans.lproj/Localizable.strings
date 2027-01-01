@@ -1087,7 +1087,8 @@
 "attachments.category.archives" = "压缩包";
 "attachments.category.other" = "其他";
 "attachments.header.count" = "共 %lld 个附件";
-"attachments.search.placeholder" = "搜索文件名、发件人或主题...";
+"attachments.search.placeholder" = "搜索附件";
+"attachments.search.help" = "按文件名、发件人或主题搜索";
 "attachments.filter.all_accounts" = "全部账户";
 "attachments.empty_list.title" = "暂无附件";
 "attachments.empty_list.subtitle" = "邮件中的 PDF 票据、图片、文档与压缩包将自动汇总于此。";

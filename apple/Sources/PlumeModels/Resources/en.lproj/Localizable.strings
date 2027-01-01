@@ -1087,7 +1087,8 @@
 "attachments.category.archives" = "Archives";
 "attachments.category.other" = "Other";
 "attachments.header.count" = "%lld files";
-"attachments.search.placeholder" = "Search filename, sender, subject...";
+"attachments.search.placeholder" = "Search attachments";
+"attachments.search.help" = "Search by filename, sender, or subject";
 "attachments.filter.all_accounts" = "All Accounts";
 "attachments.empty_list.title" = "No Attachments Yet";
 "attachments.empty_list.subtitle" = "PDF receipts, images, documents, and archives from your emails will appear here.";

@@ -333,6 +333,19 @@
       "ui_qa_views": [
         "--open-settings connection"
       ]
+    },
+    {
+      "id": "subscription-visible-selection-01",
+      "slug": "subscription-visible-selection",
+      "title": "让订阅详情始终对应可见的发件人",
+      "commit_sha": "2d4abd158c33cd77ca68cc5115f5e86112ab6614",
+      "gate": "swift-targeted(1)",
+      "duration": "651.2s",
+      "touches_ui": true,
+      "summary": "同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -405,9 +418,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "subscription-visible-selection-01",
+      "slug": "subscription-visible-selection",
+      "title": "让订阅详情始终对应可见的发件人",
+      "commit_sha": "2d4abd158c33cd77ca68cc5115f5e86112ab6614",
+      "gate": "swift-targeted(1)",
+      "duration": "651.2s",
+      "touches_ui": true,
+      "summary": "同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "subscription-visible-selection-01",
+      "slug": "subscription-visible-selection",
+      "title": "让订阅详情始终对应可见的发件人",
+      "commit_sha": "2d4abd158c33cd77ca68cc5115f5e86112ab6614",
+      "gate": "swift-targeted(1)",
+      "duration": "651.2s",
+      "touches_ui": true,
+      "summary": "同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -416,7 +457,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`8`
-- **已交付项数**：`24`
+- **已交付项数**：`25`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -448,6 +489,7 @@ LEDGER_STATE_END -->
 | 22 | `workspace-settings-copy-01` | 账户设置直接展示空间与成员数 | `57846eaa` | swift-targeted(1) | 1118.2s | 简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。 |
 | 23 | `compose-preview-width-01` | 窄窗写信默认留足正文宽度 | `efa512fb` | swift-targeted(1) | 1118.6s | 编辑器在单栏、分栏间复用，按窗口宽度切换时保留显式选择。仅预览可见时渲染预览，8 项定向测试通过。 |
 | 24 | `sync-error-details-01` | 连接设置先显示同步状态和重试时间 | `f0114dcf` | swift-targeted(1) | 422.7s | 同步健康与离线队列保留状态、重试次数和操作，服务器报错按条目单独展开。4 项状态和布局测试通过。 |
+| 25 | `subscription-visible-selection-01` | 让订阅详情始终对应可见的发件人 | `2d4abd15` | swift-targeted(1) | 651.2s | 同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

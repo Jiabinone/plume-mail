@@ -10,6 +10,7 @@ import SwiftUI
 @main
 struct PlumeMailApp: App {
     @State private var store = AppStore()
+    @State private var didCheckDemoWindow = false
     @Environment(\.openWindow) private var openWindow
 
     /// True when focus is inside a text input (Search, Compose, Settings, Command Palette, Shortcuts Sheet) or outside the main window.
@@ -454,6 +455,16 @@ struct PlumeMailApp: App {
                     Text(visibleUnread > 99 ? "99+" : "\(visibleUnread)")
                         .font(.callout.monospacedDigit())
                 }
+            }
+            .task {
+                // 直接启动演示版时，系统有时只恢复菜单栏。只补开一次，尊重之后的手动关窗。
+                guard store.launchDemoMode, !didCheckDemoWindow else { return }
+                didCheckDemoWindow = true
+                guard !NSApp.windows.contains(where: { window in
+                    let id = window.identifier?.rawValue ?? ""
+                    return id == "main" || id.hasPrefix("main-")
+                }) else { return }
+                openWindow(id: "main")
             }
         }
         .menuBarExtraStyle(.window)

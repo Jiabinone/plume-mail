@@ -1005,6 +1005,19 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "feed-action-targets-01",
+      "slug": "feed-action-targets",
+      "title": "订阅阅读流的标读和退订能辨认操作范围",
+      "commit_sha": "43338827d84982eb303a868f8272fb34b8b47e0a",
+      "gate": "swift-targeted(1)",
+      "duration": "495.0s",
+      "touches_ui": true,
+      "summary": "阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -1207,7 +1220,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "reader-detail-steps-01",
@@ -1234,6 +1247,19 @@
       "summary": "临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。",
       "ui_qa_views": [
         "--view tempmail"
+      ]
+    },
+    {
+      "id": "feed-action-targets-01",
+      "slug": "feed-action-targets",
+      "title": "订阅阅读流的标读和退订能辨认操作范围",
+      "commit_sha": "43338827d84982eb303a868f8272fb34b8b47e0a",
+      "gate": "swift-targeted(1)",
+      "duration": "495.0s",
+      "touches_ui": true,
+      "summary": "阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
       ]
     }
   ],
@@ -1264,6 +1290,19 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "feed-action-targets-01",
+      "slug": "feed-action-targets",
+      "title": "订阅阅读流的标读和退订能辨认操作范围",
+      "commit_sha": "43338827d84982eb303a868f8272fb34b8b47e0a",
+      "gate": "swift-targeted(1)",
+      "duration": "495.0s",
+      "touches_ui": true,
+      "summary": "阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ]
 }
@@ -1274,7 +1313,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`24`
-- **已交付项数**：`74`
+- **已交付项数**：`75`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`1`
@@ -1356,6 +1395,7 @@ LEDGER_STATE_END -->
 | 72 | `subscription-row-identity-01` | 订阅来源同名时能核对地址和选中状态 | `23608040` | swift-targeted(1) | 1394.3s | 补全订阅来源名称、独立邮箱、筛选数和原生复选框状态。工作树 3 套 11 项 Swift 测试及行数检查通过。 |
 | 73 | `reader-detail-steps-01` | 更多详情按可见区域逐段查看信头信息 | `190d1169` | swift-targeted(1) | 1367.8s | 按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。 |
 | 74 | `temp-mail-empty-context-01` | 临时邮箱空结果区分还没有地址和没有匹配 | `4230331b` | swift-targeted(1) | 1368.0s | 临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。 |
+| 75 | `feed-action-targets-01` | 订阅阅读流的标读和退订能辨认操作范围 | `43338827` | swift-targeted(1) | 495.0s | 阅读流批量标读按当前列表显示未读篇数，工具提示与辅助功能包含来源名和实际地址。单篇阅读、标读、星标和退订可核对目标。定向 7 项通过，覆盖全局 8、单来源 3 和 0，未实际改动状态。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [UI QA #24] 收件箱定位深处邮件并打开快捷回复时，偶发已选行仍在视口外。等待列表就绪后核对实际位置，多次复测且避免干扰用户滚动。

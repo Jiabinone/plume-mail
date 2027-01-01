@@ -586,7 +586,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "subscription-empty-recovery-01",
@@ -628,47 +628,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "subscription-empty-recovery-01",
-      "slug": "subscription-empty-recovery",
-      "title": "订阅搜索无结果时提供恢复入口",
-      "commit_sha": "f33a6b38ed7009474523dbb1fd075cdca421dd1f",
-      "gate": "swift-targeted(1)",
-      "duration": "729.5s",
-      "touches_ui": true,
-      "summary": "按搜索或筛选状态提供恢复操作，空列表收起无法使用的选择提示，保留摘要和现有选中项。14 项定向测试通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    },
-    {
-      "id": "provider-privacy-caption-01",
-      "slug": "provider-privacy-caption",
-      "title": "AI 服务地址准确提示本机与局域网范围",
-      "commit_sha": "206f7a198f778d3d43bb1a8d7b39fa2928c5e5ef",
-      "gate": "swift-targeted(1)",
-      "duration": "729.4s",
-      "touches_ui": true,
-      "summary": "按已配置的脱敏主机名展示请求目标，区分回环与局域网地址，不再承诺零外部流量。10 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-settings ai"
-      ]
-    },
-    {
-      "id": "briefing-row-hierarchy-01",
-      "slug": "briefing-row-hierarchy",
-      "title": "每日简报让发件人和主题优先可读",
-      "commit_sha": "a78da1a0125566920bb44f82a73d443da8d45230",
-      "gate": "swift-targeted(1)",
-      "duration": "592.1s",
-      "touches_ui": true,
-      "summary": "简报发件人与时间同列，主题独占最多两行。当天只显示时间，跨年补年份，悬停和辅助功能保留完整日期与主题。四项 Swift 测试通过，含中英文和跨年情形。",
-      "ui_qa_views": [
-        "--open-briefing"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

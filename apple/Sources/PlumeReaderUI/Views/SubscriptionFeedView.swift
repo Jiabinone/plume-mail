@@ -14,10 +14,6 @@ struct SubscriptionFeedView: View {
 
     private var localeCode: String { store.effectiveLocaleCode }
 
-    private var visibleUnreadCount: Int {
-        controller.items.reduce(0) { $0 + ($1.isRead ? 0 : 1) }
-    }
-
     var body: some View {
         let scope = controller.feedScope
         VStack(spacing: 0) {
@@ -36,8 +32,13 @@ struct SubscriptionFeedView: View {
 
     private func stickyFeedTopBar(scope: SubscriptionFeedScope) -> some View {
         let progress = scope.progress
-        let selectedSenderLabel = scope.sourceName
-            ?? SubscriptionFeedL10n.string("subs_feed.filter.all_senders", localeCode: localeCode)
+        let bulkRead = FeedActionContext.BulkRead(
+            items: controller.items,
+            sourceName: scope.sourceName,
+            sourceAddress: controller.selectedSenderFilter,
+            isMarking: controller.isMarkingAllRead,
+            localeCode: localeCode
+        )
         return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
                 HStack(spacing: PlumeMetrics.space2 + 2) {
@@ -76,22 +77,22 @@ struct SubscriptionFeedView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: PlumeMetrics.space2) {
                     unreadOnlyToggleChip(unreadCount: progress.unreadCount)
-                    senderFilterMenu(selectedSenderLabel: selectedSenderLabel)
+                    senderFilterMenu(selectedSenderLabel: bulkRead.scope)
                     sortMenu
                     Spacer(minLength: PlumeMetrics.space2)
                     refreshButton
-                    markAllReadButton
+                    markAllReadButton(bulkRead)
                 }
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                     HStack(spacing: PlumeMetrics.space2) {
                         unreadOnlyToggleChip(unreadCount: progress.unreadCount)
-                        senderFilterMenu(selectedSenderLabel: selectedSenderLabel)
+                        senderFilterMenu(selectedSenderLabel: bulkRead.scope)
                         sortMenu
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: PlumeMetrics.space2) {
                         refreshButton
-                        markAllReadButton
+                        markAllReadButton(bulkRead)
                         Spacer(minLength: 0)
                     }
                 }
@@ -250,19 +251,23 @@ struct SubscriptionFeedView: View {
         .disabled(controller.isLoading)
     }
 
-    private var markAllReadButton: some View {
-        let isDisabled = visibleUnreadCount == 0 || controller.isMarkingAllRead
+    private func markAllReadButton(_ context: FeedActionContext.BulkRead) -> some View {
+        let isDisabled = context.isDisabled
         return Button {
             Task { await controller.markAllVisibleRead(store: store) }
         } label: {
             HStack(spacing: 5) {
                 if controller.isMarkingAllRead {
                     ProgressView().controlSize(.small).scaleEffect(0.72).frame(width: 12, height: 12)
-                    Text(SubscriptionFeedL10n.string("subs_feed.action.marking_all_read", localeCode: localeCode))
                 } else {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 11, weight: .semibold))
-                    Text(SubscriptionFeedL10n.string("subs_feed.action.mark_all_read", localeCode: localeCode))
                 }
+                Text(context.title)
+                    .fixedSize(horizontal: true, vertical: false)
+                Text("·")
+                Text(context.scope)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .plumeFont(PlumeTypography.caption)
             .fontWeight(.semibold)
@@ -274,8 +279,12 @@ struct SubscriptionFeedView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
-        .fixedSize(horizontal: true, vertical: false)
         .disabled(isDisabled)
+        .help(Text(SubscriptionFeedL10n.formatted(
+            "subs_feed.action.source_target", localeCode: localeCode, context.title, context.scopeIdentity
+        )))
+        .accessibilityLabel(Text(context.title))
+        .accessibilityValue(Text(context.scopeIdentity))
     }
 
     private func pillLabel<Content: View>(isActive: Bool, @ViewBuilder content: () -> Content) -> some View {
@@ -394,6 +403,7 @@ private struct SubscriptionFeedIssueCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var localeCode: String { store.effectiveLocaleCode }
+    private var issueContext: FeedActionContext.Issue { .init(item: item, localeCode: localeCode) }
     private var isExpanded: Bool { controller.expandedItemIds.contains(item.id) }
     private var isUnsubscribingThis: Bool {
         store.isUnsubscribingSender?.lowercased() == item.senderAddr.lowercased()
@@ -450,7 +460,7 @@ private struct SubscriptionFeedIssueCard: View {
                     .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
+                Text(issueContext.subject)
                     .font(.system(size: 17.5, weight: item.isRead ? .medium : .bold, design: .default))
                     .tracking(-0.22)
                     .lineSpacing(3)
@@ -550,18 +560,20 @@ private struct SubscriptionFeedIssueCard: View {
     }
 
     private var unsubscribeButton: some View {
-        Button {
+        let key = isUnsubscribingThis ? "subs_feed.card.unsubscribing" : "subs_feed.card.unsubscribe"
+        let title = SubscriptionFeedL10n.string(key, localeCode: localeCode)
+        let targetLabel = issueContext.unsubscribeLabel(title)
+        return Button {
             Task { await controller.unsubscribe(item: item, store: store) }
         } label: {
             HStack(spacing: 4) {
                 if isUnsubscribingThis {
                     ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 11, height: 11)
-                    Text(SubscriptionFeedL10n.string("subs_feed.card.unsubscribing", localeCode: localeCode))
                 } else {
                     Image(systemName: item.unsubscribeOneClick ? "bolt.slash" : "hand.raised")
                         .font(.system(size: 10.5, weight: .medium))
-                    Text(SubscriptionFeedL10n.string("subs_feed.card.unsubscribe", localeCode: localeCode))
                 }
+                Text(title)
             }
             .plumeFont(PlumeTypography.caption)
             .fontWeight(.medium)
@@ -574,6 +586,8 @@ private struct SubscriptionFeedIssueCard: View {
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
         .disabled(store.isUnsubscribingSender != nil)
+        .help(Text(targetLabel))
+        .accessibilityLabel(Text(targetLabel))
     }
 
     private func actionChip(
@@ -583,7 +597,8 @@ private struct SubscriptionFeedIssueCard: View {
         bg: Color,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let targetLabel = issueContext.actionLabel(label)
+        return Button(action: action) {
             HStack(spacing: 4.5) {
                 Image(systemName: icon).font(.system(size: 10.5, weight: .semibold))
                 Text(label).plumeFont(PlumeTypography.caption).fontWeight(.medium)
@@ -596,5 +611,7 @@ private struct SubscriptionFeedIssueCard: View {
         .buttonStyle(PlumePressButtonStyle())
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+        .help(Text(targetLabel))
+        .accessibilityLabel(Text(targetLabel))
     }
 }

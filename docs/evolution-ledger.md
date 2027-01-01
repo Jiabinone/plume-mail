@@ -623,6 +623,22 @@
         "--view sent",
         "--view drafts"
       ]
+    },
+    {
+      "id": "sidebar-selected-folder-01",
+      "slug": "sidebar-selected-folder",
+      "title": "跳转邮箱后侧栏始终看得见当前位置",
+      "commit_sha": "ae6ec16f80a2222bf512eca85c74a6cb2ea78dca",
+      "gate": "swift-targeted(1)",
+      "duration": "644.6s",
+      "touches_ui": true,
+      "summary": "侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view attachments",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -751,7 +767,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "mailbox-filter-accessibility-01",
@@ -766,6 +782,22 @@
         "--view needs_reply",
         "--view sent",
         "--view drafts"
+      ]
+    },
+    {
+      "id": "sidebar-selected-folder-01",
+      "slug": "sidebar-selected-folder",
+      "title": "跳转邮箱后侧栏始终看得见当前位置",
+      "commit_sha": "ae6ec16f80a2222bf512eca85c74a6cb2ea78dca",
+      "gate": "swift-targeted(1)",
+      "duration": "644.6s",
+      "touches_ui": true,
+      "summary": "侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view attachments",
+        "--view unified_inbox"
       ]
     }
   ],
@@ -784,6 +816,22 @@
         "--view sent",
         "--view drafts"
       ]
+    },
+    {
+      "id": "sidebar-selected-folder-01",
+      "slug": "sidebar-selected-folder",
+      "title": "跳转邮箱后侧栏始终看得见当前位置",
+      "commit_sha": "ae6ec16f80a2222bf512eca85c74a6cb2ea78dca",
+      "gate": "swift-targeted(1)",
+      "duration": "644.6s",
+      "touches_ui": true,
+      "summary": "侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view drafts",
+        "--view attachments",
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -794,7 +842,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`15`
-- **已交付项数**：`46`
+- **已交付项数**：`47`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -848,6 +896,7 @@ LEDGER_STATE_END -->
 | 44 | `list-filter-selection-01` | 本地筛选变化时清除隐藏邮件的操作 | `c2330ea9` | swift-targeted(1) | 618.9s | 在待回复、草稿、已发送、稍后、跟进切换分组时复用验证码选择清理，避免隐藏详情、误读和跟进自动回选。含空状态及多选在内的 16 项定向测试通过。 |
 | 45 | `insights-report-context-01` | 收件箱洞察显示统计范围和更新时间 | `1c311c74` | swift-targeted(1) | 506.0s | 收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。 |
 | 46 | `mailbox-filter-accessibility-01` | 让读屏能识别各分组数量和当前选项 | `594f14c0` | swift-targeted(1) | 524.8s | 为待回复、草稿和已发送各分组提供真实数值和原生选中标记，保留现有布局与筛选动作。3 项 6 组中英文紧凑布局测试均通过，包含零封与三位数计数。 |
+| 47 | `sidebar-selected-folder-01` | 跳转邮箱后侧栏始终看得见当前位置 | `ae6ec16f` | swift-targeted(1) | 644.6s | 侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

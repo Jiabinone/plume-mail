@@ -63,6 +63,19 @@
         "--inbox-tab promotions",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "palette-selection-context-01",
+      "slug": "palette-selection-context",
+      "title": "让命令面板只显示一次所选邮件主题",
+      "commit_sha": "1c630cb0e518c0d610343ed22e928b2eacd679ac",
+      "gate": "swift-targeted(1)",
+      "duration": "694.0s",
+      "touches_ui": true,
+      "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
+      ]
     }
   ],
   "blacklist": [],
@@ -79,7 +92,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "inbox-filter-fit-01",
@@ -94,6 +107,19 @@
         "--search GitHub",
         "--inbox-tab promotions",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "palette-selection-context-01",
+      "slug": "palette-selection-context",
+      "title": "让命令面板只显示一次所选邮件主题",
+      "commit_sha": "1c630cb0e518c0d610343ed22e928b2eacd679ac",
+      "gate": "swift-targeted(1)",
+      "duration": "694.0s",
+      "touches_ui": true,
+      "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
       ]
     }
   ],
@@ -112,6 +138,19 @@
         "--inbox-tab promotions",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "palette-selection-context-01",
+      "slug": "palette-selection-context",
+      "title": "让命令面板只显示一次所选邮件主题",
+      "commit_sha": "1c630cb0e518c0d610343ed22e928b2eacd679ac",
+      "gate": "swift-targeted(1)",
+      "duration": "694.0s",
+      "touches_ui": true,
+      "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-palette"
+      ]
     }
   ]
 }
@@ -122,7 +161,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`1`
-- **已交付项数**：`4`
+- **已交付项数**：`5`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -134,6 +173,7 @@ LEDGER_STATE_END -->
 | 2 | `sidebar-account-fit-01` | 让侧栏账号名在窄栏中可辨认 | `dac49660` | swift-targeted(1) | 806.7s | 侧栏按可用宽度显示账号，优先保留当前收件箱，溢出列表可滚动并显示完整邮箱。账号排序、空列表与溢出等 4 项定向测试通过。 |
 | 3 | `reader-body-first-01` | 为正文保留首屏阅读空间 | `a14a9f67` | swift-targeted(1) | 1122.9s | 按实际可用高度限制信头与辅助卡片，首屏保留正文并固定风险提示和快捷回复。行动清单默认收起，整行可展开。阅读区、详情工具栏和视图回归共 15 项通过。 |
 | 4 | `inbox-filter-fit-01` | 让搜索范围和批量操作在窄列中完整可用 | `16a436a4` | swift-targeted(1) | 898.5s | 搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。 |
+| 5 | `palette-selection-context-01` | 让命令面板只显示一次所选邮件主题 | `1c630cb0` | swift-targeted(1) | 694.0s | 将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

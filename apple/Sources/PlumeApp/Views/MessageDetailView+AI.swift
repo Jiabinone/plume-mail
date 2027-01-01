@@ -301,15 +301,25 @@ extension MessageDetailView {
     }
 
     var shouldShowAiResultCard: Bool {
-        store.showAiPanel
-            && (store.aiLoading
-                || store.aiError != nil
-                || store.aiSummary != nil
-                || !store.aiTodos.isEmpty)
+        readerResultPresentation.showsCard
+    }
+
+    var readerResultPresentation: ReaderResultPresentation {
+        // 自动摘要只把卡片排在信头前部，用户可以继续读当前位置。
+        let loadingAutomatically = store.autoSummarizeTask != nil
+        return ReaderResultPresentation(
+            isOpen: store.showAiPanel,
+            loading: store.aiLoading ? (store.isStreamingSummary ? .summary : .todos) : nil,
+            hasError: store.aiError != nil,
+            hasSummary: store.aiSummary != nil,
+            hasTodos: !store.aiTodos.isEmpty,
+            isAutomatic: loadingAutomatically
+        )
     }
 
     func aiResultCard(_ detail: MessageDetail) -> some View {
-        PlumeGlassCard(
+        let sections = readerResultPresentation.sections(preferred: preferredReaderResult)
+        return PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
             padding: EdgeInsets(top: 11, leading: 14, bottom: 12, trailing: 12),
             elevation: .card,
@@ -467,93 +477,103 @@ extension MessageDetailView {
                     )
                 }
 
-                if let sum = store.aiSummary {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(sum.tldr)
-                            .plumeFont(PlumeTypography.callout)
-                            .fontWeight(.medium)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-
-                        if !sum.bulletPoints.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(Array(sum.bulletPoints.enumerated()), id: \.offset) { _, bp in
-                                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                        Circle()
-                                            .fill(palette.accentAi.opacity(0.75))
-                                            .frame(width: 4, height: 4)
-                                            .offset(y: -2)
-                                        Text(bp)
-                                            .plumeFont(PlumeTypography.caption)
-                                            .foregroundStyle(palette.inkSecondary)
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if !store.aiTodos.isEmpty {
-                    if store.aiSummary != nil {
+                ForEach(sections, id: \.self) { section in
+                    if section != sections.first {
                         Rectangle()
                             .fill(palette.borderSubtle)
                             .frame(height: 1)
                     }
+                    switch section {
+                    case .summary:
+                        if let summary = store.aiSummary {
+                            aiSummarySection(summary)
+                        }
+                    case .todos:
+                        aiTodoSection(detail)
+                    }
+                }
+            }
+        }
+    }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(store.l("ai.action_items"))
-                            .plumeFont(PlumeTypography.sectionHeader)
-                            .foregroundStyle(palette.inkTertiary)
+    private func aiSummarySection(_ summary: AiSummaryResult) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(summary.tldr)
+                .plumeFont(PlumeTypography.callout)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkPrimary)
+                .textSelection(.enabled)
 
-                        ForEach(store.aiTodos) { todo in
-                            HStack(alignment: .center, spacing: 7) {
-                                Image(systemName: "checklist")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(palette.accentAi)
-                                Text(todo.task)
-                                    .plumeFont(PlumeTypography.caption)
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if let due = todo.dueHint, !due.isEmpty {
-                                    Text(due)
-                                        .plumeFont(PlumeTypography.timestamp)
-                                        .foregroundStyle(palette.accentAi)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
-                                                .fill(palette.accentAiSoft)
-                                        )
-                                        .fixedSize()
-                                }
-                                Spacer(minLength: 4)
-                                HStack(spacing: 2) {
-                                    PlumeIconButton(
-                                        systemImage: "clock",
-                                        size: 20,
-                                        iconSize: 10,
-                                        helpText: store.l("ai.todo.snooze_help"),
-                                        accessibilityLabelText: store.l("ai.todo.snooze_help")
-                                    ) {
-                                        let snoozeUntil = AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: todo.dueHint)
-                                        Task { await store.snoozeMessage(detail.summary, until: snoozeUntil) }
-                                    }
-                                    PlumeIconButton(
-                                        systemImage: "doc.on.doc",
-                                        size: 20,
-                                        iconSize: 10,
-                                        helpText: store.l("ai.todo.copy_help"),
-                                        accessibilityLabelText: store.l("ai.todo.copy_help")
-                                    ) {
-                                        let copiedText = (todo.dueHint.map { !$0.isEmpty } == true)
-                                            ? "\(todo.task) (\(todo.dueHint!))"
-                                            : todo.task
-                                        store.copyWithToast(value: copiedText, label: store.l("toast.copied_todo"))
-                                    }
-                                }
-                            }
+            if !summary.bulletPoints.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(summary.bulletPoints.enumerated()), id: \.offset) { _, bp in
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Circle()
+                                .fill(palette.accentAi.opacity(0.75))
+                                .frame(width: 4, height: 4)
+                                .offset(y: -2)
+                            Text(bp)
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func aiTodoSection(_ detail: MessageDetail) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(store.l("ai.action_items"))
+                .plumeFont(PlumeTypography.sectionHeader)
+                .foregroundStyle(palette.inkTertiary)
+
+            ForEach(store.aiTodos) { todo in
+                HStack(alignment: .center, spacing: 7) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.accentAi)
+                    Text(todo.task)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let due = todo.dueHint, !due.isEmpty {
+                        Text(due)
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.accentAi)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                    .fill(palette.accentAiSoft)
+                            )
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 2) {
+                        PlumeIconButton(
+                            systemImage: "clock",
+                            size: 20,
+                            iconSize: 10,
+                            helpText: store.l("ai.todo.snooze_help"),
+                            accessibilityLabelText: store.l("ai.todo.snooze_help")
+                        ) {
+                            let snoozeUntil = AiTodoSnoozeHelper.suggestedSnoozeDate(forDueHint: todo.dueHint)
+                            Task { await store.snoozeMessage(detail.summary, until: snoozeUntil) }
+                        }
+                        PlumeIconButton(
+                            systemImage: "doc.on.doc",
+                            size: 20,
+                            iconSize: 10,
+                            helpText: store.l("ai.todo.copy_help"),
+                            accessibilityLabelText: store.l("ai.todo.copy_help")
+                        ) {
+                            let copiedText = (todo.dueHint.map { !$0.isEmpty } == true)
+                                ? "\(todo.task) (\(todo.dueHint!))"
+                                : todo.task
+                            store.copyWithToast(value: copiedText, label: store.l("toast.copied_todo"))
                         }
                     }
                 }

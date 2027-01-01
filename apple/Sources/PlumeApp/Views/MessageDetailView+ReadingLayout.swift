@@ -54,10 +54,11 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var headerHeight: CGFloat?
     @State private var rowBounds: [ClosedRange<CGFloat>] = []
-    @State private var position = ScrollPosition(edge: .top)
     @State private var atEnd = false
+    @State private var previousResultPresentation: ReaderResultPresentation?
 
     let localeCode: String
+    let resultPresentation: ReaderResultPresentation
     @ViewBuilder let header: Header
     @ViewBuilder let message: Message
 
@@ -66,48 +67,64 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
             let layout = ReaderBodyLayoutMetrics(
                 availableHeight: geometry.size.height, topContentHeight: headerHeight, rowBounds: rowBounds
             )
-            VStack(spacing: 0) {
-                ScrollView {
-                    header
+            ScrollViewReader { proxy in
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: 0).id(ReaderResultPresentation.Destination.top)
+                            header
+                            Color.clear.frame(height: 0).id(ReaderResultPresentation.Destination.bottom)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .coordinateSpace(name: ReaderHeaderSpace.content)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                }
-                .onPreferenceChange(ReaderHeaderRowBounds.self) { rowBounds = $0 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollPosition($position)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.visibleRect.maxY >= geometry.contentSize.height - 1
-                } action: { _, reachedEnd in
-                    atEnd = reachedEnd
-                }
-                .frame(height: layout.headerScrollHeight, alignment: .top)
-
-                if layout.navigationHeight > 0 {
-                    Button {
+                    }
+                    .onPreferenceChange(ReaderHeaderRowBounds.self) { rowBounds = $0 }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        geometry.visibleRect.maxY >= geometry.contentSize.height - 1
+                    } action: { _, reachedEnd in
+                        atEnd = reachedEnd
+                    }
+                    .frame(height: layout.headerScrollHeight, alignment: .top)
+                    .onChange(of: resultPresentation, initial: true) { _, current in
+                        let destination = current.scrollDestination(after: previousResultPresentation)
+                        previousResultPresentation = current
+                        guard let destination else { return }
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            position.scrollTo(edge: atEnd ? .top : .bottom)
+                            proxy.scrollTo(destination, anchor: .top)
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(L10n.string(atEnd ? "detail.header.top" : "detail.header.more", localeCode: localeCode))
-                                .plumeFont(PlumeTypography.caption)
-                            Image(systemName: atEnd ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                        }
-                        .foregroundStyle(palette.inkSecondary)
-                        .frame(maxWidth: .infinity, minHeight: layout.navigationHeight)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                }
 
-                message
-                    .frame(maxWidth: .infinity)
-                    .frame(height: layout.readerBodyHeight, alignment: .top)
-                    .overlay(alignment: .top) {
-                        Rectangle().fill(palette.borderSubtle).frame(height: 1).allowsHitTesting(false)
+                    if layout.navigationHeight > 0 {
+                        Button {
+                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                proxy.scrollTo(
+                                    atEnd ? ReaderResultPresentation.Destination.top : .bottom,
+                                    anchor: atEnd ? .top : .bottom
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(L10n.string(atEnd ? "detail.header.top" : "detail.header.more", localeCode: localeCode))
+                                    .plumeFont(PlumeTypography.caption)
+                                Image(systemName: atEnd ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(palette.inkSecondary)
+                            .frame(maxWidth: .infinity, minHeight: layout.navigationHeight)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
+
+                    message
+                        .frame(maxWidth: .infinity)
+                        .frame(height: layout.readerBodyHeight, alignment: .top)
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(palette.borderSubtle).frame(height: 1).allowsHitTesting(false)
+                        }
+                }
             }
         }
     }

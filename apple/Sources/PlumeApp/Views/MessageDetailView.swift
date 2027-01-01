@@ -30,6 +30,7 @@ struct MessageDetailView: View {
     @State var copiedOtpResetTask: Task<Void, Never>? = nil
     @State var showAllRecipients: Bool = false
     @State var expandedTopCapsule: TopBarCapsule? = nil
+    @State var preferredReaderResult: ReaderResultPresentation.Section = .summary
     @State var showDraftReplyPopover: Bool = false
     @State var draftReplyInstruction: String = ""
     @FocusState var draftReplyFieldFocused: Bool
@@ -118,6 +119,11 @@ struct MessageDetailView: View {
                     expandedTopCapsule = nil
                 }
             }
+            .onChange(of: readerResultPresentation.loading, initial: true) { _, section in
+                if let section {
+                    preferredReaderResult = section
+                }
+            }
             .onChange(of: store.showAiPanel) { _, isShown in
                 if !isShown && expandedTopCapsule == .ai {
                     expandedTopCapsule = nil
@@ -164,6 +170,7 @@ struct MessageDetailView: View {
     private func handleSelectedDetailChanged() {
         showAllRecipients = false
         expandedTopCapsule = nil
+        preferredReaderResult = .summary
         showDraftReplyPopover = false
         draftReplyInstruction = ""
         showSnoozePopover = false
@@ -362,6 +369,8 @@ struct MessageDetailView: View {
         }()
         let showStructuredCards = structuredCardsEnabled && !extractedEntities.isEmpty
         let showSecurityBanner = detail.security.riskLevel != .none
+        let resultPresentation = readerResultPresentation
+        let showPrivacyBanner = detail.blockedRemoteCount > 0 && !detail.remoteAllowed
 
         return VStack(spacing: 0) {
             detailActionBar(
@@ -379,9 +388,27 @@ struct MessageDetailView: View {
                     .padding(.vertical, PlumeMetrics.space2)
             }
 
-            ReaderBodyFirstLayout(localeCode: store.effectiveLocaleCode) {
+            ReaderBodyFirstLayout(localeCode: store.effectiveLocaleCode, resultPresentation: resultPresentation) {
                 VStack(spacing: 0) {
                     detailHeader(detail)
+
+                    if showPrivacyBanner || resultPresentation.showsCard {
+                        // 定位结果时，远程内容警示与结果一起出现在信头滚动区。
+                        VStack(spacing: PlumeMetrics.space2) {
+                            if showPrivacyBanner {
+                                privacyBanner(detail)
+                            }
+                            if resultPresentation.showsCard {
+                                aiResultCard(detail)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+                        }
+                        .padding(.horizontal, PlumeMetrics.space6)
+                        .padding(.bottom, PlumeMetrics.space2)
+                        .id(ReaderResultPresentation.Destination.result)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion),
+                                   value: resultPresentation.showsCard)
+                    }
 
                     // 让标签和阅读工具按自身宽度换行，避免每个入口独占一行。
                     PlumeFlowLayout(horizontalSpacing: PlumeMetrics.space2, verticalSpacing: PlumeMetrics.space1) {
@@ -411,7 +438,6 @@ struct MessageDetailView: View {
                         )
                     let showTriageBanner = !isDraftDetail(detail)
                         && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
-                    let showAiCard = shouldShowAiResultCard
                     let showActionTasks = shouldShowActionTasksCard(for: detail)
                     let relatedThreads: [RelatedThreadCandidate] = isDraftDetail(detail)
                         ? []
@@ -432,9 +458,7 @@ struct MessageDetailView: View {
                         || showStructuredCards
                         || showActionTasks
                         || showRelatedThreads
-                        || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                         || (store.showTranslationBar && store.translationError != nil)
-                        || showAiCard
                         || !detail.attachments.isEmpty
 
                     if hasCards {
@@ -514,19 +538,8 @@ struct MessageDetailView: View {
                                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                             }
 
-                            if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
-                                privacyBanner(detail)
-                                    .padding(.horizontal, PlumeMetrics.space6)
-                            }
-
                             if store.showTranslationBar, let err = store.translationError {
                                 translationErrorBanner(detail, error: err)
-                                    .padding(.horizontal, PlumeMetrics.space6)
-                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                            }
-
-                            if showAiCard {
-                                aiResultCard(detail)
                                     .padding(.horizontal, PlumeMetrics.space6)
                                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                             }
@@ -539,7 +552,6 @@ struct MessageDetailView: View {
                         .padding(.bottom, PlumeMetrics.space2)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
-                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showActionTasks)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showRelatedThreads)

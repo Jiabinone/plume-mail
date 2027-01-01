@@ -96,36 +96,11 @@ package struct AppLockSettingsCardView: View {
                 biometryBadge
             }
         ) {
-            HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(l("app_lock.settings.enable"))
-                        .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkPrimary)
-                    Text(l("app_lock.settings.enable_hint"))
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-                Spacer(minLength: PlumeMetrics.space3)
-                Toggle("", isOn: enabledBinding)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-
-            SettingsRowDivider()
-
-            SettingsControlRow(label: l("app_lock.settings.timeout")) {
-                Picker("", selection: timeoutBinding) {
-                    ForEach(AppLockTimeout.allCases) { option in
-                        Text(option.localizedTitle(localeCode: localeCode))
-                            .tag(option)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(maxWidth: 160, alignment: .trailing)
-                .disabled(!store.appLockConfig.isEnabled)
-            }
+            AppLockSettingsControls(
+                localeCode: localeCode,
+                isEnabled: enabledBinding,
+                timeout: timeoutBinding
+            )
 
             SettingsRowDivider()
 
@@ -214,5 +189,76 @@ package struct AppLockSettingsCardView: View {
             mainWindow.makeKeyAndOrderFront(nil)
         }
         #endif
+    }
+}
+
+package struct AppLockSettingsControls: View {
+    package let localeCode: String
+    @Binding var isEnabled: Bool
+    @Binding var timeout: AppLockTimeout
+
+    @Environment(\.plumePalette) private var palette
+
+    package init(localeCode: String, isEnabled: Binding<Bool>, timeout: Binding<AppLockTimeout>) {
+        self.localeCode = localeCode
+        self._isEnabled = isEnabled
+        self._timeout = timeout
+    }
+
+    package var enableTitle: String {
+        AppLockL10n.string("app_lock.settings.enable", localeCode: localeCode)
+    }
+
+    package var enableHint: String {
+        AppLockL10n.string("app_lock.settings.enable_hint", localeCode: localeCode)
+    }
+
+    package var timeoutTitle: String {
+        AppLockL10n.string("app_lock.settings.timeout", localeCode: localeCode)
+    }
+
+    package var body: some View {
+        HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(enableTitle)
+                    .plumeFont(PlumeTypography.callout)
+                    .foregroundStyle(palette.inkPrimary)
+                Text(enableHint)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            // 隐藏独立文本，把名称和说明交给原生开关朗读。
+            .accessibilityHidden(true)
+            Spacer(minLength: PlumeMetrics.space3)
+            Toggle("", isOn: $isEnabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: enableTitle))
+                .accessibilityHint(Text(verbatim: enableHint))
+        }
+
+        SettingsRowDivider()
+
+        HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+            Text(timeoutTitle)
+                .plumeFont(PlumeTypography.callout)
+                .foregroundStyle(palette.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            Spacer(minLength: PlumeMetrics.space3)
+            Picker("", selection: $timeout) {
+                ForEach(AppLockTimeout.allCases) { option in
+                    Text(option.localizedTitle(localeCode: localeCode))
+                        .tag(option)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: 160, alignment: .trailing)
+            .accessibilityLabel(Text(verbatim: timeoutTitle))
+            .disabled(!isEnabled)
+        }
     }
 }

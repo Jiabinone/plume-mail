@@ -251,7 +251,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "workspace-switcher-clarity-01",
@@ -295,49 +295,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "workspace-switcher-clarity-01",
-      "slug": "workspace-switcher-clarity",
-      "title": "切换工作空间后始终显示当前名称",
-      "commit_sha": "f112f61d6fc4dd5659b35610ddebc1fc0b3dd843",
-      "gate": "swift-targeted(2)",
-      "duration": "1074.7s",
-      "touches_ui": true,
-      "summary": "空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent"
-      ]
-    },
-    {
-      "id": "search-empty-context-01",
-      "slug": "search-empty-context",
-      "title": "让无结果的搜索给出可执行的下一步",
-      "commit_sha": "ee7a16e7c07f3e8ac7e8954fc193905f858216fe",
-      "gate": "swift-targeted(1)",
-      "duration": "1418.4s",
-      "touches_ui": true,
-      "summary": "空结果时提供明确的切换范围按钮，搜索时隐藏无关提醒，保留已启用的筛选入口。普通未选中状态仅展示三个可用快捷键。5 项定向测试通过。",
-      "ui_qa_views": [
-        "--search plumetestnomatches49",
-        "--search GitHub"
-      ]
-    },
-    {
-      "id": "palette-shortcut-parity-01",
-      "slug": "palette-shortcut-parity",
-      "title": "让命令面板的快捷键与用户配置一致",
-      "commit_sha": "34cac4b531c91474f3b6b1f5095d133aefb4769a",
-      "gate": "swift-targeted(1)",
-      "duration": "771.2s",
-      "touches_ui": true,
-      "summary": "面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。",
-      "ui_qa_views": [
-        "--open-palette"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

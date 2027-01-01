@@ -728,7 +728,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "general-settings-navigation-01",
@@ -771,48 +771,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "general-settings-navigation-01",
-      "slug": "general-settings-navigation",
-      "title": "通用设置直接定位常用分区",
-      "commit_sha": "9da2e1c1ba01193f3196a2ace446975512c3748d",
-      "gate": "swift-targeted(1)",
-      "duration": "828.0s",
-      "touches_ui": true,
-      "summary": "通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。",
-      "ui_qa_views": [
-        "--open-settings general"
-      ]
-    },
-    {
-      "id": "list-filter-selection-01",
-      "slug": "list-filter-selection",
-      "title": "本地筛选变化时清除隐藏邮件的操作",
-      "commit_sha": "c2330ea92c52ced16ff80e5844efc5e88dcb3988",
-      "gate": "swift-targeted(1)",
-      "duration": "618.9s",
-      "touches_ui": true,
-      "summary": "在待回复、草稿、已发送、稍后、跟进切换分组时复用验证码选择清理，避免隐藏详情、误读和跟进自动回选。含空状态及多选在内的 16 项定向测试通过。",
-      "ui_qa_views": [
-        "--view needs_reply",
-        "--view drafts"
-      ]
-    },
-    {
-      "id": "insights-report-context-01",
-      "slug": "insights-report-context",
-      "title": "收件箱洞察显示统计范围和更新时间",
-      "commit_sha": "1c311c740c962a8545f310f03f138f51dfd0d9f5",
-      "gate": "swift-targeted(1)",
-      "duration": "506.0s",
-      "touches_ui": true,
-      "summary": "收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

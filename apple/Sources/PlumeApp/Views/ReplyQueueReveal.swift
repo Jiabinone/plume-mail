@@ -1,7 +1,27 @@
+import Foundation
 import PlumeAppCore
 import PlumeTriageKit
 
 struct ReplyQueueReveal {
+    private var measuredRow: (id: String, frame: CGRect)?
+
+    mutating func measure(_ id: String, frame: CGRect?) {
+        if let frame {
+            measuredRow = (id, frame)
+        } else if measuredRow?.id == id {
+            measuredRow = nil
+        }
+    }
+
+    // 缩窗时 AppKit 会先平移视口再改变高度，按前后可见边界判断，保留手动滚动位置。
+    func resizeTarget(selectedId: String?, from old: CGRect, to new: CGRect) -> String? {
+        guard let row = measuredRow, row.id == selectedId,
+              row.frame.height <= new.height,
+              row.frame.minY >= old.minY, row.frame.maxY <= old.maxY,
+              row.frame.maxY > new.maxY || row.frame.minY < new.minY else { return nil }
+        return row.id
+    }
+
     enum Scope: Equatable {
         case needsReply(NeedsReplySlaBucket, NeedsReplySlaSort)
         case urgency(SidebarSelection)
@@ -17,7 +37,7 @@ struct ReplyQueueReveal {
             scope: Scope?,
             selectedMessageId: String?,
             selectedMessageIds: Set<String>,
-            displayedIds: [String],
+            displayedIds: some Sequence<String>,
             isLoading: Bool
         ) {
             self.scope = scope

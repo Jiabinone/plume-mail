@@ -36,7 +36,7 @@ struct MessageListView: View {
     @State var otpSort: OtpVaultSort = .activeFirst
     @State var needsReplyFilter: NeedsReplySlaBucket = .all
     @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
-    @State private var replyQueueReveal = ReplyQueueReveal()
+    @State var replyQueueReveal = ReplyQueueReveal()
     @State var draftsFilter: DraftsTriageFilter = .all
     @State var draftsSort: DraftsTriageSort = .newestEdited
     @State var isCleaningStaleDrafts: Bool = false
@@ -140,10 +140,6 @@ struct MessageListView: View {
         return store.messages
     }
 
-    var dateSections: [MessageDateSection<MessageSummary>] {
-        MessageDateGroup.groupMessages(displayedMessages)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if case .smart(.scheduled) = store.selection {
@@ -199,7 +195,7 @@ struct MessageListView: View {
             }
 
             ZStack(alignment: .bottom) {
-                contentWithSelectionReveal
+                contentBody
 
                 VStack(spacing: PlumeMetrics.space2) {
                     if let undoEntry = store.activeTriageUndoEntry {
@@ -364,7 +360,7 @@ struct MessageListView: View {
 
     // MARK: - Main Content Body
 
-    private var contentWithSelectionReveal: some View {
+    private func messageListWithSelectionReveal(_ rows: [MessageSummary]) -> some View {
         let scope: ReplyQueueReveal.Scope? = if isNeedsReplyView {
             .needsReply(needsReplyFilter, needsReplySort)
         } else if usesUrgencyFlatList {
@@ -376,12 +372,22 @@ struct MessageListView: View {
             scope: scope,
             selectedMessageId: scope == nil ? nil : store.selectedMessageId,
             selectedMessageIds: scope == nil ? [] : store.selectedMessageIds,
-            displayedIds: scope == nil ? [] : displayedMessages.map(\.id),
+            displayedIds: rows.lazy.map(\.id),
             isLoading: scope != nil && store.isLoadingMessages
         )
 
         return ScrollViewReader { proxy in
-            contentBody
+            messageList(rows)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                    guard scope != nil, let id = replyQueueReveal.resizeTarget(
+                        selectedId: snapshot.selectedId, from: old, to: new
+                    ) else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard store.selectedMessageIds == [id] else { return }
+                        proxy.scrollTo(id, anchor: new.maxY < old.maxY ? .bottom : .top)
+                    }
+                }
                 .task(id: snapshot) {
                     await Task.yield()
                     guard !Task.isCancelled, let id = replyQueueReveal.target(for: snapshot) else { return }
@@ -399,10 +405,13 @@ struct MessageListView: View {
             ProgressView()
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if displayedMessages.isEmpty {
-            contextualEmptyStateView
         } else {
-            messageList
+            let rows = displayedMessages
+            if rows.isEmpty {
+                contextualEmptyStateView
+            } else {
+                messageListWithSelectionReveal(rows)
+            }
         }
     }
 

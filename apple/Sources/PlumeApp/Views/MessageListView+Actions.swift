@@ -41,12 +41,11 @@ extension MessageListView {
         )
     }
 
-    var messageList: some View {
-        let sections = dateSections
+    func messageList(_ flatItems: [MessageSummary]) -> some View {
         let density = store.effectiveListDensity
         let bulkMode = isBulkSelecting
         let useUrgencyFlatList = usesUrgencyFlatList
-        let flatItems = displayedMessages
+        let sections = useUrgencyFlatList ? [] : MessageDateGroup.groupMessages(flatItems)
 
         return SwipeTriageListContainer(isDemoMode: store.isDemoMode || store.launchDemoMode) { swipeConfig in
             List(selection: $store.selectedMessageIds) {
@@ -170,7 +169,16 @@ extension MessageListView {
                 Task { await store.toggleRead(msg) }
             }
         )
-        .id(msg.id)
+        .background {
+            if isSelected, !bulkMode, isNeedsReplyView || usesUrgencyFlatList {
+                // macOS List 行有独立的宿主视图，只与外层列表共享窗口坐标。
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        replyQueueReveal.measure(msg.id, frame: $0)
+                    }
+                    .onDisappear { replyQueueReveal.measure(msg.id, frame: nil) }
+            }
+        }
         .tag(msg.id)
         .listRowSeparator(.hidden)
         .listRowBackground(palette.canvasList)

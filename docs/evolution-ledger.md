@@ -425,6 +425,19 @@
         "--view otp",
         "--view otp --density compact"
       ]
+    },
+    {
+      "id": "attachment-list-metadata-01",
+      "slug": "attachment-list-metadata",
+      "title": "让附件列表中的来源和文件日期更易辨认",
+      "commit_sha": "b5ba585c5a02ac138ddcd148c4deffc53b59009b",
+      "gate": "swift-targeted(1)",
+      "duration": "642.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -513,7 +526,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "otp-row-freshness-01",
@@ -527,6 +540,19 @@
       "ui_qa_views": [
         "--view otp",
         "--view otp --density compact"
+      ]
+    },
+    {
+      "id": "attachment-list-metadata-01",
+      "slug": "attachment-list-metadata",
+      "title": "让附件列表中的来源和文件日期更易辨认",
+      "commit_sha": "b5ba585c5a02ac138ddcd148c4deffc53b59009b",
+      "gate": "swift-targeted(1)",
+      "duration": "642.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
       ]
     }
   ],
@@ -544,6 +570,19 @@
         "--view otp",
         "--view otp --density compact"
       ]
+    },
+    {
+      "id": "attachment-list-metadata-01",
+      "slug": "attachment-list-metadata",
+      "title": "让附件列表中的来源和文件日期更易辨认",
+      "commit_sha": "b5ba585c5a02ac138ddcd148c4deffc53b59009b",
+      "gate": "swift-targeted(1)",
+      "duration": "642.1s",
+      "touches_ui": true,
+      "summary": "附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ]
 }
@@ -554,7 +593,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`10`
-- **已交付项数**：`31`
+- **已交付项数**：`32`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -593,6 +632,7 @@ LEDGER_STATE_END -->
 | 29 | `ai-settings-hierarchy-01` | AI 设置优先展示助手开关和模型选择 | `2e55647e` | swift-targeted(1) | 485.0s | 助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。 |
 | 30 | `privacy-audit-groups-01` | 隐私体检把同一邮件的风险集中呈现 | `fefec277` | swift-targeted(1) | 469.0s | 同一邮件、发件人和处置目标的风险归在一起，保留每条证据和原有操作，区分邮件数与风险项数，6 项定向检查通过。 |
 | 31 | `otp-row-freshness-01` | 验证码列表明确区分新旧邮件 | `97780069` | swift-targeted(1) | 601.1s | 沿用时间分类给验证码胶囊标注新到、近期和较早，旧邮件弱化显示并保留复制动作和辅助说明。4 项定向测试通过。 |
+| 32 | `attachment-list-metadata-01` | 让附件列表中的来源和文件日期更易辨认 | `b5ba585c` | swift-targeted(1) | 642.1s | 附件搜索提示改为短文案，保留完整搜索范围说明。来源、大小、日期按宽度适配，跨年保留年份。8 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

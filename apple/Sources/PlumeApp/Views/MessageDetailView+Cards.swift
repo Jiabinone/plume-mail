@@ -35,21 +35,12 @@ extension MessageDetailView {
             accentBarColor: tint,
             tint: tint
         ) {
-            HStack(spacing: PlumeMetrics.space2 + 2) {
-                Image(systemName: iconName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(tint)
-
-                Text(store.lf("triage.banner.classified_by", categoryTitle, sourceLabel))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: PlumeMetrics.space2)
-
-                HStack(spacing: 6) {
+            ReminderBannerContents(
+                icon: iconName, tint: tint,
+                text: store.lf("triage.banner.classified_by", categoryTitle, sourceLabel),
+                wrapsActions: true
+            ) {
+                PlumeFlowLayout() {
                     if detail.summary.hasUnsubscribeAction {
                         if isAlreadyUnsubscribed {
                             HStack(spacing: 4) {
@@ -72,7 +63,6 @@ extension MessageDetailView {
                                     .strokeBorder(palette.accentSuccess.opacity(0.24), lineWidth: 1)
                             )
                             .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
                         } else {
                             PlumeSubtlePillButton(
                                 title: store.l("subscriptions.action.unsubscribe"),
@@ -90,7 +80,6 @@ extension MessageDetailView {
                                 }
                             }
                             .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
                         }
                     }
 
@@ -105,7 +94,6 @@ extension MessageDetailView {
                         Task { await store.runAiClassify(messageId: detail.summary.id) }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
 
                     PlumeSubtlePillButton(
                         title: store.l("triage.banner.rescue_button"),
@@ -122,7 +110,6 @@ extension MessageDetailView {
                         }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
                 }
             }
         }
@@ -510,6 +497,7 @@ struct ReminderBannerContents<Actions: View>: View {
     let icon: String
     let tint: Color
     let text: String
+    var wrapsActions = false
     @ViewBuilder let actions: Actions
 
     var body: some View {
@@ -533,7 +521,8 @@ struct ReminderBannerContents<Actions: View>: View {
                 summary
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    actions.fixedSize()
+                    // 分类操作在极窄窗口还能按按钮换行。
+                    actions.fixedSize(horizontal: !wrapsActions, vertical: true)
                 }
             }
         }

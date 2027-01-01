@@ -204,6 +204,7 @@ extension SidebarView {
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .sidebarDropTarget(.label(id: label.id, name: label.name), store: store)
+        .sidebarRevealRow(selection, isSelected: isSelected)
     }
 
     @ViewBuilder
@@ -258,6 +259,7 @@ extension SidebarView {
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .sidebarDropTarget(.smart(sf), store: store)
+        .sidebarRevealRow(selection, isSelected: isSelected)
 
         if sf == .tempMail {
             TrackersHubSidebarRow(store: store)
@@ -437,6 +439,7 @@ extension SidebarView {
             .folder(accountId: accountId, path: folder.path, displayName: folderLabel),
             store: store
         )
+        .sidebarRevealRow(folderSelection, isSelected: isSelected)
     }
 
     // MARK: - Selection Pill Styling

@@ -54,15 +54,21 @@ struct SidebarView: View {
         let currentFilter = filterResult
         let isFiltering = currentFilter.isFiltering
         VStack(spacing: 0) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 2) {
-                    SidebarQuickFilterBarView(
-                        query: $sidebarFilterQuery,
-                        matchCount: currentFilter.totalMatchCount,
-                        localeCode: store.effectiveLocaleCode
-                    )
-                    .padding(.bottom, 4)
+            SidebarQuickFilterBarView(
+                query: $sidebarFilterQuery,
+                matchCount: currentFilter.totalMatchCount,
+                localeCode: store.effectiveLocaleCode
+            )
+            .padding(.horizontal, PlumeMetrics.space2)
+            // 与邮件列表搜索框对齐，让筛选入口留在滚动区域上方。
+            .padding(.top, 56)
+            .padding(.bottom, 6)
 
+            SidebarSelectionScrollView(
+                selection: hasActiveSavedView ? nil : store.selection,
+                filterQuery: sidebarFilterQuery
+            ) {
+                VStack(alignment: .leading, spacing: 2) {
                     if store.accounts.count >= 2 && !isFiltering {
                         let allRollups = accountRollupItems
                         let visibleRollups = WorkspaceSpaceEngine.filterRollupItems(
@@ -102,9 +108,6 @@ struct SidebarView: View {
                     }
                 }
                 .padding(.horizontal, PlumeMetrics.space2)
-                // Single exact titlebar clearance (52pt toolbar + 4pt breathing room)
-                // matching the middle column's search bar alignment without double inset.
-                .padding(.top, 56)
                 .padding(.bottom, PlumeMetrics.space4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,7 +119,7 @@ struct SidebarView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 12)
+                    .frame(height: SidebarSelectionReveal.bottomFadeHeight)
                 }
             )
             .clipped()

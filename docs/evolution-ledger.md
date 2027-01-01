@@ -529,6 +529,19 @@
       "ui_qa_views": [
         "--expand-thread"
       ]
+    },
+    {
+      "id": "draft-reader-recipients-01",
+      "slug": "draft-reader-recipients",
+      "title": "草稿阅读区明确收件人和缺失信息",
+      "commit_sha": "7878f92f1ce68b7df6d272035e2e55e4284578c1",
+      "gate": "swift-targeted(1)",
+      "duration": "1057.5s",
+      "touches_ui": true,
+      "summary": "草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
     }
   ],
   "blacklist": [],
@@ -641,9 +654,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "draft-reader-recipients-01",
+      "slug": "draft-reader-recipients",
+      "title": "草稿阅读区明确收件人和缺失信息",
+      "commit_sha": "7878f92f1ce68b7df6d272035e2e55e4284578c1",
+      "gate": "swift-targeted(1)",
+      "duration": "1057.5s",
+      "touches_ui": true,
+      "summary": "草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "draft-reader-recipients-01",
+      "slug": "draft-reader-recipients",
+      "title": "草稿阅读区明确收件人和缺失信息",
+      "commit_sha": "7878f92f1ce68b7df6d272035e2e55e4284578c1",
+      "gate": "swift-targeted(1)",
+      "duration": "1057.5s",
+      "touches_ui": true,
+      "summary": "草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。",
+      "ui_qa_views": [
+        "--view drafts"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -652,7 +693,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`13`
-- **已交付项数**：`39`
+- **已交付项数**：`40`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -699,6 +740,7 @@ LEDGER_STATE_END -->
 | 37 | `triage-banner-fit-01` | 窄窗分类提示显示分类名称和来源 | `65f2a935` | swift-targeted(1) | 521.9s | 复用原生自适应提示，在窄窗给分类来源单独一行，操作组按宽度换行。中英文深浅色四个实际尺寸测量用例通过，保留原有分类与退订条件。 |
 | 38 | `reply-queue-selection-01` | 待回复列表打开时看得到正在阅读的邮件 | `8d880738` | swift-targeted(1) | 747.2s | 对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。 |
 | 39 | `thread-timeline-reveal-01` | 展开会话时直接看到邮件时间线 | `2133b033` | swift-targeted(1) | 1083.4s | 手动和启动参数展开会话时，等待信头布局稳定后再滚到时间线；收起复原之前偏移，滚动或新邮件不重复定位，正文保持独立。信头、时间线和助手结果 3 套 17 项测试通过。 |
+| 40 | `draft-reader-recipients-01` | 草稿阅读区明确收件人和缺失信息 | `7878f92f` | swift-targeted(1) | 1057.5s | 草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

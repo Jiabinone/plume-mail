@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+@testable import PlumeApp
+
+@Suite("邮件详情的可用阅读空间")
+struct ReaderBodyLayoutTests {
+    @Test func smallHeaderLeavesEveryRemainingPointForTheMessage() {
+        let layout = ReaderBodyLayoutMetrics(availableHeight: 460, topContentHeight: 72)
+        #expect(layout.topContentViewportHeight == 72)
+        #expect(layout.readerBodyHeight == 388)
+    }
+
+    @Test func tallCardsScrollBeforeCrowdingOutTheMessage() {
+        let layout = ReaderBodyLayoutMetrics(availableHeight: 500, topContentHeight: 920)
+        #expect(layout.topContentViewportHeight == 320)
+        #expect(layout.readerBodyHeight == 180)
+    }
+
+    @Test func resizingAndOpeningAReplyLeaveSpaceForBothPanes() {
+        let small = ReaderBodyLayoutMetrics(availableHeight: 220, topContentHeight: 920)
+        #expect(small.topContentViewportHeight == 108)
+        #expect(small.readerBodyHeight == 112)
+        let tall = ReaderBodyLayoutMetrics(availableHeight: 900, topContentHeight: 920)
+        #expect(tall.readerBodyHeight == 240)
+        #expect(tall.topContentViewportHeight == 660)
+    }
+
+    @Test(arguments: [0.0, 48.0, 108.0, 228.5, 468.0, 950.0] as [CGFloat])
+    func firstMeasurementAndResizesNeverOverflow(height: CGFloat) {
+        for content in [nil, 0, 120, 1_400] as [CGFloat?] {
+            let layout = ReaderBodyLayoutMetrics(availableHeight: height, topContentHeight: content)
+            #expect(layout.readerBodyHeight >= min(height, 112))
+            #expect(layout.topContentViewportHeight >= 0)
+            #expect(abs(layout.topContentViewportHeight + layout.readerBodyHeight - height) < 0.001)
+        }
+    }
+}

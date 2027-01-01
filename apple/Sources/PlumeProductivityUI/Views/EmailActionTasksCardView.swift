@@ -80,7 +80,62 @@ package struct EmailActionTasksCardView: View {
         self.onCopyMarkdown = onCopyMarkdown
         self.onDismissFeedback = onDismissFeedback
     }
+
     package var body: some View {
+        if isCollapsed {
+            collapsedSummary
+        } else {
+            expandedCard
+        }
+    }
+
+    // 收起时整行都能展开，避免窄窗里导出按钮和任务文字争抢空间。
+    private var collapsedSummary: some View {
+        Button {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                isCollapsed = false
+            }
+        } label: {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: allCompleted ? "checkmark.circle.fill" : "checklist")
+                    .foregroundStyle(cardAccent)
+                    .accessibilityHidden(true)
+                Text(EmailActionTaskL10n.string("action_tasks.card.title", localeCode: localeCode))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                    .fixedSize()
+                if !tasks.isEmpty {
+                    Text(EmailActionTaskL10n.format(
+                        "action_tasks.progress.badge", localeCode: localeCode,
+                        Int64(completedCount), Int64(tasks.count)
+                    ))
+                    .monospacedDigit()
+                    .foregroundStyle(cardAccent)
+                    .fixedSize()
+                }
+                if let task = tasks.first(where: { !$0.isCompleted }) {
+                    Text(task.title)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .accessibilityHidden(true)
+            }
+            .plumeFont(PlumeTypography.caption)
+            .padding(.horizontal, PlumeMetrics.space3)
+            .frame(minHeight: 32)
+            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceSubtle))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(EmailActionTaskL10n.string("action_tasks.action.expand", localeCode: localeCode))
+        .accessibilityHint(EmailActionTaskL10n.string("action_tasks.action.expand", localeCode: localeCode))
+    }
+
+    private var expandedCard: some View {
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
             padding: EdgeInsets(top: 10, leading: 14, bottom: 11, trailing: 14),
@@ -88,30 +143,29 @@ package struct EmailActionTasksCardView: View {
             accentBarColor: cardAccent,
             tint: cardAccent
         ) {
-            VStack(alignment: .leading, spacing: isCollapsed ? 0 : PlumeMetrics.space2 + 2) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
                 headerRow
 
-                if !isCollapsed {
-                    if !tasks.isEmpty {
-                        VStack(alignment: .leading, spacing: 5) {
-                            ForEach(tasks) { task in
-                                taskRow(task)
-                            }
+                if !tasks.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(tasks) { task in
+                            taskRow(task)
                         }
                     }
+                }
 
-                    inlineAddRow
+                inlineAddRow
 
-                    if let exportFeedback {
-                        feedbackBanner(exportFeedback)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
+                if let exportFeedback {
+                    feedbackBanner(exportFeedback)
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                 }
             }
         }
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
+            justCopiedMarkdown = false
         }
     }
 
@@ -149,34 +203,35 @@ package struct EmailActionTasksCardView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            if isCollapsed, let previewTask = tasks.first(where: { !$0.isCompleted }) ?? tasks.first {
-                Text(previewTask.title)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.leading, 2)
-            }
-
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: 4) {
-                PlumeSubtlePillButton(
-                    title: EmailActionTaskL10n.string(
-                        isExporting ? "action_tasks.action.exporting" : "action_tasks.action.export_reminders",
-                        localeCode: localeCode
-                    ),
-                    systemImage: "bell.badge",
-                    prominentTint: pendingExportCount > 0 ? palette.accentPrimary : nil,
-                    horizontalPadding: 8,
-                    isLoading: isExporting,
-                    isDisabled: pendingExportCount == 0
-                ) {
-                    onExportToReminders()
+                let exportTitle = EmailActionTaskL10n.string(
+                    isExporting ? "action_tasks.action.exporting" : "action_tasks.action.export_reminders",
+                    localeCode: localeCode
+                )
+                ViewThatFits(in: .horizontal) {
+                    PlumeSubtlePillButton(
+                        title: exportTitle,
+                        systemImage: "bell.badge",
+                        prominentTint: pendingExportCount > 0 ? palette.accentPrimary : nil,
+                        horizontalPadding: 8,
+                        isLoading: isExporting,
+                        isDisabled: pendingExportCount == 0,
+                        action: onExportToReminders
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    PlumeIconButton(
+                        systemImage: isExporting ? "hourglass" : "bell.badge",
+                        isDisabled: isExporting || pendingExportCount == 0,
+                        size: 22,
+                        iconSize: 11,
+                        helpText: exportTitle,
+                        accessibilityLabelText: exportTitle,
+                        action: onExportToReminders
+                    )
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
 
                 PlumeIconButton(
                     systemImage: justCopiedMarkdown ? "checkmark" : "doc.on.doc",
@@ -203,20 +258,20 @@ package struct EmailActionTasksCardView: View {
                 }
 
                 PlumeIconButton(
-                    systemImage: isCollapsed ? "chevron.down" : "chevron.up",
+                    systemImage: "chevron.up",
                     size: 22,
                     iconSize: 10,
                     helpText: EmailActionTaskL10n.string(
-                        isCollapsed ? "action_tasks.action.expand" : "action_tasks.action.collapse",
+                        "action_tasks.action.collapse",
                         localeCode: localeCode
                     ),
                     accessibilityLabelText: EmailActionTaskL10n.string(
-                        isCollapsed ? "action_tasks.action.expand" : "action_tasks.action.collapse",
+                        "action_tasks.action.collapse",
                         localeCode: localeCode
                     )
                 ) {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        isCollapsed.toggle()
+                        isCollapsed = true
                     }
                 }
             }

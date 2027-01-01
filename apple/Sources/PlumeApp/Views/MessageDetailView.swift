@@ -59,7 +59,7 @@ struct MessageDetailView: View {
     @State var readAloudService = EmailReadAloudService()
     @State var actionTasksStore: EmailActionTaskStore? = nil
     @State var cachedActionTasks: CachedActionTasksState? = nil
-    @State var actionTasksCollapsed: Bool = false
+    @State var actionTasksCollapsed: Bool = true
     @State var relatedThreadsCollapsed: Bool = true
     @State var isExportingActionTasks: Bool = false
     @State var actionTaskExportFeedback: RemindersExportResult? = nil
@@ -187,6 +187,7 @@ struct MessageDetailView: View {
         showCodeInspectorSheet = false
         readAloudService.stop()
         relatedThreadsCollapsed = true
+        actionTasksCollapsed = true
         refreshStructuredEntities(for: store.selectedDetail)
         refreshActionTasks(for: store.selectedDetail)
         consumeLaunchOpenDossierIfNeeded()
@@ -360,9 +361,9 @@ struct MessageDetailView: View {
             return []
         }()
         let showStructuredCards = structuredCardsEnabled && !extractedEntities.isEmpty
+        let showSecurityBanner = detail.security.riskLevel != .none
 
         return VStack(spacing: 0) {
-            // 1. Decoupled Translucent Borderless Action Bar
             detailActionBar(
                 detail,
                 showingHtmlBody: showingHtmlBody,
@@ -371,247 +372,235 @@ struct MessageDetailView: View {
                 hasHiddenStructuredCards: !extractedEntities.isEmpty && !structuredCardsEnabled
             )
 
-            // 2. Editorial Subject & Sender Header
-            detailHeader(detail)
-
-            threadParticipantsStrip(detail)
-
-            readerOutlineStrip(
-                detail,
-                showingHtmlBody: showingHtmlBody,
-                effectiveHtml: effectiveHtmlForPaper
-            )
-
-            emailTablesStrip(detail, effectiveHtml: effectiveHtmlForPaper)
-
-            codeInspectorStrip(detail, effectiveHtml: effectiveHtmlForPaper)
-
-            if readAloudService.isActive(for: detail.summary.id) {
-                readAloudPlayerBar(detail)
+            // 风险警告独立于可滚动的信头，展开任务或会话时仍能看到。
+            if showSecurityBanner {
+                securityWarningBanner(detail)
+                    .padding(.horizontal, PlumeMetrics.space6)
+                    .padding(.vertical, PlumeMetrics.space2)
             }
 
-            // 3. Cohesive Atelier Cards Stack (Bounce, Security, OTP, Triage, Snooze, Follow-up, Calendar, Smart Entities, Privacy, Translation, AI, Attachments)
-            let bounceDiagnostic: BounceDiagnosticItem? = isDraftDetail(detail)
-                ? nil
-                : BounceRecoveryEngine.parseBounce(
-                    detail: detail,
-                    ownAddresses: Set(store.accounts.map { BounceRecoveryStore.normalizeRecipient($0.email.address) }),
-                    hygieneState: BounceRecoveryStore.shared(isDemoMode: store.isDemoMode || store.launchDemoMode).snapshot()
-                )
-            let showSecurityBanner = detail.security.riskLevel != .none
-            let showTriageBanner = !isDraftDetail(detail)
-                && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
-            let showAiCard = shouldShowAiResultCard
-            let showActionTasks = shouldShowActionTasksCard(for: detail)
-            let relatedThreads: [RelatedThreadCandidate] = isDraftDetail(detail)
-                ? []
-                : RelatedThreadsEngine.findRelated(
-                    to: detail,
-                    in: RelatedThreadsEngine.mergeCandidates(
-                        primary: store.messages,
-                        secondary: store.recentUnreadMessages
+            ReaderBodyFirstLayout {
+                VStack(spacing: 0) {
+                    detailHeader(detail)
+
+                    threadParticipantsStrip(detail)
+
+                    readerOutlineStrip(
+                        detail,
+                        showingHtmlBody: showingHtmlBody,
+                        effectiveHtml: effectiveHtmlForPaper
                     )
-                )
-            let showRelatedThreads = !relatedThreads.isEmpty
-            let hasCards = bounceDiagnostic != nil
-                || showSecurityBanner
-                || detail.summary.otpCode != nil
-                || showTriageBanner
-                || detail.summary.snoozeUntilTs != nil
-                || detail.summary.followUpAtTs != nil
-                || !detail.calendarInvites.isEmpty
-                || showStructuredCards
-                || showActionTasks
-                || showRelatedThreads
-                || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
-                || (store.showTranslationBar && store.translationError != nil)
-                || showAiCard
-                || !detail.attachments.isEmpty
 
-            if hasCards {
-                VStack(spacing: PlumeMetrics.space2 + 2) {
-                    if let bounceDiagnostic {
-                        BounceDiagnosticCardView(store: store, item: bounceDiagnostic)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    emailTablesStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+
+                    codeInspectorStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+
+                    if readAloudService.isActive(for: detail.summary.id) {
+                        readAloudPlayerBar(detail)
                     }
 
-                    if showSecurityBanner {
-                        securityWarningBanner(detail)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if let code = detail.summary.otpCode {
-                        otpBanner(code: code, service: detail.summary.otpService)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                    }
-
-                    if showTriageBanner {
-                        triageBanner(detail)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if let snoozeTs = detail.summary.snoozeUntilTs {
-                        snoozeStatusBanner(detail, untilTs: snoozeTs)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                    }
-
-                    if let followUpTs = detail.summary.followUpAtTs {
-                        followUpStatusBanner(detail, remindAtTs: followUpTs)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                    }
-
-                    if !detail.calendarInvites.isEmpty {
-                        ForEach(detail.calendarInvites) { invite in
-                            CalendarInviteCardView(
-                                store: store,
-                                detail: detail,
-                                invite: invite,
-                                onRsvpReply: { status in
-                                    store.prepareCalendarRsvpReply(detail: detail, invite: invite, status: status)
-                                    openWindow(id: "compose")
-                                }
+                    let bounceDiagnostic: BounceDiagnosticItem? = isDraftDetail(detail)
+                        ? nil
+                        : BounceRecoveryEngine.parseBounce(
+                            detail: detail,
+                            ownAddresses: Set(store.accounts.map { BounceRecoveryStore.normalizeRecipient($0.email.address) }),
+                            hygieneState: BounceRecoveryStore.shared(isDemoMode: store.isDemoMode || store.launchDemoMode).snapshot()
+                        )
+                    let showTriageBanner = !isDraftDetail(detail)
+                        && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
+                    let showAiCard = shouldShowAiResultCard
+                    let showActionTasks = shouldShowActionTasksCard(for: detail)
+                    let relatedThreads: [RelatedThreadCandidate] = isDraftDetail(detail)
+                        ? []
+                        : RelatedThreadsEngine.findRelated(
+                            to: detail,
+                            in: RelatedThreadsEngine.mergeCandidates(
+                                primary: store.messages,
+                                secondary: store.recentUnreadMessages
                             )
-                            .padding(.horizontal, PlumeMetrics.space6)
+                        )
+                    let showRelatedThreads = !relatedThreads.isEmpty
+                    let hasCards = bounceDiagnostic != nil
+                        || detail.summary.otpCode != nil
+                        || showTriageBanner
+                        || detail.summary.snoozeUntilTs != nil
+                        || detail.summary.followUpAtTs != nil
+                        || !detail.calendarInvites.isEmpty
+                        || showStructuredCards
+                        || showActionTasks
+                        || showRelatedThreads
+                        || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
+                        || (store.showTranslationBar && store.translationError != nil)
+                        || showAiCard
+                        || !detail.attachments.isEmpty
+
+                    if hasCards {
+                        VStack(spacing: PlumeMetrics.space2 + 2) {
+                            if let bounceDiagnostic {
+                                BounceDiagnosticCardView(store: store, item: bounceDiagnostic)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if let code = detail.summary.otpCode {
+                                otpBanner(code: code, service: detail.summary.otpService)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                            }
+
+                            if showTriageBanner {
+                                triageBanner(detail)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if let snoozeTs = detail.summary.snoozeUntilTs {
+                                snoozeStatusBanner(detail, untilTs: snoozeTs)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                            }
+
+                            if let followUpTs = detail.summary.followUpAtTs {
+                                followUpStatusBanner(detail, remindAtTs: followUpTs)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                            }
+
+                            if !detail.calendarInvites.isEmpty {
+                                ForEach(detail.calendarInvites) { invite in
+                                    CalendarInviteCardView(
+                                        store: store,
+                                        detail: detail,
+                                        invite: invite,
+                                        onRsvpReply: { status in
+                                            store.prepareCalendarRsvpReply(detail: detail, invite: invite, status: status)
+                                            openWindow(id: "compose")
+                                        }
+                                    )
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                }
+                            }
+
+                            if showStructuredCards {
+                                StructuredEntityCardView(
+                                    store: store,
+                                    entities: extractedEntities,
+                                    isCollapsed: $structuredCardsCollapsed,
+                                    onHideCards: {
+                                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                            structuredCardsEnabled = false
+                                        }
+                                        StructuredEntityPreferences.setEnabled(false)
+                                    }
+                                )
+                                .padding(.horizontal, PlumeMetrics.space6)
+                                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if showActionTasks {
+                                actionTasksCardSection(detail)
+                            }
+
+                            if showRelatedThreads {
+                                RelatedThreadsCardView(
+                                    store: store,
+                                    detail: detail,
+                                    candidates: relatedThreads,
+                                    isCollapsed: $relatedThreadsCollapsed
+                                )
+                                .padding(.horizontal, PlumeMetrics.space6)
+                                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
+                                privacyBanner(detail)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                            }
+
+                            if store.showTranslationBar, let err = store.translationError {
+                                translationErrorBanner(detail, error: err)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if showAiCard {
+                                aiResultCard(detail)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
+                            if !detail.attachments.isEmpty {
+                                attachmentsStrip(detail)
+                            }
                         }
+                        .padding(.bottom, PlumeMetrics.space3)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showActionTasks)
+                        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showRelatedThreads)
                     }
 
-                    if showStructuredCards {
-                        StructuredEntityCardView(
-                            store: store,
-                            entities: extractedEntities,
-                            isCollapsed: $structuredCardsCollapsed,
-                            onHideCards: {
-                                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                                    structuredCardsEnabled = false
-                                }
-                                StructuredEntityPreferences.setEnabled(false)
+                    if store.threadMessages.count > 1 {
+                        Rectangle()
+                            .fill(palette.borderSubtle)
+                            .frame(height: 1)
+                        ThreadTimelineView(store: store, currentMessageId: detail.summary.id)
+                    }
+                }
+            } message: {
+                Group {
+                    if activeTranslation != nil,
+                       store.translationDisplayMode != .original,
+                       let renderedHtml = activeTranslatedHtml,
+                       !renderedHtml.isEmpty {
+                        EmailWebView(
+                            html: renderedHtml,
+                            allowRemote: detail.remoteAllowed,
+                            forceLightPaper: effectiveForceLightPaper,
+                            zoomLevel: store.readerZoom,
+                            maxContentWidth: store.readerWidthMode.maxContentWidth,
+                            mismatchedLinks: detail.security.mismatchedLinks,
+                            scrollToOutlineAnchor: outlineScrollTarget,
+                            onInterceptSuspiciousLink: { warning in
+                                pendingSuspiciousLink = warning
                             }
                         )
-                        .padding(.horizontal, PlumeMetrics.space6)
-                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if showActionTasks {
-                        actionTasksCardSection(detail)
-                    }
-
-                    if showRelatedThreads {
-                        RelatedThreadsCardView(
-                            store: store,
-                            detail: detail,
-                            candidates: relatedThreads,
-                            isCollapsed: $relatedThreadsCollapsed
+                    } else if let translation = activeTranslation,
+                              store.translationDisplayMode != .original {
+                        if store.translationDisplayMode == .bilingual {
+                            bilingualBodyView(translation: translation)
+                        } else {
+                            translatedBodyView(translation: translation)
+                        }
+                    } else if let html = baseHtmlBody, !html.isEmpty {
+                        EmailWebView(
+                            html: html,
+                            allowRemote: detail.remoteAllowed,
+                            forceLightPaper: effectiveForceLightPaper,
+                            zoomLevel: store.readerZoom,
+                            maxContentWidth: store.readerWidthMode.maxContentWidth,
+                            mismatchedLinks: detail.security.mismatchedLinks,
+                            scrollToOutlineAnchor: outlineScrollTarget,
+                            onInterceptSuspiciousLink: { warning in
+                                pendingSuspiciousLink = warning
+                            }
                         )
-                        .padding(.horizontal, PlumeMetrics.space6)
-                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    } else {
+                        ScrollView {
+                            Text(detail.textBody)
+                                .font(.system(size: round(14 * store.readerZoom)))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineSpacing(5)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: store.readerWidthMode.maxContentWidth ?? .infinity, alignment: .leading)
+                                .padding(.horizontal, PlumeMetrics.space6)
+                                .padding(.vertical, PlumeMetrics.space5)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
                     }
-
-                    if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
-                        privacyBanner(detail)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                    }
-
-                    if store.showTranslationBar, let err = store.translationError {
-                        translationErrorBanner(detail, error: err)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if showAiCard {
-                        aiResultCard(detail)
-                            .padding(.horizontal, PlumeMetrics.space6)
-                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-                    }
-
-                    if !detail.attachments.isEmpty {
-                        attachmentsStrip(detail)
-                    }
-                }
-                .padding(.bottom, PlumeMetrics.space3)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showSecurityBanner)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showActionTasks)
-                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showRelatedThreads)
-            }
-
-            // Hairline separator between editorial header/cards and body canvas
-            Rectangle()
-                .fill(palette.borderSubtle)
-                .frame(height: 1)
-
-            // Interactive Thread Conversation Timeline
-            if store.threadMessages.count > 1 {
-                ThreadTimelineView(
-                    store: store,
-                    currentMessageId: detail.summary.id
-                )
-
-                Rectangle()
-                    .fill(palette.borderSubtle)
-                    .frame(height: 1)
-            }
-
-            // 4. Body Renderer: HTML layout-preserving translation, plain-text translation, or original
-            if activeTranslation != nil,
-               store.translationDisplayMode != .original,
-               let renderedHtml = activeTranslatedHtml,
-               !renderedHtml.isEmpty {
-                EmailWebView(
-                    html: renderedHtml,
-                    allowRemote: detail.remoteAllowed,
-                    forceLightPaper: effectiveForceLightPaper,
-                    zoomLevel: store.readerZoom,
-                    maxContentWidth: store.readerWidthMode.maxContentWidth,
-                    mismatchedLinks: detail.security.mismatchedLinks,
-                    scrollToOutlineAnchor: outlineScrollTarget,
-                    onInterceptSuspiciousLink: { warning in
-                        pendingSuspiciousLink = warning
-                    }
-                )
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            } else if let translation = activeTranslation,
-                      store.translationDisplayMode != .original {
-                if store.translationDisplayMode == .bilingual {
-                    bilingualBodyView(translation: translation)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                } else {
-                    translatedBodyView(translation: translation)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                }
-            } else if let html = baseHtmlBody, !html.isEmpty {
-                EmailWebView(
-                    html: html,
-                    allowRemote: detail.remoteAllowed,
-                    forceLightPaper: effectiveForceLightPaper,
-                    zoomLevel: store.readerZoom,
-                    maxContentWidth: store.readerWidthMode.maxContentWidth,
-                    mismatchedLinks: detail.security.mismatchedLinks,
-                    scrollToOutlineAnchor: outlineScrollTarget,
-                    onInterceptSuspiciousLink: { warning in
-                        pendingSuspiciousLink = warning
-                    }
-                )
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    Text(detail.textBody)
-                        .font(.system(size: round(14 * store.readerZoom)))
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: store.readerWidthMode.maxContentWidth ?? .infinity, alignment: .leading)
-                        .padding(.horizontal, PlumeMetrics.space6)
-                        .padding(.vertical, PlumeMetrics.space5)
-                        .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             }
+            .id(detail.summary.id)
 
             if !isDraftDetail(detail) {
                 QuickReplyBarView(

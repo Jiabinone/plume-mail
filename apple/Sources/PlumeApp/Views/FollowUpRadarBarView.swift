@@ -48,22 +48,25 @@ struct FollowUpRadarBarView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 2) {
                 ForEach(FollowUpRadarFilter.allCases) { item in
-                    filterPillButton(for: item, expandToFill: true)
+                    filterPillButton(for: item, animateSelection: true)
                 }
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    ForEach(FollowUpRadarFilter.allCases) { item in
-                        filterPillButton(for: item, expandToFill: false)
+            // 极窄列或大计数下全部筛选仍在视野内，无需水平滚动。
+            VStack(spacing: 2) {
+                ForEach(FollowUpRadarPresentation.filterRows, id: \.self) { row in
+                    HStack(spacing: 2) {
+                        ForEach(row) { item in
+                            filterPillButton(for: item, animateSelection: false)
+                        }
                     }
                 }
             }
         }
         .padding(2.5)
-        .background(Capsule().fill(palette.surfaceSubtle))
+        .background(PlumeMetrics.roundedShape(13).fill(palette.surfaceSubtle))
         .overlay(
-            Capsule().strokeBorder(
+            PlumeMetrics.roundedShape(13).strokeBorder(
                 palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
                 lineWidth: 1
             )
@@ -74,7 +77,7 @@ struct FollowUpRadarBarView: View {
         )
     }
 
-    private func filterPillButton(for item: FollowUpRadarFilter, expandToFill: Bool) -> some View {
+    private func filterPillButton(for item: FollowUpRadarFilter, animateSelection: Bool) -> some View {
         let isActive = filter == item
         let isHovered = hoveredFilter == item
         let count = summary.count(for: item)
@@ -113,7 +116,7 @@ struct FollowUpRadarBarView: View {
             }
             .padding(.horizontal, 4.5)
             .padding(.vertical, 2)
-            .frame(maxWidth: expandToFill ? .infinity : nil, minHeight: 22)
+            .frame(maxWidth: .infinity, minHeight: 22)
             .background {
                 if isActive {
                     let activePill = Capsule()
@@ -127,7 +130,7 @@ struct FollowUpRadarBarView: View {
                                 lineWidth: 0.75
                             )
                         )
-                    if expandToFill {
+                    if animateSelection {
                         activePill.matchedGeometryEffect(id: "followUpFilterPill", in: filterNamespace)
                     } else {
                         activePill
@@ -144,6 +147,8 @@ struct FollowUpRadarBarView: View {
             hoveredFilter = hovering ? item : (hoveredFilter == item ? nil : hoveredFilter)
         }
         .accessibilityLabel(item.localizedTitle(localeCode: localeCode))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     // MARK: - Selected Actions & Sort Toggle Row
@@ -152,63 +157,38 @@ struct FollowUpRadarBarView: View {
     private var actionAndSortRow: some View {
         if let msg = selectedMessage, let followUpTs = msg.followUpAtTs {
             let urgency = FollowUpRadarEngine.classify(followUpAtTs: followUpTs)
-            let urgencyColor = urgencyAccent(for: urgency)
-            let urgencySoft = urgencySoftFill(for: urgency)
-            let urgencyText = FollowUpRadarEngine.relativeUrgencyLabel(
+            let color = urgencyAccent(for: urgency)
+            let fill = urgencySoftFill(for: urgency)
+            let label = FollowUpRadarEngine.relativeUrgencyLabel(
                 followUpAtTs: followUpTs,
                 localeCode: localeCode
             )
 
-            HStack(spacing: 5) {
-                HStack(spacing: 3.5) {
-                    Circle()
-                        .fill(urgencyColor)
-                        .frame(width: 5.5, height: 5.5)
-                    Text(urgencyText)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .foregroundStyle(urgencyColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Capsule().fill(urgencySoft))
-
-                Spacer(minLength: 2)
-
-                nudgeSplitPill(for: msg)
-
-                compactActionPill(
-                    title: FollowUpRadarL10n.string("followup.radar.action.extend_2d", localeCode: localeCode),
-                    help: FollowUpRadarL10n.string("followup.radar.action.extend_2d_full", localeCode: localeCode),
-                    foreground: palette.inkPrimary,
-                    background: palette.surfaceSubtle,
-                    border: palette.borderSubtle
-                ) {
-                    onExtendDays(msg, 2)
+            let deadline = FollowUpRadarPresentation.deadlineLabel(timestamp: followUpTs, localeCode: localeCode)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    urgencyBadge(label, color: color, fill: fill).help(deadline)
+                    Spacer(minLength: 2)
+                    followUpActions(for: msg)
+                    sortToggleButton(compact: true)
                 }
 
-                compactActionPill(
-                    title: FollowUpRadarL10n.string("followup.radar.action.extend_1w", localeCode: localeCode),
-                    help: FollowUpRadarL10n.string("followup.radar.action.extend_1w_full", localeCode: localeCode),
-                    foreground: palette.inkPrimary,
-                    background: palette.surfaceSubtle,
-                    border: palette.borderSubtle
-                ) {
-                    onExtendDays(msg, 7)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        urgencyBadge(label, color: color, fill: fill)
+                        Text(deadline)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .help(deadline)
+                        Spacer(minLength: 1)
+                        sortToggleButton(compact: true)
+                    }
+                    PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 4) {
+                        followUpActions(for: msg)
+                    }
                 }
-
-                compactActionPill(
-                    title: FollowUpRadarL10n.string("followup.radar.action.done", localeCode: localeCode),
-                    help: FollowUpRadarL10n.string("followup.radar.action.done_help", localeCode: localeCode),
-                    foreground: palette.accentSuccess,
-                    background: palette.accentSuccessSoft,
-                    border: palette.accentSuccess.opacity(palette.isDark ? 0.34 : 0.24)
-                ) {
-                    onDone(msg)
-                }
-
-                sortToggleButton(compact: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             HStack(spacing: 6) {
@@ -216,18 +196,53 @@ struct FollowUpRadarBarView: View {
                     text: FollowUpRadarL10n.string("followup.radar.shortcut.nav_badge", localeCode: localeCode)
                 )
                 .help(FollowUpRadarL10n.string("followup.radar.shortcut.nav_help", localeCode: localeCode))
-
                 Text(FollowUpRadarL10n.string("followup.radar.select_hint", localeCode: localeCode))
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkTertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-
                 Spacer(minLength: 4)
-
                 sortToggleButton(compact: false)
             }
         }
+    }
+
+    private func urgencyBadge(_ text: String, color: Color, fill: Color) -> some View {
+        HStack(spacing: 3.5) {
+            Circle().fill(color).frame(width: 5.5, height: 5.5)
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(fill))
+    }
+
+    @ViewBuilder
+    private func followUpActions(for msg: MessageSummary) -> some View {
+        nudgeSplitPill(for: msg)
+        ForEach(FollowUpRadarPresentation.extensionDays, id: \.self) { days in
+            let key = days == 7 ? "followup.radar.action.extend_1w" : "followup.radar.action.extend_2d"
+            compactActionPill(
+                title: FollowUpRadarL10n.string(key, localeCode: localeCode),
+                help: FollowUpRadarL10n.string(key + "_full", localeCode: localeCode),
+                foreground: palette.inkPrimary, background: palette.surfaceSubtle,
+                border: palette.borderSubtle
+            ) { onExtendDays(msg, days) }
+        }
+        doneAction(for: msg)
+    }
+
+    private func doneAction(for msg: MessageSummary) -> some View {
+        compactActionPill(
+            title: FollowUpRadarL10n.string("followup.radar.action.done", localeCode: localeCode),
+            help: FollowUpRadarL10n.string("followup.radar.action.done_help", localeCode: localeCode),
+            foreground: palette.accentSuccess, background: palette.accentSuccessSoft,
+            border: palette.accentSuccess.opacity(palette.isDark ? 0.34 : 0.24)
+        ) { onDone(msg) }
     }
 
     private func nudgeSplitPill(for msg: MessageSummary) -> some View {

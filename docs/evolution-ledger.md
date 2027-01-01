@@ -359,6 +359,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "rules-settings-priority-01",
+      "slug": "rules-settings-priority",
+      "title": "规则设置首屏优先显示已保存规则",
+      "commit_sha": "ae20711c1255078066ed02c786be75c7b2db9a32",
+      "gate": "swift-targeted(1)",
+      "duration": "488.0s",
+      "touches_ui": true,
+      "summary": "已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。",
+      "ui_qa_views": [
+        "--open-settings rules"
+      ]
     }
   ],
   "blacklist": [],
@@ -431,7 +444,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "subscription-visible-selection-01",
@@ -457,6 +470,19 @@
       "summary": "提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。",
       "ui_qa_views": [
         "--view attachments"
+      ]
+    },
+    {
+      "id": "rules-settings-priority-01",
+      "slug": "rules-settings-priority",
+      "title": "规则设置首屏优先显示已保存规则",
+      "commit_sha": "ae20711c1255078066ed02c786be75c7b2db9a32",
+      "gate": "swift-targeted(1)",
+      "duration": "488.0s",
+      "touches_ui": true,
+      "summary": "已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。",
+      "ui_qa_views": [
+        "--open-settings rules"
       ]
     }
   ],
@@ -486,6 +512,19 @@
       "ui_qa_views": [
         "--view attachments"
       ]
+    },
+    {
+      "id": "rules-settings-priority-01",
+      "slug": "rules-settings-priority",
+      "title": "规则设置首屏优先显示已保存规则",
+      "commit_sha": "ae20711c1255078066ed02c786be75c7b2db9a32",
+      "gate": "swift-targeted(1)",
+      "duration": "488.0s",
+      "touches_ui": true,
+      "summary": "已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。",
+      "ui_qa_views": [
+        "--open-settings rules"
+      ]
     }
   ]
 }
@@ -496,7 +535,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`8`
-- **已交付项数**：`26`
+- **已交付项数**：`27`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -530,6 +569,7 @@ LEDGER_STATE_END -->
 | 24 | `sync-error-details-01` | 连接设置先显示同步状态和重试时间 | `f0114dcf` | swift-targeted(1) | 422.7s | 同步健康与离线队列保留状态、重试次数和操作，服务器报错按条目单独展开。4 项状态和布局测试通过。 |
 | 25 | `subscription-visible-selection-01` | 让订阅详情始终对应可见的发件人 | `2d4abd15` | swift-targeted(1) | 651.2s | 同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。 |
 | 26 | `attachment-extract-layout-01` | 窄窗完整展示附件提取结果和操作 | `d62df98c` | swift-targeted(1) | 503.4s | 提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。 |
+| 27 | `rules-settings-priority-01` | 规则设置首屏优先显示已保存规则 | `ae20711c` | swift-targeted(1) | 488.0s | 已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

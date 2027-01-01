@@ -83,11 +83,15 @@ struct AttachmentFilterContextView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                Text(localeCode.hasPrefix("zh") ? "当前筛选" : "Active Filters")
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkPrimary)
-                    .accessibilityAddTraits(.isHeader)
+                Label {
+                    Text(localeCode.hasPrefix("zh") ? "当前筛选" : "Active Filters")
+                        .plumeFont(PlumeTypography.cardTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                } icon: {
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle(palette.accentPrimary)
+                }
+                .accessibilityAddTraits(.isHeader)
 
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(context.rows) { row in
@@ -97,17 +101,19 @@ struct AttachmentFilterContextView: View {
                         filterRow(row)
                     }
                 }
-                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd).fill(palette.surfaceSubtle))
+                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd).fill(palette.surfaceCard))
                 .overlay(
                     PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
                         .strokeBorder(palette.borderSubtle, lineWidth: 1)
                         .allowsHitTesting(false)
                 )
             }
-            .frame(maxWidth: 440, alignment: .leading)
-            .padding(PlumeMetrics.space5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 380, alignment: .leading)
+            .padding(PlumeMetrics.space6)
+            .frame(maxWidth: .infinity)
         }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func filterRow(_ row: AttachmentFilterContext.Row) -> some View {
@@ -140,7 +146,7 @@ struct AttachmentFilterContextView: View {
                 }
             }
         }
-        .padding(.horizontal, PlumeMetrics.space3)
-        .padding(.vertical, PlumeMetrics.space2 + 2)
+        .padding(.horizontal, PlumeMetrics.space4)
+        .padding(.vertical, PlumeMetrics.space3)
     }
 }

@@ -133,7 +133,7 @@ struct AttachmentsHubListView: View {
             Button(AttachmentEmptyPresentation.clearFiltersTitle(localeCode: store.effectiveLocaleCode)) {
                 store.clearAttachmentFilters()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(SettingsActionButtonStyle(variant: .primary))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -199,9 +199,10 @@ package struct WorkspaceSpaceSwitcherView: View {
         let tooltipKey = displayedUnread != nil
             ? (space.focusQuietHint ? "spaces.switcher.space_tooltip_quiet" : "spaces.switcher.space_tooltip")
             : (space.focusQuietHint ? "spaces.switcher.space_tooltip_quiet_zero" : "spaces.switcher.space_tooltip_zero")
+        let members = WorkspaceSpaceL10n.memberCount(validIds.count, localeCode: localeCode)
         let tooltip = displayedUnread.map {
-            WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, Int64(validIds.count), Int64($0))
-        } ?? WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, Int64(validIds.count))
+            WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, members, Int64($0))
+        } ?? WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, members)
 
         Button {
             onSelectSpace(space.id)

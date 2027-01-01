@@ -17,16 +17,8 @@ package struct WorkspaceSpaceSettingsCardView: View {
     }
 
     private var summaryText: String {
-        switch spaceStore.spaces.count {
-        case 0:
-            return l("spaces.settings.summary_empty")
-        case 1:
-            return l("spaces.settings.summary_one")
-        default:
-            return lf("spaces.settings.summary_many", Int64(spaceStore.spaces.count))
-        }
+        WorkspaceSpaceL10n.spaceCount(spaceStore.spaces.count, localeCode: localeCode)
     }
-
 
     package init(
         store: AppStore,
@@ -52,6 +44,7 @@ package struct WorkspaceSpaceSettingsCardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Text(summaryText)
+                            .fixedSize()
                             .plumeFont(PlumeTypography.cardTitle)
                             .foregroundStyle(palette.inkPrimary)
 
@@ -97,6 +90,7 @@ package struct WorkspaceSpaceSettingsCardView: View {
     @ViewBuilder
     private var activeSpaceBadge: some View {
         let active = spaceStore.activeSpace
+        let activeName = active?.name ?? l("spaces.settings.active_all")
         let tint = active.map { workspaceSpaceAccentColor($0.colorHex) } ?? palette.accentPrimary
         HStack(spacing: 4) {
             if let active {
@@ -111,11 +105,12 @@ package struct WorkspaceSpaceSettingsCardView: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(palette.inkSecondary)
             }
-            Text("\(l("spaces.settings.active_prefix")) \(active?.name ?? l("spaces.settings.active_all"))")
+            Text("\(l("spaces.settings.active_prefix")) \(activeName)")
                 .plumeFont(PlumeTypography.timestamp)
                 .fontWeight(.semibold)
                 .foregroundStyle(active != nil ? tint : palette.inkSecondary)
                 .lineLimit(1)
+                .help(activeName)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 2.5)
@@ -134,7 +129,6 @@ package struct WorkspaceSpaceSettingsCardView: View {
                 lineWidth: 1
             )
         )
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func spaceSummaryRow(_ space: WorkspaceSpace) -> some View {
@@ -156,6 +150,7 @@ package struct WorkspaceSpaceSettingsCardView: View {
                 .frame(width: 14)
 
             Text(space.name)
+                .help(space.name)
                 .plumeFont(PlumeTypography.caption)
                 .fontWeight(isActive ? .semibold : .medium)
                 .foregroundStyle(palette.inkPrimary)
@@ -176,7 +171,8 @@ package struct WorkspaceSpaceSettingsCardView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
-            Text(lf("spaces.settings.member_count", Int64(validIds.count)))
+            Text(WorkspaceSpaceL10n.memberCount(validIds.count, localeCode: localeCode))
+                .fixedSize()
                 .plumeFont(PlumeTypography.timestamp)
                 .foregroundStyle(palette.inkSecondary)
                 .padding(.horizontal, 7)
@@ -188,10 +184,5 @@ package struct WorkspaceSpaceSettingsCardView: View {
 
     private func l(_ key: String) -> String {
         WorkspaceSpaceL10n.string(key, localeCode: localeCode)
-    }
-
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
-        let template = WorkspaceSpaceL10n.string(key, localeCode: localeCode)
-        return String(format: template, locale: Locale(identifier: localeCode), arguments: args)
     }
 }

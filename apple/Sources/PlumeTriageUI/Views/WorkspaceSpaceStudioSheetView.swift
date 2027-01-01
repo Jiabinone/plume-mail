@@ -284,12 +284,13 @@ package struct WorkspaceSpaceStudioSheetView: View {
                                 .fontWeight(isSelected ? .semibold : .medium)
                                 .foregroundStyle(palette.inkPrimary)
                                 .lineLimit(1)
+                                .help(space.name)
                             if isActive {
                                 Circle().fill(accent).frame(width: 5.5, height: 5.5)
                             }
                         }
                         HStack(spacing: 5) {
-                            Text(lf("spaces.settings.member_count", Int64(validCount)))
+                            Text(WorkspaceSpaceL10n.memberCount(validCount, localeCode: localeCode))
                                 .plumeFont(PlumeTypography.timestamp)
                                 .foregroundStyle(palette.inkTertiary)
                             if unread > 0 {

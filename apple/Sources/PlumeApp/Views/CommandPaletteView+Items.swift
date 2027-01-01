@@ -10,9 +10,7 @@ extension CommandPaletteView {
         var selectionCommands: [PaletteItem] = []
 
         if !selectedTargets.isEmpty {
-            let selectionSubtitle: String = selectedTargets.count == 1
-                ? (selectedTargets[0].subject.isEmpty ? store.l("common.no_subject") : selectedTargets[0].subject)
-                : TriageFlowL10n.format("palette.section.selection_batch", localeCode: localeCode, Int64(selectedTargets.count))
+            let selectionSubtitle = selectionContext ?? ""
             let allInTrashOrArchive = selectedTargets.allSatisfy {
                 store.isMessageInTrash($0) || store.isMessageInArchive($0)
             }

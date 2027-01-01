@@ -22,7 +22,7 @@ struct CommandPaletteView: View {
     @State private var shouldScrollToSelection: Bool = false
     @FocusState private var searchFocused: Bool
 
-    enum PaletteGroup {
+    enum PaletteGroup: Equatable {
         case smartAction
         case recent
         case selection
@@ -82,10 +82,18 @@ struct CommandPaletteView: View {
         let localeCode = store.effectiveLocaleCode
         let parsed = parsedQuery
         let items = filteredItems
+        let context = selectionContext
         let sections = groupedSections(from: items, localeCode: localeCode)
+        let rowsHeight = items.reduce(CGFloat.zero) { height, item in
+            let subtitle = CommandPaletteSelectionPresentation.displayedSubtitle(
+                for: item,
+                selectionContext: context
+            )
+            return height + (subtitle == nil ? 40 : 48)
+        }
         let computedHeight: CGFloat = items.isEmpty
             ? 96
-            : min(352, CGFloat(items.count) * 48 + CGFloat(sections.count) * 24 + 8)
+            : min(352, rowsHeight + CGFloat(sections.count) * 24 + 8)
 
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusLg,
@@ -166,7 +174,7 @@ struct CommandPaletteView: View {
                                     sectionHeader(section.title)
                                         .padding(.top, sectionIdx == 0 ? 0 : PlumeMetrics.space2)
                                     ForEach(section.entries, id: \.element.id) { entry in
-                                        paletteRow(item: entry.element, index: entry.offset)
+                                        paletteRow(item: entry.element, index: entry.offset, selectionContext: context)
                                     }
                                 }
                             }
@@ -334,17 +342,24 @@ struct CommandPaletteView: View {
         Text(title)
             .plumeFont(PlumeTypography.sectionHeader)
             .foregroundStyle(palette.inkTertiary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(title)
             .padding(.horizontal, PlumeMetrics.space3)
             .padding(.top, PlumeMetrics.space1)
             .padding(.bottom, 2)
     }
 
     @ViewBuilder
-    private func paletteRow(item: PaletteItem, index: Int) -> some View {
+    private func paletteRow(item: PaletteItem, index: Int, selectionContext: String?) -> some View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredId == item.id
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         let customTint = item.iconTintColorName.map { plumeLabelColor($0, palette: palette) }
+        let displayedSubtitle = CommandPaletteSelectionPresentation.displayedSubtitle(
+            for: item,
+            selectionContext: selectionContext
+        )
 
         Button {
             recordCommandExecution(item)
@@ -388,10 +403,12 @@ struct CommandPaletteView: View {
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
                     }
-                    Text(item.subtitle)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
+                    if let displayedSubtitle {
+                        Text(displayedSubtitle)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: PlumeMetrics.space2)
@@ -455,12 +472,14 @@ struct CommandPaletteView: View {
     }
 
     private var selectionSectionTitle: String {
-        let targets = store.selectedMessages
-        let localeCode = store.effectiveLocaleCode
-        if targets.count > 1 {
-            return TriageFlowL10n.format("palette.section.selection_batch", localeCode: localeCode, Int64(targets.count))
-        }
-        return TriageFlowL10n.string("palette.section.selection", localeCode: localeCode)
+        let baseTitle = TriageFlowL10n.string(
+            "palette.section.selection",
+            localeCode: store.effectiveLocaleCode
+        )
+        guard let selectionContext else { return baseTitle }
+        return store.selectedMessages.count == 1
+            ? "\(baseTitle) · \(selectionContext)"
+            : selectionContext
     }
 
     func tomorrowNineAm() -> Date {

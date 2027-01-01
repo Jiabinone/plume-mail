@@ -976,7 +976,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "otp-list-density-01",
@@ -1019,48 +1019,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "otp-list-density-01",
-      "slug": "otp-list-density",
-      "title": "验证码列表优先展示发件人、主题和复制入口",
-      "commit_sha": "15316988c5b57ecea6ec222899eb59b8aa6b2061",
-      "gate": "swift-targeted(1)",
-      "duration": "599.6s",
-      "touches_ui": true,
-      "summary": "只在验证码专用列表省去与复制徽标完全重复含码的预览行，保留原始主题、完整悬停与非重复内容。15 项测试通过，涵盖前导零、长编号、字母数字及中英文与非验证码场景。",
-      "ui_qa_views": [
-        "--view otp",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "subscription-feed-scope-01",
-      "slug": "subscription-feed-scope",
-      "title": "订阅阅读流分清全局与当前来源的未读数",
-      "commit_sha": "8897f435c6615d2cae1b9909060940a53b4b5175",
-      "gate": "swift-targeted(1)",
-      "duration": "474.0s",
-      "touches_ui": true,
-      "summary": "全局未读按所有来源汇总，当前筛选单独显示进度和已读完说明。阅读流与管理有独立名称和选中状态。范围和引擎的 10 项测试通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    },
-    {
-      "id": "general-picker-labels-01",
-      "slug": "general-picker-labels",
-      "title": "通用设置的选项菜单同时报告名称和当前值",
-      "commit_sha": "66b7d022da061c29e4cf342b8c4f501eb17e1e9f",
-      "gate": "swift-targeted(1)",
-      "duration": "1152.3s",
-      "touches_ui": true,
-      "summary": "将七个原生选择器与现有标题关联，分段按钮保留独立名称和状态，菜单保留值。7 项中英、布局与设置测试通过。",
-      "ui_qa_views": [
-        "--open-settings general"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

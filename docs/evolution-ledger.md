@@ -762,6 +762,20 @@
       "ui_qa_views": [
         "--open-settings privacy"
       ]
+    },
+    {
+      "id": "sender-profile-identity-01",
+      "slug": "sender-profile-identity",
+      "title": "发件人头像和姓名提供一个清晰的读屏入口",
+      "commit_sha": "f167ee94e207596f8d57b41e8b8f79b7fe19caac",
+      "gate": "swift-targeted(1)",
+      "duration": "548.9s",
+      "touches_ui": true,
+      "summary": "名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
+      ]
     }
   ],
   "blacklist": [],
@@ -914,7 +928,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "unread-empty-recovery-01",
@@ -941,6 +955,20 @@
       "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
       "ui_qa_views": [
         "--open-settings privacy"
+      ]
+    },
+    {
+      "id": "sender-profile-identity-01",
+      "slug": "sender-profile-identity",
+      "title": "发件人头像和姓名提供一个清晰的读屏入口",
+      "commit_sha": "f167ee94e207596f8d57b41e8b8f79b7fe19caac",
+      "gate": "swift-targeted(1)",
+      "duration": "548.9s",
+      "touches_ui": true,
+      "summary": "名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
       ]
     }
   ],
@@ -971,6 +999,20 @@
       "ui_qa_views": [
         "--open-settings privacy"
       ]
+    },
+    {
+      "id": "sender-profile-identity-01",
+      "slug": "sender-profile-identity",
+      "title": "发件人头像和姓名提供一个清晰的读屏入口",
+      "commit_sha": "f167ee94e207596f8d57b41e8b8f79b7fe19caac",
+      "gate": "swift-targeted(1)",
+      "duration": "548.9s",
+      "touches_ui": true,
+      "summary": "名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--view sent"
+      ]
     }
   ]
 }
@@ -981,7 +1023,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`18`
-- **已交付项数**：`56`
+- **已交付项数**：`57`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1045,6 +1087,7 @@ LEDGER_STATE_END -->
 | 54 | `subscription-action-priority-01` | 订阅详情将阅读邮件与管理操作区分开 | `a8314ab4` | swift-targeted(1) | 814.2s | 最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。 |
 | 55 | `unread-empty-recovery-01` | 未读筛选无结果时可以直接查看全部邮件 | `ca31fd85` | swift-targeted(1) | 752.3s | 空未读筛选显示恢复按钮，保留当前邮箱与搜索、局部分组语义。恢复时阻止自动选择首封，避免意外标读。15 项空状态回归通过。 |
 | 56 | `lock-settings-controls-01` | 应用锁设置可辨认保护范围和等待时间 | `7d5777a6` | swift-targeted(1) | 752.7s | 用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。 |
+| 57 | `sender-profile-identity-01` | 发件人头像和姓名提供一个清晰的读屏入口 | `f167ee94` | swift-targeted(1) | 548.9s | 名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

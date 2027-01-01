@@ -419,10 +419,12 @@ struct GeneralSettingsTab: View {
 
                     SettingsRowDivider()
 
+                    let quickPasteTitle = store.l("settings.otp.quick_paste_toggle")
                     HStack(spacing: PlumeMetrics.space2) {
-                        Text(store.l("settings.otp.quick_paste_toggle"))
+                        Text(quickPasteTitle)
                             .plumeFont(PlumeTypography.callout)
                             .foregroundStyle(palette.inkPrimary)
+                            .accessibilityHidden(true)
                         OtpShortcutRecorderPill(
                             shortcut: Binding(
                                 get: { store.otpQuickPasteShortcut },
@@ -441,6 +443,7 @@ struct GeneralSettingsTab: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
+                            .accessibilityLabel(Text(verbatim: quickPasteTitle))
                     }
 
                     // Progressive disclosure: only show permission banners when action is actually needed

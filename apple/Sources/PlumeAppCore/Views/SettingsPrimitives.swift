@@ -132,11 +132,13 @@ package struct SettingsToggleRow: View {
                 .plumeFont(PlumeTypography.callout)
                 .foregroundStyle(palette.inkPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
             Spacer(minLength: PlumeMetrics.space3)
             Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(Text(verbatim: label))
         }
     }
 }

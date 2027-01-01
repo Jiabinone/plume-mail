@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 import PlumeClient
 
 @Test func subscriptionModelsLaunchOptionsAndLegacyDecoding() throws {

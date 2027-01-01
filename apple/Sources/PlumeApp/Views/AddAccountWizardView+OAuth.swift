@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
 import SwiftUI
 
 // MARK: - Outlook OAuth2 UI & Flows

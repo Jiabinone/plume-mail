@@ -4,17 +4,34 @@ import SwiftUI
 import Testing
 @testable import PlumeApp
 import PlumeModels
+@testable import PlumeAppCore
+@testable import PlumeProductivityUI
 
 @Suite("Settings Cards Wrap & Detail Action Bar Layout Tests")
 struct SettingsCardsAndDetailBarLayoutTests {
     private static func viewSource(named fileName: String) throws -> String {
         let testFileURL = URL(fileURLWithPath: #filePath)
-        let viewsDir = testFileURL
+        let sourcesDir = testFileURL
             .deletingLastPathComponent() // PlumeAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
-            .appendingPathComponent("Sources/PlumeApp/Views", isDirectory: true)
-        return try String(contentsOf: viewsDir.appendingPathComponent(fileName), encoding: .utf8)
+            .appendingPathComponent("Sources", isDirectory: true)
+        let targetDirs = try FileManager.default.contentsOfDirectory(
+            at: sourcesDir,
+            includingPropertiesForKeys: nil
+        )
+        for targetDir in targetDirs {
+            let candidate = targetDir
+                .appendingPathComponent("Views", isDirectory: true)
+                .appendingPathComponent(fileName)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return try String(contentsOf: candidate, encoding: .utf8)
+            }
+        }
+        return try String(
+            contentsOf: sourcesDir.appendingPathComponent("PlumeApp/Views/\(fileName)"),
+            encoding: .utf8
+        )
     }
 
     private static func extractSlice(from source: String, startToken: String, endToken: String) -> String? {

@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumeAppCore
+import PlumeReaderUI
 import PlumeReaderKit
 import SwiftUI
 

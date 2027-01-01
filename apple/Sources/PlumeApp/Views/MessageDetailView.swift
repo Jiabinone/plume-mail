@@ -1,8 +1,13 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
 import PlumePrivacyKit
+import PlumePrivacyUI
 import PlumeProductivityKit
+import PlumeProductivityUI
 import PlumeReaderKit
+import PlumeReaderUI
+import PlumeTriageUI
 import SwiftUI
 import Translation
 

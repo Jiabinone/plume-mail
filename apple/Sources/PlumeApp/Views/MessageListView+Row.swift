@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeAppCore
 import SwiftUI
 
 // MARK: - Editorial Message Row

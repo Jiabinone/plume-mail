@@ -13,7 +13,8 @@
 
 ## Apple SwiftPM Targets
 - `PlumeModels` holds core shared models, RPC payloads, `Localization` + `Resources` bundle, and cross-domain helpers; domain modules live in 6 leaf kits depending only on `PlumeModels`: `PlumeComposeKit`, `PlumeAttachmentsKit`, `PlumePrivacyKit`, `PlumeReaderKit`, `PlumeProductivityKit`, `PlumeTriageKit` (with matching `<Kit>Tests` targets).
-- Always use explicit `import <Kit>` in callers (`PlumeApp`, tests) and **never** add `@_exported import` to `PlumeModels` (which would reintroduce full downstream rebuild cascades).
+- UI targets split into `PlumeAppCore` (`State/`, `Services/`, `Theme`, shared primitives using Swift 6 `package` access), 6 parallel leaf domain UI kits (`PlumeComposeUI`, `PlumeAttachmentsUI`, `PlumePrivacyUI`, `PlumeReaderUI`, `PlumeProductivityUI`, `PlumeTriageUI`), and the thin `PlumeApp` executable shell.
+- Always use explicit `import <Kit>` / `import <Domain>UI` in callers (`PlumeApp`, tests) and **never** add `@_exported import` to `PlumeModels` or `PlumeAppCore` (which would reintroduce full downstream rebuild cascades).
 
 ## File Size Redlines
 - Keep production `.rs` / `.swift` files at **≤ 800 lines** and test files at **≤ 1,000 lines**.

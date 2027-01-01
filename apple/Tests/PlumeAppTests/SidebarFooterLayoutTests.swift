@@ -1,18 +1,33 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 
 @Suite("Sidebar Footer Layout & Localization Tests")
 struct SidebarFooterLayoutTests {
     private static func viewSource(named fileName: String) throws -> String {
         let testFileURL = URL(fileURLWithPath: #filePath)
-        let viewsDir = testFileURL
+        let sourcesDir = testFileURL
             .deletingLastPathComponent() // PlumeAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
-            .appendingPathComponent("Sources/PlumeApp/Views", isDirectory: true)
-        let fileURL = viewsDir.appendingPathComponent(fileName)
-        return try String(contentsOf: fileURL, encoding: .utf8)
+            .appendingPathComponent("Sources", isDirectory: true)
+        let targetDirs = try FileManager.default.contentsOfDirectory(
+            at: sourcesDir,
+            includingPropertiesForKeys: nil
+        )
+        for targetDir in targetDirs {
+            let candidate = targetDir
+                .appendingPathComponent("Views", isDirectory: true)
+                .appendingPathComponent(fileName)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return try String(contentsOf: candidate, encoding: .utf8)
+            }
+        }
+        return try String(
+            contentsOf: sourcesDir.appendingPathComponent("PlumeApp/Views/\(fileName)"),
+            encoding: .utf8
+        )
     }
 
     private static func extractSidebarFooter(from source: String) throws -> String {

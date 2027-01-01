@@ -1,5 +1,8 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
+import PlumeReaderUI
+import PlumeTriageUI
 import PlumeTriageKit
 import SwiftUI
 

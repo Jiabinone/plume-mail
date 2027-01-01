@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 
 // MARK: - ReaderZoom Tests
 

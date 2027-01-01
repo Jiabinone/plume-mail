@@ -1,5 +1,9 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
+import PlumeComposeUI
+import PlumeProductivityUI
+import PlumeTriageUI
 import PlumeTriageKit
 import SwiftUI
 import UserNotifications

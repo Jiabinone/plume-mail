@@ -1,4 +1,5 @@
 import PlumeModels
+import PlumeAppCore
 import SwiftUI
 
 // MARK: - Rule Editor Sheet

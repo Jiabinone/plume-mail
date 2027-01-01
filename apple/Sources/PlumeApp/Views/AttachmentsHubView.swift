@@ -1,5 +1,8 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
+import PlumeAttachmentsUI
+import PlumeReaderUI
 import PlumeAttachmentsKit
 import PlumeReaderKit
 import SwiftUI
@@ -521,103 +524,5 @@ private struct AttachmentRowView: View {
         .contentShape(shape)
         .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .onHover { isHovered = $0 }
-    }
-}
-
-struct AttachmentsHubEmptyState: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-
-    @Environment(\.plumePalette) private var palette
-
-    var body: some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            ZStack {
-                Circle()
-                    .fill(palette.accentPrimarySoft)
-                    .frame(width: 56, height: 56)
-                Circle()
-                    .strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.30 : 0.18), lineWidth: 1)
-                    .frame(width: 56, height: 56)
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(palette.accentPrimary)
-            }
-
-            VStack(spacing: 4) {
-                Text(title)
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Text(subtitle)
-                    .plumeFont(PlumeTypography.callout)
-                    .foregroundStyle(palette.inkSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(PlumeMetrics.space6)
-    }
-}
-
-/// Wrapping left-aligned horizontal flow layout for category pills and detail actions without right-edge clipping.
-struct AttachmentFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 6
-    var verticalSpacing: CGFloat = 6
-
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var currentX: CGFloat = 0
-        var currentY: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var maxUsedWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
-                currentX = 0
-                currentY += lineHeight + verticalSpacing
-                lineHeight = 0
-            }
-            maxUsedWidth = max(maxUsedWidth, currentX + size.width)
-            currentX += size.width + horizontalSpacing
-            lineHeight = max(lineHeight, size.height)
-        }
-
-        return CGSize(
-            width: proposal.width ?? maxUsedWidth,
-            height: subviews.isEmpty ? 0 : currentY + lineHeight
-        )
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        var currentX = bounds.minX
-        var currentY = bounds.minY
-        var lineHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
-                currentX = bounds.minX
-                currentY += lineHeight + verticalSpacing
-                lineHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: currentX, y: currentY),
-                proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height)
-            )
-            currentX += size.width + horizontalSpacing
-            lineHeight = max(lineHeight, size.height)
-        }
     }
 }

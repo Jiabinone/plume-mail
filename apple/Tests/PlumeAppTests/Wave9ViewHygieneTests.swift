@@ -1,28 +1,38 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 
 @Suite("Wave 9 View Hygiene Tests")
 struct Wave9ViewHygieneTests {
     private static func viewSource(named fileName: String) throws -> String {
         let testFileURL = URL(fileURLWithPath: #filePath)
-        let viewsDir = testFileURL
+        let sourcesDir = testFileURL
             .deletingLastPathComponent() // PlumeAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
-            .appendingPathComponent("Sources/PlumeApp/Views", isDirectory: true)
+            .appendingPathComponent("Sources", isDirectory: true)
         let stem = (fileName as NSString).deletingPathExtension
         let extPrefix = "\(stem)+"
-        let entries = try FileManager.default.contentsOfDirectory(
-            at: viewsDir,
+        let targetDirs = try FileManager.default.contentsOfDirectory(
+            at: sourcesDir,
             includingPropertiesForKeys: nil
         )
-        let matching = entries
-            .filter { url in
+        var matching: [URL] = []
+        for targetDir in targetDirs {
+            let viewsDir = targetDir.appendingPathComponent("Views", isDirectory: true)
+            guard let entries = try? FileManager.default.contentsOfDirectory(
+                at: viewsDir,
+                includingPropertiesForKeys: nil
+            ) else { continue }
+            for url in entries {
                 let name = url.lastPathComponent
-                return name == fileName || (name.hasPrefix(extPrefix) && name.hasSuffix(".swift"))
+                if name == fileName || (name.hasPrefix(extPrefix) && name.hasSuffix(".swift")) {
+                    matching.append(url)
+                }
             }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }
+        matching.sort { $0.lastPathComponent < $1.lastPathComponent }
         return try matching
             .map { try String(contentsOf: $0, encoding: .utf8) }
             .joined(separator: "\n")

@@ -1,6 +1,8 @@
 import AppKit
 import CoreSpotlight
 import PlumeModels
+import PlumeAppCore
+import PlumeTriageUI
 import PlumeProductivityKit
 import PlumeTriageKit
 import SwiftUI

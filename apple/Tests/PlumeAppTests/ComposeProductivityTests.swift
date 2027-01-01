@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 import PlumeComposeKit
 
 private func makeTempDir(prefix: String) throws -> URL {

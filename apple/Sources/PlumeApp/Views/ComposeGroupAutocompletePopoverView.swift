@@ -1,19 +1,8 @@
 import PlumeModels
+import PlumeAppCore
 import PlumeProductivityKit
+import PlumeProductivityUI
 import SwiftUI
-
-extension ContactGroupColor {
-    func swatchColor(palette: PlumePalette) -> Color {
-        switch self {
-        case .blue: palette.accentPrimary
-        case .indigo: Color(red: 0.38, green: 0.36, blue: 0.88)
-        case .emerald: palette.accentSuccess
-        case .amber: palette.accentWarning
-        case .rose: palette.accentDanger
-        case .slate: palette.inkSecondary
-        }
-    }
-}
 
 struct ComposeGroupAutocompletePopoverView: View {
     let groups: [ContactGroupRecord]

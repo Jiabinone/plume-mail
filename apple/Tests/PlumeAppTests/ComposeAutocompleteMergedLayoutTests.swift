@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import PlumeApp
 import PlumeModels
+@testable import PlumeAppCore
 import PlumeComposeKit
 
 @Suite("Compose Autocomplete Merged Layout Tests")

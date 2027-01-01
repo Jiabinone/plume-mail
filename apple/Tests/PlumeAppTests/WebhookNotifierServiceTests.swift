@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import PlumeApp
 @testable import PlumeModels
+@testable import PlumeAppCore
 
 @Suite("Webhook Notifier Service Security Tests")
 struct WebhookNotifierServiceTests {

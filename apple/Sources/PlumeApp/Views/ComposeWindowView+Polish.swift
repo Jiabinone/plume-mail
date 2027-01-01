@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
 import SwiftUI
 
 extension ComposeWindowView {

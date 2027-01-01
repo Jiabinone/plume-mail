@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 
 @Suite("View Polish Regression Tests")
 struct ViewPolishRegressionTests {

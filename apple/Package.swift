@@ -17,6 +17,13 @@ let package = Package(
         .library(name: "PlumeProductivityKit", targets: ["PlumeProductivityKit"]),
         .library(name: "PlumeTriageKit", targets: ["PlumeTriageKit"]),
         .library(name: "PlumeClient", targets: ["PlumeClient"]),
+        .library(name: "PlumeAppCore", targets: ["PlumeAppCore"]),
+        .library(name: "PlumeComposeUI", targets: ["PlumeComposeUI"]),
+        .library(name: "PlumeAttachmentsUI", targets: ["PlumeAttachmentsUI"]),
+        .library(name: "PlumePrivacyUI", targets: ["PlumePrivacyUI"]),
+        .library(name: "PlumeReaderUI", targets: ["PlumeReaderUI"]),
+        .library(name: "PlumeProductivityUI", targets: ["PlumeProductivityUI"]),
+        .library(name: "PlumeTriageUI", targets: ["PlumeTriageUI"]),
         .executable(name: "PlumeApp", targets: ["PlumeApp"]),
     ],
     targets: [
@@ -62,8 +69,8 @@ let package = Package(
             dependencies: ["PlumeModels"],
             path: "Sources/PlumeClient"
         ),
-        .executableTarget(
-            name: "PlumeApp",
+        .target(
+            name: "PlumeAppCore",
             dependencies: [
                 "PlumeModels",
                 "PlumeClient",
@@ -73,6 +80,57 @@ let package = Package(
                 "PlumeReaderKit",
                 "PlumeProductivityKit",
                 "PlumeTriageKit",
+            ],
+            path: "Sources/PlumeAppCore"
+        ),
+        .target(
+            name: "PlumeComposeUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumeComposeKit"],
+            path: "Sources/PlumeComposeUI"
+        ),
+        .target(
+            name: "PlumeAttachmentsUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumeAttachmentsKit"],
+            path: "Sources/PlumeAttachmentsUI"
+        ),
+        .target(
+            name: "PlumePrivacyUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumePrivacyKit"],
+            path: "Sources/PlumePrivacyUI"
+        ),
+        .target(
+            name: "PlumeReaderUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumeReaderKit"],
+            path: "Sources/PlumeReaderUI"
+        ),
+        .target(
+            name: "PlumeProductivityUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumeProductivityKit"],
+            path: "Sources/PlumeProductivityUI"
+        ),
+        .target(
+            name: "PlumeTriageUI",
+            dependencies: ["PlumeModels", "PlumeClient", "PlumeAppCore", "PlumeTriageKit"],
+            path: "Sources/PlumeTriageUI"
+        ),
+        .executableTarget(
+            name: "PlumeApp",
+            dependencies: [
+                "PlumeModels",
+                "PlumeClient",
+                "PlumeAppCore",
+                "PlumeComposeKit",
+                "PlumeAttachmentsKit",
+                "PlumePrivacyKit",
+                "PlumeReaderKit",
+                "PlumeProductivityKit",
+                "PlumeTriageKit",
+                "PlumeComposeUI",
+                "PlumeAttachmentsUI",
+                "PlumePrivacyUI",
+                "PlumeReaderUI",
+                "PlumeProductivityUI",
+                "PlumeTriageUI",
             ],
             path: "Sources/PlumeApp"
         ),
@@ -116,12 +174,19 @@ let package = Package(
             dependencies: [
                 "PlumeModels",
                 "PlumeClient",
+                "PlumeAppCore",
                 "PlumeComposeKit",
                 "PlumeAttachmentsKit",
                 "PlumePrivacyKit",
                 "PlumeReaderKit",
                 "PlumeProductivityKit",
                 "PlumeTriageKit",
+                "PlumeComposeUI",
+                "PlumeAttachmentsUI",
+                "PlumePrivacyUI",
+                "PlumeReaderUI",
+                "PlumeProductivityUI",
+                "PlumeTriageUI",
                 "PlumeApp",
             ],
             path: "Tests/PlumeAppTests"

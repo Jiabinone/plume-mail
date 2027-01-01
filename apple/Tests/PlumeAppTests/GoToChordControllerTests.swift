@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import PlumeModels
+@testable import PlumeAppCore
 import PlumeTriageKit
 @testable import PlumeApp
 

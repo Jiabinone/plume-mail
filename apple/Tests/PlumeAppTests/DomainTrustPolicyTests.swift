@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import PlumeClient
 @testable import PlumeModels
+import PlumeAppCore
 
 @Suite("Domain Trust Policy Tests")
 struct DomainTrustPolicyTests {

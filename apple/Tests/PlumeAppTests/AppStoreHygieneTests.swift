@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import PlumeModels
+@testable import PlumeAppCore
 import PlumeTriageKit
 import PlumeClient
 @testable import PlumeApp
@@ -626,7 +627,7 @@ struct AppStoreHygieneTests {
             .deletingLastPathComponent() // PlumeAppTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // apple
-            .appendingPathComponent("Sources/PlumeApp/State", isDirectory: true)
+            .appendingPathComponent("Sources/PlumeAppCore/State", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(
             at: stateDir,
             includingPropertiesForKeys: nil

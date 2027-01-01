@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 @testable import PlumeClient
 
 private func makeTempSocketPath(_ label: String) -> String {

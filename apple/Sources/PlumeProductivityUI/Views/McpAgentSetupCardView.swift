@@ -1,0 +1,243 @@
+import AppKit
+import PlumeModels
+import PlumeAppCore
+import PlumeProductivityKit
+import SwiftUI
+
+package struct McpAgentSetupCardView: View {
+    @Bindable package var store: AppStore
+    @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var selectedTarget: McpClientTarget = .claudeDesktop
+    @State private var allowTriage: Bool = false
+    @State private var allowSend: Bool = false
+    @State private var copiedFeedback: Bool = false
+    @State private var copiedResetTask: Task<Void, Never>? = nil
+
+    private var localeCode: String { store.effectiveLocaleCode }
+
+
+    package init(
+        store: AppStore
+    ) {
+        self.store = store
+    }
+    private func t(_ key: String) -> String {
+        McpConfigL10n.string(key, localeCode: localeCode)
+    }
+
+    private var connectionTarget: McpConnectionTarget {
+        if store.appliedConnectionMode == "remote" {
+            let url = store.appliedRemoteBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .remoteHttp(
+                baseURL: url.isEmpty ? "https://mail.example.com" : url,
+                tokenFilePath: "~/.plume/api.token"
+            )
+        }
+        let sock = store.appliedLocalSocketPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customPath = (sock.isEmpty || sock == "~/.plume/plume.sock") ? nil : sock
+        return .localSocket(path: customPath)
+    }
+
+    private var connectionBadgeText: String {
+        if store.appliedConnectionMode == "remote" {
+            let url = store.appliedRemoteBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            return McpConfigL10n.format(
+                "mcp.connection.remote_hint",
+                localeCode: localeCode,
+                url.isEmpty ? "https://mail.example.com" : url
+            )
+        }
+        return t("mcp.connection.local_hint")
+    }
+
+    private var generatedConfigJSON: String {
+        McpConfigBuilder.buildJSON(
+            target: selectedTarget,
+            executablePath: McpConfigBuilder.resolveExecutablePath(),
+            connection: connectionTarget,
+            profile: McpPermissionProfile(allowTriage: allowTriage, allowSend: allowSend)
+        )
+    }
+
+    package var body: some View {
+        SettingsSectionCard(
+            title: t("mcp.section.title"),
+            footer: t("mcp.section.footer"),
+            headerAccessory: {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(t("mcp.badge.zero_creds"))
+                        .plumeFont(PlumeTypography.keycap)
+                }
+                .foregroundStyle(palette.accentSuccess)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(palette.accentSuccessSoft)
+                .clipShape(Capsule())
+            }
+        ) {
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                SettingsControlRow(label: t("mcp.client.label")) {
+                    Picker("", selection: $selectedTarget) {
+                        ForEach(McpClientTarget.allCases) { target in
+                            Text(target.localizedTitle(localeCode: localeCode)).tag(target)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 304)
+                }
+
+                SettingsRowDivider()
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        Text(t("mcp.tier.readonly.label"))
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer(minLength: PlumeMetrics.space2)
+                        Text(t("mcp.tier.readonly.badge"))
+                            .plumeFont(PlumeTypography.keycap)
+                            .foregroundStyle(palette.accentSuccess)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(palette.accentSuccessSoft)
+                            .clipShape(Capsule())
+                    }
+
+                    SettingsRowDivider()
+
+                    SettingsToggleRow(
+                        label: t("mcp.tier.triage.label"),
+                        isOn: $allowTriage
+                    )
+
+                    SettingsRowDivider()
+
+                    SettingsToggleRow(
+                        label: t("mcp.tier.send.label"),
+                        isOn: $allowSend
+                    )
+                }
+
+                SettingsRowDivider()
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.inkSecondary)
+                            Text(t("mcp.preview.title"))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text(connectionBadgeText)
+                                .plumeFont(PlumeTypography.keycap)
+                                .foregroundStyle(palette.inkSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                        .fill(palette.surfaceSubtle)
+                                )
+                                .overlay(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
+                                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                                )
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                        Spacer(minLength: PlumeMetrics.space2)
+
+                        Button {
+                            copyConfigToPasteboard()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .contentTransition(.symbolEffect(.replace))
+                                Text(copiedFeedback ? t("mcp.action.copied") : t("mcp.action.copy"))
+                            }
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: copiedFeedback ? .primary : .secondary, compact: true))
+                        .fixedSize()
+                    }
+                    .padding(.horizontal, PlumeMetrics.space3)
+                    .padding(.vertical, 7)
+                    .background(palette.surfaceHover.opacity(palette.isDark ? 0.55 : 0.45))
+
+                    Rectangle()
+                        .fill(palette.borderSubtle)
+                        .frame(height: 1)
+
+                    Text(generatedConfigJSON)
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                        .lineSpacing(1.5)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, PlumeMetrics.space3)
+                        .padding(.vertical, 9)
+
+                    Rectangle()
+                        .fill(palette.borderSubtle.opacity(0.65))
+                        .frame(height: 1)
+
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(palette.inkSecondary)
+                        Text(selectedTarget.configPathHint)
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, PlumeMetrics.space3)
+                    .padding(.vertical, 6)
+                    .background(palette.surfaceHover.opacity(palette.isDark ? 0.30 : 0.25))
+                }
+                .background(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .fill(palette.surfaceSubtle)
+                )
+                .clipShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
+                .overlay(
+                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                )
+            }
+        }
+        .onDisappear {
+            copiedResetTask?.cancel()
+        }
+    }
+
+    private func copyConfigToPasteboard() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(generatedConfigJSON, forType: .string)
+
+        copiedResetTask?.cancel()
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            copiedFeedback = true
+        }
+        copiedResetTask = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    copiedFeedback = false
+                }
+            }
+        }
+    }
+}

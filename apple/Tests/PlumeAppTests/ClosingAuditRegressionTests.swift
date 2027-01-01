@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import Testing
 import PlumeModels
+@testable import PlumeAppCore
+@testable import PlumeComposeUI
 import PlumeProductivityKit
 import PlumeReaderKit
 @testable import PlumeApp

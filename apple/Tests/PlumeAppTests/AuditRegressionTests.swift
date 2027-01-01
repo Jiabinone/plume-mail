@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+@testable import PlumeAppCore
 import PlumeTriageKit
 @testable import PlumeApp
 
@@ -179,11 +180,11 @@ struct AuditRegressionTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let paletteSource = try String(
-            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeApp/Views/SmartSnoozePaletteView.swift"),
+            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeTriageUI/Views/SmartSnoozePaletteView.swift"),
             encoding: .utf8
         )
         let controllerSource = try String(
-            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeApp/State/SmartSnoozeController.swift"),
+            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeAppCore/State/SmartSnoozeController.swift"),
             encoding: .utf8
         )
 
@@ -205,11 +206,11 @@ struct AuditRegressionTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let viewSource = try String(
-            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeApp/Views/RetentionPoliciesView.swift"),
+            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeTriageUI/Views/RetentionPoliciesView.swift"),
             encoding: .utf8
         )
         let controllerSource = try String(
-            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeApp/State/RetentionController.swift"),
+            contentsOf: packageRoot.appendingPathComponent("Sources/PlumeAppCore/State/RetentionController.swift"),
             encoding: .utf8
         )
 

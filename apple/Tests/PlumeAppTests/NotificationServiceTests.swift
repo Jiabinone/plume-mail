@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import UserNotifications
 import PlumeModels
+@testable import PlumeAppCore
 import PlumeTriageKit
 @testable import PlumeApp
 

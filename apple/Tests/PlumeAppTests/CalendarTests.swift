@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 
 // MARK: - CalendarInvite & CalendarAttendee Decoding Tests
 

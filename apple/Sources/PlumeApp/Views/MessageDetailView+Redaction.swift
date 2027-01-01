@@ -1,5 +1,7 @@
 import Observation
 import PlumeModels
+import PlumeAppCore
+import PlumeReaderUI
 import SwiftUI
 
 @MainActor

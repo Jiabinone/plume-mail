@@ -1,5 +1,7 @@
 import Foundation
 import PlumeModels
+import PlumeAppCore
+import PlumeReaderUI
 import PlumeReaderKit
 import SwiftUI
 
@@ -293,79 +295,6 @@ struct ExportToolbarMenuButton: View {
         .onHover { isHovering = $0 }
         .help(helpText)
         .accessibilityLabel(helpText)
-    }
-}
-
-struct PlumeSubtlePillButton: View {
-    let title: String
-    var systemImage: String? = nil
-    var prominentTint: Color? = nil
-    var horizontalPadding: CGFloat = 10
-    var isLoading: Bool = false
-    var isDisabled: Bool = false
-    let action: () -> Void
-
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovering: Bool = false
-
-    var body: some View {
-        let effectivelyDisabled = isDisabled || isLoading
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.75)
-                        .frame(width: 11, height: 11)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text(title)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 5)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .fill(backgroundColor)
-            )
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .strokeBorder(borderColor, lineWidth: 1)
-            )
-            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
-            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .disabled(effectivelyDisabled)
-        .opacity(effectivelyDisabled ? 0.55 : 1)
-        .onHover { isHovering = $0 }
-    }
-
-    private var foregroundColor: Color {
-        if prominentTint != nil {
-            return palette.inkOnAccent
-        }
-        return isHovering ? palette.inkPrimary : palette.inkSecondary
-    }
-
-    private var backgroundColor: Color {
-        if let prominentTint {
-            return isHovering ? prominentTint.opacity(0.90) : prominentTint
-        }
-        return isHovering ? palette.surfaceHover : palette.surfaceSubtle
-    }
-
-    private var borderColor: Color {
-        if prominentTint != nil {
-            return .clear
-        }
-        return isHovering ? palette.borderStrong : palette.borderSubtle
     }
 }
 

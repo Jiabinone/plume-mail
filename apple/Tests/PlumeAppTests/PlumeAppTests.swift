@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 import PlumeModels
+import PlumeAppCore
 import PlumeClient
 
 func bindUnixSocketForTest(at sockPath: String) throws -> Int32 {

@@ -1,4 +1,6 @@
 import PlumeModels
+import PlumeAppCore
+import PlumeProductivityUI
 import PlumePrivacyKit
 import SwiftUI
 

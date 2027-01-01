@@ -1,5 +1,7 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
+import PlumeProductivityUI
 import PlumeProductivityKit
 import SwiftUI
 

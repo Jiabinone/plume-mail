@@ -1,4 +1,8 @@
 import PlumeModels
+import PlumeAppCore
+import PlumeProductivityUI
+import PlumeReaderUI
+import PlumeTriageUI
 import PlumeTriageKit
 import SwiftUI
 
@@ -617,84 +621,5 @@ struct MessageListView: View {
         guard let detail = await fetchDetail(for: msg) else { return }
         store.prepareForward(detail: detail)
         openWindow(id: "compose")
-    }
-}
-
-// MARK: - Bespoke Plume Atelier Empty State
-
-struct PlumeListEmptyState: View {
-    let systemImage: String
-    let title: String
-    let subtitle: String?
-    let actionTitle: String?
-    let action: (() -> Void)?
-
-    @Environment(\.plumePalette) private var palette
-
-    var body: some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            ZStack {
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusLg + 2)
-                    .fill(palette.surfaceCard)
-                    .frame(width: 56, height: 56)
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusLg + 2)
-                            .strokeBorder(
-                                palette.isDark ? palette.specularRimGradient : LinearGradient(
-                                    colors: [palette.borderSubtle, palette.borderSubtle],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1
-                            )
-                    )
-                    .plumeShadow(palette.shadowContact)
-
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                    .fill(palette.accentPrimarySoft)
-                    .frame(width: 36, height: 36)
-
-                Image(systemName: systemImage)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(palette.accentPrimary)
-            }
-
-            VStack(spacing: 4) {
-                Text(title)
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                    .multilineTextAlignment(.center)
-
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkSecondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 240)
-                }
-            }
-
-            if let actionTitle, let action {
-                Button(action: action) {
-                    Text(actionTitle)
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.accentPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(palette.accentPrimarySoft))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                palette.accentPrimary.opacity(palette.isDark ? 0.34 : 0.24),
-                                lineWidth: 1
-                            )
-                        )
-                }
-                .buttonStyle(PlumePressButtonStyle())
-                .padding(.top, 2)
-            }
-        }
-        .padding(PlumeMetrics.space6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

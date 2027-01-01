@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeAppCore
 import SwiftUI
 
 // MARK: - Step 2: Clean 2-Field Credentials + Collapsible Advanced Options

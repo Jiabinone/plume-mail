@@ -196,37 +196,34 @@ extension ComposeWindowView {
         }
     }
 
-    @ViewBuilder
     var composeBodyStudio: some View {
-        if formatMode == .plain || previewLayout == .edit {
-            composeBodyEditor
-        } else if previewLayout == .preview {
-            ComposeMarkdownPreviewView(
-                markdown: store.composeState.body,
-                localeCode: store.effectiveLocaleCode
-            )
-        } else {
-            HStack(spacing: 0) {
+        let layout = previewPresentation.visibleLayout(for: formatMode)
+        // 单栏与分栏共用相同的编辑器，避免在缩放时丢失输入焦点和选区。
+        return HStack(spacing: 0) {
+            if layout != .preview {
                 composeBodyEditor
-                    .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if layout == .split {
                 Rectangle()
                     .fill(palette.borderSubtle)
                     .frame(width: 1)
-
+                    .accessibilityHidden(true)
+            }
+            if layout != .edit {
                 ComposeMarkdownPreviewView(
                     markdown: store.composeState.body,
                     localeCode: store.effectiveLocaleCode
                 )
-                .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
     func applyMarkdownFormatting(_ action: MarkdownFormattingAction) {
-        if previewLayout == .preview {
+        if previewPresentation.layout == .preview {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                previewLayout = .split
+                previewPresentation.selection = nil
             }
         }
 
@@ -267,7 +264,7 @@ extension ComposeWindowView {
         if isDemoLaunch,
            ProcessInfo.processInfo.environment["PLUME_DEMO_MARKDOWN"] == "1" {
             formatMode = .markdown
-            previewLayout = .split
+            previewPresentation.selection = .split
             insertDemoMarkdownSampleIfDefault()
         } else {
             formatMode = formatPreferenceStore.loadDefaultMode()

@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 6,
+  "last_completed_round": 7,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -347,54 +347,19 @@
       "visual_qa": "PASS: PASS/0。稍后处理 3.397/3.494，已发送与多人回复 3.396/3.542。首轮中文写信 2.833，合并标题栏并让窄窗默认单栏后 3.445，600 点英文 3.464，深色中文 3.423。抄送密送分别点开、回复全部收起再展开、转入独立写信窗口后收件人、抄送与正文实测保留。未发送。",
       "delivered_total": 18,
       "at": "2027-01-01T16:25:37+08:00"
+    },
+    {
+      "round": 7,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0，紧凑跟进 3.362、稍后处理 3.363、中文跟进 3.433，翻译 3.424，中英文智能助手 3.379/3.501，收件箱 3.493。960 点下附件浏览往返 3.513/3.500。实测智能助手关闭、外部人数与原文、改期按钮完整。WebKit 首轮截图抓到尚未绘制的正文，等 AXWebArea 和渲染稳定后复检。",
+      "delivered_total": 21,
+      "at": "2027-01-01T16:46:47+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "reader-tools-fit-01",
-      "slug": "reader-tools-fit",
-      "title": "避免翻译和智能助手遮挡窄窗阅读操作",
-      "commit_sha": "6d877af4ec77acfc060ff3f912dc9b4a40eeafc2",
-      "gate": "swift-targeted(1)",
-      "duration": "853.5s",
-      "touches_ui": true,
-      "summary": "按实际占用宽度安排回复、整理和阅读操作，展开工具在窄窗单独一排，摘要和待办可退为带提示图标。8 项测试通过，实测 360、434、620 和 1120 点及中英文。",
-      "ui_qa_views": [
-        "--view otp --open-translation",
-        "--open-ai",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "follow-up-radar-fit-01",
-      "slug": "follow-up-radar-fit",
-      "title": "待跟进邮件同时看清期限和操作",
-      "commit_sha": "58962ab4c0565c3d364d73f095444401d41413ae",
-      "gate": "swift-targeted(1)",
-      "duration": "812.0s",
-      "touches_ui": true,
-      "summary": "期限、跟进操作按实测宽度分行，延期两天和一周保留直接操作，大计数筛选自动换行。3 项中英文布局与日期测试通过。",
-      "ui_qa_views": [
-        "--view follow_up"
-      ]
-    },
-    {
-      "id": "reader-external-badge-01",
-      "slug": "reader-external-badge",
-      "title": "阅读区明确显示外部参与者提醒",
-      "commit_sha": "1ee2bd2acf0524bf8d1b55963442bd749214a99d",
-      "gate": "swift-targeted(1)",
-      "duration": "799.5s",
-      "touches_ui": true,
-      "summary": "参与者条优先完整保留外域预警，宽度不足时减少头像和缩短总人数，读屏仍提供两种人数。2 项中英文定向测试通过。",
-      "ui_qa_views": [
-        "--view follow_up",
-        "--view unified_inbox"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -403,7 +368,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`6`
+- **最近完成轮次**：`7`
 - **已交付项数**：`21`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -452,3 +417,4 @@ LEDGER_STATE_END -->
 | R4 | 3 | PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。 | 12 | `2027-01-01T15:41:45+08:00` |
 | R5 | 3 | PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。 | 15 | `2027-01-01T16:05:00+08:00` |
 | R6 | 3 | PASS: PASS/0。稍后处理 3.397/3.494，已发送与多人回复 3.396/3.542。首轮中文写信 2.833，合并标题栏并让窄窗默认单栏后 3.445，600 点英文 3.464，深色中文 3.423。抄送密送分别点开、回复全部收起再展开、转入独立写信窗口后收件人、抄送与正文实测保留。未发送。 | 18 | `2027-01-01T16:25:37+08:00` |
+| R7 | 3 | PASS: PASS/0，紧凑跟进 3.362、稍后处理 3.363、中文跟进 3.433，翻译 3.424，中英文智能助手 3.379/3.501，收件箱 3.493。960 点下附件浏览往返 3.513/3.500。实测智能助手关闭、外部人数与原文、改期按钮完整。WebKit 首轮截图抓到尚未绘制的正文，等 AXW | 21 | `2027-01-01T16:46:47+08:00` |

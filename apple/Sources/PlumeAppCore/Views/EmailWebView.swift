@@ -48,7 +48,7 @@ package struct EmailWebView: NSViewRepresentable {
         Coordinator()
     }
 
-    package func makeNSView(context: Context) -> WKWebView {
+    package func makeNSView(context: Context) -> EmailWebViewContainer {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
@@ -56,6 +56,9 @@ package struct EmailWebView: NSViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
+        let container = EmailWebViewContainer(webView: webView)
+        context.coordinator.container = container
+        updateLoadingAccessibility(in: container, context: context)
 
         let isDark = context.environment.colorScheme == .dark
         context.coordinator.lastHTML = html
@@ -68,10 +71,12 @@ package struct EmailWebView: NSViewRepresentable {
         webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
         webView.pageZoom = zoomLevel
         loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
-        return webView
+        return container
     }
 
-    package func updateNSView(_ webView: WKWebView, context: Context) {
+    package func updateNSView(_ container: EmailWebViewContainer, context: Context) {
+        let webView = container.webView
+        updateLoadingAccessibility(in: container, context: context)
         context.coordinator.mismatchedLinks = mismatchedLinks
         context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
         if abs(webView.pageZoom - zoomLevel) > 0.001 {
@@ -85,7 +90,8 @@ package struct EmailWebView: NSViewRepresentable {
             || context.coordinator.lastMaxContentWidth != maxContentWidth
 
         if contentChanged || appearanceChanged {
-            let allowRemoteChanged = context.coordinator.lastAllowRemote != allowRemote
+            let refreshRules = context.coordinator.lastAllowRemote != allowRemote
+                || (!allowRemote && Self.cachedBlockRemoteRuleList == nil)
             context.coordinator.outlineHighlightTask?.cancel()
             context.coordinator.lastHTML = html
             context.coordinator.lastAllowRemote = allowRemote
@@ -93,12 +99,9 @@ package struct EmailWebView: NSViewRepresentable {
             context.coordinator.lastIsDark = isDark
             context.coordinator.lastMaxContentWidth = maxContentWidth
             webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
-            if allowRemoteChanged || (!allowRemote && Self.cachedBlockRemoteRuleList == nil) {
-                loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
-            } else {
-                context.coordinator.loadGeneration += 1
-                loadWrappedHTML(into: webView, isDark: isDark)
-            }
+            loadContentAfterApplyingRules(
+                into: webView, coordinator: context.coordinator, isDark: isDark, refreshRules: refreshRules
+            )
         }
 
         if let target = scrollToOutlineAnchor,
@@ -113,37 +116,54 @@ package struct EmailWebView: NSViewRepresentable {
         }
     }
 
+    package static func dismantleNSView(_ container: EmailWebViewContainer, coordinator: Coordinator) {
+        coordinator.cancelLoading()
+        coordinator.outlineHighlightTask?.cancel()
+        container.webView.navigationDelegate = nil
+        container.webView.stopLoading()
+    }
+
+    private func updateLoadingAccessibility(in container: EmailWebViewContainer, context: Context) {
+        container.reduceMotion = context.environment.accessibilityReduceMotion
+        container.setProgressLabel(L10n.string("detail.body.loading", localeCode: context.environment.locale.identifier))
+    }
+
     @MainActor
     private func loadContentAfterApplyingRules(
         into webView: WKWebView,
         coordinator: Coordinator,
-        isDark: Bool
+        isDark: Bool,
+        refreshRules: Bool = true
     ) {
-        coordinator.loadGeneration += 1
-        let generation = coordinator.loadGeneration
+        let generation = coordinator.beginLoading()
         let wrappedHTML = buildWrappedHTML(isDark: isDark)
-
-        applyContentRules(to: webView, allowRemote: allowRemote) {
-            guard coordinator.loadGeneration == generation else { return }
-            webView.loadHTMLString(wrappedHTML, baseURL: nil)
+        let load: @MainActor (WKContentRuleList?) -> Void = { [weak coordinator, weak webView] list in
+            guard let coordinator, let webView, coordinator.loading.isPending(generation) else { return }
+            // 换外观等常规刷新沿用已安装的规则，过期回调不能改动新邮件的内容控制器。
+            if refreshRules {
+                let controller = webView.configuration.userContentController
+                controller.removeAllContentRuleLists()
+                if let list { controller.add(list) }
+            }
+            let navigation = webView.loadHTMLString(wrappedHTML, baseURL: nil)
+            coordinator.loading.track(navigation, for: generation)
+            coordinator.updateLoadingFeedback()
+        }
+        if refreshRules {
+            resolveContentRuleList(completion: load)
+        } else {
+            load(nil)
         }
     }
 
     @MainActor
-    private func applyContentRules(
-        to webView: WKWebView,
-        allowRemote: Bool,
-        completion: @escaping @MainActor () -> Void
-    ) {
-        let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
+    private func resolveContentRuleList(completion: @escaping @MainActor (WKContentRuleList?) -> Void) {
         guard !allowRemote else {
-            completion()
+            completion(nil)
             return
         }
         if let cached = Self.cachedBlockRemoteRuleList {
-            controller.add(cached)
-            completion()
+            completion(cached)
             return
         }
         WKContentRuleListStore.default().compileContentRuleList(
@@ -151,17 +171,10 @@ package struct EmailWebView: NSViewRepresentable {
             encodedContentRuleList: Self.blockRemoteRuleJSON
         ) { list, _ in
             Task { @MainActor in
-                if let list {
-                    Self.cachedBlockRemoteRuleList = list
-                    controller.add(list)
-                }
-                completion()
+                if let list { Self.cachedBlockRemoteRuleList = list }
+                completion(list)
             }
         }
-    }
-
-    private func loadWrappedHTML(into webView: WKWebView, isDark: Bool) {
-        webView.loadHTMLString(buildWrappedHTML(isDark: isDark), baseURL: nil)
     }
 
     @MainActor
@@ -394,17 +407,78 @@ package struct EmailWebView: NSViewRepresentable {
         return wrapped
     }
 
+    @MainActor
     package final class Coordinator: NSObject, WKNavigationDelegate {
         var lastHTML: String = ""
         var lastAllowRemote: Bool = false
         var lastForceLightPaper: Bool = false
         var lastIsDark: Bool = false
         var lastMaxContentWidth: CGFloat? = nil
-        var loadGeneration: Int = 0
+        var loadGeneration: Int { loading.generation }
         var lastScrollOutlineNonce: Int? = nil
         var outlineHighlightTask: Task<Void, Never>? = nil
         var mismatchedLinks: [MismatchedLink] = []
         var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
+
+        weak var container: EmailWebViewContainer?
+        var loading = EmailWebViewLoading<WKNavigation>()
+        private var loadingDelay: Task<Void, Never>?
+
+        func beginLoading() -> Int {
+            loadingDelay?.cancel()
+            let generation = loading.begin()
+            container?.showProgress(false)
+            loadingDelay = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                loading.delayElapsed(for: generation)
+                updateLoadingFeedback()
+            }
+            return generation
+        }
+
+        func cancelLoading() {
+            loading.cancel()
+            updateLoadingFeedback()
+        }
+
+        func updateLoadingFeedback() {
+            if !loading.isPending(loadGeneration) {
+                loadingDelay?.cancel()
+                loadingDelay = nil
+            }
+            container?.showProgress(loading.isVisible)
+        }
+
+        private func finishLoading(_ navigation: WKNavigation?) {
+            loading.finish(navigation)
+            updateLoadingFeedback()
+        }
+
+        package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            finishLoading(navigation)
+        }
+
+        package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            finishLoading(navigation)
+        }
+
+        package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            finishLoading(navigation)
+        }
+
+        package func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            finishLoading(navigation)
+        }
+
+        package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            loading.processTerminated()
+            updateLoadingFeedback()
+        }
 
         package func webView(
             _ webView: WKWebView,

@@ -756,6 +756,7 @@
 "detail.html.light_paper" = "Light Paper";
 "detail.html.adaptive_dark" = "Dark Adaptive";
 "detail.html.paper_toggle_help" = "Toggle light paper background for HTML emails";
+"detail.body.loading" = "Loading message…";
 "detail.header.more" = "More details";
 "detail.header.top" = "Back to top";
 "detail.empty.shortcuts_title" = "Quick Shortcuts";

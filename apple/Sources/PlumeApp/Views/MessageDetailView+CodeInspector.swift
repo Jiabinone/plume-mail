@@ -47,68 +47,63 @@ extension MessageDetailView {
                     ? "exclamationmark.triangle.fill"
                     : "chevron.left.forwardslash.chevron.right"
 
-                HStack(spacing: PlumeMetrics.space2) {
-                    Button {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            showCodeInspectorSheet = true
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: iconName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(
-                                    (showCodeInspectorSheet || summary.hasErrors)
-                                        ? accentColor
-                                        : palette.inkSecondary
-                                )
-
-                            Text(label)
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .monospacedDigit()
-                                .foregroundStyle(
-                                    showCodeInspectorSheet ? accentColor : palette.inkSecondary
-                                )
-                                .lineLimit(1)
-
-                            Text(linesLabel)
-                                .plumeFont(PlumeTypography.timestamp)
-                                .monospacedDigit()
-                                .foregroundStyle(palette.inkTertiary)
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(
-                                    showCodeInspectorSheet ? accentColor : palette.inkTertiary
-                                )
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            Capsule().fill(
-                                showCodeInspectorSheet
-                                    ? softFill
-                                    : (summary.hasErrors ? palette.accentDangerSoft.opacity(0.65) : palette.surfaceSubtle)
-                            )
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                (showCodeInspectorSheet || summary.hasErrors)
-                                    ? accentColor.opacity(palette.isDark ? 0.36 : 0.28)
-                                    : palette.borderSubtle,
-                                lineWidth: 1
-                            )
-                        )
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        showCodeInspectorSheet = true
                     }
-                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-                    .focusEffectDisabled()
-                    .help(helpText)
-                    .accessibilityLabel("\(a11yLabel): \(label)")
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: iconName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(
+                                (showCodeInspectorSheet || summary.hasErrors)
+                                    ? accentColor
+                                    : palette.inkSecondary
+                            )
 
-                    Spacer(minLength: 0)
+                        Text(label)
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                showCodeInspectorSheet ? accentColor : palette.inkSecondary
+                            )
+                            .lineLimit(1)
+
+                        Text(linesLabel)
+                            .plumeFont(PlumeTypography.timestamp)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkTertiary)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(
+                                showCodeInspectorSheet ? accentColor : palette.inkTertiary
+                            )
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule().fill(
+                            showCodeInspectorSheet
+                                ? softFill
+                                : (summary.hasErrors ? palette.accentDangerSoft.opacity(0.65) : palette.surfaceSubtle)
+                        )
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            (showCodeInspectorSheet || summary.hasErrors)
+                                ? accentColor.opacity(palette.isDark ? 0.36 : 0.28)
+                                : palette.borderSubtle,
+                            lineWidth: 1
+                        )
+                    )
                 }
-                .padding(.horizontal, PlumeMetrics.space6)
-                .padding(.bottom, PlumeMetrics.space3)
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
+                .focusEffectDisabled()
+                .help(helpText)
+                .accessibilityLabel("\(a11yLabel): \(label)")
+                .frame(minHeight: 26)
                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
         }

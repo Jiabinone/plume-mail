@@ -506,7 +506,7 @@ extension MessageDetailView {
         }()
         let recipients = detail.summary.to
 
-        return VStack(alignment: .leading, spacing: PlumeMetrics.space3 + 2) {
+        return VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
             VStack(alignment: .leading, spacing: store.translationDisplayMode == .bilingual ? 6 : 4) {
                 if let translatedSubj = translatedSubjectText,
                    store.translationDisplayMode == .translated {
@@ -701,39 +701,38 @@ extension MessageDetailView {
                     }
                 }
             }
-
-            if !detail.summary.labels.isEmpty || detail.summary.isMuted {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        if detail.summary.isMuted {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bell.slash.fill")
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(store.l("badge.muted"))
-                                    .plumeFont(PlumeTypography.caption)
-                                    .fontWeight(.medium)
-                            }
-                            .foregroundStyle(palette.accentWarning)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 2.5)
-                            .background(Capsule().fill(palette.accentWarningSoft))
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24),
-                                    lineWidth: 1
-                                )
-                            )
-                        }
-                        ForEach(detail.summary.labels) { label in
-                            MailLabelPillView(label: label, compact: false)
-                        }
-                    }
-                }
-            }
         }
         .padding(.horizontal, PlumeMetrics.space6)
-        .padding(.top, PlumeMetrics.space5)
-        .padding(.bottom, PlumeMetrics.space4)
+        .padding(.top, PlumeMetrics.space4)
+        .padding(.bottom, PlumeMetrics.space2 + 2)
+    }
+
+    @ViewBuilder
+    func detailLabels(_ detail: MessageDetail) -> some View {
+        if detail.summary.isMuted {
+            HStack(spacing: 4) {
+                Image(systemName: "bell.slash.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(store.l("badge.muted"))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(palette.accentWarning)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(palette.accentWarningSoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24),
+                    lineWidth: 1
+                )
+            )
+            .frame(minHeight: 26)
+        }
+        ForEach(detail.summary.labels) { label in
+            MailLabelPillView(label: label, compact: false)
+                .frame(minHeight: 26)
+        }
     }
 
     func runExport(_ operation: @escaping @MainActor () async throws -> URL?) {

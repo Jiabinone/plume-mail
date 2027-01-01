@@ -52,28 +52,23 @@ extension MessageDetailView {
 
             if outlineSummary.shouldDisplay || linkSummary.shouldDisplay {
                 let localeCode = store.effectiveLocaleCode
-                HStack(spacing: PlumeMetrics.space2) {
-                    if outlineSummary.shouldDisplay {
-                        readerOutlineCapsule(
-                            summary: outlineSummary,
-                            localeCode: localeCode,
-                            showingHtmlBody: showingHtmlBody
-                        )
-                    }
-
-                    if linkSummary.shouldDisplay {
-                        outboundLinkInspectorCapsule(
-                            detail: detail,
-                            summary: linkSummary,
-                            localeCode: localeCode
-                        )
-                    }
-
-                    Spacer(minLength: 0)
+                if outlineSummary.shouldDisplay {
+                    readerOutlineCapsule(
+                        summary: outlineSummary,
+                        localeCode: localeCode,
+                        showingHtmlBody: showingHtmlBody
+                    )
+                    .frame(minHeight: 26)
                 }
-                .padding(.horizontal, PlumeMetrics.space6)
-                .padding(.bottom, PlumeMetrics.space3)
-                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+
+                if linkSummary.shouldDisplay {
+                    outboundLinkInspectorCapsule(
+                        detail: detail,
+                        summary: linkSummary,
+                        localeCode: localeCode
+                    )
+                    .frame(minHeight: 26)
+                }
             }
         }
     }

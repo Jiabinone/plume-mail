@@ -383,17 +383,20 @@ struct MessageDetailView: View {
                 VStack(spacing: 0) {
                     detailHeader(detail)
 
-                    threadParticipantsStrip(detail)
-
-                    readerOutlineStrip(
-                        detail,
-                        showingHtmlBody: showingHtmlBody,
-                        effectiveHtml: effectiveHtmlForPaper
-                    )
-
-                    emailTablesStrip(detail, effectiveHtml: effectiveHtmlForPaper)
-
-                    codeInspectorStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+                    // 让标签和阅读工具按自身宽度换行，避免每个入口独占一行。
+                    PlumeFlowLayout(horizontalSpacing: PlumeMetrics.space2, verticalSpacing: PlumeMetrics.space1) {
+                        detailLabels(detail)
+                        threadParticipantsStrip(detail)
+                        readerOutlineStrip(
+                            detail,
+                            showingHtmlBody: showingHtmlBody,
+                            effectiveHtml: effectiveHtmlForPaper
+                        )
+                        emailTablesStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+                        codeInspectorStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+                    }
+                    .padding(.horizontal, PlumeMetrics.space6)
+                    .padding(.bottom, PlumeMetrics.space2)
 
                     if readAloudService.isActive(for: detail.summary.id) {
                         readAloudPlayerBar(detail)
@@ -435,7 +438,7 @@ struct MessageDetailView: View {
                         || !detail.attachments.isEmpty
 
                     if hasCards {
-                        VStack(spacing: PlumeMetrics.space2 + 2) {
+                        VStack(spacing: PlumeMetrics.space2) {
                             if let bounceDiagnostic {
                                 BounceDiagnosticCardView(store: store, item: bounceDiagnostic)
                                     .padding(.horizontal, PlumeMetrics.space6)
@@ -530,7 +533,7 @@ struct MessageDetailView: View {
                                 attachmentsStrip(detail)
                             }
                         }
-                        .padding(.bottom, PlumeMetrics.space3)
+                        .padding(.bottom, PlumeMetrics.space2)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showTriageBanner)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: store.translationError != nil)
                         .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)

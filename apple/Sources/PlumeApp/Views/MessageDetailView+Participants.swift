@@ -53,97 +53,92 @@ extension MessageDetailView {
                     )
                     : nil
 
-                HStack(spacing: 0) {
-                    Button {
-                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                            showParticipantsPopover.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 7) {
-                            overlappingParticipantAvatars(summary.participants)
-
-                            Text(countText)
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .monospacedDigit()
-                                .foregroundStyle(
-                                    showParticipantsPopover ? palette.accentPrimary : palette.inkSecondary
-                                )
-                                .lineLimit(1)
-
-                            if let externalText {
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    Text(externalText)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(palette.accentWarning)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(palette.accentWarningSoft))
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        palette.accentWarning.opacity(palette.isDark ? 0.36 : 0.26),
-                                        lineWidth: 0.75
-                                    )
-                                )
-                            }
-
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(
-                                    showParticipantsPopover ? palette.accentPrimary : palette.inkTertiary
-                                )
-                        }
-                        .padding(.leading, 6)
-                        .padding(.trailing, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule().fill(
-                                showParticipantsPopover
-                                    ? palette.accentPrimarySoft
-                                    : (hasExternal ? palette.accentWarningSoft.opacity(0.32) : palette.surfaceSubtle)
-                            )
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                showParticipantsPopover
-                                    ? palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.28)
-                                    : (hasExternal
-                                        ? palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24)
-                                        : palette.borderSubtle),
-                                lineWidth: 1
-                            )
-                        )
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        showParticipantsPopover.toggle()
                     }
-                    .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-                    .focusEffectDisabled()
-                    .help(helpText)
-                    .accessibilityLabel(
-                        externalText.map { "\(a11yBase): \(countText), \($0)" }
-                            ?? "\(a11yBase): \(countText)"
+                } label: {
+                    HStack(spacing: 7) {
+                        overlappingParticipantAvatars(summary.participants)
+
+                        Text(countText)
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.medium)
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                showParticipantsPopover ? palette.accentPrimary : palette.inkSecondary
+                            )
+                            .lineLimit(1)
+
+                        if let externalText {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(externalText)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentWarning)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(palette.accentWarningSoft))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    palette.accentWarning.opacity(palette.isDark ? 0.36 : 0.26),
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(
+                                showParticipantsPopover ? palette.accentPrimary : palette.inkTertiary
+                            )
+                    }
+                    .padding(.leading, 6)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule().fill(
+                            showParticipantsPopover
+                                ? palette.accentPrimarySoft
+                                : (hasExternal ? palette.accentWarningSoft.opacity(0.32) : palette.surfaceSubtle)
+                        )
                     )
-                    .popover(isPresented: $showParticipantsPopover, arrowEdge: .bottom) {
-                        ThreadParticipantsPopoverView(
-                            summary: summary,
-                            localeCode: localeCode,
-                            onComposeTo: { participant in
-                                composeToParticipant(participant, detail: detail)
-                            },
-                            onFilterFrom: { participant in
-                                showParticipantsPopover = false
-                                store.filterMessagesBySender(participant.displayAddress)
-                            }
+                    .overlay(
+                        Capsule().strokeBorder(
+                            showParticipantsPopover
+                                ? palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.28)
+                                : (hasExternal
+                                    ? palette.accentWarning.opacity(palette.isDark ? 0.34 : 0.24)
+                                    : palette.borderSubtle),
+                            lineWidth: 1
                         )
-                    }
-
-                    Spacer(minLength: 0)
+                    )
                 }
-                .padding(.horizontal, PlumeMetrics.space6)
-                .padding(.bottom, PlumeMetrics.space2 + 2)
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
+                .focusEffectDisabled()
+                .help(helpText)
+                .accessibilityLabel(
+                    externalText.map { "\(a11yBase): \(countText), \($0)" }
+                        ?? "\(a11yBase): \(countText)"
+                )
+                .popover(isPresented: $showParticipantsPopover, arrowEdge: .bottom) {
+                    ThreadParticipantsPopoverView(
+                        summary: summary,
+                        localeCode: localeCode,
+                        onComposeTo: { participant in
+                            composeToParticipant(participant, detail: detail)
+                        },
+                        onFilterFrom: { participant in
+                            showParticipantsPopover = false
+                            store.filterMessagesBySender(participant.displayAddress)
+                        }
+                    )
+                }
+                .frame(minHeight: 26)
                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
         }

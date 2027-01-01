@@ -5,6 +5,7 @@ import SwiftUI
 
 /// Reusable 30-minute interval picker for minute-of-day values (`0...1439`).
 struct FocusQuietTimePicker: View {
+    let title: String
     @Binding var minute: Int
     var width: CGFloat = 96
 
@@ -21,7 +22,7 @@ struct FocusQuietTimePicker: View {
     }
 
     var body: some View {
-        Picker("", selection: $minute) {
+        Picker(title, selection: $minute) {
             ForEach(options, id: \.self) { m in
                 Text(FocusModeConfig.formatMinute(m))
                     .monospacedDigit()
@@ -127,11 +128,11 @@ package struct FocusQuietScheduleControls: View {
             SettingsRowDivider()
             SettingsControlRow(label: "\(l("focus.quiet.start")) / \(l("focus.quiet.end"))") {
                 HStack(spacing: PlumeMetrics.space2) {
-                    FocusQuietTimePicker(minute: startMinuteBinding, width: 88)
+                    FocusQuietTimePicker(title: l("focus.quiet.start"), minute: startMinuteBinding, width: 88)
                     Text("–")
                         .plumeFont(PlumeTypography.callout)
                         .foregroundStyle(palette.inkTertiary)
-                    FocusQuietTimePicker(minute: endMinuteBinding, width: 88)
+                    FocusQuietTimePicker(title: l("focus.quiet.end"), minute: endMinuteBinding, width: 88)
                 }
             }
         }
@@ -234,11 +235,11 @@ package struct FocusQuietScheduleControls: View {
                             .foregroundStyle(palette.inkSecondary)
                             .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: PlumeMetrics.space2)
-                        FocusQuietTimePicker(minute: startMinuteBinding, width: 84)
+                        FocusQuietTimePicker(title: l("focus.quiet.start"), minute: startMinuteBinding, width: 84)
                         Text("–")
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkTertiary)
-                        FocusQuietTimePicker(minute: endMinuteBinding, width: 84)
+                        FocusQuietTimePicker(title: l("focus.quiet.end"), minute: endMinuteBinding, width: 84)
                     }
                     .padding(.leading, 22)
                 }

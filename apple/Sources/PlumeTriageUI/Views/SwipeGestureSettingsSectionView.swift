@@ -143,7 +143,7 @@ package struct SwipeGestureSettingsSectionView: View {
         selection: Binding<SwipeTriageAction>
     ) -> some View {
         SettingsControlRow(label: label) {
-            Picker("", selection: selection) {
+            Picker(label, selection: selection) {
                 ForEach(SwipeTriageAction.allCases) { action in
                     Label(
                         action.localizedTitle(localeCode: localeCode),

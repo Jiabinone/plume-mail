@@ -722,6 +722,19 @@
       "ui_qa_views": [
         "--view otp"
       ]
+    },
+    {
+      "id": "subscription-action-priority-01",
+      "slug": "subscription-action-priority",
+      "title": "订阅详情将阅读邮件与管理操作区分开",
+      "commit_sha": "a8314ab45ef6ddd695548cb6f5003d49f8ec3daa",
+      "gate": "swift-targeted(1)",
+      "duration": "814.2s",
+      "touches_ui": true,
+      "summary": "最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ],
   "blacklist": [],
@@ -866,7 +879,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "specialized-settings-labels-01",
@@ -892,6 +905,19 @@
       "summary": "验证码分组和管理操作固定在快捷码上方，较早组收起快捷码并回收空间。固定窗口顶对齐验证两种栏宽位置相同，空提示和筛选上下文共 9 项通过。",
       "ui_qa_views": [
         "--view otp"
+      ]
+    },
+    {
+      "id": "subscription-action-priority-01",
+      "slug": "subscription-action-priority",
+      "title": "订阅详情将阅读邮件与管理操作区分开",
+      "commit_sha": "a8314ab45ef6ddd695548cb6f5003d49f8ec3daa",
+      "gate": "swift-targeted(1)",
+      "duration": "814.2s",
+      "touches_ui": true,
+      "summary": "最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
       ]
     }
   ],
@@ -921,6 +947,19 @@
       "ui_qa_views": [
         "--view otp"
       ]
+    },
+    {
+      "id": "subscription-action-priority-01",
+      "slug": "subscription-action-priority",
+      "title": "订阅详情将阅读邮件与管理操作区分开",
+      "commit_sha": "a8314ab45ef6ddd695548cb6f5003d49f8ec3daa",
+      "gate": "swift-targeted(1)",
+      "duration": "814.2s",
+      "touches_ui": true,
+      "summary": "最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。",
+      "ui_qa_views": [
+        "--view subscriptions"
+      ]
     }
   ]
 }
@@ -931,7 +970,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`17`
-- **已交付项数**：`53`
+- **已交付项数**：`54`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -992,6 +1031,7 @@ LEDGER_STATE_END -->
 | 51 | `empty-mailbox-context-01` | 空邮箱不再提示选择不存在的邮件 | `6620ef90` | swift-targeted(1) | 550.0s | 将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。 |
 | 52 | `specialized-settings-labels-01` | 补全专注、滑动与系统搜索选项的读屏名称 | `db793278` | swift-targeted(1) | 707.9s | 专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。 |
 | 53 | `otp-stable-controls-01` | 切换验证码分组时操作栏保持原位 | `9df6a5c1` | swift-targeted(1) | 749.5s | 验证码分组和管理操作固定在快捷码上方，较早组收起快捷码并回收空间。固定窗口顶对齐验证两种栏宽位置相同，空提示和筛选上下文共 9 项通过。 |
+| 54 | `subscription-action-priority-01` | 订阅详情将阅读邮件与管理操作区分开 | `a8314ab4` | swift-targeted(1) | 814.2s | 最近邮件及其阅读入口移到管理按钮上方。退订、规则和归档可换行，保留原交互。4 项 Swift 测试覆盖窄栏、缺失邮件、已退订和处理中状态。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

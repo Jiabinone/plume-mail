@@ -30,7 +30,12 @@ struct ComposeWindowView: View {
     // Markdown Rich Compose state
     @State var formatPreferenceStore = ComposeFormatPreferenceStore()
     @State var formatMode: ComposeFormatMode = .plain
-    @State var previewLayout: ComposePreviewLayout = .split
+    @State private var fitsSplitPreview = false
+    @State private var explicitPreviewLayout: ComposePreviewLayout?
+    var previewLayout: ComposePreviewLayout {
+        get { explicitPreviewLayout ?? (fitsSplitPreview ? .split : .edit) }
+        nonmutating set { explicitPreviewLayout = newValue }
+    }
     @State var hasAppliedDemoMarkdownSample: Bool = false
     @State var expandSnippetVariablesToken: Int = 0
     @State var hasAppliedDemoSlashSample: Bool = false
@@ -266,7 +271,7 @@ struct ComposeWindowView: View {
 
             ComposeMarkdownToolbarView(
                 mode: $formatMode,
-                previewLayout: $previewLayout,
+                previewLayout: Binding(get: { previewLayout }, set: { previewLayout = $0 }),
                 localeCode: store.effectiveLocaleCode,
                 showDemoSampleButton: store.isDemoMode,
                 clarityReport: clarityReport,
@@ -279,7 +284,7 @@ struct ComposeWindowView: View {
                         formatPreferenceStore.saveDefaultMode(newMode)
                     }
                     if newMode == .plain && previewLayout == .preview {
-                        previewLayout = .split
+                        explicitPreviewLayout = nil
                     }
                 },
                 onFormattingAction: { action in
@@ -340,6 +345,10 @@ struct ComposeWindowView: View {
                 .layoutPriority(1)
         }
         .background(palette.canvasDetail)
+        // 每栏保留约 350 点，手动选择的模式在缩放时优先。
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { fitsSplitPreview = $0 }
+        // 窗口已使用隐藏标题栏，标题与系统窗口按钮共享顶部一行。
+        .ignoresSafeArea(.container, edges: .top)
         .background(ComposeWindowChromeBridge(isDark: palette.isDark))
         .overlay {
             if isDropTargeted {
@@ -353,7 +362,6 @@ struct ComposeWindowView: View {
     }
 
     private var composeTitlebarStrip: some View {
-        // Seamless integrated titlebar strip (shares Tier-1 surface with header fields)
         ZStack {
             Text(store.l("window.compose"))
                 .plumeFont(PlumeTypography.callout)
@@ -377,9 +385,10 @@ struct ComposeWindowView: View {
             }
             .padding(.horizontal, PlumeMetrics.space5)
         }
-        .frame(height: 36)
+        .frame(height: 32)
         .frame(maxWidth: .infinity)
-        .background(palette.canvasList.ignoresSafeArea(.container, edges: .top))
+        .background(palette.canvasList)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder

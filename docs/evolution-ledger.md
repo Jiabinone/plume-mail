@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 3,
+  "last_completed_round": 4,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -199,53 +199,19 @@
       "visual_qa": "PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。",
       "delivered_total": 9,
       "at": "2027-01-01T15:26:35+08:00"
+    },
+    {
+      "round": 4,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。",
+      "delivered_total": 12,
+      "at": "2027-01-01T15:41:45+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "tempmail-alias-toolbar-01",
-      "slug": "tempmail-alias-toolbar",
-      "title": "让临时邮箱在最窄栏也能生成地址",
-      "commit_sha": "c056982924a4502e60d0a36af8fe9c8e31a046e9",
-      "gate": "swift-targeted(1)",
-      "duration": "732.7s",
-      "touches_ui": true,
-      "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
-      "ui_qa_views": [
-        "--view tempmail"
-      ]
-    },
-    {
-      "id": "outgoing-row-recipients-01",
-      "slug": "outgoing-row-recipients",
-      "title": "在已发送与草稿列表里优先显示收件人",
-      "commit_sha": "ea8683c4d3c7a51966109a46ec5a80e47b477ff4",
-      "gate": "swift-targeted(1)",
-      "duration": "942.7s",
-      "touches_ui": true,
-      "summary": "已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view drafts",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "attachment-detail-facts-01",
-      "slug": "attachment-detail-facts",
-      "title": "让附件类型、大小和来源一眼可辨",
-      "commit_sha": "60f47aa728b80412ca6d05c2584c1967cd282cac",
-      "gate": "swift-targeted(1)",
-      "duration": "725.7s",
-      "touches_ui": true,
-      "summary": "附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -254,7 +220,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`3`
+- **最近完成轮次**：`4`
 - **已交付项数**：`12`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -291,3 +257,4 @@ LEDGER_STATE_END -->
 | R1 | 3 | PASS: 顺手修后复检: PASS/0，中文浅色 3.408、英文深色 3.440、窄窗交互后 3.266、验证码 3.479，均无警告。首屏正文 211pt，窄窗展开和收起均保留 163pt。窄窗后台缩放首帧抓图曾空白，AX 已确认 Web 内容存在。 | 3 | `2027-01-01T14:48:18+08:00` |
 | R2 | 3 | PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。 | 6 | `2027-01-01T15:07:39+08:00` |
 | R3 | 3 | PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。 | 9 | `2027-01-01T15:26:35+08:00` |
+| R4 | 3 | PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。 | 12 | `2027-01-01T15:41:45+08:00` |

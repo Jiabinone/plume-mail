@@ -120,7 +120,8 @@ package struct AiProviderPresetPickerView: View {
     }
 
     private var privacyBanner: some View {
-        let scope = readiness.privacyScope
+        let presentation = AiProviderPrivacyPresentation(readiness: readiness, localeCode: localeCode)
+        let scope = presentation.displayScope
         let style = scopeStyle(for: scope)
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
 
@@ -132,7 +133,7 @@ package struct AiProviderPresetPickerView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(scopeTitle(for: scope))
+                    Text(presentation.title)
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(style.tint)
@@ -149,7 +150,7 @@ package struct AiProviderPresetPickerView: View {
                     }
                 }
 
-                Text(scopeSubtitle(for: scope))
+                Text(presentation.subtitle)
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -206,32 +207,6 @@ package struct AiProviderPresetPickerView: View {
             model = applied.model
         }
         onMutate()
-    }
-
-    private func scopeTitle(for scope: AiEndpointPrivacyScope) -> String {
-        switch scope {
-        case .localOnDevice: t("ai_preset.privacy.local.title")
-        case .privateLan: t("ai_preset.privacy.lan.title")
-        case .cloudHttps: t("ai_preset.privacy.cloud.title")
-        case .insecureRemoteHttp: t("ai_preset.privacy.insecure_http.title")
-        case .invalidOrEmpty: t("ai_preset.privacy.invalid.title")
-        }
-    }
-
-    private func scopeSubtitle(for scope: AiEndpointPrivacyScope) -> String {
-        let host = readiness.hostDisplay.isEmpty ? "—" : readiness.hostDisplay
-        switch scope {
-        case .localOnDevice:
-            return AiProviderPresetL10n.format("ai_preset.privacy.local.subtitle", localeCode: localeCode, host)
-        case .privateLan:
-            return AiProviderPresetL10n.format("ai_preset.privacy.lan.subtitle", localeCode: localeCode, host)
-        case .cloudHttps:
-            return AiProviderPresetL10n.format("ai_preset.privacy.cloud.subtitle", localeCode: localeCode, host)
-        case .insecureRemoteHttp:
-            return AiProviderPresetL10n.format("ai_preset.privacy.insecure_http.subtitle", localeCode: localeCode, host)
-        case .invalidOrEmpty:
-            return t("ai_preset.privacy.invalid.subtitle")
-        }
     }
 
     private func scopeStyle(for scope: AiEndpointPrivacyScope) -> (tint: Color, background: Color, border: Color) {

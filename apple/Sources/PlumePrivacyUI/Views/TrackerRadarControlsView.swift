@@ -18,7 +18,7 @@ struct TrackerRadarKPIStripView: View {
     @Environment(\.plumePalette) private var palette
 
     var body: some View {
-        HStack(spacing: PlumeMetrics.space2 + 2) {
+        HStack(alignment: .top, spacing: PlumeMetrics.space2 + 2) {
             kpiCard(
                 title: TrackerRadarL10n.string("tracker_radar.kpi.blocked", localeCode: localeCode),
                 value: "\(report.totalTrackersBlocked)",
@@ -42,6 +42,7 @@ struct TrackerRadarKPIStripView: View {
                 tint: palette.accentAi
             )
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func kpiCard(title: String, value: String, subtitle: String, icon: String, tint: Color) -> some View {
@@ -66,9 +67,9 @@ struct TrackerRadarKPIStripView: View {
                 .foregroundStyle(palette.inkTertiary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        .frame(minWidth: 136, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             TrackerRadarStyle.roundedPill(
                 radius: PlumeMetrics.radiusSm,
@@ -81,7 +82,7 @@ struct TrackerRadarKPIStripView: View {
     private var gradeCard: some View {
         let grade = report.grade
         let (fg, bg) = TrackerRadarStyle.gradeTone(grade, palette: palette)
-        return HStack(spacing: 10) {
+        return HStack(alignment: .center, spacing: 10) {
             ZStack {
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
                     .fill(bg)
@@ -104,13 +105,14 @@ struct TrackerRadarKPIStripView: View {
                 Text(grade.localizedDescription(localeCode: localeCode))
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+        .frame(minWidth: 256, maxWidth: 268, maxHeight: .infinity, alignment: .leading)
         .background(
             TrackerRadarStyle.roundedPill(
                 radius: PlumeMetrics.radiusSm,
@@ -118,6 +120,7 @@ struct TrackerRadarKPIStripView: View {
                 border: palette.borderSubtle
             )
         )
+        .layoutPriority(1)
     }
 }
 

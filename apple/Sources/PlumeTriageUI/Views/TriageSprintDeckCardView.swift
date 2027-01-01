@@ -109,27 +109,27 @@ package struct TriageSprintDeckCardView: View {
     }
 
     private var scrollableBody: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView(.vertical) {
-                Text(bodyText.isEmpty ? l("sprint.no_preview") : bodyText)
-                    .plumeFont(PlumeTypography.body)
-                    .foregroundStyle(bodyText.isEmpty ? palette.inkTertiary : palette.inkSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(.bottom, PlumeMetrics.space5)
-            }
-            .scrollIndicators(.automatic)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            LinearGradient(
-                colors: [palette.surfaceCard.opacity(0), palette.surfaceCard],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 22)
-            .allowsHitTesting(false)
+        ScrollView(.vertical) {
+            Text(bodyText.isEmpty ? l("sprint.no_preview") : bodyText)
+                .plumeFont(PlumeTypography.body)
+                .foregroundStyle(bodyText.isEmpty ? palette.inkTertiary : palette.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .padding(.bottom, PlumeMetrics.space5)
         }
+        .scrollIndicators(.automatic)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 20)
+            }
+        }
     }
 
     private func cardSenderRow(senderName: String) -> some View {

@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 4,
+  "last_completed_round": 5,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -248,53 +248,19 @@
       "visual_qa": "PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。",
       "delivered_total": 12,
       "at": "2027-01-01T15:41:45+08:00"
+    },
+    {
+      "round": 5,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。",
+      "delivered_total": 15,
+      "at": "2027-01-01T16:05:00+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "workspace-switcher-clarity-01",
-      "slug": "workspace-switcher-clarity",
-      "title": "切换工作空间后始终显示当前名称",
-      "commit_sha": "f112f61d6fc4dd5659b35610ddebc1fc0b3dd843",
-      "gate": "swift-targeted(2)",
-      "duration": "1074.7s",
-      "touches_ui": true,
-      "summary": "空间与账号切换分别显示名称，窄栏保留当前工作空间，账号按真实长度布局。隐藏计数时同步处理提示与辅助说明。9 项展示测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent"
-      ]
-    },
-    {
-      "id": "search-empty-context-01",
-      "slug": "search-empty-context",
-      "title": "让无结果的搜索给出可执行的下一步",
-      "commit_sha": "ee7a16e7c07f3e8ac7e8954fc193905f858216fe",
-      "gate": "swift-targeted(1)",
-      "duration": "1418.4s",
-      "touches_ui": true,
-      "summary": "空结果时提供明确的切换范围按钮，搜索时隐藏无关提醒，保留已启用的筛选入口。普通未选中状态仅展示三个可用快捷键。5 项定向测试通过。",
-      "ui_qa_views": [
-        "--search plumetestnomatches49",
-        "--search GitHub"
-      ]
-    },
-    {
-      "id": "palette-shortcut-parity-01",
-      "slug": "palette-shortcut-parity",
-      "title": "让命令面板的快捷键与用户配置一致",
-      "commit_sha": "34cac4b531c91474f3b6b1f5095d133aefb4769a",
-      "gate": "swift-targeted(1)",
-      "duration": "771.2s",
-      "touches_ui": true,
-      "summary": "面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。",
-      "ui_qa_views": [
-        "--open-palette"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -303,7 +269,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`4`
+- **最近完成轮次**：`5`
 - **已交付项数**：`15`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -344,3 +310,4 @@ LEDGER_STATE_END -->
 | R2 | 3 | PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。 | 6 | `2027-01-01T15:07:39+08:00` |
 | R3 | 3 | PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。 | 9 | `2027-01-01T15:26:35+08:00` |
 | R4 | 3 | PASS: PASS/0，临时邮箱 3.373、已发送 3.208、草稿 3.403、附件 3.476。无失败或警告。实测日历类型完整、发件列表显示目标姓名、300 点临时邮箱生成按钮可见。 | 12 | `2027-01-01T15:41:45+08:00` |
+| R5 | 3 | PASS: PASS/0，空搜索中文 3.347、英文 3.408，快捷键 3.362，侧栏复检中文 3.522、英文 3.516，均无警告。辅助信息实测未读数和账户数正确，Personal Gmail 全名可见。后台验证搜索输入和清除，未强制获取前台焦点测试方向键。 | 15 | `2027-01-01T16:05:00+08:00` |

@@ -16,6 +16,7 @@ package struct SubscriptionHubListView: View {
     @State private var selectedBulkSenders: Set<String> = []
     @State private var showBulkUnsubscribeConfirm: Bool = false
     @State private var showDigestIssue: Bool = false
+    @State private var senderToReveal: String?
 
     private var feedController: SubscriptionFeedController {
         SubscriptionFeedController.shared(for: store)
@@ -133,24 +134,7 @@ package struct SubscriptionHubListView: View {
                 .scrollContentBackground(.hidden)
                 .background(palette.canvasList)
             } else {
-                List(selection: $store.selectedSubscriptionSender) {
-                    ForEach(filteredSubscriptions) { sender in
-                        SubscriptionSenderRowView(
-                            sender: sender,
-                            isSelected: store.selectedSubscriptionSender == sender.senderAddr,
-                            isMultiSelectMode: false,
-                            isBulkChecked: false,
-                            store: store
-                        )
-                        .tag(sender.senderAddr)
-                        .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(palette.canvasList)
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(palette.canvasList)
+                singleSelectionList
             }
 
             if feedController.mode == .manage && isMultiSelectMode {
@@ -233,19 +217,73 @@ package struct SubscriptionHubListView: View {
         .sheet(isPresented: $showDigestIssue) {
             SubscriptionDigestIssueSheetView(store: store)
         }
-        .onChange(of: store.subscriptionFilter) { _, _ in
-            syncSelectedSenderWithFilteredList()
-        }
-        .onChange(of: searchQuery) { _, _ in
-            syncSelectedSenderWithFilteredList()
-        }
-        .onChange(of: sortOption) { _, _ in
-            syncSelectedSenderWithFilteredList()
+        .onChange(of: senderSelectionSnapshot, initial: true) { previous, current in
+            let update = SubscriptionSenderSelection.reconcile(
+                from: previous == current ? nil : previous,
+                to: current
+            )
+            if store.selectedSubscriptionSender != update.selectedAddress {
+                store.selectedSubscriptionSender = update.selectedAddress
+            }
+            if let address = update.revealAddress {
+                senderToReveal = address
+            } else if senderToReveal != update.selectedAddress || current.mode != .manage || current.isMultiSelectMode {
+                senderToReveal = nil
+            }
         }
         .onChange(of: store.subscriptions) { _, updated in
             let validAddrs = Set(updated.map(\.senderAddr))
             selectedBulkSenders.formIntersection(validAddrs)
-            syncSelectedSenderWithFilteredList()
+        }
+    }
+
+    private var senderSelectionSnapshot: SubscriptionSenderSelection.Snapshot {
+        SubscriptionSenderSelection.Snapshot(
+            sourceAddresses: store.subscriptions.map(\.senderAddr),
+            visibleAddresses: filteredSubscriptions.map(\.senderAddr),
+            selectedAddress: store.selectedSubscriptionSender,
+            filter: store.subscriptionFilter,
+            query: searchQuery,
+            sort: sortOption,
+            mode: feedController.mode,
+            isMultiSelectMode: isMultiSelectMode,
+            isWaitingForSenders: store.isLoadingSubscriptions && store.subscriptions.isEmpty
+        )
+    }
+
+    private var singleSelectionList: some View {
+        ScrollViewReader { proxy in
+            List(selection: $store.selectedSubscriptionSender) {
+                ForEach(filteredSubscriptions) { sender in
+                    let isSelected = store.selectedSubscriptionSender == sender.senderAddr
+                    SubscriptionSenderRowView(
+                        sender: sender,
+                        isSelected: isSelected,
+                        isMultiSelectMode: false,
+                        isBulkChecked: false,
+                        store: store
+                    )
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .tag(sender.senderAddr)
+                    .id(sender.senderAddr)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(palette.canvasList)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(palette.canvasList)
+            .task(id: senderToReveal) { [senderToReveal] in
+                guard let address = senderToReveal else { return }
+                // 等列表处理新行后再定位，避免在异步加载和筛选后滚向旧行。
+                await Task.yield()
+                guard !Task.isCancelled,
+                      address == store.selectedSubscriptionSender,
+                      address == self.senderToReveal else { return }
+                proxy.scrollTo(address)
+                self.senderToReveal = nil
+            }
         }
     }
 
@@ -257,15 +295,6 @@ package struct SubscriptionHubListView: View {
                 selectedBulkSenders.insert(senderAddr)
             }
             store.selectedSubscriptionSender = senderAddr
-        }
-    }
-
-    private func syncSelectedSenderWithFilteredList() {
-        if let sel = store.selectedSubscriptionSender,
-           !filteredSubscriptions.contains(where: { $0.senderAddr == sel }) {
-            store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
-        } else if store.selectedSubscriptionSender == nil {
-            store.selectedSubscriptionSender = filteredSubscriptions.first?.senderAddr
         }
     }
 

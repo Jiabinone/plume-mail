@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 26,
+  "last_completed_round": 27,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -1315,54 +1315,19 @@
       "visual_qa": "PASS: 中英工具栏各两轮展开收起，29 行邮件系统文本含主题和日期。可见倒计时逐秒变化，观察 50 秒确认账号与离线队列分别到期。52 项测试、14 张图 PASS/0，3.233–3.528。核验发现演示库独立但复用默认套接字，已改为各次显式指定私有套接字重测，未执行实际重试。",
       "delivered_total": 78,
       "at": "2027-01-01T23:40:39+08:00"
+    },
+    {
+      "round": 27,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: 70 项测试、16 张图均 PASS/0，3.047–3.522。1 张低于 3.2 目标。收件人中英展开、收起，会议卡标题不再被截。两条同名订阅多选后，筛选隐藏的一项仍可核对。定位冷启、缩窗和待回复复验正常。一度检测演示窗口激活，守护中止，改为隐藏启动后 6 次均无激活。",
+      "delivered_total": 81,
+      "at": "2027-01-01T23:59:06+08:00"
     }
   ],
   "cleanup_batches_done": 1,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "inbox-reveal-lifecycle-01",
-      "slug": "inbox-reveal-lifecycle",
-      "title": "刷新与手动滚动交错时保留用户选择位置",
-      "commit_sha": "80d0aebcb219a8390a9b676751ca4031e5f649d2",
-      "gate": "swift-targeted(1)",
-      "duration": "632.7s",
-      "touches_ui": true,
-      "summary": "定位与补核按最新选择和加载状态分别跟踪。刷新后只补未完成的定位，用户滚动或旧行宿主消失不会误操作新行。4 套 21 项测试通过，覆盖取消、换信和失效回调。",
-      "ui_qa_views": [
-        "--inbox-tab all --select-message gmail:INBOX:109 --open-quick-reply",
-        "--view needs_reply"
-      ]
-    },
-    {
-      "id": "subscription-bulk-review-01",
-      "slug": "subscription-bulk-review",
-      "title": "批量整理订阅时预览实际作用的来源",
-      "commit_sha": "fca134fda4980b3deb25a16a65484d30902d2ca2",
-      "gate": "swift-targeted(1)",
-      "duration": "596.6s",
-      "touches_ui": true,
-      "summary": "订阅多选时右栏展示同一窗口已选来源、邮箱与邮件总数，区分可见和被筛选隐藏的项目。退出与过期任务不会影响新会话。4 套 18 项测试和行数检查通过。",
-      "ui_qa_views": [
-        "--view subscriptions"
-      ]
-    },
-    {
-      "id": "reader-recipient-disclosure-01",
-      "slug": "reader-recipient-disclosure",
-      "title": "在邮件信头展开核对收件人和抄送地址",
-      "commit_sha": "a349dfe5e30410f4386a36568c8932e0b02facf0",
-      "gate": "swift-targeted(1)",
-      "duration": "492.8s",
-      "touches_ui": true,
-      "summary": "普通邮件及已发送信头用原生按钮展开主送和抄送，按完整邮箱分行。草稿保留独立展示，密送不参与。5 套 28 项定向测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent",
-        "--view drafts"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -1371,7 +1336,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`26`
+- **最近完成轮次**：`27`
 - **已交付项数**：`81`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -1500,3 +1465,4 @@ LEDGER_STATE_END -->
 | R24 | 3 | MINOR: 61 项定向测试通过。普通邮件 3 条建议、风险邮件 0 条。中英订阅筛选及复选 0→1→0，7 图 PASS/0，3.255–3.433。窄窗风险回复中英 3.411、3.335，默认窗口另有 2.912 的一次不确定评分。重复冷启发现一次选中行未进入视口，需修复复测。 | 72 | `2027-01-01T22:59:22+08:00` |
 | R25 | 3 | PASS: 中英窄窗普通与风险邮件逐段查看，正文保留 191/192 点。临时邮箱无匹配和重置无旧地址，阅读流 8→3→0→8 同步更新，零未读禁用。64 项测试、18 张图 PASS/0，3.197–3.460。中文重置图略低于 3.2 目标。无实际标读、退订或发信。 | 75 | `2027-01-01T23:18:41+08:00` |
 | R26 | 3 | PASS: 中英工具栏各两轮展开收起，29 行邮件系统文本含主题和日期。可见倒计时逐秒变化，观察 50 秒确认账号与离线队列分别到期。52 项测试、14 张图 PASS/0，3.233–3.528。核验发现演示库独立但复用默认套接字，已改为各次显式指定私有套接字重测，未执行实际重试。 | 78 | `2027-01-01T23:40:39+08:00` |
+| R27 | 3 | PASS: 70 项测试、16 张图均 PASS/0，3.047–3.522。1 张低于 3.2 目标。收件人中英展开、收起，会议卡标题不再被截。两条同名订阅多选后，筛选隐藏的一项仍可核对。定位冷启、缩窗和待回复复验正常。一度检测演示窗口激活，守护中止，改为隐藏启动后 6 次均无激活。 | 81 | `2027-01-01T23:59:06+08:00` |

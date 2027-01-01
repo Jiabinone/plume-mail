@@ -2,6 +2,7 @@
 
 ## Build & Test
 - **Default dev loop (compile-only)**: for routine changes, verifying compilation/build is enough — do **not** run unit test suites (`cargo test` / `swift test`) every turn.
+- **Targeted / daily iteration**: `scripts/test-all.sh` separates `swift_build` (`swift build --build-tests`) and `swift_exec` (`swift test --skip-build`) symmetrically with Rust, and accepts `--rust-only`, `--swift-only`, and `--filter <Suite>` (e.g., `bash scripts/test-all.sh --swift-only --filter PlumeAppTests` when models/kits are untouched, or `--filter <Kit>Tests` for one domain kit).
 - **Release gate (full tests required)**: run full test suites when preparing a new release:
   - Fast parallel full suite (file-size redlines + all Rust & Swift tests): `bash scripts/test-all.sh`
   - Rust clippy & tests: `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
@@ -9,6 +10,10 @@
 - **UI & animation changes**: still run visual verification (Zero-Hijack combo + `decision-gate`) whenever layout, styling, or motion changes.
 - **Routine app install (dev & UI iteration default)**: `bash scripts/build-macos-app.sh --fast --install` (incremental debug build + `Plume Mail Local Dev` signing; skips Swift WMO full rebuild).
 - **Release / distribution app build**: use `bash scripts/build-macos-app.sh --install` (parallel release) or `bash scripts/build-macos-app.sh --dist --no-install` (Thin-LTO stripped bundle) only when preparing a release or verifying release performance.
+
+## Apple SwiftPM Targets
+- `PlumeModels` holds core shared models, RPC payloads, `Localization` + `Resources` bundle, and cross-domain helpers; domain modules live in 6 leaf kits depending only on `PlumeModels`: `PlumeComposeKit`, `PlumeAttachmentsKit`, `PlumePrivacyKit`, `PlumeReaderKit`, `PlumeProductivityKit`, `PlumeTriageKit` (with matching `<Kit>Tests` targets).
+- Always use explicit `import <Kit>` in callers (`PlumeApp`, tests) and **never** add `@_exported import` to `PlumeModels` (which would reintroduce full downstream rebuild cascades).
 
 ## File Size Redlines
 - Keep production `.rs` / `.swift` files at **≤ 800 lines** and test files at **≤ 1,000 lines**.

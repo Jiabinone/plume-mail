@@ -15,9 +15,37 @@ import subprocess
 import sys
 import time
 
-args = set(sys.argv[1:])
-run_rust = "--swift-only" not in args
-run_swift = "--rust-only" not in args
+raw_args = sys.argv[1:]
+run_rust = True
+run_swift = True
+filters: list[str] = []
+
+i = 0
+while i < len(raw_args):
+    arg = raw_args[i]
+    if arg == "--rust-only":
+        run_swift = False
+        i += 1
+    elif arg == "--swift-only":
+        run_rust = False
+        i += 1
+    elif arg == "--filter":
+        if i + 1 >= len(raw_args) or not raw_args[i + 1]:
+            print("Usage: test-all.sh [--rust-only|--swift-only] [--filter <pattern>]", file=sys.stderr)
+            sys.exit(2)
+        filters.append(raw_args[i + 1])
+        i += 2
+    elif arg.startswith("--filter="):
+        pat = arg.split("=", 1)[1]
+        if not pat:
+            print("Usage: test-all.sh [--rust-only|--swift-only] [--filter <pattern>]", file=sys.stderr)
+            sys.exit(2)
+        filters.append(pat)
+        i += 1
+    else:
+        print(f"Unknown option: {arg}", file=sys.stderr)
+        print("Usage: test-all.sh [--rust-only|--swift-only] [--filter <pattern>]", file=sys.stderr)
+        sys.exit(2)
 
 t_total0 = time.perf_counter()
 
@@ -49,7 +77,8 @@ def run_rust_pipeline():
     def run_bin(item):
         pkg, name, exe = item
         t0 = time.perf_counter()
-        r = subprocess.run([exe], capture_output=True, text=True)
+        cmd = [exe, *filters] if filters else [exe]
+        r = subprocess.run(cmd, capture_output=True, text=True)
         dt = time.perf_counter() - t0
         passed = 0
         m = re.search(r"(\d+) passed;", r.stdout)
@@ -67,26 +96,51 @@ def run_rust_pipeline():
     return (b_dt, e_dt, out)
 
 def run_swift_pipeline():
-    t0 = time.perf_counter()
-    p = subprocess.run(
+    t_b0 = time.perf_counter()
+    p_build = subprocess.run(
         [
             "swift",
-            "test",
+            "build",
             "--package-path",
             "apple",
-            "--disable-xctest",
+            "--build-tests",
             "--disable-index-store",
         ],
         capture_output=True,
         text=True,
     )
-    dt = time.perf_counter() - t0
-    passed = sum(int(x) for x in re.findall(r"Test run with (\d+) tests", p.stdout))
-    return ("swift::PlumeApple", p.returncode, dt, passed, p.stdout, p.stderr)
+    b_dt = time.perf_counter() - t_b0
+    if p_build.returncode != 0:
+        return (b_dt, 0.0, [("swift::build", p_build.returncode, b_dt, 0, p_build.stdout, p_build.stderr)])
+
+    test_cmd = [
+        "swift",
+        "test",
+        "--package-path",
+        "apple",
+        "--skip-build",
+        "--disable-xctest",
+        "--disable-index-store",
+    ]
+    for pat in filters:
+        test_cmd.extend(["--filter", pat])
+
+    t_e0 = time.perf_counter()
+    p_test = subprocess.run(
+        test_cmd,
+        capture_output=True,
+        text=True,
+    )
+    e_dt = time.perf_counter() - t_e0
+    combined = p_test.stdout + "\n" + p_test.stderr
+    passed = sum(int(x) for x in re.findall(r"Test run with (\d+) tests", combined))
+    return (b_dt, e_dt, [("swift::PlumeApple", p_test.returncode, e_dt, passed, p_test.stdout, p_test.stderr)])
 
 results = []
 rust_build_dt = 0.0
 rust_exec_dt = 0.0
+swift_build_dt = 0.0
+swift_exec_dt = 0.0
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
     f_rust = pool.submit(run_rust_pipeline) if run_rust else None
@@ -95,7 +149,8 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         rust_build_dt, rust_exec_dt, r_results = f_rust.result()
         results.extend(r_results)
     if f_swift is not None:
-        results.append(f_swift.result())
+        swift_build_dt, swift_exec_dt, s_results = f_swift.result()
+        results.extend(s_results)
 
 t_total = time.perf_counter() - t_total0
 results.sort(key=lambda x: x[2], reverse=True)
@@ -106,8 +161,7 @@ parts = []
 if run_rust:
     parts.append(f"rust_build={rust_build_dt:.3f}s rust_exec={rust_exec_dt:.3f}s")
 if run_swift:
-    swift_dt = next((r[2] for r in results if r[0] == "swift::PlumeApple"), 0.0)
-    parts.append(f"swift_total={swift_dt:.3f}s")
+    parts.append(f"swift_build={swift_build_dt:.3f}s swift_exec={swift_exec_dt:.3f}s")
 print(f"[summary] {' | '.join(parts)} | total_wall={t_total:.3f}s | passed={total_passed} | failures={len(failures)}")
 for label, rc, dt, passed, _, _ in results:
     status = "OK" if rc == 0 else f"FAIL({rc})"

@@ -639,6 +639,19 @@
         "--view attachments",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "search-chip-clarity-01",
+      "slug": "search-chip-clarity",
+      "title": "长搜索条件可辨认且能准确移除",
+      "commit_sha": "eb77acd0c9c16a3914f1344ad85ae44c88128cb4",
+      "gate": "swift-targeted(1)",
+      "duration": "474.7s",
+      "touches_ui": true,
+      "summary": "长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。",
+      "ui_qa_views": [
+        "--search \"from:release-coordination-team@example.test has:attachment\""
+      ]
     }
   ],
   "blacklist": [],
@@ -767,7 +780,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "mailbox-filter-accessibility-01",
@@ -798,6 +811,19 @@
         "--view drafts",
         "--view attachments",
         "--view unified_inbox"
+      ]
+    },
+    {
+      "id": "search-chip-clarity-01",
+      "slug": "search-chip-clarity",
+      "title": "长搜索条件可辨认且能准确移除",
+      "commit_sha": "eb77acd0c9c16a3914f1344ad85ae44c88128cb4",
+      "gate": "swift-targeted(1)",
+      "duration": "474.7s",
+      "touches_ui": true,
+      "summary": "长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。",
+      "ui_qa_views": [
+        "--search \"from:release-coordination-team@example.test has:attachment\""
       ]
     }
   ],
@@ -832,6 +858,19 @@
         "--view attachments",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "search-chip-clarity-01",
+      "slug": "search-chip-clarity",
+      "title": "长搜索条件可辨认且能准确移除",
+      "commit_sha": "eb77acd0c9c16a3914f1344ad85ae44c88128cb4",
+      "gate": "swift-targeted(1)",
+      "duration": "474.7s",
+      "touches_ui": true,
+      "summary": "长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。",
+      "ui_qa_views": [
+        "--search \"from:release-coordination-team@example.test has:attachment\""
+      ]
     }
   ]
 }
@@ -842,7 +881,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`15`
-- **已交付项数**：`47`
+- **已交付项数**：`48`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -897,6 +936,7 @@ LEDGER_STATE_END -->
 | 45 | `insights-report-context-01` | 收件箱洞察显示统计范围和更新时间 | `1c311c74` | swift-targeted(1) | 506.0s | 收件箱洞察优先显示真实报告的账号范围、天数和本地更新时间，去掉存储引擎说明和重复指标，切换时丢弃过期结果；15 项定向测试通过。 |
 | 46 | `mailbox-filter-accessibility-01` | 让读屏能识别各分组数量和当前选项 | `594f14c0` | swift-targeted(1) | 524.8s | 为待回复、草稿和已发送各分组提供真实数值和原生选中标记，保留现有布局与筛选动作。3 项 6 组中英文紧凑布局测试均通过，包含零封与三位数计数。 |
 | 47 | `sidebar-selected-folder-01` | 跳转邮箱后侧栏始终看得见当前位置 | `ae6ec16f` | swift-targeted(1) | 644.6s | 侧栏快速筛选置顶，跳转时按实测窗口和目标行坐标露出高亮位置，预留渐隐与底栏，手动滚动后不再追踪。含现有布局和账号呈现共 18 项测试通过。 |
+| 48 | `search-chip-clarity-01` | 长搜索条件可辨认且能准确移除 | `eb77acd0` | swift-targeted(1) | 474.7s | 长地址保留开头与域名，每个条件有可区分的编辑与移除提示，保留原查询内容及账号标识。五项显示测试和双语格式、孤立键检查共 7 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

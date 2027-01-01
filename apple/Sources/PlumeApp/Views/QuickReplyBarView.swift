@@ -97,10 +97,6 @@ struct QuickReplyBarView: View {
         return account?.email.name ?? account?.displayName ?? ""
     }
 
-    private var senderDisplay: String {
-        detail.summary.from.displayLabel
-    }
-
     private var replyRecipients: (to: [EmailAddress], cc: [EmailAddress]) {
         QuickReplyHelper.buildRecipients(detail: detail, selfEmail: selfEmail, replyAll: false)
     }
@@ -124,6 +120,10 @@ struct QuickReplyBarView: View {
             replyAll: effectiveReplyAll,
             body: draftText
         )
+    }
+
+    private var targetPresentation: QuickReplyTargetPresentation {
+        QuickReplyTargetPresentation(plan: activePlan)
     }
 
     private var canSend: Bool {
@@ -233,6 +233,13 @@ struct QuickReplyBarView: View {
 
     private var collapsedBar: some View {
         let capsuleShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        let presentation = targetPresentation
+        let addresses = presentation.helperText(
+            toPrefix: store.l("quick_reply.to_prefix"),
+            ccPrefix: store.l("quick_reply.cc_prefix")
+        )
+        let mode = store.l(effectiveReplyAll ? "quick_reply.mode.reply_all" : "quick_reply.mode.reply")
+        let spokenLabel = [store.l("quick_reply.prompt"), mode, addresses].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: PlumeMetrics.space2) {
             Button {
                 expandAndFocus(consumeLaunchFlag: false)
@@ -247,11 +254,17 @@ struct QuickReplyBarView: View {
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
 
-                    Text(senderDisplay)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    if let target = presentation.summary {
+                        HStack(spacing: 4) {
+                            Text(store.l("quick_reply.to_prefix"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.inkTertiary)
+                            Text(target)
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
@@ -262,6 +275,8 @@ struct QuickReplyBarView: View {
                             PlumeMetrics.roundedShape(PlumeMetrics.radiusXs)
                                 .strokeBorder(palette.borderSubtle, lineWidth: 1)
                         )
+                        .help(addresses ?? target)
+                    }
 
                     Spacer(minLength: 0)
                 }
@@ -269,7 +284,7 @@ struct QuickReplyBarView: View {
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-            .accessibilityLabel("\(store.l("quick_reply.prompt")) \(senderDisplay)")
+            .accessibilityLabel(spokenLabel)
 
             PlumeIconButton(
                 systemImage: "arrow.up.left.and.arrow.down.right",
@@ -278,7 +293,7 @@ struct QuickReplyBarView: View {
                 helpText: store.l("quick_reply.expand"),
                 accessibilityLabelText: store.l("quick_reply.expand")
             ) {
-                onExpandToCompose(false, draftText)
+                onExpandToCompose(effectiveReplyAll, draftText)
             }
         }
         .padding(.horizontal, PlumeMetrics.space3)
@@ -390,6 +405,10 @@ struct QuickReplyBarView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .help(targetPresentation.helperText(
+                toPrefix: store.l("quick_reply.to_prefix"),
+                ccPrefix: store.l("quick_reply.cc_prefix")
+            ) ?? "")
 
             PlumeIconButton(
                 systemImage: "chevron.down",

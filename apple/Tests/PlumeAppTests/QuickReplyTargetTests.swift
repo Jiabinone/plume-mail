@@ -1,0 +1,81 @@
+import Testing
+import PlumeModels
+import PlumeComposeKit
+@testable import PlumeApp
+
+@Suite("Quick reply target presentation")
+struct QuickReplyTargetTests {
+    @Test func quickReplyTargetUsesResolvedRecipientsForSentMessages() {
+        let detail = makeDetail(
+            from: EmailAddress(name: "Jiab in", address: "jiabin@example.com"),
+            to: [EmailAddress(name: "Lin Zhiyao", address: "lin@example.com")]
+        )
+        let plan = QuickReplyHelper.buildPlan(
+            detail: detail,
+            selfEmail: "jiabin@example.com",
+            replyAll: false,
+            body: ""
+        )
+
+        let presentation = QuickReplyTargetPresentation(plan: plan)
+        #expect(presentation.summary == "Lin Zhiyao")
+        #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == "To: Lin Zhiyao <lin@example.com>")
+    }
+
+    @Test func quickReplyTargetIncludesReplyAllAddressesAndCount() {
+        let detail = makeDetail(
+            from: EmailAddress(name: "Lin", address: "lin@example.com"),
+            to: [EmailAddress(name: "Me", address: "jiabin@example.com"), EmailAddress(name: "Sam", address: "sam@example.com")],
+            cc: [EmailAddress(name: "Sam", address: "sam.alt@example.com")]
+        )
+        let plan = QuickReplyHelper.buildPlan(
+            detail: detail,
+            selfEmail: "jiabin@example.com",
+            replyAll: true,
+            body: ""
+        )
+
+        let presentation = QuickReplyTargetPresentation(plan: plan)
+        #expect(presentation.summary == "Lin +2")
+        #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == "To: Lin <lin@example.com> · Cc: Sam <sam@example.com>, Sam <sam.alt@example.com>")
+    }
+
+    @Test func quickReplyTargetOmitsSummaryWhenPlanHasNoRecipients() {
+        let detail = makeDetail(from: EmailAddress(name: "", address: ""), to: [])
+        let plan = QuickReplyHelper.buildPlan(
+            detail: detail,
+            selfEmail: nil,
+            replyAll: false,
+            body: ""
+        )
+
+        let presentation = QuickReplyTargetPresentation(plan: plan)
+        #expect(presentation.summary == nil)
+        #expect(presentation.helperText(toPrefix: "To", ccPrefix: "Cc") == nil)
+    }
+}
+
+private func makeDetail(
+    from: EmailAddress,
+    to: [EmailAddress],
+    cc: [EmailAddress] = []
+) -> MessageDetail {
+    let summary = MessageSummary(
+        id: "quick-reply-target-test",
+        accountId: "test-account",
+        folderPath: "Sent",
+        uid: 1,
+        threadId: "quick-reply-target-thread",
+        subject: "Status",
+        from: from,
+        to: to,
+        dateTs: 0,
+        snippet: "",
+        isRead: true,
+        isStarred: false,
+        isDraft: false,
+        hasAttachments: false,
+        needsReply: false
+    )
+    return MessageDetail(summary: summary, cc: cc, textBody: "")
+}

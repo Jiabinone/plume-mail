@@ -992,6 +992,19 @@
         "--view unified_inbox",
         "--inbox-tab all --select-message gmail:INBOX:109"
       ]
+    },
+    {
+      "id": "temp-mail-empty-context-01",
+      "slug": "temp-mail-empty-context",
+      "title": "临时邮箱空结果区分还没有地址和没有匹配",
+      "commit_sha": "4230331b3ed610f39be832a2ff7c4d2111e7ef30",
+      "gate": "swift-targeted(1)",
+      "duration": "1368.0s",
+      "touches_ui": true,
+      "summary": "临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
     }
   ],
   "blacklist": [],
@@ -1194,7 +1207,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "reader-detail-steps-01",
@@ -1208,6 +1221,19 @@
       "ui_qa_views": [
         "--view unified_inbox",
         "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
+    },
+    {
+      "id": "temp-mail-empty-context-01",
+      "slug": "temp-mail-empty-context",
+      "title": "临时邮箱空结果区分还没有地址和没有匹配",
+      "commit_sha": "4230331b3ed610f39be832a2ff7c4d2111e7ef30",
+      "gate": "swift-targeted(1)",
+      "duration": "1368.0s",
+      "touches_ui": true,
+      "summary": "临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
       ]
     }
   ],
@@ -1225,6 +1251,19 @@
         "--view unified_inbox",
         "--inbox-tab all --select-message gmail:INBOX:109"
       ]
+    },
+    {
+      "id": "temp-mail-empty-context-01",
+      "slug": "temp-mail-empty-context",
+      "title": "临时邮箱空结果区分还没有地址和没有匹配",
+      "commit_sha": "4230331b3ed610f39be832a2ff7c4d2111e7ef30",
+      "gate": "swift-targeted(1)",
+      "duration": "1368.0s",
+      "touches_ui": true,
+      "summary": "临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。",
+      "ui_qa_views": [
+        "--view tempmail"
+      ]
     }
   ]
 }
@@ -1235,7 +1274,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`24`
-- **已交付项数**：`73`
+- **已交付项数**：`74`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`1`
@@ -1316,6 +1355,7 @@ LEDGER_STATE_END -->
 | 71 | `inbox-reveal-selection-01` | 定位到收件箱深处的邮件时同步显示选中行 | `8edb7aaf` | swift-targeted(1) | 593.3s | 常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。 |
 | 72 | `subscription-row-identity-01` | 订阅来源同名时能核对地址和选中状态 | `23608040` | swift-targeted(1) | 1394.3s | 补全订阅来源名称、独立邮箱、筛选数和原生复选框状态。工作树 3 套 11 项 Swift 测试及行数检查通过。 |
 | 73 | `reader-detail-steps-01` | 更多详情按可见区域逐段查看信头信息 | `190d1169` | swift-targeted(1) | 1367.8s | 按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。 |
+| 74 | `temp-mail-empty-context-01` | 临时邮箱空结果区分还没有地址和没有匹配 | `4230331b` | swift-targeted(1) | 1368.0s | 临时邮箱在同一窗口共享筛选范围，空地址、搜索无匹配、未选中和已选无邮件分别显示。重置入口不重新选择旧地址。三套 14 项 Swift 测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [UI QA #24] 收件箱定位深处邮件并打开快捷回复时，偶发已选行仍在视口外。等待列表就绪后核对实际位置，多次复测且避免干扰用户滚动。

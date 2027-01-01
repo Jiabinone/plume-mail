@@ -145,6 +145,9 @@ package struct TempMailAliasListView: View {
                         .listStyle(.plain)
                         .scrollContentBackground(.hidden)
                         .background(palette.canvasList)
+                        // 生命周期分组间的行集不同。保留外部选择，避免旧表在插入新分组行时重入代理。
+                        .id(lifecycleFilter)
+                        .transition(.identity)
                     }
                 }
             }

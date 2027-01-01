@@ -153,7 +153,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "composer-action-fit-01",
@@ -196,48 +196,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "composer-action-fit-01",
-      "slug": "composer-action-fit",
-      "title": "为跟进与定时发送预留操作空间",
-      "commit_sha": "a0f8473d37f430363f568d6292db7a3f0bf613bb",
-      "gate": "swift-targeted(7)",
-      "duration": "1111.2s",
-      "touches_ui": true,
-      "summary": "稳定浮层收纳低频工具与定时选择，常用操作和发送保持可见。中英双语实际底栏、密度和本地化测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "composer-format-fit-01",
-      "slug": "composer-format-fit",
-      "title": "让小窗写信的格式工具栏完整显示",
-      "commit_sha": "59bb9845ce9127facf84fa8270ea0ab81288f204",
-      "gate": "swift-targeted(1)",
-      "duration": "938.2s",
-      "touches_ui": true,
-      "summary": "写信格式栏按整体宽度收纳次要命令，保留加粗、斜体、链接和预览检查。4 项定向测试覆盖工具可达性、580 至 760 点布局和中英文。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "related-thread-summary-01",
-      "slug": "related-thread-summary",
-      "title": "给相关会话的主题留出可读空间",
-      "commit_sha": "476976c7a911f09cafdf42154a9c4160829aea61",
-      "gate": "swift-targeted(2)",
-      "duration": "778.6s",
-      "touches_ui": true,
-      "summary": "折叠摘要只显示数量和第一条有意义的主题，展开后可查看推荐依据及完整会话。长主题与空主题 2 项测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view otp"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

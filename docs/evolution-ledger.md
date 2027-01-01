@@ -1121,7 +1121,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "temp-mail-address-fit-01",
@@ -1163,47 +1163,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "temp-mail-address-fit-01",
-      "slug": "temp-mail-address-fit",
-      "title": "临时邮箱的完整地址在窄窗也能核对",
-      "commit_sha": "a228f42b2dfde70f04c39db24a2928ca6c9b358b",
-      "gate": "swift-targeted(1)",
-      "duration": "767.2s",
-      "touches_ui": true,
-      "summary": "按实际可用宽度把完整地址、备注与到期时间排到操作上方，复制及删除标签可区分目标，保留切换地址时清理反馈的行为。中英长地址、可见性和创建栏共 13 项用例通过。",
-      "ui_qa_views": [
-        "--view tempmail"
-      ]
-    },
-    {
-      "id": "attachment-filter-context-01",
-      "slug": "attachment-filter-context",
-      "title": "没有匹配附件时能看清搜索范围并逐项放宽",
-      "commit_sha": "2815d9e28c0f94db41d5efdb418fc305ac992e80",
-      "gate": "swift-targeted(1)",
-      "duration": "767.1s",
-      "touches_ui": true,
-      "summary": "无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    },
-    {
-      "id": "gesture-time-picker-labels-01",
-      "slug": "gesture-time-picker-labels",
-      "title": "滑动动作和免打扰时间能读出方向与用途",
-      "commit_sha": "27b419592575fc5bc022f62c8615ef2bea447dce",
-      "gate": "swift-targeted(1)",
-      "duration": "702.7s",
-      "touches_ui": true,
-      "summary": "四个滑动动作按方向与主次关联菜单标题，专注设置和浮层的免打扰起止时间各有明确名称。原生值与设置逻辑不变，8 项测试通过。",
-      "ui_qa_views": [
-        "--open-settings general"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

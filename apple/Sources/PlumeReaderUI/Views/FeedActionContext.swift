@@ -19,9 +19,13 @@ package enum FeedActionContext {
             // 与批量标读回调使用同一份当前列表，筛选项的统计不参与计数。
             let unreadCount = items.count { !$0.isRead }
             isDisabled = unreadCount == 0 || isMarking
-            title = isMarking
-                ? SubscriptionFeedL10n.string("subs_feed.action.marking_all_read", localeCode: localeCode)
-                : SubscriptionFeedL10n.formatted("subs_feed.action.mark_all_read", localeCode: localeCode, Int64(unreadCount))
+            if isMarking {
+                title = SubscriptionFeedL10n.string("subs_feed.action.marking_all_read", localeCode: localeCode)
+            } else if unreadCount == 0 {
+                title = SubscriptionFeedL10n.string("subs_feed.action.no_unread", localeCode: localeCode)
+            } else {
+                title = SubscriptionFeedL10n.formatted("subs_feed.action.mark_all_read", localeCode: localeCode, Int64(unreadCount))
+            }
             scope = sourceName ?? SubscriptionFeedL10n.string("subs_feed.filter.all_senders", localeCode: localeCode)
             scopeIdentity = FeedActionContext.sourceIdentity(name: scope, address: sourceAddress, localeCode: localeCode)
         }
@@ -34,7 +38,8 @@ package enum FeedActionContext {
 
         package init(item: SubscriptionFeedItem, localeCode: String) {
             self.localeCode = localeCode
-            subject = item.subject.isEmpty ? L10n.string("common.no_subject", localeCode: localeCode) : item.subject
+            subject = item.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? L10n.string("common.no_subject", localeCode: localeCode) : item.subject
             source = FeedActionContext.sourceIdentity(name: item.senderName, address: item.senderAddr, localeCode: localeCode)
         }
 

@@ -264,14 +264,10 @@ struct SubscriptionFeedView: View {
                 }
                 Text(context.title)
                     .fixedSize(horizontal: true, vertical: false)
-                Text("·")
-                Text(context.scope)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .plumeFont(PlumeTypography.caption)
             .fontWeight(.semibold)
-            .foregroundStyle(isDisabled ? palette.inkTertiary : palette.inkOnAccent)
+            .foregroundStyle(isDisabled ? palette.inkSecondary : palette.inkOnAccent)
             .padding(.horizontal, 11)
             .padding(.vertical, 5.5)
             .background(Capsule().fill(isDisabled ? palette.surfaceSubtle : palette.accentPrimary))

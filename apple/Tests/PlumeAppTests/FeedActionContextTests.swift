@@ -30,9 +30,23 @@ import Testing
         #expect(source.scope == "Cloud Weekly")
         #expect(source.scopeIdentity == "Cloud Weekly (digest@cloudweekly.example)")
         #expect(!source.isDisabled)
-        #expect(caughtUp.title == "标读 0 篇")
+        #expect(caughtUp.title == "暂无未读")
         #expect(caughtUp.scope == "CloudGear Shop")
         #expect(caughtUp.isDisabled)
+    }
+
+    @Test func zeroUnreadDoesNotOfferToMarkZeroMessages() {
+        let empty = FeedActionContext.BulkRead(
+            items: [], sourceName: nil, sourceAddress: nil, isMarking: false, localeCode: "en"
+        )
+        #expect(empty.title == "No Unread Issues")
+        #expect(empty.isDisabled)
+        let active = FeedActionContext.BulkRead(
+            items: issues(unread: 1, read: 0, address: "news@example.test"),
+            sourceName: nil, sourceAddress: nil, isMarking: false, localeCode: "zh-Hans"
+        )
+        #expect(active.title == "标为已读 (1)")
+        #expect(!active.isDisabled)
     }
 
     @Test func bulkMarkReadKeepsTheScopeWhileBusy() {
@@ -48,7 +62,7 @@ import Testing
 
     @Test func issueAndUnsubscribeActionsDistinguishSameNameSenders() throws {
         let first = try #require(issues(unread: 1, read: 0, address: "digest@cloudweekly.example").first)
-        let second = try #require(issues(unread: 1, read: 0, address: "other@cloudweekly.example", subject: "").first)
+        let second = try #require(issues(unread: 1, read: 0, address: "other@cloudweekly.example", subject: "  \n").first)
         let firstContext = FeedActionContext.Issue(item: first, localeCode: "en")
         let secondContext = FeedActionContext.Issue(item: second, localeCode: "zh-Hans")
 

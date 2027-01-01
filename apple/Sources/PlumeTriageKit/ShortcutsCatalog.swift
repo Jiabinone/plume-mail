@@ -27,7 +27,44 @@ public struct ShortcutGroup: Identifiable, Sendable, Equatable {
     }
 }
 
+package struct ShortcutChordGuideContent: Sendable {
+    package let destinations: [ShortcutEntry]
+    package let blockingActions: [KeyboardActionId]
+
+    package var example: ShortcutEntry? {
+        guard blockingActions.isEmpty else { return nil }
+        return destinations.first { $0.id == "i" }
+    }
+}
+
 public enum ShortcutsCatalog {
+    package static func goToChordGuide(
+        localeCode: String,
+        resolvedBindings: [KeyboardActionId: KeyBindingCombo]
+    ) -> ShortcutChordGuideContent {
+        // 主窗口先匹配单键命令。重复绑定也会拦截 G，只有无匹配时才启动双键跳转。
+        let match = KeyboardShortcutMatcher.match(
+            event: KeyEventDescriptor(key: "g", characters: "g"),
+            bindings: resolvedBindings,
+            excludedActions: KeyboardShortcutMatcher.defaultMainWindowExcludedActions
+        )
+        let blockingActions: [KeyboardActionId]
+        switch match {
+        case .matched(let action): blockingActions = [action]
+        case .ambiguousDuplicate(let actions, _): blockingActions = actions
+        case .none: blockingActions = []
+        }
+
+        let destinations = GoToChordCatalog.allBindings.map { binding in
+            ShortcutEntry(
+                id: binding.id,
+                title: GoToChordL10n.string(binding.l10nKey, localeCode: localeCode),
+                keys: ["G", binding.keycap]
+            )
+        }
+        return ShortcutChordGuideContent(destinations: destinations, blockingActions: blockingActions)
+    }
+
     public static func groups(localeCode: String, otpShortcutDisplay: String) -> [ShortcutGroup] {
         groups(
             localeCode: localeCode,

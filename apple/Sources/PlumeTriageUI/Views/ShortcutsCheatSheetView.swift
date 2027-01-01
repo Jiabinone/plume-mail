@@ -78,7 +78,7 @@ package struct ShortcutsCheatSheetView: View {
                 footerBar
             }
         }
-        .frame(width: 680)
+        .frame(maxWidth: 680)
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
@@ -176,20 +176,33 @@ package struct ShortcutsCheatSheetView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
-                    HStack(alignment: .center, spacing: PlumeMetrics.space2) {
-                        Text(entry.title)
-                            .plumeFont(PlumeTypography.callout)
-                            .foregroundStyle(palette.inkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Group {
+                        if entry.id == "shortcuts.item.goto_chords" {
+                            ShortcutChordGuide(
+                                title: entry.title,
+                                localeCode: store.effectiveLocaleCode,
+                                guide: ShortcutsCatalog.goToChordGuide(
+                                    localeCode: store.effectiveLocaleCode,
+                                    resolvedBindings: shortcutStore.resolvedBindings
+                                )
+                            )
+                        } else {
+                            HStack(alignment: .center, spacing: PlumeMetrics.space2) {
+                                Text(entry.title)
+                                    .plumeFont(PlumeTypography.callout)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                        HStack(spacing: 4) {
-                            ForEach(entry.keys, id: \.self) { key in
-                                PlumeKeycapBadge(text: key)
+                                HStack(spacing: 4) {
+                                    ForEach(entry.keys, id: \.self) { key in
+                                        PlumeKeycapBadge(text: key)
+                                    }
+                                }
+                                .fixedSize()
                             }
                         }
-                        .fixedSize()
                     }
                     .padding(.horizontal, PlumeMetrics.space3)
                     .padding(.vertical, 7)

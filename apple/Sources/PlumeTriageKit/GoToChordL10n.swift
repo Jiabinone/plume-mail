@@ -20,6 +20,13 @@ public enum GoToChordL10n: Sendable {
         "goto.target.temp_mail": "Temp Mail",
         "goto.target.settings": "Settings",
         "shortcuts.item.goto_chords": "Go-To Folder Chords",
+        "shortcuts.goto.all_keys": "All Keys",
+        "shortcuts.goto.instructions": "Press G, then the next key.",
+        "shortcuts.goto.blocked_short": "G is assigned",
+        "shortcuts.goto.blocked": "Go-to shortcuts are unavailable. G is assigned to %@.",
+        "shortcuts.goto.duplicate": "Go-to shortcuts are unavailable. G has conflicting assignments for %@.",
+        "shortcuts.goto.sequence": "%1$@, then %2$@",
+        "shortcuts.goto.comma": "Comma",
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -40,6 +47,13 @@ public enum GoToChordL10n: Sendable {
         "goto.target.temp_mail": "临时邮箱",
         "goto.target.settings": "设置",
         "shortcuts.item.goto_chords": "双键跳转文件夹",
+        "shortcuts.goto.all_keys": "全部按键",
+        "shortcuts.goto.instructions": "先按 G，再按目标键。",
+        "shortcuts.goto.blocked_short": "G 键已占用",
+        "shortcuts.goto.blocked": "双键跳转不可用。G 键已分配给%@。",
+        "shortcuts.goto.duplicate": "双键跳转不可用。G 键的分配有冲突：%@。",
+        "shortcuts.goto.sequence": "先按 %1$@，再按 %2$@",
+        "shortcuts.goto.comma": "逗号",
     ]
 
     public static func string(_ key: String, localeCode: String) -> String {

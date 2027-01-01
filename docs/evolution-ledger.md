@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 1,
+  "last_completed_round": 2,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -102,53 +102,19 @@
       "visual_qa": "PASS: 顺手修后复检: PASS/0，中文浅色 3.408、英文深色 3.440、窄窗交互后 3.266、验证码 3.479，均无警告。首屏正文 211pt，窄窗展开和收起均保留 163pt。窄窗后台缩放首帧抓图曾空白，AX 已确认 Web 内容存在。",
       "delivered_total": 3,
       "at": "2027-01-01T14:48:18+08:00"
+    },
+    {
+      "round": 2,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。",
+      "delivered_total": 6,
+      "at": "2027-01-01T15:07:39+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "inbox-filter-fit-01",
-      "slug": "inbox-filter-fit",
-      "title": "让搜索范围和批量操作在窄列中完整可用",
-      "commit_sha": "16a436a41c5eff8ae971f0789cd57c62b095cb9a",
-      "gate": "swift-targeted(1)",
-      "duration": "898.5s",
-      "touches_ui": true,
-      "summary": "搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。",
-      "ui_qa_views": [
-        "--search GitHub",
-        "--inbox-tab promotions",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "palette-selection-context-01",
-      "slug": "palette-selection-context",
-      "title": "让命令面板只显示一次所选邮件主题",
-      "commit_sha": "1c630cb0e518c0d610343ed22e928b2eacd679ac",
-      "gate": "swift-targeted(1)",
-      "duration": "694.0s",
-      "touches_ui": true,
-      "summary": "将所选邮件主题或多选数量移到分组标题，去除命令的重复副标题。保留搜索数据、撤销与宏说明，长标题可悬停查看。3 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-palette"
-      ]
-    },
-    {
-      "id": "outbox-error-disclosure-01",
-      "slug": "outbox-error-disclosure",
-      "title": "精简发件失败提示并按需展开技术详情",
-      "commit_sha": "0284914b2b9536360de8bd782d0a29dfa7d399f6",
-      "gate": "swift-targeted(1)",
-      "duration": "650.4s",
-      "touches_ui": true,
-      "summary": "失败诊断只在恢复区域按需展开。列表显示简洁的失败数量，切换邮件自动收起详情。3 项诊断文本、空值及双语测试通过。",
-      "ui_qa_views": [
-        "--view scheduled"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -157,7 +123,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`1`
+- **最近完成轮次**：`2`
 - **已交付项数**：`6`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -186,3 +152,4 @@ LEDGER_STATE_END -->
 | 轮次 | 交付数 | 视觉快检 | 累计交付 | 时间 |
 | --- | --- | --- | --- | --- |
 | R1 | 3 | PASS: 顺手修后复检: PASS/0，中文浅色 3.408、英文深色 3.440、窄窗交互后 3.266、验证码 3.479，均无警告。首屏正文 211pt，窄窗展开和收起均保留 163pt。窄窗后台缩放首帧抓图曾空白，AX 已确认 Web 内容存在。 | 3 | `2027-01-01T14:48:18+08:00` |
+| R2 | 3 | PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。 | 6 | `2027-01-01T15:07:39+08:00` |

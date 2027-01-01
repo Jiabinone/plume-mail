@@ -224,6 +224,21 @@
       "ui_qa_views": [
         "--open-compose"
       ]
+    },
+    {
+      "id": "quick-reply-target-01",
+      "slug": "quick-reply-target",
+      "title": "快捷回复始终显示真实的回复对象",
+      "commit_sha": "13462b8391682f9c919b65aa3092e7710a631efd",
+      "gate": "swift-targeted(1)",
+      "duration": "734.0s",
+      "touches_ui": true,
+      "summary": "按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view sent --open-quick-reply",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -272,7 +287,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "compose-recipient-disclosure-01",
@@ -285,6 +300,21 @@
       "summary": "抄送和密送可分别展开，含地址时自动显示，切换草稿会刷新展开状态。4 项定向测试通过。",
       "ui_qa_views": [
         "--open-compose"
+      ]
+    },
+    {
+      "id": "quick-reply-target-01",
+      "slug": "quick-reply-target",
+      "title": "快捷回复始终显示真实的回复对象",
+      "commit_sha": "13462b8391682f9c919b65aa3092e7710a631efd",
+      "gate": "swift-targeted(1)",
+      "duration": "734.0s",
+      "touches_ui": true,
+      "summary": "按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view sent --open-quick-reply",
+        "--view unified_inbox"
       ]
     }
   ],
@@ -301,6 +331,21 @@
       "ui_qa_views": [
         "--open-compose"
       ]
+    },
+    {
+      "id": "quick-reply-target-01",
+      "slug": "quick-reply-target",
+      "title": "快捷回复始终显示真实的回复对象",
+      "commit_sha": "13462b8391682f9c919b65aa3092e7710a631efd",
+      "gate": "swift-targeted(1)",
+      "duration": "734.0s",
+      "touches_ui": true,
+      "summary": "按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。",
+      "ui_qa_views": [
+        "--view sent",
+        "--view sent --open-quick-reply",
+        "--view unified_inbox"
+      ]
     }
   ]
 }
@@ -311,7 +356,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`5`
-- **已交付项数**：`16`
+- **已交付项数**：`17`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -335,6 +380,7 @@ LEDGER_STATE_END -->
 | 14 | `search-empty-context-01` | 让无结果的搜索给出可执行的下一步 | `ee7a16e7` | swift-targeted(1) | 1418.4s | 空结果时提供明确的切换范围按钮，搜索时隐藏无关提醒，保留已启用的筛选入口。普通未选中状态仅展示三个可用快捷键。5 项定向测试通过。 |
 | 15 | `palette-shortcut-parity-01` | 让命令面板的快捷键与用户配置一致 | `34cac4b5` | swift-targeted(1) | 771.2s | 面板中的快捷键按当前预设和自定义绑定显示，覆盖归档、已读、星标、打印等操作。缺失绑定与还原操作不显示归档键。7 项测试通过。 |
 | 16 | `compose-recipient-disclosure-01` | 按需展开抄送和密送，留出写信空间 | `2191b76b` | swift-targeted(1) | 772.2s | 抄送和密送可分别展开，含地址时自动显示，切换草稿会刷新展开状态。4 项定向测试通过。 |
+| 17 | `quick-reply-target-01` | 快捷回复始终显示真实的回复对象 | `13462b83` | swift-targeted(1) | 734.0s | 按实际回复计划显示目标和人数，辅助说明包含完整地址。折叠后转入写信保留回复全部选择。复测 6 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

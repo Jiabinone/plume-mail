@@ -385,6 +385,19 @@
       "ui_qa_views": [
         "--open-ai"
       ]
+    },
+    {
+      "id": "ai-settings-hierarchy-01",
+      "slug": "ai-settings-hierarchy",
+      "title": "AI 设置优先展示助手开关和模型选择",
+      "commit_sha": "2e55647ecd9291d58ad58aa3255b87d56da48cdc",
+      "gate": "swift-targeted(1)",
+      "duration": "485.0s",
+      "touches_ui": true,
+      "summary": "助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
+      ]
     }
   ],
   "blacklist": [],
@@ -465,7 +478,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "reader-result-reveal-01",
@@ -478,6 +491,19 @@
       "summary": "手动打开智能助手时定位结果开头，生成中更新和自动摘要不抢滚动位置。关闭返回信头，保留隐私提示。16 项阅读区测试通过。",
       "ui_qa_views": [
         "--open-ai"
+      ]
+    },
+    {
+      "id": "ai-settings-hierarchy-01",
+      "slug": "ai-settings-hierarchy",
+      "title": "AI 设置优先展示助手开关和模型选择",
+      "commit_sha": "2e55647ecd9291d58ad58aa3255b87d56da48cdc",
+      "gate": "swift-targeted(1)",
+      "duration": "485.0s",
+      "touches_ui": true,
+      "summary": "助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
       ]
     }
   ],
@@ -494,6 +520,19 @@
       "ui_qa_views": [
         "--open-ai"
       ]
+    },
+    {
+      "id": "ai-settings-hierarchy-01",
+      "slug": "ai-settings-hierarchy",
+      "title": "AI 设置优先展示助手开关和模型选择",
+      "commit_sha": "2e55647ecd9291d58ad58aa3255b87d56da48cdc",
+      "gate": "swift-targeted(1)",
+      "duration": "485.0s",
+      "touches_ui": true,
+      "summary": "助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。",
+      "ui_qa_views": [
+        "--open-settings ai"
+      ]
     }
   ]
 }
@@ -504,7 +543,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`9`
-- **已交付项数**：`28`
+- **已交付项数**：`29`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -540,6 +579,7 @@ LEDGER_STATE_END -->
 | 26 | `attachment-extract-layout-01` | 窄窗完整展示附件提取结果和操作 | `d62df98c` | swift-targeted(1) | 503.4s | 提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。 |
 | 27 | `rules-settings-priority-01` | 规则设置首屏优先显示已保存规则 | `ae20711c` | swift-targeted(1) | 488.0s | 已保存规则优先显示，加载完成而没有规则时自动展开模板；保留手动选择和快捷入口。4 项定向测试与双语资源语法检查通过。 |
 | 28 | `reader-result-reveal-01` | 在阅读区直接看到刚请求的摘要或待办 | `2de1de99` | swift-targeted(1) | 639.9s | 手动打开智能助手时定位结果开头，生成中更新和自动摘要不抢滚动位置。关闭返回信头，保留隐私提示。16 项阅读区测试通过。 |
+| 29 | `ai-settings-hierarchy-01` | AI 设置优先展示助手开关和模型选择 | `2e55647e` | swift-targeted(1) | 485.0s | 助手开关和模式位于首组，翻译与 MCP 设置保留。配置 JSON 按需展开，授权提醒独立可见，8 项定向测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

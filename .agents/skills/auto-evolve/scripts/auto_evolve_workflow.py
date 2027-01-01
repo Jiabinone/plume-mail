@@ -33,6 +33,7 @@ DEFAULT_BRANCH = str(
     WF_ARGS.get("branch") or f"auto-evolve/{datetime.date.today().strftime('%Y%m%d')}"
 ).strip()
 FOCUS_HINT = str(WF_ARGS.get("focus_hint") or "").strip()
+MAX_ROUNDS = int(WF_ARGS.get("max_rounds") or 0)
 
 MAX_CONCURRENCY = 3
 ROUND_SIZE = 3
@@ -1955,7 +1956,12 @@ try:
     def _try_dispatch_slots() -> None:
         if stop_requested:
             return
+        target_tickets = MAX_ROUNDS * ROUND_SIZE if MAX_ROUNDS > 0 else 0
         while len(active_tasks) < MAX_CONCURRENCY and backlog:
+            if target_tickets > 0 and (
+                len(state.get("delivered", [])) + len(active_tasks) >= target_tickets
+            ):
+                break
             active_paths: list[str] = []
             for m in active_tasks.values():
                 active_paths.extend(m["ticket"].get("owned_paths", []))
@@ -1976,6 +1982,12 @@ try:
 
     async def _maybe_start_planner() -> None:
         if stop_requested or planner_slot[0] is not None:
+            return
+        target_tickets = MAX_ROUNDS * ROUND_SIZE if MAX_ROUNDS > 0 else 0
+        if target_tickets > 0 and (
+            len(state.get("delivered", [])) + len(active_tasks) + len(backlog)
+            >= target_tickets
+        ):
             return
         if len(backlog) >= 2:
             return
@@ -2001,6 +2013,12 @@ try:
             stop_requested = True
             stop_reason = "收到人工优雅停机信号 (/tmp/plume-evolve.stop)"
             log(f"🛑 {stop_reason}，停止派发新任务并等待在途工人收尾...")
+            break
+
+        if MAX_ROUNDS > 0 and int(state.get("last_completed_round", 0)) >= MAX_ROUNDS:
+            stop_requested = True
+            stop_reason = f"已完成目标 {MAX_ROUNDS} 轮进化（共交付 {len(state.get('delivered', []))} 项）"
+            log(f"🏁 {stop_reason}，停止派发新任务并进入优雅收官...")
             break
 
         if consecutive_planner_failures >= MAX_PLANNER_FAILURES:

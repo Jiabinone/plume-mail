@@ -27,7 +27,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-zh-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-zh-light.png" />
-    <img src="docs/assets/screenshot-zh-dark.png" alt="Plume Mail — 原生 macOS SwiftUI 邮件客户端" width="100%" />
+    <img src="docs/assets/screenshot-zh-dark.png" alt="Plume Mail 统一收件箱、置顶会话和附件下方的邮件正文" width="100%" />
   </picture>
 </p>
 
@@ -95,6 +95,17 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 
 ## 核心特性
 
+### 阅读和核对邮件
+
+| 任务 | 在 Mac 客户端中操作 |
+| --- | --- |
+| 窄窗阅读 | 阅读区优先保留正文。点「更多详情」可逐段查看信头，正文位置保持不变。展开收件人可核对主送和抄送的完整地址。 |
+| 核对回复对象 | 快速回复显示实际收件人。邮件或发件人被标记为有风险时，回复栏直接显示目标邮箱，并隐藏建议话术。 |
+| 清理旧草稿 | 在「草稿箱」点「核对」，可预览至少 7 天未编辑的草稿，包括当前分组隐藏的项目。确认后移入废纸篓，也可以取消。 |
+| 核对批量订阅操作 | 点「多选」可查看已选发件人的完整邮箱和邮件数，筛选隐藏的项目会单独列出。「阅读流」的标为已读数量随所选来源变化。 |
+| 查找附件 | 在「附件中心」选择账户。开启「搜正文」后，搜索范围包含本机已索引的附件文字。 |
+| 查看待同步操作 | 「设置 → 连接」在重试前最后一分钟按秒更新可见的倒计时。到期后显示等待状态，直到服务返回新的处理结果。 |
+
 ### 智能收件箱、分拣与效率工作流
 - **侧边栏快速过滤条与多账户未读聚合**：侧边栏内置中英双语即时过滤条，覆盖智能视图、已保存视图、自定义标签与各账号文件夹（检索时自动临时展开折叠项），并配有多账户未读聚合胶囊条（自动遵循专注模式隐藏规则）。
 - **多账户工作空间切换器与原生拖拽分拣**：在侧边栏一键切换情景隔离的**工作空间（Workspace Spaces）**（在 **设置 → 账户** 管理配置文件），并支持将列表邮件原生拖拽至侧边栏文件夹、智能视图与自定义标签直接完成分拣。
@@ -158,7 +169,7 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 | `?` / `⌘/` | 打开/关闭快捷键速查浮层（0ms 零延迟） |
 | `⌃1` – `⌃6` | 切换统一收件箱六分栏（主要 / VIP / 通知 / 订阅 / 推广 / 全部） |
 | `⌘1` – `⌘5` | 快速直达智能视图（统一收件箱 / 待回复 / 验证码 / 已星标 / 临时邮箱） |
-| `j` / `k` | 下一封 / 上一封邮件 |
+| `j` / `k` | 按当前筛选、分组及置顶顺序，跳到列表中的下一封或上一封 |
 | `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | 写新邮件 / 回复 / 回复全部 / 转发 |
 | `⌘↩` | 发送快速回复或当前撰写邮件（支持撤销发送） |
 | `⌘E` / `⌘U` / `⇧⌘L` / `⇧⌘M` / `⌘⌫` | 归档 / 切换已读未读 / 切换星标 / 静音会话 / 删除 |
@@ -176,6 +187,8 @@ Plume 致力于打造一款**本地优先、替代 Electron 的 macOS 原生邮�
 ---
 
 ## AI Agent 优先设计（`plume mcp`、`plume --json` 与 Agent Skill）
+
+上述核对窗口和筛选条件仅用于 Mac 客户端。CLI 和 MCP 请求使用各自指定的目标和筛选条件。
 
 Plume 让 AI Agent（Claude Desktop、Cursor、Antigravity、Windsurf、Zed、Claude Code、Codex 等）安全检索、分拣、提码与代发邮件，同时**绝不接触邮箱密码或 OAuth 凭据**：
 
@@ -307,8 +320,8 @@ bash scripts/build-macos-app.sh --install
 # 可选：首次创建 10 年期本地代码签名证书（固定 com.plume.mail 签名身份，重编不掉系统权限）
 bash scripts/create-local-signing-cert.sh
 
-# 方式 A：内置 Demo 数据立即体验全部新功能（无需配置真实邮箱）
-PLUME_DEMO=1 open "/Applications/Plume Mail.app"
+# 使用独立数据目录和本地连接启动演示
+env -u PLUME_SOCKET PLUME_HOME="$(mktemp -d)" "/Applications/Plume Mail.app/Contents/MacOS/PlumeApp" --demo --lang zh-Hans
 
 # 方式 B：正式使用（在 设置 -> 账户 中添加真实邮箱）
 open "/Applications/Plume Mail.app"

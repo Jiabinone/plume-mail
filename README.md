@@ -27,7 +27,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-en-light.png" />
-    <img src="docs/assets/screenshot-en-dark.png" alt="Plume Mail — Native macOS SwiftUI Client" width="100%" />
+    <img src="docs/assets/screenshot-en-dark.png" alt="Plume Mail with the unified inbox, a pinned conversation and the message body below its attachments" width="100%" />
   </picture>
 </p>
 
@@ -95,6 +95,17 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 
 ## Key Features
 
+### Reading and reviewing mail
+
+| Task | In the Mac app |
+| --- | --- |
+| Read a message in a narrow window | The reader keeps the body in view. **More details** advances through header sections without moving the body. Expand the recipient line to check the full To and Cc addresses. |
+| Check a reply | Quick Reply shows the resolved recipients. When Plume flags a message or sender as risky, it shows the destination address and hides suggested replies. |
+| Review old drafts | In **Drafts**, choose **Review** to see drafts last edited at least seven days ago, including any hidden by the current draft filter. Confirm **Move to Trash** or cancel. |
+| Check a batch of subscriptions | **Select** shows the full addresses and message counts for selected senders, including those hidden by a filter. In **Feed**, the mark-read count follows the current source. |
+| Find a file | Select an account in **Attachments**. Turn on **Content** to include text already indexed on this Mac. |
+| Check a pending change | In **Settings → Connection**, visible retry times count down in seconds during the last minute. When the deadline passes, the waiting state remains until the service reports a new result. |
+
 ### Smart Inbox, Triage & Productivity
 - **Sidebar Quick Filter & Multi-Account Unread Rollup**: Instant bilingual quick filter bar in the sidebar across Smart Folders, Saved Views, Custom Labels, and account folders (with temporary filter auto-expansion), paired with a compact multi-account unread rollup strip respecting Focus Mode.
 - **Workspace Spaces & Native Drag-and-Drop Triage**: Switch between isolated multi-account **Workspace Spaces** directly from the sidebar (manage profiles in **Settings → Accounts**), and drag messages natively onto sidebar folders, smart views, or custom labels for instant triage.
@@ -158,7 +169,7 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 | `?` / `⌘/` | Toggle Keyboard Shortcuts Cheat Sheet (0ms) |
 | `⌃1` – `⌃6` | Switch Split Inbox tab (*Primary / VIP / Updates / Digests / Promos / All*) |
 | `⌘1` – `⌘5` | Jump to Smart Views (*Unified Inbox / Needs Reply / OTP / Starred / Temp Mail*) |
-| `j` / `k` | Next / Previous message |
+| `j` / `k` | Next / previous message in the visible list, respecting filters, groups and pinned rows |
 | `⌘N` / `⌘R` / `⇧⌘R` / `⇧⌘F` | New message / Reply / Reply All / Forward |
 | `⌘↩` | Send quick reply or composed message (with undo window) |
 | `⌘E` / `⌘U` / `⇧⌘L` / `⇧⌘M` / `⌘⌫` | Archive / Toggle Read / Toggle Star / Mute Thread / Delete |
@@ -176,6 +187,8 @@ Plume is a **local-first Electron alternative** built for speed, privacy, and ke
 ---
 
 ## AI Agent-First Email (`plume mcp`, `plume --json` & Agent Skill)
+
+The review screens and filters above belong to the Mac app. CLI and MCP requests use their own explicit targets and filters.
 
 AI agents (Claude Desktop, Cursor, Antigravity, Windsurf, Zed, Claude Code, Codex, etc.) can triage, search, extract OTPs, draft, and send emails **without ever touching your passwords or OAuth tokens**:
 
@@ -307,8 +320,8 @@ bash scripts/build-macos-app.sh --install
 # Optional: create a 10-year local signing cert so macOS permissions persist across rebuilds
 bash scripts/create-local-signing-cert.sh
 
-# Option A: Explore immediately with built-in Demo data (no real account required)
-PLUME_DEMO=1 open "/Applications/Plume Mail.app"
+# Run the demo with a separate data directory and local socket
+env -u PLUME_SOCKET PLUME_HOME="$(mktemp -d)" "/Applications/Plume Mail.app/Contents/MacOS/PlumeApp" --demo --lang en
 
 # Option B: Launch for real mailboxes (add accounts in Settings -> Accounts)
 open "/Applications/Plume Mail.app"

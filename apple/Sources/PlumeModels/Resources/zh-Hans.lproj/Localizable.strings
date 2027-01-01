@@ -981,6 +981,9 @@
 "search.chip.after" = "%@ 起";
 "search.chip.before" = "%@ 前";
 "search.chip.account" = "账户: %@";
+"search.chip.account.unknown" = "未知账户";
+"search.chip.edit.description" = "编辑筛选：%@";
+"search.chip.remove.description" = "移除筛选：%@";
 "search.chip.remove" = "移除筛选";
 "search.chip.edit.title" = "编辑筛选条件";
 "search.chip.edit.apply" = "应用";

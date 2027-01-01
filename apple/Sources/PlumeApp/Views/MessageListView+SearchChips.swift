@@ -13,9 +13,9 @@ struct SearchFilterChipView: View {
     @State private var draftValue: String = ""
     @State private var dateError: Bool = false
 
-    private var chipLabel: String {
+    private var presentation: SearchChipPresentation {
         let accountName = chip.kind == .account ? store.accountDisplayName(forSearchToken: chip.value) : nil
-        return chip.localizedLabel(localeCode: store.effectiveLocaleCode, accountDisplayName: accountName)
+        return SearchChipPresentation(chip: chip, localeCode: store.effectiveLocaleCode, accountDisplayName: accountName)
     }
 
     private var chipAccentColor: Color {
@@ -33,9 +33,10 @@ struct SearchFilterChipView: View {
     }
 
     var body: some View {
+        let presentation = self.presentation
         HStack(spacing: 0) {
             Button {
-                draftValue = chip.value
+                draftValue = presentation.editorValue
                 dateError = false
                 showEditPopover = true
             } label: {
@@ -43,11 +44,13 @@ struct SearchFilterChipView: View {
                     Image(systemName: chip.systemImage)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(chipAccentColor)
-                    Text(chipLabel)
+                    Text(presentation.visibleLabel)
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 230, alignment: .leading)
                 }
                 .padding(.leading, 8)
                 .padding(.trailing, 5)
@@ -56,6 +59,8 @@ struct SearchFilterChipView: View {
             }
             .buttonStyle(PlumePressButtonStyle())
             .focusEffectDisabled()
+            .help(presentation.editLabel)
+            .accessibilityLabel(presentation.editLabel)
             .popover(isPresented: $showEditPopover, arrowEdge: .bottom) {
                 chipEditPopoverContent
             }
@@ -71,8 +76,9 @@ struct SearchFilterChipView: View {
             }
             .buttonStyle(PlumePressButtonStyle())
             .focusEffectDisabled()
-            .help(store.l("search.chip.remove"))
-            .accessibilityLabel(store.l("search.chip.remove"))
+            .help(presentation.removeLabel)
+            .accessibilityLabel(presentation.removeLabel)
+            .fixedSize()
             .padding(.trailing, 3)
         }
         .background(
@@ -299,6 +305,8 @@ struct SearchFilterChipView: View {
                 }
                 .buttonStyle(PlumePressButtonStyle())
                 .focusEffectDisabled()
+                .help(presentation.removeLabel)
+                .accessibilityLabel(presentation.removeLabel)
             }
         }
         .padding(10)
@@ -311,13 +319,11 @@ struct SearchFilterChipView: View {
                 .textFieldStyle(.roundedBorder)
                 .plumeFont(PlumeTypography.caption)
                 .onSubmit {
-                    store.updateSearchChip(chip, newValue: draftValue)
-                    showEditPopover = false
+                    applyTextEdit()
                 }
 
             Button {
-                store.updateSearchChip(chip, newValue: draftValue)
-                showEditPopover = false
+                applyTextEdit()
             } label: {
                 Text(store.l("search.chip.edit.apply"))
                     .plumeFont(PlumeTypography.caption)
@@ -333,6 +339,13 @@ struct SearchFilterChipView: View {
             .buttonStyle(PlumePressButtonStyle())
             .focusEffectDisabled()
         }
+    }
+
+    private func applyTextEdit() {
+        // 账户字段展示名称。未编辑时继续使用原始搜索值，避免改变搜索范围。
+        let value = chip.kind == .account && draftValue == presentation.editorValue ? chip.value : draftValue
+        store.updateSearchChip(chip, newValue: value)
+        showEditPopover = false
     }
 
     private func readStateOptionButton(value: String, labelKey: String) -> some View {

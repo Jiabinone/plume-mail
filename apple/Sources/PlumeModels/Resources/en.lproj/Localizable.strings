@@ -981,6 +981,9 @@
 "search.chip.after" = "After %@";
 "search.chip.before" = "Before %@";
 "search.chip.account" = "Account: %@";
+"search.chip.account.unknown" = "Unknown account";
+"search.chip.edit.description" = "Edit filter: %@";
+"search.chip.remove.description" = "Remove filter: %@";
 "search.chip.remove" = "Remove filter";
 "search.chip.edit.title" = "Edit Filter";
 "search.chip.edit.apply" = "Apply";

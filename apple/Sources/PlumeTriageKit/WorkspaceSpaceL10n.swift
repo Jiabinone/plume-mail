@@ -116,7 +116,7 @@ public enum WorkspaceSpaceL10n: Sendable {
     public static let zhHansTable: [String: String] = [
         // Switcher (Sidebar)
         "spaces.switcher.all": "全部",
-        "spaces.switcher.all_tooltip": "全部空间 · 共 %lld 个账户 · %lld 封未读",
+        "spaces.switcher.all_tooltip": "全部空间 · %lld 封未读 · 共 %lld 个账户",
         "spaces.switcher.all_tooltip_zero": "全部空间 · 共 %lld 个账户",
         "spaces.switcher.space_tooltip": "%@ · %lld 个账户 · %lld 封未读",
         "spaces.switcher.space_tooltip_quiet": "%@ · %lld 个账户 · %lld 封未读 · 专注静音提示",

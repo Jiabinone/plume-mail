@@ -170,13 +170,14 @@ package struct SidebarAccountRollupStripView: View {
             showOverflowPopover.toggle()
         } label: {
             HStack(spacing: 2.5) {
-                Text(label)
+                Image(systemName: "person.2")
+                    .font(.system(size: 10, weight: .medium))
+                Text("+\(hiddenItems.count)")
                     .plumeFont(PlumeTypography.badgeCount)
-                    .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkSecondary))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkTertiary))
             }
+            .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkSecondary))
             .padding(.horizontal, 6)
             .padding(.vertical, 3.5)
             .background(

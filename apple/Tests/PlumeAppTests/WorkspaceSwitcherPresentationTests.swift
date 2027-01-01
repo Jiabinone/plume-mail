@@ -4,6 +4,16 @@ import PlumeTriageKit
 
 @Suite("Workspace switcher presentation")
 struct WorkspaceSwitcherPresentationTests {
+    @Test func allSpacesTooltipKeepsUnreadAndAccountCountsDistinct() {
+        let key = "spaces.switcher.all_tooltip"
+        let unread = Int64(20)
+        let accounts = Int64(3)
+        #expect(WorkspaceSpaceL10n.format(key, localeCode: "zh-Hans", unread, accounts)
+            == "全部空间 · 20 封未读 · 共 3 个账户")
+        #expect(WorkspaceSpaceL10n.format(key, localeCode: "en", unread, accounts)
+            == "All Spaces · 20 unread across 3 accounts")
+    }
+
     private let spaces = [
         WorkspaceSpace(id: "work", name: "Work"),
         WorkspaceSpace(id: "personal", name: "Personal Gmail"),

@@ -151,6 +151,13 @@ package struct StorageAndSyncHealthView: View {
         let isRetrying = store.retryingAccountIds.contains(item.accountId)
             || store.syncingAccountIds.contains(item.accountId)
         let showRetryUrgent = item.state == .backoff || item.state == .error
+        let account = SyncActionContext.Account(
+            name: item.displayName,
+            email: item.email,
+            localeCode: store.effectiveLocaleCode
+        )
+        let actionTitle = account.syncTitle(state: item.state, isBusy: isRetrying)
+        let lastSync = "\(item.email) · \(lastSyncDescription(for: item))"
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
@@ -160,20 +167,22 @@ package struct StorageAndSyncHealthView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(item.displayName)
+                        Text(account.name)
                             .plumeFont(PlumeTypography.callout)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.inkPrimary)
                             .lineLimit(1)
+                            .help(account.fullName)
 
                         statusPill(for: item.state)
                     }
 
-                    Text("\(item.email) · \(lastSyncDescription(for: item))")
+                    Text(lastSync)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(lastSync)
                 }
 
                 Spacer(minLength: PlumeMetrics.space2)
@@ -185,14 +194,15 @@ package struct StorageAndSyncHealthView: View {
                         HStack(spacing: 5) {
                             ProgressView()
                                 .controlSize(.mini)
-                            Text(store.l("diagnostics.sync_health.state.syncing"))
+                            Text(actionTitle)
                         }
                     } else {
-                        Text(store.l(showRetryUrgent ? "diagnostics.sync_health.retry" : "diagnostics.sync_health.sync_now"))
+                        Text(actionTitle)
                     }
                 }
                 .buttonStyle(SettingsActionButtonStyle(variant: showRetryUrgent ? .primary : .secondary))
                 .disabled(isRetrying || item.state == .disabled)
+                .accessibilityLabel(account.syncLabel(state: item.state, isBusy: isRetrying))
             }
 
             if let meta = errorMetaDescription(for: item) {

@@ -92,7 +92,13 @@ struct OfflineQueueSectionView: View {
             || store.retryingOfflineMutationIds.contains(item.id)
             || store.isRetryingAllOfflineMutations
         let isDiscarding = store.discardingOfflineMutationIds.contains(item.id)
-        let accountLabel = item.accountDisplayName ?? item.accountId
+        let account = store.accounts.first { $0.id == item.accountId }
+        let context = SyncActionContext.QueuedMutation(
+            item: item,
+            accountName: account?.displayName,
+            accountEmail: account?.email.address,
+            localeCode: store.effectiveLocaleCode
+        )
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: PlumeMetrics.space3) {
@@ -102,7 +108,7 @@ struct OfflineQueueSectionView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(actionDescription(for: item))
+                        Text(context.operation)
                             .plumeFont(PlumeTypography.callout)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.inkPrimary)
@@ -110,7 +116,7 @@ struct OfflineQueueSectionView: View {
 
                         statusPill(for: item.status)
 
-                        Text(accountLabel)
+                        Text(context.account.name)
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkSecondary)
                             .padding(.horizontal, 6)
@@ -120,13 +126,15 @@ struct OfflineQueueSectionView: View {
                                     .fill(palette.surfaceSubtle)
                             )
                             .lineLimit(1)
+                            .help(context.account.fullName)
                     }
 
-                    Text(item.subject.isEmpty ? item.messageId : item.subject)
+                    Text(context.subject)
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .help(context.subject)
                 }
 
                 Spacer(minLength: PlumeMetrics.space2)
@@ -139,16 +147,17 @@ struct OfflineQueueSectionView: View {
                             HStack(spacing: 4) {
                                 ProgressView()
                                     .controlSize(.mini)
-                                Text(store.l("offline_queue.status.retrying"))
+                                Text(context.retryTitle(isBusy: isRetrying))
                             }
                         } else {
-                            Text(store.l("offline_queue.retry_now"))
+                            Text(context.retryTitle(isBusy: isRetrying))
                         }
                     }
                     .buttonStyle(
                         SettingsActionButtonStyle(variant: item.status == .failed ? .primary : .secondary)
                     )
                     .disabled(isRetrying || isDiscarding)
+                    .accessibilityLabel(context.retryLabel(isBusy: isRetrying))
 
                     Button {
                         Task { await store.discardOfflineMutation(id: item.id) }
@@ -157,11 +166,12 @@ struct OfflineQueueSectionView: View {
                             ProgressView()
                                 .controlSize(.mini)
                         } else {
-                            Text(store.l("offline_queue.discard"))
+                            Text(context.discardTitle)
                         }
                     }
                     .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
                     .disabled(isRetrying || isDiscarding)
+                    .accessibilityLabel(context.discardLabel)
                 }
             }
 
@@ -244,25 +254,6 @@ struct OfflineQueueSectionView: View {
         case .pending: return store.l("offline_queue.status.pending")
         case .retrying: return store.l("offline_queue.status.retrying")
         case .failed: return store.l("offline_queue.status.failed")
-        }
-    }
-
-    private func actionDescription(for item: OfflineMutationItem) -> String {
-        switch item.payload {
-        case .setFlags(let read, let starred):
-            if let read, starred == nil {
-                return store.l(read ? "offline_queue.action.mark_read" : "offline_queue.action.mark_unread")
-            }
-            if let starred, read == nil {
-                return store.l(starred ? "offline_queue.action.star" : "offline_queue.action.unstar")
-            }
-            return store.l("offline_queue.action.update_flags")
-        case .moveMessage(let toFolder):
-            return String(format: store.l("offline_queue.action.move_to"), toFolder)
-        case .deleteMessage:
-            return store.l("offline_queue.action.delete")
-        case .setLabels:
-            return store.l("offline_queue.action.set_labels")
         }
     }
 

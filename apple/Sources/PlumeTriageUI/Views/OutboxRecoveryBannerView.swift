@@ -20,13 +20,7 @@ package struct OutboxFailedSummaryBar: View {
     package var body: some View {
         if failedCount > 0 {
             let localeCode = store.effectiveLocaleCode
-            let title = failedCount == 1
-                ? OutboxRecoveryL10n.string("outbox.recovery.banner.title_one", localeCode: localeCode)
-                : OutboxRecoveryL10n.format(
-                    "outbox.recovery.banner.title_many",
-                    localeCode: localeCode,
-                    Int64(failedCount)
-                )
+            let title = OutboxRecoveryL10n.failureSummary(count: failedCount, localeCode: localeCode)
 
             HStack(spacing: PlumeMetrics.space2) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -38,6 +32,8 @@ package struct OutboxFailedSummaryBar: View {
                     .fontWeight(.medium)
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                    .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
@@ -67,6 +63,8 @@ package struct OutboxFailedSummaryBar: View {
                         )
                         .plumeFont(PlumeTypography.badgeCount)
                         .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(palette.accentDanger)
                     .padding(.horizontal, 9)
@@ -107,7 +105,8 @@ package struct OutboxRecoveryDetailCard: View {
     package let item: OutboxItem
 
     @Environment(\.plumePalette) private var palette
-    @State private var showRawError = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showRawError = false
     @State private var isRetrying = false
     @State private var isRestoring = false
     @State private var isDiscarding = false
@@ -153,7 +152,7 @@ package struct OutboxRecoveryDetailCard: View {
     }
     package var body: some View {
         let localeCode = store.effectiveLocaleCode
-        let trimmedError = item.lastError?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let technicalDetails = OutboxRecoveryL10n.technicalDetails(from: item.lastError)
 
         PlumeGlassCard(
             cornerRadius: PlumeMetrics.radiusMd,
@@ -203,49 +202,50 @@ package struct OutboxRecoveryDetailCard: View {
                 Divider()
                     .overlay(palette.borderSubtle)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            showRawError.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: showRawError ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(
-                                OutboxRecoveryL10n.string(
-                                    showRawError
-                                        ? "outbox.recovery.card.hide_raw_error"
-                                        : "outbox.recovery.card.show_raw_error",
-                                    localeCode: localeCode
+                if let technicalDetails {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                                showRawError.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: showRawError ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(
+                                    OutboxRecoveryL10n.string(
+                                        showRawError
+                                            ? "outbox.recovery.card.hide_raw_error"
+                                            : "outbox.recovery.card.show_raw_error",
+                                        localeCode: localeCode
+                                    )
                                 )
-                            )
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.medium)
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                            }
+                            .foregroundStyle(palette.inkSecondary)
                         }
-                        .foregroundStyle(palette.inkSecondary)
-                    }
-                    .buttonStyle(.plain)
+                        .buttonStyle(.plain)
 
-                    if showRawError {
-                        Text(
-                            trimmedError.isEmpty
-                                ? OutboxRecoveryL10n.string("outbox.recovery.card.no_error", localeCode: localeCode)
-                                : trimmedError
-                        )
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(trimmedError.isEmpty ? palette.inkTertiary : tintColor)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(palette.surfaceSubtle)
-                        )
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .strokeBorder(tintColor.opacity(palette.isDark ? 0.28 : 0.18), lineWidth: 1)
-                        )
+                        if showRawError {
+                            ScrollView {
+                                Text(technicalDetails)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(tintColor)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxHeight: 180)
+                            .padding(10)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.surfaceSubtle)
+                            )
+                            .overlay(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .strokeBorder(tintColor.opacity(palette.isDark ? 0.28 : 0.18), lineWidth: 1)
+                            )
+                        }
                     }
                 }
 
@@ -375,6 +375,9 @@ package struct OutboxRecoveryDetailCard: View {
             ) {}
         } message: {
             Text(OutboxRecoveryL10n.string("outbox.recovery.discard_confirm.message", localeCode: localeCode))
+        }
+        .onChange(of: item.id) { _, _ in
+            showRawError = false
         }
     }
 }

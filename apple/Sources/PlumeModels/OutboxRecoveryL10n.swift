@@ -4,15 +4,13 @@ import Foundation
 /// the Outbox Failed-Delivery Diagnostics & Recovery Console.
 public enum OutboxRecoveryL10n: Sendable {
     public static let enTable: [String: String] = [
-        "outbox.recovery.banner.title_one": "1 send failed — needs attention",
-        "outbox.recovery.banner.title_many": "%lld sends failed — need attention",
+        "outbox.recovery.banner.title": "%lld failed",
         "outbox.recovery.banner.retry_all": "Retry All",
         "outbox.recovery.banner.retrying": "Retrying…",
         "outbox.recovery.card.title": "Delivery Failed",
         "outbox.recovery.card.attempts": "Attempts: %lld",
         "outbox.recovery.card.show_raw_error": "Show technical error",
         "outbox.recovery.card.hide_raw_error": "Hide technical error",
-        "outbox.recovery.card.no_error": "No diagnostic details reported by the mail server.",
         "outbox.recovery.action.retry": "Retry Send",
         "outbox.recovery.action.restore_draft": "Restore to Draft",
         "outbox.recovery.action.discard": "Discard",
@@ -42,15 +40,13 @@ public enum OutboxRecoveryL10n: Sendable {
     ]
 
     public static let zhHansTable: [String: String] = [
-        "outbox.recovery.banner.title_one": "1 封邮件发送失败，需要处理",
-        "outbox.recovery.banner.title_many": "%lld 封邮件发送失败，需要处理",
+        "outbox.recovery.banner.title": "%lld 封失败",
         "outbox.recovery.banner.retry_all": "全部重试",
         "outbox.recovery.banner.retrying": "重试中…",
         "outbox.recovery.card.title": "发送失败诊断",
         "outbox.recovery.card.attempts": "已尝试 %lld 次",
         "outbox.recovery.card.show_raw_error": "展开原始错误",
         "outbox.recovery.card.hide_raw_error": "收起原始错误",
-        "outbox.recovery.card.no_error": "邮件服务器未返回详细错误信息。",
         "outbox.recovery.action.retry": "重试发送",
         "outbox.recovery.action.restore_draft": "恢复为草稿",
         "outbox.recovery.action.discard": "丢弃",
@@ -90,5 +86,16 @@ public enum OutboxRecoveryL10n: Sendable {
     public static func format(_ key: String, localeCode: String, _ arguments: CVarArg...) -> String {
         let template = string(key, localeCode: localeCode)
         return String(format: template, locale: Locale(identifier: localeCode), arguments: arguments)
+    }
+
+    public static func failureSummary(count: Int, localeCode: String) -> String {
+        format("outbox.recovery.banner.title", localeCode: localeCode, Int64(count))
+    }
+
+    public static func technicalDetails(from rawError: String?) -> String? {
+        guard let details = rawError?.trimmingCharacters(in: .whitespacesAndNewlines), !details.isEmpty else {
+            return nil
+        }
+        return details
     }
 }

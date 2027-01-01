@@ -255,7 +255,8 @@ extension MessageDetailView {
                                 .foregroundStyle(palette.inkSecondary)
                         }
 
-                        if let err = item.lastError, !err.isEmpty {
+                        if item.status != .failed,
+                           let err = OutboxRecoveryL10n.technicalDetails(from: item.lastError) {
                             Rectangle()
                                 .fill(palette.borderSubtle)
                                 .frame(height: 1)

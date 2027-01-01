@@ -287,7 +287,12 @@ package struct DailyBriefingActionRowView: View {
         self.onOpenEmail = onOpenEmail
     }
     package var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let presentation = BriefingRowPresentation(
+            item: item,
+            noSubjectLabel: noSubjectLabel,
+            locale: effectiveLocale
+        )
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
                 Text(item.senderName)
                     .plumeFont(PlumeTypography.caption)
@@ -295,15 +300,7 @@ package struct DailyBriefingActionRowView: View {
                     .foregroundStyle(isHandled ? palette.inkSecondary : palette.inkPrimary)
                     .lineLimit(1)
 
-                Text("·")
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
-
-                Text(item.subject.isEmpty ? noSubjectLabel : item.subject)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
+                Spacer(minLength: 0)
 
                 if item.urgency == .high {
                     Text(urgentLabel)
@@ -322,19 +319,24 @@ package struct DailyBriefingActionRowView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
 
-                Spacer(minLength: PlumeMetrics.space2)
-
-                if item.dateTs > 0 {
-                    Text(
-                        item.date.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: effectiveLocale)
-                        )
-                    )
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .fixedSize(horizontal: true, vertical: false)
+                if let date = presentation.date {
+                    Text(verbatim: date.compact)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(Text(verbatim: date.full))
+                        .accessibilityLabel(Text(verbatim: date.full))
                 }
             }
+
+            Text(verbatim: presentation.subject)
+                .plumeFont(PlumeTypography.callout)
+                .fontWeight(.semibold)
+                .foregroundStyle(isHandled ? palette.inkSecondary : palette.inkPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(Text(verbatim: presentation.subject))
+                .accessibilityLabel(Text(verbatim: presentation.subject))
 
             Text(item.summary)
                 .plumeFont(PlumeTypography.callout)

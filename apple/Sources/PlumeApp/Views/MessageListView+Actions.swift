@@ -182,7 +182,8 @@ extension MessageListView {
             }
         )
         .background {
-            if isSelected, !bulkMode, isNeedsReplyView || usesUrgencyFlatList {
+            if isSelected, !bulkMode,
+               isNeedsReplyView || usesUrgencyFlatList || ReplyQueueReveal.Scope.ordinaryMailbox(store.selection) != nil {
                 // macOS List 行有独立的宿主视图，只与外层列表共享窗口坐标。
                 Color.clear
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {

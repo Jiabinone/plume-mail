@@ -4,6 +4,22 @@ import PlumeTriageKit
 
 struct ReplyQueueReveal {
     private var measuredRow: (id: String, frame: CGRect)?
+    private var pendingCorrection: String?
+
+    mutating func userDidScroll() {
+        pendingCorrection = nil
+    }
+
+    /// 首次 scrollTo 可能早于 AppKit 安装分组行。只核对一次，不能在用户滚开后继续追踪。
+    mutating func correction(in viewport: CGRect, selectedId: String) -> String? {
+        guard pendingCorrection == selectedId else { return nil }
+        pendingCorrection = nil
+        guard viewport.height > 0 else { return nil }
+        guard let row = measuredRow, row.id == selectedId else { return selectedId }
+        guard row.frame.height <= viewport.height else { return nil }
+        return row.frame.minY < viewport.minY - 1 || row.frame.maxY > viewport.maxY + 1
+            ? selectedId : nil
+    }
 
     mutating func measure(_ id: String, frame: CGRect?) {
         if let frame {
@@ -48,7 +64,8 @@ struct ReplyQueueReveal {
             selectedMessageId: String?,
             selectedMessageIds: Set<String>,
             displayedIds: some Sequence<String>,
-            isLoading: Bool
+            isLoading: Bool,
+            isRouting: Bool = false
         ) {
             self.scope = scope
             if let selectedMessageId, selectedMessageIds == [selectedMessageId] {
@@ -58,7 +75,7 @@ struct ReplyQueueReveal {
                 selectedId = nil
                 containsSelection = false
             }
-            self.isLoading = isLoading
+            self.isLoading = isLoading || isRouting
         }
     }
 
@@ -69,14 +86,17 @@ struct ReplyQueueReveal {
         if revealedScope != snapshot.scope {
             revealedScope = snapshot.scope
             revealedId = nil
+            pendingCorrection = nil
         }
         guard snapshot.scope != nil, !snapshot.isLoading else { return nil }
         guard let id = snapshot.selectedId else {
             revealedId = nil
+            pendingCorrection = nil
             return nil
         }
         guard snapshot.containsSelection, revealedId != id else { return nil }
         revealedId = id
+        if case .mailbox = snapshot.scope { pendingCorrection = id }
         return id
     }
 }

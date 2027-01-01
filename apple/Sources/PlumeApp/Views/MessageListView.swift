@@ -40,6 +40,7 @@ struct MessageListView: View {
     @State var needsReplyFilter: NeedsReplySlaBucket = .all
     @State var needsReplySort: NeedsReplySlaSort = .longestWaiting
     @State var replyQueueReveal = ReplyQueueReveal()
+    @State private var revealViewport = CGRect.zero
     @State var draftsFilter: DraftsTriageFilter = .all
     @State var draftsSort: DraftsTriageSort = .newestEdited
     @State var isCleaningStaleDrafts: Bool = false
@@ -446,19 +447,28 @@ struct MessageListView: View {
             selectedMessageId: scope == nil ? nil : store.selectedMessageId,
             selectedMessageIds: scope == nil ? [] : store.selectedMessageIds,
             displayedIds: displayedIds,
-            isLoading: scope != nil && store.isLoadingMessages
+            isLoading: scope != nil && store.isLoadingMessages,
+            isRouting: queueScope == nil && !store.hasCompletedLaunchRouting
+                && (store.launchSelectMessageId != nil || store.launchSelectSubjectContains != nil)
         )
 
         return ScrollViewReader { proxy in
             messageList(rows, sections: sections)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
-                    guard queueScope != nil, let id = replyQueueReveal.resizeTarget(
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
+                    let old = revealViewport
+                    revealViewport = new
+                    guard scope != nil, let id = replyQueueReveal.resizeTarget(
                         selectedId: snapshot.selectedId, from: old, to: new
                     ) else { return }
                     Task { @MainActor in
                         await Task.yield()
                         guard store.selectedMessageIds == [id] else { return }
                         proxy.scrollTo(id, anchor: new.maxY < old.maxY ? .bottom : .top)
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting || phase == .decelerating {
+                        replyQueueReveal.userDidScroll()
                     }
                 }
                 .task(id: snapshot) {
@@ -472,6 +482,13 @@ struct MessageListView: View {
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     withTransaction(transaction) { proxy.scrollTo(id) }
+                    guard case .mailbox = scope else { return }
+                    // 给分组列表一次完成布局的机会。任务随选择和加载状态变化自动取消。
+                    try? await Task.sleep(for: .milliseconds(120))
+                    guard !Task.isCancelled, store.selection == mailbox,
+                          store.selectedMessageId == id, store.selectedMessageIds == [id],
+                          let correction = replyQueueReveal.correction(in: revealViewport, selectedId: id) else { return }
+                    withTransaction(transaction) { proxy.scrollTo(correction) }
                 }
         }
     }

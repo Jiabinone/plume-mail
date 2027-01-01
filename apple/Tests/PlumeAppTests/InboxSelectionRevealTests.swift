@@ -1,8 +1,55 @@
+import Foundation
 import PlumeAppCore
 import Testing
 @testable import PlumeApp
 
 struct InboxSelectionRevealTests {
+    private let viewport = CGRect(x: 225, y: 210, width: 300, height: 465)
+
+    @Test func routeIsNotConsumedBeforeTheFirstListIsReady() {
+        var reveal = ReplyQueueReveal()
+        let loading = ReplyQueueReveal.Snapshot(
+            scope: .mailbox(.smart(.unifiedInbox)),
+            selectedMessageId: "deep", selectedMessageIds: ["deep"],
+            displayedIds: ["new", "deep"], isLoading: false, isRouting: true
+        )
+        #expect(reveal.target(for: loading) == nil)
+        let ready = snapshot(rows: ["new", "deep"], chosen: "deep")
+        #expect(reveal.target(for: ready) == "deep")
+        reveal.measure("deep", frame: CGRect(x: 239, y: 991, width: 271, height: 92.5))
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == "deep")
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == nil)
+        #expect(reveal.target(for: ready) == nil)
+    }
+
+    @Test func aVisibleSelectionOrUserScrollCancelsTheCorrection() {
+        let ready = snapshot(rows: ["new", "deep"], chosen: "deep")
+        var reveal = ReplyQueueReveal()
+        #expect(reveal.target(for: ready) == "deep")
+        reveal.measure("deep", frame: CGRect(x: 239, y: 582.5, width: 271, height: 92.5))
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == nil)
+        reveal.measure("deep", frame: nil)
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == nil)
+        #expect(reveal.target(for: snapshot(rows: ["new"], chosen: "new")) == "new")
+        reveal.userDidScroll()
+        #expect(reveal.correction(in: viewport, selectedId: "new") == nil)
+    }
+
+    @Test func onlyTheLatestOrdinaryMailboxTargetCanBeCorrected() {
+        var reveal = ReplyQueueReveal()
+        #expect(reveal.target(for: snapshot(rows: ["new", "deep"], chosen: "deep")) == "deep")
+        #expect(reveal.target(for: snapshot(rows: ["new"], chosen: "new")) == "new")
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == nil)
+        #expect(reveal.correction(in: viewport, selectedId: "new") == "new")
+        let queue = ReplyQueueReveal.Snapshot(
+            scope: .needsReply(.all, .longestWaiting),
+            selectedMessageId: "deep", selectedMessageIds: ["deep"],
+            displayedIds: ["deep"], isLoading: false
+        )
+        #expect(reveal.target(for: queue) == "deep")
+        #expect(reveal.correction(in: viewport, selectedId: "deep") == nil)
+    }
+
     @Test func revealsASingleSelectionAfterTheInboxFinishesLoading() {
         var reveal = ReplyQueueReveal()
         let rows = (30...109).map { "gmail:INBOX:\($0)" }

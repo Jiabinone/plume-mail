@@ -39,8 +39,15 @@ struct AttachmentsHubDetailView: View {
                     title: store.l("attachments.empty_detail.title"),
                     subtitle: store.l("attachments.empty_detail.subtitle")
                 )
-            case .loading, .emptyCatalog, .noMatches:
-                // 加载和空结果已由列表显示，详情栏无需重复提示。
+            case .noMatches:
+                if let context = AttachmentFilterContext(presentation: presentation, store: store) {
+                    AttachmentFilterContextView(context: context, localeCode: store.effectiveLocaleCode) {
+                        store.removeAttachmentFilter($0)
+                    }
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
+            case .loading, .emptyCatalog:
                 Color.clear.accessibilityHidden(true)
             }
         }

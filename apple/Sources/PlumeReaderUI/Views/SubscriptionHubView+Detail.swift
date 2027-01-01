@@ -60,7 +60,19 @@ package struct SubscriptionHubDetailView: View {
 
                         if let sender = selectedSender {
                             senderStudioCard(sender)
-                            latestEmailCard(sender)
+                            let availability = SubscriptionSenderActionAvailability(
+                                sender: sender,
+                                busySender: store.isUnsubscribingSender,
+                                creatingRuleFor: creatingRuleForAddr
+                            )
+                            SubscriptionLatestEmailCard(
+                                sender: sender,
+                                messageID: availability.latestMessageID,
+                                localeCode: store.effectiveLocaleCode
+                            ) { messageID in
+                                Task { await store.openMessageById(messageID) }
+                            }
+                            managementCard(sender, availability: availability)
                         }
                     }
                     .padding(PlumeMetrics.space5)
@@ -241,8 +253,6 @@ package struct SubscriptionHubDetailView: View {
     }
 
     private func senderStudioCard(_ sender: SubscriptionSenderSummary) -> some View {
-        let isAnyBusy = store.isUnsubscribingSender != nil
-        let isThisSenderBusy = store.isUnsubscribingSender?.lowercased() == sender.senderAddr.lowercased()
         let monogram = sender.displayName.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "@"
         let avatarTint = store.accounts.first(where: { $0.id == sender.accountId })?.color.swiftUIColor ?? palette.accentPrimary
 
@@ -298,7 +308,6 @@ package struct SubscriptionHubDetailView: View {
                     Spacer(minLength: PlumeMetrics.space2)
                 }
 
-                // 3 Concise Stat Pills
                 HStack(spacing: PlumeMetrics.space3) {
                     statPill(
                         label: store.l("subscriptions.stat.total"),
@@ -316,272 +325,40 @@ package struct SubscriptionHubDetailView: View {
                         tint: sender.isInactive && !sender.isUnsubscribed ? palette.accentWarning : palette.accentSuccess
                     )
                 }
-
-                Rectangle()
-                    .fill(palette.borderSubtle)
-                    .frame(height: 1)
-
-                // Action Row — wraps cleanly on narrower detail widths
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: PlumeMetrics.space2 + 2) {
-                        senderPrimaryActions(sender, isThisSenderBusy: isThisSenderBusy, isAnyBusy: isAnyBusy)
-                        archiveHistoryButton(sender, isAnyBusy: isAnyBusy)
-                        autoArchiveRuleButton(sender, isAnyBusy: isAnyBusy)
-                        Spacer(minLength: 0)
-                    }
-                    VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                        HStack(spacing: PlumeMetrics.space2 + 2) {
-                            senderPrimaryActions(sender, isThisSenderBusy: isThisSenderBusy, isAnyBusy: isAnyBusy)
-                            Spacer(minLength: 0)
-                        }
-                        HStack(spacing: PlumeMetrics.space2 + 2) {
-                            archiveHistoryButton(sender, isAnyBusy: isAnyBusy)
-                            autoArchiveRuleButton(sender, isAnyBusy: isAnyBusy)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
             }
         }
     }
 
-    @ViewBuilder
-    private func senderPrimaryActions(
+    private func managementCard(
         _ sender: SubscriptionSenderSummary,
-        isThisSenderBusy: Bool,
-        isAnyBusy: Bool
+        availability: SubscriptionSenderActionAvailability
     ) -> some View {
-        if sender.isUnsubscribed {
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(store.l("subscriptions.badge.unsubscribed"))
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(.semibold)
-            }
-            .foregroundStyle(palette.accentSuccess)
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 7)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                    .fill(palette.accentSuccessSoft)
-            )
-            .fixedSize(horizontal: true, vertical: false)
-        } else {
-            Button {
+        SubscriptionSenderActions(
+            sender: sender,
+            availability: availability,
+            hasRule: store.hasAutoArchiveRuleForSubscriptionSender(sender),
+            localeCode: store.effectiveLocaleCode,
+            unsubscribe: { archiveExisting in
                 Task {
                     await store.unsubscribeSender(
                         senderAddr: sender.senderAddr,
                         messageId: sender.latestMessageId,
-                        archiveExisting: false
+                        archiveExisting: archiveExisting
                     )
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    if isThisSenderBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.75)
-                            .frame(width: 12, height: 12)
-                        Text(store.l("subscriptions.action.unsubscribing"))
-                    } else {
-                        Image(systemName: sender.unsubscribeOneClick ? "bolt.fill" : "hand.raised.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(sender.unsubscribeOneClick
-                            ? store.l("subscriptions.action.one_click_unsubscribe")
-                            : store.l("subscriptions.action.unsubscribe"))
-                    }
-                }
-                .plumeFont(PlumeTypography.callout)
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.inkOnAccent)
-                .padding(.horizontal, PlumeMetrics.space3 + 2)
-                .padding(.vertical, 7)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .fill(palette.accentPrimary)
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(isAnyBusy)
-
-            Button {
+            },
+            archive: {
+                Task { await store.archiveSubscriptionSender(senderAddr: sender.senderAddr) }
+            },
+            autoArchive: {
+                guard creatingRuleForAddr == nil else { return }
+                creatingRuleForAddr = sender.senderAddr
                 Task {
-                    await store.unsubscribeSender(
-                        senderAddr: sender.senderAddr,
-                        messageId: sender.latestMessageId,
-                        archiveExisting: true
-                    )
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "archivebox")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(store.l("subscriptions.action.unsubscribe_and_archive"))
-                }
-                .plumeFont(PlumeTypography.callout)
-                .fontWeight(.medium)
-                .foregroundStyle(palette.inkPrimary)
-                .padding(.horizontal, PlumeMetrics.space3)
-                .padding(.vertical, 7)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .fill(palette.surfaceSubtle)
-                )
-                .overlay(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(isAnyBusy)
-        }
-    }
-
-    private func archiveHistoryButton(_ sender: SubscriptionSenderSummary, isAnyBusy: Bool) -> some View {
-        Button {
-            Task {
-                await store.archiveSubscriptionSender(senderAddr: sender.senderAddr)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "tray.and.arrow.down")
-                    .font(.system(size: 11.5, weight: .medium))
-                Text(store.l("subscriptions.action.archive_history"))
-            }
-            .plumeFont(PlumeTypography.callout)
-            .fontWeight(.medium)
-            .foregroundStyle(palette.inkSecondary)
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 7)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                    .fill(Color.clear)
-            )
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                    .strokeBorder(palette.borderSubtle, lineWidth: 1)
-            )
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .fixedSize(horizontal: true, vertical: false)
-        .disabled(isAnyBusy)
-    }
-
-    @ViewBuilder
-    private func autoArchiveRuleButton(_ sender: SubscriptionSenderSummary, isAnyBusy: Bool) -> some View {
-        let locale = store.effectiveLocaleCode
-        let hasRule = store.hasAutoArchiveRuleForSubscriptionSender(sender)
-        let isCreating = creatingRuleForAddr?.lowercased() == sender.senderAddr.lowercased()
-
-        Button {
-            guard creatingRuleForAddr == nil else { return }
-            creatingRuleForAddr = sender.senderAddr
-            Task {
-                defer { creatingRuleForAddr = nil }
-                await store.createAutoArchiveRuleForSubscriptionSender(sender)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                if isCreating {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.75)
-                        .frame(width: 12, height: 12)
-                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.creating", localeCode: locale))
-                } else if hasRule {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.exists_badge", localeCode: locale))
-                } else {
-                    Image(systemName: "tray.full")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(SubscriptionBulkCleanupL10n.string("subs_bulk.rule.button", localeCode: locale))
+                    defer { creatingRuleForAddr = nil }
+                    await store.createAutoArchiveRuleForSubscriptionSender(sender)
                 }
             }
-            .plumeFont(PlumeTypography.callout)
-            .fontWeight(.medium)
-            .foregroundStyle(hasRule ? palette.accentSuccess : palette.inkSecondary)
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 7)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                    .fill(hasRule ? palette.accentSuccessSoft : Color.clear)
-            )
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                    .strokeBorder(
-                        hasRule ? palette.accentSuccess.opacity(palette.isDark ? 0.35 : 0.22) : palette.borderSubtle,
-                        lineWidth: 1
-                    )
-            )
-        }
-        .buttonStyle(PlumePressButtonStyle())
-        .fixedSize(horizontal: true, vertical: false)
-        .disabled(isAnyBusy || isCreating)
-    }
-
-    private func latestEmailCard(_ sender: SubscriptionSenderSummary) -> some View {
-        PlumeGlassCard(
-            cornerRadius: PlumeMetrics.radiusMd,
-            padding: EdgeInsets(
-                top: PlumeMetrics.space4,
-                leading: PlumeMetrics.space4,
-                bottom: PlumeMetrics.space4,
-                trailing: PlumeMetrics.space4
-            ),
-            elevation: .card
-        ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
-                HStack(spacing: PlumeMetrics.space2) {
-                    Text(store.l("subscriptions.latest_email.section"))
-                        .plumeFont(PlumeTypography.sectionHeader)
-                        .foregroundStyle(palette.inkTertiary)
-
-                    Spacer()
-
-                    Text(
-                        sender.latestDate.formatted(
-                            Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                        )
-                    )
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                }
-
-                HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                    Text(sender.latestSubject.isEmpty ? store.l("common.no_subject") : sender.latestSubject)
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button {
-                        Task { await store.openMessageById(sender.latestMessageId) }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(store.l("subscriptions.latest_email.open"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.semibold)
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .foregroundStyle(palette.accentPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                                .fill(palette.accentPrimarySoft)
-                        )
-                    }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-        }
+        )
     }
 
     private func statPill(label: String, value: String, tint: Color) -> some View {

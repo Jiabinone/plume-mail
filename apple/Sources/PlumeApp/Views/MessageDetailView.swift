@@ -30,6 +30,7 @@ struct MessageDetailView: View {
     @State var copiedOtpResetTask: Task<Void, Never>? = nil
     @State var showAllRecipients: Bool = false
     @State var expandedTopCapsule: TopBarCapsule? = nil
+    @State private var moreReaderActionsExpanded: Bool = false
     @State var preferredReaderResult: ReaderResultPresentation.Section = .summary
     @State var showDraftReplyPopover: Bool = false
     @State var draftReplyInstruction: String = ""
@@ -168,6 +169,7 @@ struct MessageDetailView: View {
     }
 
     private func handleSelectedDetailChanged() {
+        moreReaderActionsExpanded = false
         showAllRecipients = false
         expandedTopCapsule = nil
         preferredReaderResult = .summary
@@ -378,7 +380,12 @@ struct MessageDetailView: View {
                 showingHtmlBody: showingHtmlBody,
                 effectiveForceLightPaper: effectiveForceLightPaper,
                 autoRecommendedLightPaper: autoRecommendedLightPaper,
-                hasHiddenStructuredCards: !extractedEntities.isEmpty && !structuredCardsEnabled
+                hasHiddenStructuredCards: !extractedEntities.isEmpty && !structuredCardsEnabled,
+                moreActionsExpanded: Binding(
+                    // 快捷键和提醒横幅也能打开弹窗，紧凑栏要同时显示对应的锚点。
+                    get: { moreReaderActionsExpanded || showSnoozePopover || showFollowUpPopover },
+                    set: { moreReaderActionsExpanded = $0 }
+                )
             )
 
             // 风险警告独立于可滚动的信头，展开任务或会话时仍能看到。

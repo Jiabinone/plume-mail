@@ -22,9 +22,7 @@ struct SnoozedQueueBarView: View {
     @State private var hoveredFilter: SnoozedQueueFilter? = nil
 
     private var visibleFilters: [SnoozedQueueFilter] {
-        SnoozedQueueFilter.allCases.filter { item in
-            item == .all || item == filter || counts.count(for: item) > 0
-        }
+        SnoozedQueueFilter.allCases
     }
 
     var body: some View {
@@ -66,24 +64,15 @@ struct SnoozedQueueBarView: View {
                 )
             )
 
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
+            VStack(spacing: 3) {
+                ForEach(Array(SnoozedQueueBarPresentation.filterRows(for: visibleFilters).enumerated()), id: \.offset) { entry in
                     HStack(spacing: 3) {
-                        ForEach(visibleFilters) { item in
-                            filterPillButton(for: item, stretch: false)
-                                .id(item)
+                        ForEach(entry.element) { item in
+                            filterPillButton(for: item, stretch: true)
                         }
                     }
-                    .padding(2.5)
                 }
-                .onAppear {
-                    proxy.scrollTo(filter, anchor: .center)
-                }
-                .onChange(of: filter) { _, newFilter in
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        proxy.scrollTo(newFilter, anchor: .center)
-                    }
-                }
+                .padding(2.5)
             }
             .background(Capsule().fill(palette.surfaceSubtle))
             .overlay(
@@ -92,7 +81,7 @@ struct SnoozedQueueBarView: View {
                     lineWidth: 1
                 )
             )
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .animation(
             PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
@@ -201,6 +190,12 @@ struct SnoozedQueueBarView: View {
                     countdownText: countdownText,
                     compactReschedule: true
                 )
+                selectedActionRows(
+                    msg: msg,
+                    bucketColor: bucketColor,
+                    bucketSoft: bucketSoft,
+                    countdownText: countdownText
+                )
             }
         } else {
             HStack(spacing: 6) {
@@ -217,6 +212,27 @@ struct SnoozedQueueBarView: View {
         }
     }
 
+    private func selectedActionRows(
+        msg: MessageSummary,
+        bucketColor: Color,
+        bucketSoft: Color,
+        countdownText: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                countdownBadge(text: countdownText, color: bucketColor, soft: bucketSoft)
+                Spacer(minLength: 4)
+                sortToggleButton(compact: true)
+            }
+            HStack(spacing: 4) {
+                wakeNowButton(msg)
+                pushButton(msg, days: 1)
+                pushButton(msg, days: 7)
+                rescheduleButton(for: msg, compact: true)
+            }
+        }
+    }
+
     private func selectedActionRow(
         msg: MessageSummary,
         bucketColor: Color,
@@ -225,57 +241,54 @@ struct SnoozedQueueBarView: View {
         compactReschedule: Bool
     ) -> some View {
         HStack(spacing: 4) {
-            HStack(spacing: 3.5) {
-                Circle()
-                    .fill(bucketColor)
-                    .frame(width: 5.5, height: 5.5)
-                Text(countdownText)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .foregroundStyle(bucketColor)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 3.5)
-            .background(Capsule().fill(bucketSoft))
-            .fixedSize(horizontal: true, vertical: false)
+            countdownBadge(text: countdownText, color: bucketColor, soft: bucketSoft)
 
             Spacer(minLength: 2)
 
-            compactActionPill(
-                title: SnoozedQueueL10n.string("snoozed.queue.action.wake_now", localeCode: localeCode),
-                help: SnoozedQueueL10n.string("snoozed.queue.action.wake_now_help", localeCode: localeCode),
-                foreground: palette.accentPrimary,
-                background: palette.accentPrimarySoft,
-                border: palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24)
-            ) {
-                onWakeNow(msg)
-            }
-
-            compactActionPill(
-                title: SnoozedQueueL10n.string("snoozed.queue.action.push_1d", localeCode: localeCode),
-                help: SnoozedQueueL10n.string("snoozed.queue.action.push_1d_full", localeCode: localeCode),
-                foreground: palette.inkPrimary,
-                background: palette.surfaceSubtle,
-                border: palette.borderSubtle
-            ) {
-                onPushDays(msg, 1)
-            }
-
-            compactActionPill(
-                title: SnoozedQueueL10n.string("snoozed.queue.action.push_1w", localeCode: localeCode),
-                help: SnoozedQueueL10n.string("snoozed.queue.action.push_1w_full", localeCode: localeCode),
-                foreground: palette.inkPrimary,
-                background: palette.surfaceSubtle,
-                border: palette.borderSubtle
-            ) {
-                onPushDays(msg, 7)
-            }
+            wakeNowButton(msg)
+            pushButton(msg, days: 1)
+            pushButton(msg, days: 7)
 
             rescheduleButton(for: msg, compact: compactReschedule)
 
             sortToggleButton(compact: true)
         }
+    }
+
+    private func countdownBadge(text: String, color: Color, soft: Color) -> some View {
+        HStack(spacing: 3.5) {
+            Circle().fill(color).frame(width: 5.5, height: 5.5)
+            Text(text)
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(soft))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func wakeNowButton(_ msg: MessageSummary) -> some View {
+        compactActionPill(
+            title: SnoozedQueueL10n.string("snoozed.queue.action.wake_now", localeCode: localeCode),
+            help: SnoozedQueueL10n.string("snoozed.queue.action.wake_now_help", localeCode: localeCode),
+            foreground: palette.accentPrimary,
+            background: palette.accentPrimarySoft,
+            border: palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24)
+        ) { onWakeNow(msg) }
+    }
+
+    private func pushButton(_ msg: MessageSummary, days: Int) -> some View {
+        let isDay = days == 1
+        return compactActionPill(
+            title: SnoozedQueueL10n.string(isDay ? "snoozed.queue.action.push_1d" : "snoozed.queue.action.push_1w", localeCode: localeCode),
+            help: SnoozedQueueL10n.string(isDay ? "snoozed.queue.action.push_1d_full" : "snoozed.queue.action.push_1w_full", localeCode: localeCode),
+            foreground: palette.inkPrimary,
+            background: palette.surfaceSubtle,
+            border: palette.borderSubtle
+        ) { onPushDays(msg, days) }
     }
 
     private func rescheduleButton(for msg: MessageSummary, compact: Bool) -> some View {

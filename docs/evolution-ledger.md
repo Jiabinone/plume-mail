@@ -568,6 +568,19 @@
       "ui_qa_views": [
         "--open-shortcuts"
       ]
+    },
+    {
+      "id": "general-settings-navigation-01",
+      "slug": "general-settings-navigation",
+      "title": "通用设置直接定位常用分区",
+      "commit_sha": "9da2e1c1ba01193f3196a2ace446975512c3748d",
+      "gate": "swift-targeted(1)",
+      "duration": "828.0s",
+      "touches_ui": true,
+      "summary": "通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
     }
   ],
   "blacklist": [],
@@ -688,9 +701,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "general-settings-navigation-01",
+      "slug": "general-settings-navigation",
+      "title": "通用设置直接定位常用分区",
+      "commit_sha": "9da2e1c1ba01193f3196a2ace446975512c3748d",
+      "gate": "swift-targeted(1)",
+      "duration": "828.0s",
+      "touches_ui": true,
+      "summary": "通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "general-settings-navigation-01",
+      "slug": "general-settings-navigation",
+      "title": "通用设置直接定位常用分区",
+      "commit_sha": "9da2e1c1ba01193f3196a2ace446975512c3748d",
+      "gate": "swift-targeted(1)",
+      "duration": "828.0s",
+      "touches_ui": true,
+      "summary": "通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -699,7 +740,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`14`
-- **已交付项数**：`42`
+- **已交付项数**：`43`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -749,6 +790,7 @@ LEDGER_STATE_END -->
 | 40 | `draft-reader-recipients-01` | 草稿阅读区明确收件人和缺失信息 | `7878f92f` | swift-targeted(1) | 1057.5s | 草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。 |
 | 41 | `otp-filter-context-01` | 验证码筛选后只显示当前范围内的邮件 | `afa0eb48` | swift-targeted(1) | 1046.6s | 切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。 |
 | 42 | `shortcut-chord-guide-01` | 快捷键面板可查双键跳转的第二个键 | `46e2b133` | swift-targeted(1) | 450.8s | 面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。 |
+| 43 | `general-settings-navigation-01` | 通用设置直接定位常用分区 | `9da2e1c1` | swift-targeted(1) | 828.0s | 通用设置底部新增跳转菜单，包含 12 个分区和回到顶部；窄窗复用紧凑保存提示，操作语义保留完整文案。340 和 559 点宽度测量与分区映射等 8 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

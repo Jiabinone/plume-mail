@@ -1,5 +1,57 @@
 # Plume Mail 自动进化账本 (Evolution Ledger)
 
+## 持续进化与清零成果总览
+
+- **进化分支**：`auto-evolve/20270102`
+- **停止原因**：已完成目标 2 轮进化（共交付 6 项）
+- **累计交付**：**6 项**端到端功能，已剥离/黑名单 **0 项**
+- **最终 Release 门禁**：✅ 全部通过（cargo fmt + test-all.sh + clippy + build-macos-app.sh --install (Release) 全部通过）
+
+### 1. 全部已交付功能与 Commit 列表
+| # | Ticket ID | 功能标题 | Commit | 核心摘要 |
+| --- | --- | --- | --- | --- |
+| 1 | `triage-sprint-layout-and-keycap-hardening-01` | 修复「收件箱清零冲刺」底栏按钮挤压与共享键帽折行，优化正文滚动裁切观感 | `37ac0b66` | Hardened PlumeKeycapBadge against vertical wrapping, split TriageSprintSheetView (down to 574 lines) into TriageSprintActionBarModel + TriageSprintActionBarView (two-tier footer wi |
+| 2 | `tracker-radar-hierarchy-and-row-fit-01` | 重构「追踪器监控雷达」分类图例与域名/厂商两层卡片布局，消除徽章与策略按钮碰撞 | `1ff01648` | 完成单票 tracker-radar-hierarchy-and-row-fit-01：新增纯呈现模型 TrackerRadarRowPresentation（精确/继承策略紧凑胶囊与完整父域 tooltip、排序后分类图例项及策略按钮状态），对称补齐 TrackerRadarL10n EN/ZH-Hans 键，拆分出 TrackerRadarControl |
+| 3 | `meetings-agenda-responsive-controls-and-cards-01` | 重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断 | `06c2558f` | Completed ticket meetings-agenda-responsive-controls-and-cards-01 on isolated branch (commit bc634ecbc647982a54ec6ffd944581510333fd98, bundle exported and verified): added pure Mee |
+| 4 | `trackers-hub-controls-and-card-layout-01` | Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout | `d1b167cf` | Implemented Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout (`trackers-hub-controls-and-card-layout-01`): added pure `Sendable` presentation models (`TrackersHubC |
+| 5 | `schedule-hub-responsive-toolbar-and-cards-01` | Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards | `9f1defd8` | Completed ticket schedule-hub-responsive-toolbar-and-cards-01: extracted UnifiedSchedulePresentationModel (with unit tests), slimmed UnifiedScheduleCalendarSheetView from 796 to 38 |
+| 6 | `recurring-studio-responsive-editor-and-footer-01` | Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer | `54407a1f` | Completed ticket recurring-studio-responsive-editor-and-footer-01: extracted pure presentation helpers (RecurringEmailsPresentationModel, RecurringScheduleStatusKind, RecurringSide |
+
+### 2. 收官集中清零与全量 Release 门禁 / 视觉 QA 实测结果
+- 收官第 1 轮修复并验证通过（检出 3 项）
+- 收官第 2 轮全仓审计零问题清零通过
+- 文档与截图同步完成: 已同步更新 README.md 与 README_zh.md（双语均保持 370 行结构对齐）：1) 补充「极速收件箱清零冲刺模式（Inbox Zero Speed-Triage Deck）」760×580 响应式双层底栏、防折行键帽与渐隐
+- 最终 Release 门禁 (PASS): cargo fmt + test-all.sh + clippy + build-macos-app.sh --install (Release) 全部通过
+
+### 3. 因熔断已剥离未合入的单票记录
+无。
+
+### 分支提交历史 (`main..HEAD`)
+```text
+d613ee0 docs(readme): 同步更新中英文 README 新特性与截图
+0d723d3 fix(closing): 收官终审第 1 轮全仓清零修复与回归测试
+6410f8b docs(ledger): 更新第 2 轮进化汇报
+daa1b81 docs(ledger): 记录批量 UI 快检 #2 结果
+a49ce7d docs(ledger): 记录交付 recurring-studio-responsive-editor-and-footer-01
+54407a1 feat(recurring-studio-responsive-editor-and-footer): Recurring Emails Studio Responsive Editor Cards, Stop Conditions & Action Footer
+09d62b1 docs(ledger): 记录交付 schedule-hub-responsive-toolbar-and-cards-01
+9f1defd feat(schedule-hub-responsive-toolbar-and-cards): Unified Schedule Calendar Hub Responsive Toolbar & Compact Month-Pane Cards
+6c1b8ad docs(ledger): 记录交付 trackers-hub-controls-and-card-layout-01
+d1b167c feat(trackers-hub-controls-and-card-layout): Trackers Hub Responsive Controls Bar & Non-Truncating Card Layout
+c65ec57 docs(ledger): 更新第 1 轮进化汇报
+fc2a65b docs(ledger): 记录批量 UI 快检 #1 结果
+dcc421c fix(ui): 批量视觉快检 #1 顺手修复
+6282ff3 docs(ledger): 记录交付 meetings-agenda-responsive-controls-and-cards-01
+06c2558 feat(meetings-agenda-responsive-controls-and-cards): 重构「会议与邀请议程中心」筛选栏与卡片响应式布局，消除双语挤压与按钮截断
+366d185 docs(ledger): 记录交付 tracker-radar-hierarchy-and-row-fit-01
+1ff0164 feat(tracker-radar-hierarchy-and-row-fit): 重构「追踪器监控雷达」分类图例与域名/厂商两层卡片布局，消除徽章与策略按钮碰撞
+9bdbfaf docs(ledger): 记录交付 triage-sprint-layout-and-keycap-hardening-01
+37ac0b6 feat(triage-sprint-layout-and-keycap-hardening): 修复「收件箱清零冲刺」底栏按钮挤压与共享键帽折行，优化正文滚动裁切观感
+e3b3e2f docs(sdd): 后台预规划 trackers-hub-controls-and-card-layout-01, schedule-hub-responsive-toolbar-and-cards-01, recurring-studio-responsive-editor-and-footer-01
+01c66a7 docs(sdd): 后台预规划 triage-sprint-layout-and-keycap-hardening-01, meetings-agenda-responsive-controls-and-cards-01, tracker-radar-hierarchy-and-row-fit-01
+d13165a chore(evolve): 初始化 20270102 进化账本并支持 max_rounds 轮次上限
+```
+
 <!-- LEDGER_STATE_START
 {
   "branch": "auto-evolve/20270102",

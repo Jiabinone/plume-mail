@@ -48,6 +48,21 @@
         "--view unified_inbox",
         "--view otp"
       ]
+    },
+    {
+      "id": "inbox-filter-fit-01",
+      "slug": "inbox-filter-fit",
+      "title": "让搜索范围和批量操作在窄列中完整可用",
+      "commit_sha": "16a436a41c5eff8ae971f0789cd57c62b095cb9a",
+      "gate": "swift-targeted(1)",
+      "duration": "898.5s",
+      "touches_ui": true,
+      "summary": "搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。",
+      "ui_qa_views": [
+        "--search GitHub",
+        "--inbox-tab promotions",
+        "--view unified_inbox"
+      ]
     }
   ],
   "blacklist": [],
@@ -64,9 +79,41 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "inbox-filter-fit-01",
+      "slug": "inbox-filter-fit",
+      "title": "让搜索范围和批量操作在窄列中完整可用",
+      "commit_sha": "16a436a41c5eff8ae971f0789cd57c62b095cb9a",
+      "gate": "swift-targeted(1)",
+      "duration": "898.5s",
+      "touches_ui": true,
+      "summary": "搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。",
+      "ui_qa_views": [
+        "--search GitHub",
+        "--inbox-tab promotions",
+        "--view unified_inbox"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "inbox-filter-fit-01",
+      "slug": "inbox-filter-fit",
+      "title": "让搜索范围和批量操作在窄列中完整可用",
+      "commit_sha": "16a436a41c5eff8ae971f0789cd57c62b095cb9a",
+      "gate": "swift-targeted(1)",
+      "duration": "898.5s",
+      "touches_ui": true,
+      "summary": "搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。",
+      "ui_qa_views": [
+        "--search GitHub",
+        "--inbox-tab promotions",
+        "--view unified_inbox"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -75,7 +122,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`1`
-- **已交付项数**：`3`
+- **已交付项数**：`4`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -86,6 +133,7 @@ LEDGER_STATE_END -->
 | 1 | `inbox-row-hierarchy-01` | 压缩列表标记并突出邮件主题 | `f3ebaae6` | swift-targeted(1) | 668.8s | 用现有流式布局合并状态与标签，窄列自动换行，悬浮操作给发件人及主题留出空间。2 项标签边界测试通过。 |
 | 2 | `sidebar-account-fit-01` | 让侧栏账号名在窄栏中可辨认 | `dac49660` | swift-targeted(1) | 806.7s | 侧栏按可用宽度显示账号，优先保留当前收件箱，溢出列表可滚动并显示完整邮箱。账号排序、空列表与溢出等 4 项定向测试通过。 |
 | 3 | `reader-body-first-01` | 为正文保留首屏阅读空间 | `a14a9f67` | swift-targeted(1) | 1122.9s | 按实际可用高度限制信头与辅助卡片，首屏保留正文并固定风险提示和快捷回复。行动清单默认收起，整行可展开。阅读区、详情工具栏和视图回归共 15 项通过。 |
+| 4 | `inbox-filter-fit-01` | 让搜索范围和批量操作在窄列中完整可用 | `16a436a4` | swift-targeted(1) | 898.5s | 搜索范围与批量操作按实际宽度换行，常规计数靠右，分类栏空间不足时保留当前计数。新增窄列英文计数回归从 133 点异常高度修到单行，2 项布局测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

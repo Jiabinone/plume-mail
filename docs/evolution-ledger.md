@@ -951,6 +951,20 @@
         "--view unified_inbox",
         "--select-message gmail:INBOX:109"
       ]
+    },
+    {
+      "id": "inbox-reveal-selection-01",
+      "slug": "inbox-reveal-selection",
+      "title": "定位到收件箱深处的邮件时同步显示选中行",
+      "commit_sha": "8edb7aaff91a431f301e301fd98ee147da3921b2",
+      "gate": "swift-targeted(1)",
+      "duration": "593.3s",
+      "touches_ui": true,
+      "summary": "常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
     }
   ],
   "blacklist": [],
@@ -1143,7 +1157,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "risk-aware-reply-chips-01",
@@ -1157,6 +1171,20 @@
       "ui_qa_views": [
         "--view unified_inbox",
         "--select-message gmail:INBOX:109"
+      ]
+    },
+    {
+      "id": "inbox-reveal-selection-01",
+      "slug": "inbox-reveal-selection",
+      "title": "定位到收件箱深处的邮件时同步显示选中行",
+      "commit_sha": "8edb7aaff91a431f301e301fd98ee147da3921b2",
+      "gate": "swift-targeted(1)",
+      "duration": "593.3s",
+      "touches_ui": true,
+      "summary": "常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
       ]
     }
   ],
@@ -1174,6 +1202,20 @@
         "--view unified_inbox",
         "--select-message gmail:INBOX:109"
       ]
+    },
+    {
+      "id": "inbox-reveal-selection-01",
+      "slug": "inbox-reveal-selection",
+      "title": "定位到收件箱深处的邮件时同步显示选中行",
+      "commit_sha": "8edb7aaff91a431f301e301fd98ee147da3921b2",
+      "gate": "swift-targeted(1)",
+      "duration": "593.3s",
+      "touches_ui": true,
+      "summary": "常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
     }
   ]
 }
@@ -1184,7 +1226,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`23`
-- **已交付项数**：`70`
+- **已交付项数**：`71`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1262,6 +1304,7 @@ LEDGER_STATE_END -->
 | 68 | `attachment-filter-context-01` | 没有匹配附件时能看清搜索范围并逐项放宽 | `2815d9e2` | swift-targeted(1) | 767.1s | 无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。 |
 | 69 | `gesture-time-picker-labels-01` | 滑动动作和免打扰时间能读出方向与用途 | `27b41959` | swift-targeted(1) | 702.7s | 四个滑动动作按方向与主次关联菜单标题，专注设置和浮层的免打扰起止时间各有明确名称。原生值与设置逻辑不变，8 项测试通过。 |
 | 70 | `risk-aware-reply-chips-01` | 可疑邮件不再主动建议确认或跟进 | `75663914` | swift-targeted(1) | 670.8s | 已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。 |
+| 71 | `inbox-reveal-selection-01` | 定位到收件箱深处的邮件时同步显示选中行 | `8edb7aaf` | swift-targeted(1) | 593.3s | 常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

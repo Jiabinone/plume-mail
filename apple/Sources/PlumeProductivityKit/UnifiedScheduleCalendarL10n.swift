@@ -83,6 +83,7 @@ public enum UnifiedScheduleCalendarL10n: Sendable {
 
         "sched_hub.a11y.mode_picker": "Calendar View Mode",
         "sched_hub.a11y.close": "Close Schedule Hub",
+        "sched_hub.a11y.filter_attention_hint": "Toggle Overdue & Conflicts filter",
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -164,6 +165,7 @@ public enum UnifiedScheduleCalendarL10n: Sendable {
 
         "sched_hub.a11y.mode_picker": "日历视图模式",
         "sched_hub.a11y.close": "关闭日程驾驶舱",
+        "sched_hub.a11y.filter_attention_hint": "切换仅显示逾期与冲突日程",
     ]
 
     public static var allKeys: [String] {

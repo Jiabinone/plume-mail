@@ -22,6 +22,7 @@ struct DraftReaderRecipientsTests {
         #expect(fields.to.summary == "None added")
         #expect(fields.cc?.label == "Cc")
         #expect(fields.cc?.addresses == [copy])
+        #expect(fields.cc?.fullAddresses == ["Review <review@example.com>"])
     }
 
     @Test func multipleRecipientsKeepTheirGroupsAndFullAddresses() {
@@ -35,6 +36,7 @@ struct DraftReaderRecipientsTests {
         #expect(fields.to.label == "To")
         #expect(fields.to.summary == "Alex, sam@example.com, Team")
         #expect(fields.to.addresses == [first, second, third])
+        #expect(fields.to.fullAddresses == ["Alex <alex@example.com>", "sam@example.com", "Team <team@example.com>"])
         #expect(fields.cc?.addresses == [copy])
     }
 

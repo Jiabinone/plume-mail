@@ -18,6 +18,13 @@ struct DraftReaderRecipients {
         let addresses: [EmailAddress]
         let summary: String
 
+        var fullAddresses: [String] {
+            addresses.map { recipient in
+                let label = recipient.displayLabel
+                return label == recipient.address ? recipient.address : "\(label) <\(recipient.address)>"
+            }
+        }
+
         init(label: String, addresses: [EmailAddress], missing: String = "") {
             self.label = label
             self.addresses = addresses.filter {
@@ -75,11 +82,15 @@ private struct DraftRecipientValue: View {
     @State private var showsAddresses = false
 
     var body: some View {
-        if group.addresses.isEmpty {
-            Text(group.summary)
+        if group.addresses.count <= 1 {
+            // 单人直接显示完整地址，便于区分同名联系人和核对域名。
+            let address = group.fullAddresses.first ?? group.summary
+            Text(verbatim: address)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
                 .foregroundStyle(palette.inkSecondary)
                 .accessibilityLabel(group.label)
-                .accessibilityValue(group.summary)
+                .accessibilityValue(address)
         } else {
             Button {
                 showsAddresses.toggle()
@@ -98,10 +109,8 @@ private struct DraftRecipientValue: View {
             .popover(isPresented: $showsAddresses, arrowEdge: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                        ForEach(group.addresses.indices, id: \.self) { index in
-                            let recipient = group.addresses[index]
-                            let label = recipient.displayLabel
-                            Text(label == recipient.address ? recipient.address : "\(label) <\(recipient.address)>")
+                        ForEach(Array(group.fullAddresses.enumerated()), id: \.offset) { _, address in
+                            Text(verbatim: address)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }

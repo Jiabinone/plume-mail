@@ -555,6 +555,19 @@
       "ui_qa_views": [
         "--view otp"
       ]
+    },
+    {
+      "id": "shortcut-chord-guide-01",
+      "slug": "shortcut-chord-guide",
+      "title": "快捷键面板可查双键跳转的第二个键",
+      "commit_sha": "46e2b133495ec9a86c607800d36ed223b8f4958e",
+      "gate": "swift-targeted(1)",
+      "duration": "450.8s",
+      "touches_ui": true,
+      "summary": "面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。",
+      "ui_qa_views": [
+        "--open-shortcuts"
+      ]
     }
   ],
   "blacklist": [],
@@ -667,7 +680,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 2,
+  "ui_since_last_qa": 3,
   "pending_round_items": [
     {
       "id": "draft-reader-recipients-01",
@@ -693,6 +706,19 @@
       "summary": "切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。",
       "ui_qa_views": [
         "--view otp"
+      ]
+    },
+    {
+      "id": "shortcut-chord-guide-01",
+      "slug": "shortcut-chord-guide",
+      "title": "快捷键面板可查双键跳转的第二个键",
+      "commit_sha": "46e2b133495ec9a86c607800d36ed223b8f4958e",
+      "gate": "swift-targeted(1)",
+      "duration": "450.8s",
+      "touches_ui": true,
+      "summary": "面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。",
+      "ui_qa_views": [
+        "--open-shortcuts"
       ]
     }
   ],
@@ -722,6 +748,19 @@
       "ui_qa_views": [
         "--view otp"
       ]
+    },
+    {
+      "id": "shortcut-chord-guide-01",
+      "slug": "shortcut-chord-guide",
+      "title": "快捷键面板可查双键跳转的第二个键",
+      "commit_sha": "46e2b133495ec9a86c607800d36ed223b8f4958e",
+      "gate": "swift-targeted(1)",
+      "duration": "450.8s",
+      "touches_ui": true,
+      "summary": "面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。",
+      "ui_qa_views": [
+        "--open-shortcuts"
+      ]
     }
   ]
 }
@@ -732,7 +771,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`13`
-- **已交付项数**：`41`
+- **已交付项数**：`42`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -781,6 +820,7 @@ LEDGER_STATE_END -->
 | 39 | `thread-timeline-reveal-01` | 展开会话时直接看到邮件时间线 | `2133b033` | swift-targeted(1) | 1083.4s | 手动和启动参数展开会话时，等待信头布局稳定后再滚到时间线；收起复原之前偏移，滚动或新邮件不重复定位，正文保持独立。信头、时间线和助手结果 3 套 17 项测试通过。 |
 | 40 | `draft-reader-recipients-01` | 草稿阅读区明确收件人和缺失信息 | `7878f92f` | swift-targeted(1) | 1057.5s | 草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。 |
 | 41 | `otp-filter-context-01` | 验证码筛选后只显示当前范围内的邮件 | `afa0eb48` | swift-targeted(1) | 1046.6s | 切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。 |
+| 42 | `shortcut-chord-guide-01` | 快捷键面板可查双键跳转的第二个键 | `46e2b133` | swift-targeted(1) | 450.8s | 面板显示 G 后按 I 的收件箱示例，通过全部按键入口查询 13 个目标。使用快捷键匹配器识别自定义冲突，保留原有键位，6 项定向测试全过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

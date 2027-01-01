@@ -1,8 +1,4 @@
-#![forbid(unsafe_code)]
-
-mod common;
-
-use common::sample_message;
+use crate::common::sample_message;
 use plume_cli::{
     ArchiveAction, CliArgs, CliCommand, ExportFormat,
     archive::{inspect_archive, write_mbox},

@@ -18,156 +18,23 @@ struct MainSplitView: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                if !store.isConnected, let err = store.statusError {
-                    offlineBanner(message: err)
-                }
-
-                NavigationSplitView {
-                    SidebarView(store: store)
-                        .navigationSplitViewColumnWidth(min: 224, ideal: 248, max: 280)
-                } content: {
-                    Group {
-                        if case .smart(.tempMail) = store.selection {
-                            TempMailAliasListView(store: store)
-                        } else if case .smart(.subscriptions) = store.selection {
-                            SubscriptionHubListView(store: store)
-                        } else if case .smart(.attachments) = store.selection {
-                            AttachmentsHubListView(store: store)
-                        } else {
-                            MessageListView(store: store)
-                        }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .background(palette.canvasList.ignoresSafeArea(.container, edges: .top))
-                    .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 440)
-                } detail: {
-                    Group {
-                        if case .smart(.subscriptions) = store.selection {
-                            SubscriptionHubDetailView(store: store)
-                        } else if case .smart(.attachments) = store.selection {
-                            AttachmentsHubDetailView(store: store)
-                        } else {
-                            MessageDetailView(store: store)
-                        }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .background(palette.canvasDetail.ignoresSafeArea(.container, edges: .top))
-                    .overlay(alignment: .bottom) {
-                        floatingToastsOverlay
-                    }
-                }
-                .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        focusToolbarButton
-
-                        PlumeIconButton(
-                            systemImage: "sparkles.rectangle.stack",
-                            isActive: store.showBriefingSheet,
-                            activeTint: palette.accentAi,
-                            size: PlumeMetrics.iconButtonSize,
-                            iconSize: 13,
-                            helpText: store.l("toolbar.briefing_help"),
-                            accessibilityLabelText: store.l("toolbar.briefing")
-                        ) {
-                            store.openBriefingSheet(mode: .briefing)
-                        }
-
-                        PlumeIconButton(
-                            systemImage: "command",
-                            isActive: store.showCommandPalette,
-                            size: PlumeMetrics.iconButtonSize,
-                            iconSize: 13,
-                            helpText: store.l("toolbar.command_palette_help"),
-                            accessibilityLabelText: store.l("toolbar.command_palette")
-                        ) {
-                            store.showCommandPalette.toggle()
-                        }
-                    }
-
-                    ToolbarItem(placement: .primaryAction) {
-                        PlumeIconButton(
-                            systemImage: "square.and.pencil",
-                            size: PlumeMetrics.iconButtonSize,
-                            iconSize: 13.5,
-                            helpText: store.l("toolbar.compose_help"),
-                            accessibilityLabelText: store.l("toolbar.compose")
-                        ) {
-                            store.prepareNewCompose()
-                            openWindow(id: "compose")
-                        }
-                    }
-                }
-            }
-            .disabled(store.showCommandPalette || store.showShortcutsSheet || snoozeController.isPresented || showTriageSprintSheet)
+            mainSplitWorkspace
+                .disabled(store.showCommandPalette || store.showShortcutsSheet || snoozeController.isPresented || showTriageSprintSheet)
 
             if goToChordController.isArmed {
-                VStack {
-                    Spacer()
-                    GoToChordHudView(
-                        localeCode: store.effectiveLocaleCode,
-                        onSelectTarget: { target in
-                            goToChordController.cancel()
-                            executeGoToChordTarget(target)
-                        },
-                        onCancel: {
-                            goToChordController.cancel()
-                        }
-                    )
-                    .padding(.horizontal, PlumeMetrics.space4)
-                    .padding(.bottom, PlumeMetrics.space4)
-                }
-                .transition(PlumeMotion.scaleRevealTransition(anchor: .bottom, reduceMotion: reduceMotion))
-                .zIndex(5)
+                goToChordOverlay
             }
 
-            // Command Palette Modal Overlay — strictly 0ms open/close, no transition
             if store.showCommandPalette {
-                ZStack {
-                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            store.showCommandPalette = false
-                        }
-                    VStack {
-                        CommandPaletteView(store: store)
-                            .padding(.top, 52)
-                        Spacer()
-                    }
-                }
+                commandPaletteOverlay
             }
 
-            // Keyboard Shortcuts Cheat Sheet Overlay — strictly 0ms open/close, no transition
             if store.showShortcutsSheet {
-                ZStack {
-                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            PlumeMotion.perform(PlumeMotion.keyboard) {
-                                store.showShortcutsSheet = false
-                            }
-                        }
-                    ShortcutsCheatSheetView(store: store)
-                        .padding(PlumeMetrics.space5)
-                }
+                shortcutsSheetOverlay
             }
 
-            // Smart Snooze Palette Modal Overlay — strictly 0ms open/close, no transition
             if snoozeController.isPresented {
-                ZStack {
-                    Color.black.opacity(palette.isDark ? 0.44 : 0.14)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            PlumeMotion.perform(PlumeMotion.keyboard) {
-                                snoozeController.dismiss()
-                            }
-                        }
-                    VStack {
-                        SmartSnoozePaletteView(store: store, controller: snoozeController)
-                            .padding(.top, 52)
-                        Spacer()
-                    }
-                }
+                smartSnoozeOverlay
             }
         }
         .frame(minWidth: 960, minHeight: 620)
@@ -193,101 +60,7 @@ struct MainSplitView: View {
             showTriageSprintSheet = true
         }
         .task {
-            store.onRestoreComposeWindow = {
-                openWindow(id: "compose")
-            }
-            NotificationService.shared.onOpenMessage = { messageId in
-                store.openMessageInInbox(id: messageId)
-                NSApplication.shared.activate(ignoringOtherApps: true)
-                openWindow(id: "main")
-            }
-            NotificationService.shared.onMailAction = { messageId, action in
-                if action.activatesApplication {
-                    store.openMessageInInbox(id: messageId)
-                    NSApplication.shared.activate(ignoringOtherApps: true)
-                    openWindow(id: "main")
-                    return
-                }
-                Task { @MainActor in
-                    guard let summary = await resolveNotificationMessageSummary(id: messageId) else {
-                        return
-                    }
-                    switch action {
-                    case .markRead:
-                        if !summary.isRead {
-                            await store.toggleRead(summary)
-                        }
-                    case .archive:
-                        await store.archiveMessage(summary)
-                    case .star:
-                        if !summary.isStarred {
-                            await store.toggleStar(summary)
-                        }
-                    case .snoozeOneHour:
-                        await store.snoozeMessage(summary, hours: 1)
-                    case .open:
-                        break
-                    }
-                }
-            }
-            await store.bootstrap()
-            focusController.configureDemoModeIfNeeded(
-                isDemo: store.isDemoMode || store.launchDemoMode,
-                localeCode: store.effectiveLocaleCode
-            )
-            snoozeController.configureDemoModeIfNeeded(
-                isDemo: store.isDemoMode || store.launchDemoMode
-            )
-            if store.launchOpenShortcuts {
-                store.launchOpenShortcuts = false
-                store.showShortcutsSheet = true
-            }
-            if store.isDemoMode && store.launchDemoTriggerAiSearch && !store.searchText.isEmpty {
-                await store.parseSearchWithAI()
-            }
-            if store.pendingOpenSettingsOnLaunch {
-                store.pendingOpenSettingsOnLaunch = false
-                openSettings()
-            }
-            if store.launchOpenCompose {
-                store.launchOpenCompose = false
-                if store.isDemoMode,
-                   store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let isZh = store.effectiveLocaleCode.hasPrefix("zh")
-                    if store.composeState.to.isEmpty {
-                        store.composeState.to = "alex.chen@acme-partner.com"
-                    }
-                    if store.composeState.subject.isEmpty {
-                        store.composeState.subject = isZh
-                            ? "关于下周产品发布会议的时间确认"
-                            : "Confirming Next Week's Product Launch Sync"
-                    }
-                    store.composeState.body = isZh
-                        ? "Alex 你好，\n\n感谢昨天在电话里同步最新进度。我们已整理好下周二上午 10:00 的产品发布评审议程，并附上了最终版测试清单。\n\n如果你这边时间方便，请回复确认；如需调整到周三下午，我们也可以配合。\n\n祝好，\nJiabin"
-                        : "Hi Alex,\n\nThanks for sharing the latest progress on yesterday's call. We have finalized the agenda for Tuesday's 10:00 AM product launch review along with the release checklist.\n\nPlease let us know if that time still works for you, or if Wednesday afternoon is better.\n\nBest regards,\nJiabin"
-                }
-                openWindow(id: "compose")
-            }
-            if store.launchOpenBriefing {
-                store.launchOpenBriefing = false
-                store.openBriefingSheet(mode: store.launchBriefingMode)
-                if store.isDemoMode,
-                   let demoAsk = store.launchDemoAskQuestion,
-                   !demoAsk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    store.briefingMode = .ask
-                    await store.submitAskInbox(question: demoAsk)
-                } else if store.launchBriefingMode == .briefing {
-                    await store.loadDailyBriefing(forceRefresh: false)
-                }
-                if store.isDemoMode {
-                    try? await Task.sleep(for: .milliseconds(350))
-                }
-            }
-            if store.isDemoMode, let snapshotPath = store.launchSnapshotOutPath {
-                try? await Task.sleep(for: .milliseconds(1600))
-                Self.captureDemoWindowSnapshot(to: snapshotPath)
-                NSApplication.shared.terminate(nil)
-            }
+            await runMainSplitBootstrap()
         }
         .onAppear {
             installKeyboardMonitorIfNeeded()
@@ -295,6 +68,263 @@ struct MainSplitView: View {
         .onDisappear {
             goToChordController.cancel()
             removeKeyboardMonitor()
+        }
+    }
+
+    private var mainSplitWorkspace: some View {
+        VStack(spacing: 0) {
+            if !store.isConnected, let err = store.statusError {
+                offlineBanner(message: err)
+            }
+
+            NavigationSplitView {
+                SidebarView(store: store)
+                    .navigationSplitViewColumnWidth(min: 224, ideal: 248, max: 280)
+            } content: {
+                splitContentColumn
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background(palette.canvasList.ignoresSafeArea(.container, edges: .top))
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 440)
+            } detail: {
+                splitDetailColumn
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background(palette.canvasDetail.ignoresSafeArea(.container, edges: .top))
+                    .overlay(alignment: .bottom) {
+                        floatingToastsOverlay
+                    }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    focusToolbarButton
+
+                    PlumeIconButton(
+                        systemImage: "sparkles.rectangle.stack",
+                        isActive: store.showBriefingSheet,
+                        activeTint: palette.accentAi,
+                        size: PlumeMetrics.iconButtonSize,
+                        iconSize: 13,
+                        helpText: store.l("toolbar.briefing_help"),
+                        accessibilityLabelText: store.l("toolbar.briefing")
+                    ) {
+                        store.openBriefingSheet(mode: .briefing)
+                    }
+
+                    PlumeIconButton(
+                        systemImage: "command",
+                        isActive: store.showCommandPalette,
+                        size: PlumeMetrics.iconButtonSize,
+                        iconSize: 13,
+                        helpText: store.l("toolbar.command_palette_help"),
+                        accessibilityLabelText: store.l("toolbar.command_palette")
+                    ) {
+                        store.showCommandPalette.toggle()
+                    }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    PlumeIconButton(
+                        systemImage: "square.and.pencil",
+                        size: PlumeMetrics.iconButtonSize,
+                        iconSize: 13.5,
+                        helpText: store.l("toolbar.compose_help"),
+                        accessibilityLabelText: store.l("toolbar.compose")
+                    ) {
+                        store.prepareNewCompose()
+                        openWindow(id: "compose")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var splitContentColumn: some View {
+        if case .smart(.tempMail) = store.selection {
+            TempMailAliasListView(store: store)
+        } else if case .smart(.subscriptions) = store.selection {
+            SubscriptionHubListView(store: store)
+        } else if case .smart(.attachments) = store.selection {
+            AttachmentsHubListView(store: store)
+        } else {
+            MessageListView(store: store)
+        }
+    }
+
+    @ViewBuilder
+    private var splitDetailColumn: some View {
+        if case .smart(.subscriptions) = store.selection {
+            SubscriptionHubDetailView(store: store)
+        } else if case .smart(.attachments) = store.selection {
+            AttachmentsHubDetailView(store: store)
+        } else {
+            MessageDetailView(store: store)
+        }
+    }
+
+    private var goToChordOverlay: some View {
+        VStack {
+            Spacer()
+            GoToChordHudView(
+                localeCode: store.effectiveLocaleCode,
+                onSelectTarget: { target in
+                    goToChordController.cancel()
+                    executeGoToChordTarget(target)
+                },
+                onCancel: {
+                    goToChordController.cancel()
+                }
+            )
+            .padding(.horizontal, PlumeMetrics.space4)
+            .padding(.bottom, PlumeMetrics.space4)
+        }
+        .transition(PlumeMotion.scaleRevealTransition(anchor: .bottom, reduceMotion: reduceMotion))
+        .zIndex(5)
+    }
+
+    // Command Palette Modal Overlay — strictly 0ms open/close, no transition
+    private var commandPaletteOverlay: some View {
+        ZStack {
+            Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    store.showCommandPalette = false
+                }
+            VStack {
+                CommandPaletteView(store: store)
+                    .padding(.top, 52)
+                Spacer()
+            }
+        }
+    }
+
+    // Keyboard Shortcuts Cheat Sheet Overlay — strictly 0ms open/close, no transition
+    private var shortcutsSheetOverlay: some View {
+        ZStack {
+            Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    PlumeMotion.perform(PlumeMotion.keyboard) {
+                        store.showShortcutsSheet = false
+                    }
+                }
+            ShortcutsCheatSheetView(store: store)
+                .padding(PlumeMetrics.space5)
+        }
+    }
+
+    // Smart Snooze Palette Modal Overlay — strictly 0ms open/close, no transition
+    private var smartSnoozeOverlay: some View {
+        ZStack {
+            Color.black.opacity(palette.isDark ? 0.44 : 0.14)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    PlumeMotion.perform(PlumeMotion.keyboard) {
+                        snoozeController.dismiss()
+                    }
+                }
+            VStack {
+                SmartSnoozePaletteView(store: store, controller: snoozeController)
+                    .padding(.top, 52)
+                Spacer()
+            }
+        }
+    }
+
+    private func runMainSplitBootstrap() async {
+        store.onRestoreComposeWindow = {
+            openWindow(id: "compose")
+        }
+        NotificationService.shared.onOpenMessage = { messageId in
+            store.openMessageInInbox(id: messageId)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            openWindow(id: "main")
+        }
+        NotificationService.shared.onMailAction = { messageId, action in
+            if action.activatesApplication {
+                store.openMessageInInbox(id: messageId)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+                return
+            }
+            Task { @MainActor in
+                guard let summary = await resolveNotificationMessageSummary(id: messageId) else {
+                    return
+                }
+                switch action {
+                case .markRead:
+                    if !summary.isRead {
+                        await store.toggleRead(summary)
+                    }
+                case .archive:
+                    await store.archiveMessage(summary)
+                case .star:
+                    if !summary.isStarred {
+                        await store.toggleStar(summary)
+                    }
+                case .snoozeOneHour:
+                    await store.snoozeMessage(summary, hours: 1)
+                case .open:
+                    break
+                }
+            }
+        }
+        await store.bootstrap()
+        focusController.configureDemoModeIfNeeded(
+            isDemo: store.isDemoMode || store.launchDemoMode,
+            localeCode: store.effectiveLocaleCode
+        )
+        snoozeController.configureDemoModeIfNeeded(
+            isDemo: store.isDemoMode || store.launchDemoMode
+        )
+        if store.launchOpenShortcuts {
+            store.launchOpenShortcuts = false
+            store.showShortcutsSheet = true
+        }
+        if store.isDemoMode && store.launchDemoTriggerAiSearch && !store.searchText.isEmpty {
+            await store.parseSearchWithAI()
+        }
+        if store.pendingOpenSettingsOnLaunch {
+            store.pendingOpenSettingsOnLaunch = false
+            openSettings()
+        }
+        if store.launchOpenCompose {
+            store.launchOpenCompose = false
+            if store.isDemoMode,
+               store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let isZh = store.effectiveLocaleCode.hasPrefix("zh")
+                if store.composeState.to.isEmpty {
+                    store.composeState.to = "alex.chen@acme-partner.com"
+                }
+                if store.composeState.subject.isEmpty {
+                    store.composeState.subject = isZh
+                        ? "关于下周产品发布会议的时间确认"
+                        : "Confirming Next Week's Product Launch Sync"
+                }
+                store.composeState.body = isZh
+                    ? "Alex 你好，\n\n感谢昨天在电话里同步最新进度。我们已整理好下周二上午 10:00 的产品发布评审议程，并附上了最终版测试清单。\n\n如果你这边时间方便，请回复确认；如需调整到周三下午，我们也可以配合。\n\n祝好，\nJiabin"
+                    : "Hi Alex,\n\nThanks for sharing the latest progress on yesterday's call. We have finalized the agenda for Tuesday's 10:00 AM product launch review along with the release checklist.\n\nPlease let us know if that time still works for you, or if Wednesday afternoon is better.\n\nBest regards,\nJiabin"
+            }
+            openWindow(id: "compose")
+        }
+        if store.launchOpenBriefing {
+            store.launchOpenBriefing = false
+            store.openBriefingSheet(mode: store.launchBriefingMode)
+            if store.isDemoMode,
+               let demoAsk = store.launchDemoAskQuestion,
+               !demoAsk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                store.briefingMode = .ask
+                await store.submitAskInbox(question: demoAsk)
+            } else if store.launchBriefingMode == .briefing {
+                await store.loadDailyBriefing(forceRefresh: false)
+            }
+            if store.isDemoMode {
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+        }
+        if store.isDemoMode, let snapshotPath = store.launchSnapshotOutPath {
+            try? await Task.sleep(for: .milliseconds(1600))
+            Self.captureDemoWindowSnapshot(to: snapshotPath)
+            NSApplication.shared.terminate(nil)
         }
     }
 

@@ -64,195 +64,222 @@ struct MessageDetailView: View {
     }
 
     var body: some View {
-        Group {
-            if case .smart(.tempMail) = store.selection {
-                TempMailMessagesDetailView(store: store)
-            } else if case .smart(.scheduled) = store.selection {
-                if let item = store.outboxItems.first(where: { $0.id == store.selectedOutboxId }) {
-                    scheduledDetailView(item)
-                } else {
-                    emptyScheduledDetailView
+        detailContentBody
+            .background(palette.canvasDetail)
+            .onChange(of: store.selectedDetail?.summary.id) { _, _ in
+                handleSelectedDetailChanged()
+            }
+            .onDisappear {
+                readAloudService.stop()
+            }
+            .onAppear {
+                handleDetailAppear()
+            }
+            .onChange(of: store.isDemoMode) { _, _ in
+                readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
+                refreshActionTasks(for: store.selectedDetail)
+            }
+            .onChange(of: store.launchOpenDossier) { _, _ in
+                consumeLaunchOpenDossierIfNeeded()
+            }
+            .alert(
+                store.l("security.link_guard.title"),
+                isPresented: suspiciousLinkAlertBinding,
+                presenting: pendingSuspiciousLink
+            ) { warning in
+                Button(store.l("action.cancel"), role: .cancel) {
+                    pendingSuspiciousLink = nil
                 }
-            } else if store.selectedMessageIds.count > 1 {
-                multiSelectionDetailView(store.selectedMessages)
-            } else if let detail = store.selectedDetail {
-                messageReadingCanvas(detail)
+                Button(store.l("security.link_guard.open_anyway"), role: .destructive) {
+                    let targetUrl = warning.url
+                    pendingSuspiciousLink = nil
+                    NSWorkspace.shared.open(targetUrl)
+                }
+            } message: { warning in
+                switch warning.reason {
+                case .mismatchedLink(let displayText, let displayHost):
+                    Text(store.lf("security.link_guard.mismatch_message", displayText, displayHost, warning.targetHost))
+                case .punycodeHost:
+                    Text(store.lf("security.link_guard.punycode_message", warning.targetHost, warning.url.absoluteString))
+                }
+            }
+            .onChange(of: store.snoozePopoverTriggerNonce) { _, _ in
+                handleSnoozePopoverTrigger()
+            }
+            .onChange(of: store.showTranslationBar) { _, isShown in
+                if isShown {
+                    expandedTopCapsule = .translation
+                } else if expandedTopCapsule == .translation {
+                    expandedTopCapsule = nil
+                }
+            }
+            .onChange(of: store.showAiPanel) { _, isShown in
+                if !isShown && expandedTopCapsule == .ai {
+                    expandedTopCapsule = nil
+                }
+            }
+            .onChange(of: store.systemTranslationRequestNonce) { _, _ in
+                handleSystemTranslationRequest()
+            }
+            .translationTask(translationConfiguration) { session in
+                await handleSystemTranslationSession(session)
+            }
+    }
+
+    @ViewBuilder
+    private var detailContentBody: some View {
+        if case .smart(.tempMail) = store.selection {
+            TempMailMessagesDetailView(store: store)
+        } else if case .smart(.scheduled) = store.selection {
+            if let item = store.outboxItems.first(where: { $0.id == store.selectedOutboxId }) {
+                scheduledDetailView(item)
             } else {
-                emptyDetailView
+                emptyScheduledDetailView
             }
+        } else if store.selectedMessageIds.count > 1 {
+            multiSelectionDetailView(store.selectedMessages)
+        } else if let detail = store.selectedDetail {
+            messageReadingCanvas(detail)
+        } else {
+            emptyDetailView
         }
-        .background(palette.canvasDetail)
-        .onChange(of: store.selectedDetail?.summary.id) { _, _ in
-            showAllRecipients = false
-            expandedTopCapsule = nil
-            showDraftReplyPopover = false
-            draftReplyInstruction = ""
-            showSnoozePopover = false
-            showCustomSnoozePicker = false
-            showFollowUpPopover = false
-            showCustomFollowUpPicker = false
-            copiedOtpResetTask?.cancel()
-            copiedOtpResetTask = nil
-            copiedOtpCode = nil
-            manualLightPaperOverride = nil
-            showSecurityDetails = false
-            showSecurityShieldPopover = false
-            pendingSuspiciousLink = nil
-            showSenderDossier = false
-            showLabelPicker = false
-            showParticipantsPopover = false
-            showReaderOutlinePopover = false
-            outlineScrollTarget = nil
-            showLinkInspectorPopover = false
-            showTableExtractorSheet = false
-            showCodeInspectorSheet = false
-            readAloudService.stop()
-            relatedThreadsCollapsed = true
-            refreshStructuredEntities(for: store.selectedDetail)
-            refreshActionTasks(for: store.selectedDetail)
-            consumeLaunchOpenDossierIfNeeded()
-        }
-        .onDisappear {
-            readAloudService.stop()
-        }
-        .onAppear {
-            structuredCardsEnabled = StructuredEntityPreferences.isEnabled()
-            structuredCardsCollapsed = StructuredEntityPreferences.isCollapsed()
-            readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
-            refreshStructuredEntities(for: store.selectedDetail)
-            refreshActionTasks(for: store.selectedDetail)
-            consumeLaunchOpenDossierIfNeeded()
-        }
-        .onChange(of: store.isDemoMode) { _, _ in
-            readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
-            refreshActionTasks(for: store.selectedDetail)
-        }
-        .onChange(of: store.launchOpenDossier) { _, _ in
-            consumeLaunchOpenDossierIfNeeded()
-        }
-        .alert(
-            store.l("security.link_guard.title"),
-            isPresented: Binding(
-                get: { pendingSuspiciousLink != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        pendingSuspiciousLink = nil
-                    }
-                }
-            ),
-            presenting: pendingSuspiciousLink
-        ) { warning in
-            Button(store.l("action.cancel"), role: .cancel) {
-                pendingSuspiciousLink = nil
-            }
-            Button(store.l("security.link_guard.open_anyway"), role: .destructive) {
-                let targetUrl = warning.url
-                pendingSuspiciousLink = nil
-                NSWorkspace.shared.open(targetUrl)
-            }
-        } message: { warning in
-            switch warning.reason {
-            case .mismatchedLink(let displayText, let displayHost):
-                Text(store.lf("security.link_guard.mismatch_message", displayText, displayHost, warning.targetHost))
-            case .punycodeHost:
-                Text(store.lf("security.link_guard.punycode_message", warning.targetHost, warning.url.absoluteString))
-            }
-        }
-        .onChange(of: store.snoozePopoverTriggerNonce) { _, _ in
-            guard let detail = store.selectedDetail, !isDraftDetail(detail) else { return }
-            showFollowUpPopover = false
-            showCustomSnoozePicker = false
-            customSnoozeDate = detail.summary.snoozeUntilTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? tomorrowNineAm()
-            showSnoozePopover = true
-        }
-        .onChange(of: store.showTranslationBar) { _, isShown in
-            if isShown {
-                expandedTopCapsule = .translation
-            } else if expandedTopCapsule == .translation {
-                expandedTopCapsule = nil
-            }
-        }
-        .onChange(of: store.showAiPanel) { _, isShown in
-            if !isShown && expandedTopCapsule == .ai {
-                expandedTopCapsule = nil
-            }
-        }
-        .onChange(of: store.systemTranslationRequestNonce) { _, _ in
-            guard let pending = store.pendingSystemTranslation else { return }
-            let targetLang = pending.target.localeLanguage
-            let sourceLang = pending.sourceLanguageIdentifier.map { Locale.Language(identifier: $0) }
-            if translationConfiguration == nil
-                || translationConfiguration?.source != sourceLang
-                || translationConfiguration?.target != targetLang {
-                translationConfiguration = TranslationSession.Configuration(source: sourceLang, target: targetLang)
-            } else {
-                translationConfiguration?.invalidate()
-            }
-        }
-        .translationTask(translationConfiguration) { session in
-            nonisolated(unsafe) let nonIsolatedSession = session
-            guard let pending = store.pendingSystemTranslation else { return }
+    }
 
-            var requests: [TranslationSession.Request] = []
-            if !pending.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                requests.append(TranslationSession.Request(sourceText: pending.subject, clientIdentifier: "subject"))
-            }
-            if let htmlDoc = pending.htmlDocument {
-                for (idx, segment) in htmlDoc.uniqueTexts.enumerated() {
-                    requests.append(TranslationSession.Request(sourceText: segment, clientIdentifier: "h-\(idx)"))
+    private var suspiciousLinkAlertBinding: Binding<Bool> {
+        Binding(
+            get: { pendingSuspiciousLink != nil },
+            set: { isPresented in
+                if !isPresented {
+                    pendingSuspiciousLink = nil
                 }
-            } else {
-                for (idx, paragraph) in pending.paragraphs.enumerated() {
-                    requests.append(TranslationSession.Request(sourceText: paragraph, clientIdentifier: "p-\(idx)"))
+            }
+        )
+    }
+
+    private func handleSelectedDetailChanged() {
+        showAllRecipients = false
+        expandedTopCapsule = nil
+        showDraftReplyPopover = false
+        draftReplyInstruction = ""
+        showSnoozePopover = false
+        showCustomSnoozePicker = false
+        showFollowUpPopover = false
+        showCustomFollowUpPicker = false
+        copiedOtpResetTask?.cancel()
+        copiedOtpResetTask = nil
+        copiedOtpCode = nil
+        manualLightPaperOverride = nil
+        showSecurityDetails = false
+        showSecurityShieldPopover = false
+        pendingSuspiciousLink = nil
+        showSenderDossier = false
+        showLabelPicker = false
+        showParticipantsPopover = false
+        showReaderOutlinePopover = false
+        outlineScrollTarget = nil
+        showLinkInspectorPopover = false
+        showTableExtractorSheet = false
+        showCodeInspectorSheet = false
+        readAloudService.stop()
+        relatedThreadsCollapsed = true
+        refreshStructuredEntities(for: store.selectedDetail)
+        refreshActionTasks(for: store.selectedDetail)
+        consumeLaunchOpenDossierIfNeeded()
+    }
+
+    private func handleDetailAppear() {
+        structuredCardsEnabled = StructuredEntityPreferences.isEnabled()
+        structuredCardsCollapsed = StructuredEntityPreferences.isCollapsed()
+        readAloudService.configureForDemoIfNeeded(isDemo: isEffectiveDemoModeForActionTasks)
+        refreshStructuredEntities(for: store.selectedDetail)
+        refreshActionTasks(for: store.selectedDetail)
+        consumeLaunchOpenDossierIfNeeded()
+    }
+
+    private func handleSnoozePopoverTrigger() {
+        guard let detail = store.selectedDetail, !isDraftDetail(detail) else { return }
+        showFollowUpPopover = false
+        showCustomSnoozePicker = false
+        customSnoozeDate = detail.summary.snoozeUntilTs.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? tomorrowNineAm()
+        showSnoozePopover = true
+    }
+
+    private func handleSystemTranslationRequest() {
+        guard let pending = store.pendingSystemTranslation else { return }
+        let targetLang = pending.target.localeLanguage
+        let sourceLang = pending.sourceLanguageIdentifier.map { Locale.Language(identifier: $0) }
+        if translationConfiguration == nil
+            || translationConfiguration?.source != sourceLang
+            || translationConfiguration?.target != targetLang {
+            translationConfiguration = TranslationSession.Configuration(source: sourceLang, target: targetLang)
+        } else {
+            translationConfiguration?.invalidate()
+        }
+    }
+
+    private func handleSystemTranslationSession(_ session: TranslationSession) async {
+        nonisolated(unsafe) let nonIsolatedSession = session
+        guard let pending = store.pendingSystemTranslation else { return }
+
+        var requests: [TranslationSession.Request] = []
+        if !pending.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requests.append(TranslationSession.Request(sourceText: pending.subject, clientIdentifier: "subject"))
+        }
+        if let htmlDoc = pending.htmlDocument {
+            for (idx, segment) in htmlDoc.uniqueTexts.enumerated() {
+                requests.append(TranslationSession.Request(sourceText: segment, clientIdentifier: "h-\(idx)"))
+            }
+        } else {
+            for (idx, paragraph) in pending.paragraphs.enumerated() {
+                requests.append(TranslationSession.Request(sourceText: paragraph, clientIdentifier: "p-\(idx)"))
+            }
+        }
+
+        do {
+            let responses = try await Self.performTranslations(nonIsolatedSession, requests: requests)
+            var translatedSubject = pending.subject
+            var translatedParagraphMap: [Int: String] = [:]
+            var translatedHtmlMap: [Int: String] = [:]
+            var detectedSource: String? = nil
+
+            for resp in responses {
+                if detectedSource == nil {
+                    detectedSource = resp.sourceLanguage.minimalIdentifier
+                }
+                if resp.clientIdentifier == "subject" {
+                    translatedSubject = resp.targetText
+                } else if let cid = resp.clientIdentifier, cid.hasPrefix("h-"),
+                          let idx = Int(cid.dropFirst(2)) {
+                    translatedHtmlMap[idx] = resp.targetText
+                } else if let cid = resp.clientIdentifier, cid.hasPrefix("p-"),
+                          let idx = Int(cid.dropFirst(2)) {
+                    translatedParagraphMap[idx] = resp.targetText
                 }
             }
 
-            do {
-                let responses = try await Self.performTranslations(nonIsolatedSession, requests: requests)
-                var translatedSubject = pending.subject
-                var translatedParagraphMap: [Int: String] = [:]
-                var translatedHtmlMap: [Int: String] = [:]
-                var detectedSource: String? = nil
-
-                for resp in responses {
-                    if detectedSource == nil {
-                        detectedSource = resp.sourceLanguage.minimalIdentifier
-                    }
-                    if resp.clientIdentifier == "subject" {
-                        translatedSubject = resp.targetText
-                    } else if let cid = resp.clientIdentifier, cid.hasPrefix("h-"),
-                              let idx = Int(cid.dropFirst(2)) {
-                        translatedHtmlMap[idx] = resp.targetText
-                    } else if let cid = resp.clientIdentifier, cid.hasPrefix("p-"),
-                              let idx = Int(cid.dropFirst(2)) {
-                        translatedParagraphMap[idx] = resp.targetText
-                    }
+            let translatedHtml = pending.htmlDocument?.renderTranslatedHtml(translations: translatedHtmlMap)
+            let bilingualHtml = pending.htmlDocument?.renderBilingualHtml(translations: translatedHtmlMap)
+            let paired = pending.htmlDocument == nil
+                ? pending.paragraphs.enumerated().map { idx, orig in
+                    TranslatedParagraph(id: idx, original: orig, translated: translatedParagraphMap[idx] ?? orig)
                 }
-
-                let translatedHtml = pending.htmlDocument?.renderTranslatedHtml(translations: translatedHtmlMap)
-                let bilingualHtml = pending.htmlDocument?.renderBilingualHtml(translations: translatedHtmlMap)
-                let paired = pending.htmlDocument == nil
-                    ? pending.paragraphs.enumerated().map { idx, orig in
-                        TranslatedParagraph(id: idx, original: orig, translated: translatedParagraphMap[idx] ?? orig)
-                    }
-                    : []
-                let result = EmailTranslationResult(
-                    messageId: pending.messageId,
-                    engine: .system,
-                    sourceLanguageCode: detectedSource,
-                    targetLanguage: pending.target,
-                    translatedSubject: translatedSubject,
-                    paragraphs: paired,
-                    translatedHtml: translatedHtml,
-                    bilingualHtml: bilingualHtml
-                )
-                store.completeSystemTranslation(result)
-            } catch {
-                store.failSystemTranslation(
-                    messageId: pending.messageId,
-                    message: error.localizedDescription
-                )
-            }
+                : []
+            let result = EmailTranslationResult(
+                messageId: pending.messageId,
+                engine: .system,
+                sourceLanguageCode: detectedSource,
+                targetLanguage: pending.target,
+                translatedSubject: translatedSubject,
+                paragraphs: paired,
+                translatedHtml: translatedHtml,
+                bilingualHtml: bilingualHtml
+            )
+            store.completeSystemTranslation(result)
+        } catch {
+            store.failSystemTranslation(
+                messageId: pending.messageId,
+                message: error.localizedDescription
+            )
         }
     }
 

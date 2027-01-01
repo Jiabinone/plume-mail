@@ -2,7 +2,7 @@
 
 ## Build & Test
 - **Default dev loop (compile-only)**: for routine changes, verifying compilation/build is enough — do **not** run unit test suites (`cargo test` / `swift test`) every turn.
-- **Targeted / daily iteration**: `scripts/test-all.sh` separates `swift_build` (`swift build --build-tests`) and `swift_exec` (`swift test --skip-build`) symmetrically with Rust, and accepts `--rust-only`, `--swift-only`, and `--filter <Suite>` (e.g., `bash scripts/test-all.sh --swift-only --filter PlumeAppTests` when models/kits are untouched, or `--filter <Kit>Tests` for one domain kit).
+- **Targeted / daily iteration**: `scripts/test-all.sh` separates `swift_build` (`swift build --build-tests` or `--target <Kit>Tests`) and `swift_exec` (parallel `swiftpm-testing-helper` across built `.xctest` bundles) symmetrically with Rust, standardizing Swift dev/test flags on `--disable-index-store -debug-info-format none` (shared warm cache with `build-macos-app.sh --fast`). Pass `--rust-only`, `--swift-only`, or `--filter <SuiteOrTarget>` (e.g., `bash scripts/test-all.sh --swift-only --filter PlumeAttachmentsKitTests` skips `PlumeApp` completely).
 - **Release gate (full tests required)**: run full test suites when preparing a new release:
   - Fast parallel full suite (file-size redlines + all Rust & Swift tests): `bash scripts/test-all.sh`
   - Rust clippy & tests: `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`

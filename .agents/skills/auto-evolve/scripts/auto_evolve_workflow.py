@@ -872,7 +872,16 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
     if has_swift:
         swift_filters = _extract_touched_swift_test_filters(changed_files)
         rc_sb, out_sb, err_sb, _ = await run_build_cmd(
-            ["swift", "build", "--package-path", "apple", "--build-tests", "--disable-index-store"],
+            [
+                "swift",
+                "build",
+                "--package-path",
+                "apple",
+                "--build-tests",
+                "--disable-index-store",
+                "-debug-info-format",
+                "none",
+            ],
             label=f"{tag} Swift 全仓编译检查",
         )
         logs_out.append(out_sb[-2000:] + "\n" + err_sb[-2000:])
@@ -887,8 +896,11 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
                     "test",
                     "--package-path",
                     "apple",
+                    "--skip-build",
                     "--disable-xctest",
                     "--disable-index-store",
+                    "-debug-info-format",
+                    "none",
                     "--filter",
                     filter_regex,
                 ],

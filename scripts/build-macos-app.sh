@@ -58,25 +58,30 @@ case "$BUILD_MODE" in
     RUST_PROFILE_ARGS=()
     RUST_BIN_PATH="$ROOT_DIR/target/debug/plume"
     SWIFT_CONFIG="debug"
-    SWIFT_EXTRA_ARGS=(--disable-index-store)
+    SWIFT_EXTRA_ARGS=(--product PlumeApp --disable-index-store -debug-info-format none)
     ;;
   dist)
     RUST_PROFILE_ARGS=(--profile dist)
     RUST_BIN_PATH="$ROOT_DIR/target/dist/plume"
     SWIFT_CONFIG="release"
-    SWIFT_EXTRA_ARGS=()
+    SWIFT_EXTRA_ARGS=(--product PlumeApp --disable-index-store)
     ;;
   *)
     RUST_PROFILE_ARGS=(--release)
     RUST_BIN_PATH="$ROOT_DIR/target/release/plume"
     SWIFT_CONFIG="release"
-    SWIFT_EXTRA_ARGS=()
+    SWIFT_EXTRA_ARGS=(--product PlumeApp --disable-index-store)
     ;;
 esac
 
 SWIFT_OUT_DIR="$ROOT_DIR/apple/.build/${SWIFT_CONFIG}"
 
-echo "[1/${TOTAL_STEPS}] Building Rust plume (${BUILD_MODE}) and SwiftUI PlumeApp (${SWIFT_CONFIG}) in parallel..."
+HALF_JOBS=$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 8) / 2 ))
+if [ "$HALF_JOBS" -lt 2 ]; then
+  HALF_JOBS=2
+fi
+
+echo "[1/${TOTAL_STEPS}] Building Rust plume (${BUILD_MODE}) and SwiftUI PlumeApp (${SWIFT_CONFIG}) in parallel (jobs=${HALF_JOBS}+${HALF_JOBS})..."
 BUILD_LOG_DIR="$(mktemp -d)"
 cleanup_build_logs() {
   rm -rf "$BUILD_LOG_DIR"
@@ -86,10 +91,10 @@ trap cleanup_build_logs EXIT
 RUST_LOG="$BUILD_LOG_DIR/rust.log"
 SWIFT_LOG="$BUILD_LOG_DIR/swift.log"
 
-cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$HALF_JOBS}" cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
 RUST_PID=$!
 
-swift build -c "$SWIFT_CONFIG" ${SWIFT_EXTRA_ARGS[@]+"${SWIFT_EXTRA_ARGS[@]}"} --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
+swift build -c "$SWIFT_CONFIG" -j "$HALF_JOBS" ${SWIFT_EXTRA_ARGS[@]+"${SWIFT_EXTRA_ARGS[@]}"} --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
 SWIFT_PID=$!
 
 RUST_RC=0

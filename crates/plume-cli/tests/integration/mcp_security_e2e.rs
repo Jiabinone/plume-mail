@@ -1,5 +1,3 @@
-#![forbid(unsafe_code)]
-
 use plume_cli::mcp::tools::{DEFAULT_MAX_BODY_CHARS, McpServerConfig};
 use plume_cli::mcp::{CliRpcBackend, handle_line, serve_stdio};
 use plume_cli::{CliArgs, CliCommand, run_cli};

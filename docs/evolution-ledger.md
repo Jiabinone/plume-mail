@@ -202,7 +202,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "tempmail-alias-toolbar-01",
@@ -246,49 +246,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "tempmail-alias-toolbar-01",
-      "slug": "tempmail-alias-toolbar",
-      "title": "让临时邮箱在最窄栏也能生成地址",
-      "commit_sha": "c056982924a4502e60d0a36af8fe9c8e31a046e9",
-      "gate": "swift-targeted(1)",
-      "duration": "732.7s",
-      "touches_ui": true,
-      "summary": "临时邮箱创建栏在窄列重排有效期、自动复制与生成入口，补齐按钮开关的辅助说明。中英宽窄栏和创建中状态 4 项测试通过。",
-      "ui_qa_views": [
-        "--view tempmail"
-      ]
-    },
-    {
-      "id": "outgoing-row-recipients-01",
-      "slug": "outgoing-row-recipients",
-      "title": "在已发送与草稿列表里优先显示收件人",
-      "commit_sha": "ea8683c4d3c7a51966109a46ec5a80e47b477ff4",
-      "gate": "swift-targeted(1)",
-      "duration": "942.7s",
-      "touches_ui": true,
-      "summary": "已发送和草稿按收件人显示，多人标注其余人数。空草稿和没有公开收件人的邮件分开提示。6 项对象展示与 2 项标记测试通过。",
-      "ui_qa_views": [
-        "--view sent",
-        "--view drafts",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "attachment-detail-facts-01",
-      "slug": "attachment-detail-facts",
-      "title": "让附件类型、大小和来源一眼可辨",
-      "commit_sha": "60f47aa728b80412ca6d05c2584c1967cd282cac",
-      "gate": "swift-targeted(1)",
-      "duration": "725.7s",
-      "touches_ui": true,
-      "summary": "附件栏显示规范化文件类型，支持原值查询与长类型换行，保留安全判定与来源入口。类型、空值、扩展名及窄栏 5 项测试通过。",
-      "ui_qa_views": [
-        "--view attachments"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

@@ -2,10 +2,12 @@ import PlumeModels
 import PlumeTriageKit
 
 struct TempAliasVisibility {
+    let hasAddresses: Bool
     let aliases: [TempAlias]
     let counts: TempAliasLifecycleCounts
 
     init(aliases: [TempAlias], query: String, filter: TempAliasFilter, nowTs: Int64) {
+        hasAddresses = !aliases.isEmpty
         let searchMatches = TempMailHubOrganizer.filter(aliases, query: query, filter: .all, nowTs: nowTs)
         counts = TempMailHubOrganizer.counts(for: searchMatches, nowTs: nowTs)
         self.aliases = filter == .all

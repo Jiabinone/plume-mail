@@ -7,14 +7,13 @@ import SwiftUI
 package struct TempMailAliasListView: View {
     @Bindable package var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @Environment(\.tempMailFilterScope) private var scope
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var note: String = ""
     @State private var ttlMinutes: Int = 60
     @State private var isCreating: Bool = false
-    @State private var searchQuery: String = ""
-    @State private var lifecycleFilter: TempAliasFilter = .all
     @State private var autoCopyOnCreate: Bool = true
     @State private var preferencesStore: TempMailHubPreferencesStore? = nil
     @State private var copiedCreatedAddress: String? = nil
@@ -41,12 +40,7 @@ package struct TempMailAliasListView: View {
                 isDemo: isDemo,
                 nowTs: nowTs
             )
-            let visibility = TempAliasVisibility(
-                aliases: allAliases,
-                query: searchQuery,
-                filter: lifecycleFilter,
-                nowTs: nowTs
-            )
+            let visibility = scope.wrappedValue.visibility(for: allAliases, nowTs: nowTs)
             let hiddenAliasId = visibility.selectedAlias(id: store.selectedTempAliasId) == nil
                 ? store.selectedTempAliasId : nil
 
@@ -57,21 +51,21 @@ package struct TempMailAliasListView: View {
                     .fill(palette.borderSubtle)
                     .frame(height: 1)
 
-                if allAliases.isEmpty {
+                if !visibility.hasAddresses {
                     TempMailEmptyState(
                         icon: "envelope.badge.shield.half.filled",
-                        title: store.l("tempmail.empty_detail.title"),
-                        subtitle: store.l("tempmail.empty_detail.description")
+                        title: TempMailHubL10n.string("tempmail.hub.empty_addresses.title", localeCode: store.effectiveLocaleCode),
+                        subtitle: TempMailHubL10n.string("tempmail.hub.empty_addresses.subtitle", localeCode: store.effectiveLocaleCode)
                     )
                 } else {
                     TempMailSearchAndFilterBar(
                         query: Binding(
-                            get: { searchQuery },
-                            set: { updateScope(query: $0, filter: lifecycleFilter) }
+                            get: { scope.wrappedValue.query },
+                            set: { updateScope(query: $0, filter: scope.wrappedValue.filter) }
                         ),
                         activeFilter: Binding(
-                            get: { lifecycleFilter },
-                            set: { updateScope(query: searchQuery, filter: $0) }
+                            get: { scope.wrappedValue.filter },
+                            set: { updateScope(query: scope.wrappedValue.query, filter: $0) }
                         ),
                         counts: visibility.counts,
                         purgeableCount: TempMailHubOrganizer.counts(for: allAliases, nowTs: nowTs).expired,
@@ -150,7 +144,7 @@ package struct TempMailAliasListView: View {
                         .scrollContentBackground(.hidden)
                         .background(palette.canvasList)
                         // 生命周期分组间的行集不同。保留外部选择，避免旧表在插入新分组行时重入代理。
-                        .id(lifecycleFilter)
+                        .id(scope.wrappedValue.filter)
                         .transition(.identity)
                     }
                 }
@@ -173,15 +167,11 @@ package struct TempMailAliasListView: View {
     }
 
     private func updateScope(query: String, filter: TempAliasFilter) {
-        searchQuery = query
-        lifecycleFilter = filter
+        let nextScope = TempMailFilterScope(query: query, filter: filter)
+        scope.wrappedValue = nextScope
         let nowTs = Int64(Date.now.timeIntervalSince1970)
-        let visibility = TempAliasVisibility(
-            aliases: demoState.mergedAliases(realAliases: store.tempAliases, isDemo: isDemo, nowTs: nowTs),
-            query: query,
-            filter: filter,
-            nowTs: nowTs
-        )
+        let aliases = demoState.mergedAliases(realAliases: store.tempAliases, isDemo: isDemo, nowTs: nowTs)
+        let visibility = nextScope.visibility(for: aliases, nowTs: nowTs)
         if visibility.selectedAlias(id: store.selectedTempAliasId) == nil {
             changeSelection(to: nil)
         }
@@ -239,12 +229,12 @@ package struct TempMailAliasListView: View {
             store.selectedTempAliasId = alias.id
             store.tempMessages = []
             note = ""
-            if lifecycleFilter == .expired || lifecycleFilter == .expiringSoon {
-                lifecycleFilter = .all
+            if scope.wrappedValue.filter == .expired || scope.wrappedValue.filter == .expiringSoon {
+                scope.wrappedValue.filter = .all
             }
-            if !searchQuery.isEmpty,
-               TempMailHubOrganizer.filter([alias], query: searchQuery, filter: .all).isEmpty {
-                searchQuery = ""
+            if !scope.wrappedValue.query.isEmpty,
+               TempMailHubOrganizer.filter([alias], query: scope.wrappedValue.query, filter: .all).isEmpty {
+                scope.wrappedValue.query = ""
             }
             if autoCopyOnCreate {
                 store.copyTempAlias(alias.address)
@@ -307,9 +297,9 @@ package struct TempMailAliasListView: View {
             }
         }
 
-        if lifecycleFilter == .expired {
+        if scope.wrappedValue.filter == .expired {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                lifecycleFilter = .all
+                scope.wrappedValue.filter = .all
             }
         }
 
@@ -430,6 +420,7 @@ private struct TempAliasRowView: View {
 package struct TempMailMessagesDetailView: View {
     @Bindable package var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @Environment(\.tempMailFilterScope) private var scope
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedAddress: Bool = false
     @State private var copyAddressTask: Task<Void, Never>? = nil
@@ -454,62 +445,30 @@ package struct TempMailMessagesDetailView: View {
                 isDemo: isDemo,
                 nowTs: nowTs
             )
-            let selectedAlias = store.selectedTempAliasId.flatMap { id in
-                merged.first(where: { $0.id == id })
+            let visibility = scope.wrappedValue.visibility(for: merged, nowTs: nowTs)
+            let content = TempMailEmptyContext(visibility: visibility, selectedAliasId: store.selectedTempAliasId) { alias in
+                demoState.resolvedMessages(
+                    realMessages: store.tempMessages,
+                    for: alias,
+                    isDemo: isDemo,
+                    nowTs: nowTs
+                )
             }
 
-            Group {
-                if let alias = selectedAlias {
-                    let messages = demoState.resolvedMessages(
-                        realMessages: store.tempMessages,
-                        for: alias,
-                        isDemo: isDemo,
-                        nowTs: nowTs
-                    )
-                    let latestOtpMessage = TempMailHubOrganizer.latestOtpMessage(in: messages)
-                    let latestOtpCode = latestOtpMessage.flatMap(TempMailHubOrganizer.normalizedOtpCode(for:))
-
-                    VStack(spacing: 0) {
-                        aliasHeader(alias, nowTs: nowTs)
-
-                        Rectangle()
-                            .fill(palette.borderSubtle)
-                            .frame(height: 1)
-
-                        if messages.isEmpty {
-                            TempMailEmptyState(
-                                icon: "tray",
-                                title: store.l("tempmail.no_messages"),
-                                subtitle: alias.address
-                            )
-                        } else {
-                            ScrollView {
-                                LazyVStack(spacing: PlumeMetrics.space3) {
-                                    if let latestOtpMessage, let latestOtpCode {
-                                        TempMailLatestOtpBanner(
-                                            message: latestOtpMessage,
-                                            code: latestOtpCode,
-                                            localeCode: store.effectiveLocaleCode
-                                        ) { code in
-                                            store.copyOtp(code)
-                                        }
-                                    }
-
-                                    ForEach(messages) { msg in
-                                        TempMessageCard(msg: msg, store: store)
-                                    }
-                                }
-                                .padding(PlumeMetrics.space5)
-                            }
-                            .background(palette.canvasDetail)
-                        }
-                    }
-                } else {
-                    TempMailEmptyState(
-                        icon: "envelope.badge.shield.half.filled",
-                        title: store.l("tempmail.empty_detail.title"),
-                        subtitle: store.l("tempmail.empty_detail.description")
-                    )
+            switch content {
+            case .noAliases:
+                detailEmptyState(icon: "tray", title: "inbox", subtitle: "awaiting_mail")
+            case .noMatches:
+                detailEmptyState(icon: "tray", title: "inbox", subtitle: "show_matching")
+            case .unselected:
+                detailEmptyState(icon: "envelope", title: "select_alias", subtitle: "view_mail")
+            case .noMessages(let alias):
+                selectedInbox(alias, nowTs: nowTs) {
+                    detailEmptyState(icon: "tray", title: "no_messages", subtitle: "awaiting_mail")
+                }
+            case .messages(let alias, let messages):
+                selectedInbox(alias, nowTs: nowTs) {
+                    messageList(messages)
                 }
             }
         }
@@ -519,6 +478,50 @@ package struct TempMailMessagesDetailView: View {
             copiedAddress = false
         }
         .onDisappear { copyAddressTask?.cancel() }
+    }
+
+    private func detailEmptyState(icon: String, title: String, subtitle: String) -> some View {
+        TempMailEmptyState(
+            icon: icon,
+            title: TempMailHubL10n.string("tempmail.hub.detail.\(title)", localeCode: store.effectiveLocaleCode),
+            subtitle: TempMailHubL10n.string("tempmail.hub.detail.\(subtitle)", localeCode: store.effectiveLocaleCode)
+        )
+    }
+
+    private func selectedInbox<Content: View>(
+        _ alias: TempAlias, nowTs: Int64, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 0) {
+            aliasHeader(alias, nowTs: nowTs)
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
+            content()
+        }
+    }
+
+    private func messageList(_ messages: [TempMessage]) -> some View {
+        let latestOtpMessage = TempMailHubOrganizer.latestOtpMessage(in: messages)
+        let latestOtpCode = latestOtpMessage.flatMap(TempMailHubOrganizer.normalizedOtpCode(for:))
+        return ScrollView {
+            LazyVStack(spacing: PlumeMetrics.space3) {
+                if let latestOtpMessage, let latestOtpCode {
+                    TempMailLatestOtpBanner(
+                        message: latestOtpMessage,
+                        code: latestOtpCode,
+                        localeCode: store.effectiveLocaleCode
+                    ) { code in
+                        store.copyOtp(code)
+                    }
+                }
+
+                ForEach(messages) { msg in
+                    TempMessageCard(msg: msg, store: store)
+                }
+            }
+            .padding(PlumeMetrics.space5)
+        }
+        .background(palette.canvasDetail)
     }
 
     private func aliasHeader(_ alias: TempAlias, nowTs: Int64) -> some View {

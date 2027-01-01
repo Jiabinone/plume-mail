@@ -17,6 +17,7 @@ struct MainSplitView: View {
     @State private var focusController = FocusModeController.shared
     @State private var snoozeController = SmartSnoozeController.shared
     @State var goToChordController = GoToChordController()
+    @State private var tempMailFilterScope = TempMailFilterScope()
     @State private var subscriptionSearchQuery = ""
     @State private var showTriageSprintSheet: Bool = false
 
@@ -96,6 +97,12 @@ struct MainSplitView: View {
                     .overlay(alignment: .bottom) {
                         floatingToastsOverlay
                     }
+            }
+            .environment(\.tempMailFilterScope, $tempMailFilterScope)
+            .onChange(of: store.selection) { _, selection in
+                if selection != .smart(.tempMail) {
+                    tempMailFilterScope = TempMailFilterScope()
+                }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {

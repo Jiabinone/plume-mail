@@ -46,7 +46,6 @@
 
 /* Common */
 "common.no_subject" = "(No Subject)";
-"common.me" = "Me";
 "common.to_prefix" = "To: %@";
 "common.saved" = "Saved";
 
@@ -763,6 +762,8 @@
 "reader.toolbar.collapsed" = "Collapsed";
 "detail.empty.shortcuts_title" = "Quick Shortcuts";
 "detail.recipients.more" = "+%lld more";
+"detail.recipients.show" = "Show recipients";
+"detail.recipients.hide" = "Hide recipients";
 "message_row.recipients.unavailable" = "Recipients unavailable";
 "message_row.recipients.none" = "No recipients yet";
 "message_row.recipients.accessibility" = "Recipients: %@";

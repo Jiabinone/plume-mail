@@ -46,7 +46,6 @@
 
 /* Common */
 "common.no_subject" = "（无主题）";
-"common.me" = "我";
 "common.to_prefix" = "收件人：%@";
 "common.saved" = "已保存";
 
@@ -763,6 +762,8 @@
 "reader.toolbar.collapsed" = "已收起";
 "detail.empty.shortcuts_title" = "常用快捷键";
 "detail.recipients.more" = "+%lld 位";
+"detail.recipients.show" = "展开收件人";
+"detail.recipients.hide" = "收起收件人";
 "message_row.recipients.unavailable" = "未显示收件人";
 "message_row.recipients.none" = "还没有收件人";
 "message_row.recipients.accessibility" = "收件人：%@";

@@ -30,16 +30,16 @@ struct ReaderRecipientGroup {
 struct ReaderRecipientDisclosure {
     let groups: [ReaderRecipientGroup]
     let summary: String
-    private let isChinese: Bool
+    private let localeCode: String
 
     init(detail: MessageDetail, localeCode: String) {
-        isChinese = AppLanguage.from(code: localeCode) == .zhHans
+        self.localeCode = localeCode
         // 只读取信头已有的主送和抄送字段，不根据当前账号或回复目标推断收件人。
         groups = [
             Self.group("drafts.reader.to", addresses: detail.summary.to, localeCode: localeCode),
             Self.group("drafts.reader.cc", addresses: detail.cc, localeCode: localeCode),
         ].filter { !$0.addresses.isEmpty }
-        let separator = isChinese ? "：" : ": "
+        let separator = AppLanguage.from(code: localeCode) == .zhHans ? "：" : ": "
         summary = groups.map { group in
             let visible = group.addresses.prefix(2).map(\.displayLabel).joined(separator: ", ")
             let extra = group.addresses.count - 2
@@ -51,10 +51,7 @@ struct ReaderRecipientDisclosure {
     }
 
     func actionLabel(isExpanded: Bool) -> String {
-        if isChinese {
-            return isExpanded ? "收起收件人" : "展开收件人"
-        }
-        return isExpanded ? "Hide recipients" : "Show recipients"
+        L10n.string(isExpanded ? "detail.recipients.hide" : "detail.recipients.show", localeCode: localeCode)
     }
 
     private static func group(_ key: String, addresses: [EmailAddress], localeCode: String) -> ReaderRecipientGroup {

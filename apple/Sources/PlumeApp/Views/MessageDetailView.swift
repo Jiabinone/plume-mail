@@ -511,6 +511,8 @@ struct MessageDetailView: View {
                                         }
                                     )
                                     .padding(.horizontal, PlumeMetrics.space6)
+                                    // 展开收件人后空间不足时，将邀请卡移到下一段，避免切掉标题。
+                                    .readerHeaderRow()
                                 }
                             }
 

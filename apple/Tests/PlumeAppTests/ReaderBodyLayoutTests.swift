@@ -41,6 +41,14 @@ struct ReaderBodyLayoutTests {
         #expect(layout.navigationHeight == 24)
     }
 
+    @Test func expandedRecipientsDoNotLeaveOnlyTheTopOfAnInvitationVisible() {
+        let layout = ReaderBodyLayoutMetrics(
+            availableHeight: 485, topContentHeight: 600, rowBounds: [247...445]
+        )
+        #expect(layout.headerScrollHeight == 247)
+        #expect(layout.readerBodyHeight == 214)
+    }
+
     @Test func expandingAReplyKeepsTheSenderAndAddressOnTheSamePage() {
         // 960 × 675 窗口同时显示风险提示和快捷回复，主题占两行。
         let layout = ReaderBodyLayoutMetrics(

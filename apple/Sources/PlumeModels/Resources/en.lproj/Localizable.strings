@@ -235,7 +235,6 @@
 "list.empty.title" = "All Caught Up";
 "list.empty.description" = "Nothing waiting in this view.";
 "list.search_empty.title" = "No Matching Emails";
-"list.search_empty.description" = "Try another keyword or switch to Remote search.";
 "scheduled.empty" = "No Scheduled Mail";
 "scheduled.count" = "%lld scheduled";
 "scheduled.send_at" = "Scheduled for %@";
@@ -757,7 +756,8 @@
 "detail.html.light_paper" = "Light Paper";
 "detail.html.adaptive_dark" = "Dark Adaptive";
 "detail.html.paper_toggle_help" = "Toggle light paper background for HTML emails";
-"detail.empty.subtitle" = "Calm, keyboard-first reading canvas";
+"detail.header.more" = "More details";
+"detail.header.top" = "Back to top";
 "detail.empty.shortcuts_title" = "Quick Shortcuts";
 "detail.recipients.more" = "+%lld more";
 "message_row.recipients.unavailable" = "Recipients unavailable";

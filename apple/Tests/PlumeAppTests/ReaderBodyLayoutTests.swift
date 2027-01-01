@@ -16,6 +16,30 @@ struct ReaderBodyLayoutTests {
         #expect(layout.readerBodyHeight == 180)
     }
 
+    @Test func shortHeadersNeedNoExtraNavigation() {
+        let layout = ReaderBodyLayoutMetrics(availableHeight: 462, topContentHeight: 280)
+        #expect(layout.navigationHeight == 0)
+        #expect(layout.headerScrollHeight == 280)
+    }
+
+    @Test func splitPreservesCompleteAttachmentRowsAndReturnsSpaceToBody() {
+        let layout = ReaderBodyLayoutMetrics(
+            availableHeight: 500, topContentHeight: 390, rowBounds: [260...302, 310...352]
+        )
+        #expect(layout.navigationHeight > 0)
+        #expect(layout.headerScrollHeight == 260)
+        #expect(layout.readerBodyHeight >= 180)
+        #expect(layout.headerScrollHeight + layout.navigationHeight + layout.readerBodyHeight == 500)
+    }
+
+    @Test func oversizedPanelsStayScrollableWithoutHidingTheirEntireHeader() {
+        let layout = ReaderBodyLayoutMetrics(
+            availableHeight: 500, topContentHeight: 790, rowBounds: [32...780]
+        )
+        #expect(layout.headerScrollHeight > 260)
+        #expect(layout.topContentViewportHeight == 320)
+    }
+
     @Test func resizingAndOpeningAReplyLeaveSpaceForBothPanes() {
         let small = ReaderBodyLayoutMetrics(availableHeight: 220, topContentHeight: 920)
         #expect(small.topContentViewportHeight == 108)

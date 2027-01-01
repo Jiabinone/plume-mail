@@ -235,7 +235,6 @@
 "list.empty.title" = "全部处理完毕";
 "list.empty.description" = "当前视图暂无待处理邮件。";
 "list.search_empty.title" = "未找到匹配邮件";
-"list.search_empty.description" = "请尝试更换关键词，或切换为云端搜索。";
 "scheduled.empty" = "暂无定时发送邮件";
 "scheduled.count" = "%lld 封定时发送";
 "scheduled.send_at" = "计划发送时间：%@";
@@ -757,7 +756,8 @@
 "detail.html.light_paper" = "浅色纸面";
 "detail.html.adaptive_dark" = "深色适配";
 "detail.html.paper_toggle_help" = "切换 HTML 邮件浅色纸面背景";
-"detail.empty.subtitle" = "专注、优雅的键盘优先阅读空间";
+"detail.header.more" = "更多详情";
+"detail.header.top" = "回到顶部";
 "detail.empty.shortcuts_title" = "常用快捷键";
 "detail.recipients.more" = "+%lld 位";
 "message_row.recipients.unavailable" = "未显示收件人";

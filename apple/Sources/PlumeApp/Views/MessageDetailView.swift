@@ -379,7 +379,7 @@ struct MessageDetailView: View {
                     .padding(.vertical, PlumeMetrics.space2)
             }
 
-            ReaderBodyFirstLayout {
+            ReaderBodyFirstLayout(localeCode: store.effectiveLocaleCode) {
                 VStack(spacing: 0) {
                     detailHeader(detail)
 
@@ -499,6 +499,7 @@ struct MessageDetailView: View {
 
                             if showActionTasks {
                                 actionTasksCardSection(detail)
+                                    .readerHeaderRow()
                             }
 
                             if showRelatedThreads {
@@ -509,6 +510,7 @@ struct MessageDetailView: View {
                                     isCollapsed: $relatedThreadsCollapsed
                                 )
                                 .padding(.horizontal, PlumeMetrics.space6)
+                                .readerHeaderRow()
                                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                             }
 
@@ -531,6 +533,7 @@ struct MessageDetailView: View {
 
                             if !detail.attachments.isEmpty {
                                 attachmentsStrip(detail)
+                                    .readerHeaderRow()
                             }
                         }
                         .padding(.bottom, PlumeMetrics.space2)
@@ -547,6 +550,7 @@ struct MessageDetailView: View {
                             .fill(palette.borderSubtle)
                             .frame(height: 1)
                         ThreadTimelineView(store: store, currentMessageId: detail.summary.id)
+                            .readerHeaderRow()
                     }
                 }
             } message: {

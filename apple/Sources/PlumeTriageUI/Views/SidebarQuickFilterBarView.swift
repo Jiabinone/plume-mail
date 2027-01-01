@@ -130,35 +130,23 @@ package struct SidebarAccountRollupStripView: View {
             selectedFolderPath: selectedFolderPath,
             maximumVisibleCount: items.count
         )
-        let compact = SidebarAccountPresentation.make(
-            items: items,
-            selectedAccountId: selectedAccountId,
-            selectedFolderPath: selectedFolderPath,
-            maximumVisibleCount: 2
-        )
-        let focused = SidebarAccountPresentation.make(
-            items: items,
-            selectedAccountId: selectedAccountId,
-            selectedFolderPath: selectedFolderPath,
-            maximumVisibleCount: 1
-        )
-
         ViewThatFits(in: .horizontal) {
-            accountRow(full, useCompactLabels: false)
-            accountRow(compact, useCompactLabels: false)
-            accountRow(focused, useCompactLabels: true)
+            accountRow(full)
+            if full.orderedItems.count > 2 {
+                accountRow(full.limited(to: 2))
+            }
+            if full.orderedItems.count > 1 {
+                accountRow(full.limited(to: 1))
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(SidebarFilterL10n.string("sidebar_filter.a11y.rollup_strip", localeCode: localeCode))
     }
 
-    private func accountRow(
-        _ presentation: SidebarAccountPresentation,
-        useCompactLabels: Bool
-    ) -> some View {
+    private func accountRow(_ presentation: SidebarAccountPresentation) -> some View {
         HStack(spacing: 4) {
             ForEach(presentation.visibleItems) { item in
-                accountPill(for: item, useCompactLabel: useCompactLabels)
+                accountPill(for: item)
             }
             if !presentation.overflowItems.isEmpty {
                 accountOverflowMenu(for: presentation.overflowItems)
@@ -172,13 +160,17 @@ package struct SidebarAccountRollupStripView: View {
     @ViewBuilder
     private func accountOverflowMenu(for hiddenItems: [AccountUnreadRollupItem]) -> some View {
         let hasActiveHidden = hiddenItems.contains(where: { isInboxSelected(for: $0) })
-        let a11y = SidebarFilterL10n.string("sidebar_filter.a11y.rollup_strip", localeCode: localeCode)
+        let label = SidebarFilterL10n.format(
+            "sidebar_filter.rollup.more_label",
+            localeCode: localeCode,
+            Int64(hiddenItems.count)
+        )
 
         Button {
             showOverflowPopover.toggle()
         } label: {
             HStack(spacing: 2.5) {
-                Text("+\(hiddenItems.count)")
+                Text(label)
                     .plumeFont(PlumeTypography.badgeCount)
                     .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkSecondary))
                 Image(systemName: "chevron.down")
@@ -194,19 +186,13 @@ package struct SidebarAccountRollupStripView: View {
                         : (hoveringOverflowButton ? palette.surfaceHover : palette.surfaceSubtle)
                 )
             )
-            .overlay(
-                Capsule().strokeBorder(
-                    hasActiveHidden ? palette.surfaceSelectionBorder : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: hoveringOverflowButton)
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
         .fixedSize(horizontal: true, vertical: false)
         .onHover { hoveringOverflowButton = $0 }
-        .help(a11y)
-        .accessibilityLabel(a11y)
+        .help(label)
+        .accessibilityLabel(label)
         .popover(isPresented: $showOverflowPopover, arrowEdge: .bottom) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -256,22 +242,24 @@ package struct SidebarAccountRollupStripView: View {
                         .buttonStyle(.plain)
                         .help("\(item.displayName) (\(item.email))")
                         .accessibilityLabel("\(item.displayName), \(item.email)")
+                        .accessibilityValue(showCount ? String(item.unreadCount) : "")
                     }
                 }
                 .padding(6)
             }
-            .frame(minWidth: 220, maxWidth: 280, maxHeight: 300)
+            .frame(width: 256)
+            .frame(maxHeight: 300)
             .scrollIndicators(.visible)
             .background(palette.surfaceCard)
         }
     }
 
     @ViewBuilder
-    private func accountPill(for item: AccountUnreadRollupItem, useCompactLabel: Bool) -> some View {
+    private func accountPill(for item: AccountUnreadRollupItem) -> some View {
         let isSelected = isInboxSelected(for: item)
         let isHovered = hoveredAccountId == item.accountId
         let showCount = item.unreadCount > 0 && !hideUnreadBadges
-        let label = useCompactLabel ? SidebarAccountPresentation.compactLabel(for: item) : item.displayName
+        let label = SidebarAccountPresentation.displayLabel(for: item)
         let tooltip = showCount
             ? SidebarFilterL10n.format(
                 "sidebar_filter.rollup.tooltip_unread",
@@ -302,7 +290,6 @@ package struct SidebarAccountRollupStripView: View {
                     .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .fixedSize(horizontal: !useCompactLabel, vertical: false)
 
                 if showCount {
                     Text("\(item.unreadCount)")
@@ -321,12 +308,6 @@ package struct SidebarAccountRollupStripView: View {
                         : (isHovered ? palette.surfaceHover : palette.surfaceSubtle)
                 )
             )
-            .overlay(
-                Capsule().strokeBorder(
-                    isSelected ? palette.surfaceSelectionBorder : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSelected)
         }
@@ -336,6 +317,7 @@ package struct SidebarAccountRollupStripView: View {
             hoveredAccountId = hovering ? item.accountId : (hoveredAccountId == item.accountId ? nil : hoveredAccountId)
         }
         .accessibilityLabel("\(item.displayName), \(item.email)")
+        .accessibilityValue(showCount ? String(item.unreadCount) : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

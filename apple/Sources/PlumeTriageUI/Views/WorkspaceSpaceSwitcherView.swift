@@ -10,6 +10,50 @@ package func workspaceSpaceAccentColor(_ hex: String) -> Color {
     return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
 }
 
+package struct WorkspaceSpaceSwitcherLayout: Sendable, Equatable {
+    package let visibleSpaces: [WorkspaceSpace]
+    package let hiddenSpaces: [WorkspaceSpace]
+}
+
+package struct WorkspaceSpaceSwitcherPresentation: Sendable, Equatable {
+    package let activeSpace: WorkspaceSpace?
+    package let expanded: WorkspaceSpaceSwitcherLayout
+    package let compact: WorkspaceSpaceSwitcherLayout
+    package let narrow: WorkspaceSpaceSwitcherLayout
+
+    package static func make(spaces: [WorkspaceSpace], activeSpaceId: String?) -> Self {
+        let activeSpace = spaces.first { $0.id == activeSpaceId }
+        return Self(
+            activeSpace: activeSpace,
+            expanded: layout(spaces, activeSpace: activeSpace, capacity: spaces.count),
+            compact: layout(spaces, activeSpace: activeSpace, capacity: min(2, spaces.count)),
+            narrow: layout(spaces, activeSpace: activeSpace, capacity: min(1, spaces.count))
+        )
+    }
+
+    package static func unreadCountForDisplay(_ count: Int, hideUnreadBadges: Bool) -> Int? {
+        count > 0 && !hideUnreadBadges ? count : nil
+    }
+
+    private static func layout(
+        _ spaces: [WorkspaceSpace],
+        activeSpace: WorkspaceSpace?,
+        capacity: Int
+    ) -> WorkspaceSpaceSwitcherLayout {
+        var visibleIds = Set<String>()
+        if capacity > 0, let activeSpace {
+            visibleIds.insert(activeSpace.id)
+        }
+        for space in spaces where visibleIds.count < capacity {
+            visibleIds.insert(space.id)
+        }
+        return WorkspaceSpaceSwitcherLayout(
+            visibleSpaces: spaces.filter { visibleIds.contains($0.id) },
+            hiddenSpaces: spaces.filter { !visibleIds.contains($0.id) }
+        )
+    }
+}
+
 /// Compact multi-account Workspace Space pill switcher mounted above the sidebar account rollup strip.
 package struct WorkspaceSpaceSwitcherView: View {
     package let spaces: [WorkspaceSpace]
@@ -49,27 +93,23 @@ package struct WorkspaceSpaceSwitcherView: View {
         self.onOpenStudio = onOpenStudio
     }
     package var body: some View {
+        let presentation = WorkspaceSpaceSwitcherPresentation.make(spaces: spaces, activeSpaceId: activeSpaceId)
         HStack(spacing: 4) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    allSpacePill
-                    ForEach(spaces) { space in
-                        spacePill(for: space)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 1)
+                switcherRow(presentation.expanded)
 
                 if spaces.count > 2 {
-                    overflowRow(visibleCount: 2)
-                }
-
-                if spaces.count > 1 {
-                    overflowRow(visibleCount: 1)
+                    switcherRow(presentation.compact)
                 }
 
                 if !spaces.isEmpty {
-                    overflowRow(visibleCount: 0)
+                    switcherRow(presentation.narrow)
+                    // 侧栏最窄时，将当前空间名称直接放到入口中，保留返回全部的按钮。
+                    HStack(spacing: 4) {
+                        allSpacePill
+                        overflowMenu(for: spaces)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,7 +125,7 @@ package struct WorkspaceSpaceSwitcherView: View {
         let isHovered = hoveredTargetId == Self.allTargetId
         let totalUnread = WorkspaceSpaceEngine.unreadCount(for: nil, rollupItems: allRollupItems)
         let showCount = totalUnread > 0 && !hideUnreadBadges
-        let tooltip = totalUnread > 0
+        let tooltip = totalUnread > 0 && !hideUnreadBadges
             ? WorkspaceSpaceL10n.format(
                 "spaces.switcher.all_tooltip",
                 localeCode: localeCode,
@@ -129,12 +169,6 @@ package struct WorkspaceSpaceSwitcherView: View {
                         : (isHovered ? palette.surfaceHover : palette.surfaceSubtle)
                 )
             )
-            .overlay(
-                Capsule().strokeBorder(
-                    isSelected ? palette.surfaceSelectionBorder : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSelected)
         }
@@ -157,14 +191,17 @@ package struct WorkspaceSpaceSwitcherView: View {
             availableAccountIds: Set(allRollupItems.map(\.accountId))
         )
         let unread = WorkspaceSpaceEngine.unreadCount(for: space, rollupItems: allRollupItems)
-        let showCount = unread > 0 && !hideUnreadBadges
-        let tooltip = WorkspaceSpaceL10n.format(
-            space.focusQuietHint ? "spaces.switcher.space_tooltip_quiet" : "spaces.switcher.space_tooltip",
-            localeCode: localeCode,
-            space.name,
-            Int64(validIds.count),
-            Int64(unread)
+        let displayedUnread = WorkspaceSpaceSwitcherPresentation.unreadCountForDisplay(
+            unread,
+            hideUnreadBadges: hideUnreadBadges
         )
+        let showCount = displayedUnread != nil
+        let tooltipKey = displayedUnread != nil
+            ? (space.focusQuietHint ? "spaces.switcher.space_tooltip_quiet" : "spaces.switcher.space_tooltip")
+            : (space.focusQuietHint ? "spaces.switcher.space_tooltip_quiet_zero" : "spaces.switcher.space_tooltip_zero")
+        let tooltip = displayedUnread.map {
+            WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, Int64(validIds.count), Int64($0))
+        } ?? WorkspaceSpaceL10n.format(tooltipKey, localeCode: localeCode, space.name, Int64(validIds.count))
 
         Button {
             onSelectSpace(space.id)
@@ -179,7 +216,8 @@ package struct WorkspaceSpaceSwitcherView: View {
                     .fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: false)
 
                 if space.focusQuietHint {
                     Image(systemName: "moon.fill")
@@ -203,12 +241,6 @@ package struct WorkspaceSpaceSwitcherView: View {
                         : (isHovered ? palette.surfaceHover : palette.surfaceSubtle)
                 )
             )
-            .overlay(
-                Capsule().strokeBorder(
-                    isSelected ? accent.opacity(palette.isDark ? 0.56 : 0.36) : palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isSelected)
         }
@@ -222,16 +254,14 @@ package struct WorkspaceSpaceSwitcherView: View {
     }
 
     @ViewBuilder
-    private func overflowRow(visibleCount: Int) -> some View {
-        let visibleSpaces = Array(spaces.prefix(visibleCount))
-        let hiddenSpaces = Array(spaces.dropFirst(visibleCount))
+    private func switcherRow(_ layout: WorkspaceSpaceSwitcherLayout) -> some View {
         HStack(spacing: 4) {
             allSpacePill
-            ForEach(visibleSpaces) { space in
+            ForEach(layout.visibleSpaces) { space in
                 spacePill(for: space)
             }
-            if !hiddenSpaces.isEmpty {
-                overflowMenu(for: hiddenSpaces)
+            if !layout.hiddenSpaces.isEmpty {
+                overflowMenu(for: layout.hiddenSpaces)
             }
             Spacer(minLength: 0)
         }
@@ -241,7 +271,11 @@ package struct WorkspaceSpaceSwitcherView: View {
     private func overflowMenu(for hiddenSpaces: [WorkspaceSpace]) -> some View {
         let activeHidden = hiddenSpaces.first(where: { $0.id == activeSpaceId })
         let activeAccent = activeHidden.map { workspaceSpaceAccentColor($0.colorHex) }
-        let label = WorkspaceSpaceL10n.string("spaces.switcher.more_help", localeCode: localeCode)
+        let label = activeHidden?.name ?? WorkspaceSpaceL10n.format(
+            "spaces.switcher.more_label",
+            localeCode: localeCode,
+            Int64(hiddenSpaces.count)
+        )
 
         return Button {
             showOverflowPopover.toggle()
@@ -252,7 +286,9 @@ package struct WorkspaceSpaceSwitcherView: View {
                         .fill(activeAccent)
                         .frame(width: 5.5, height: 5.5)
                 }
-                Text("+\(hiddenSpaces.count)")
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .plumeFont(PlumeTypography.badgeCount)
                     .foregroundStyle(activeAccent ?? (hoveringOverflowButton ? palette.inkPrimary : palette.inkSecondary))
                 Image(systemName: "chevron.down")
@@ -267,72 +303,71 @@ package struct WorkspaceSpaceSwitcherView: View {
                         ?? (hoveringOverflowButton ? palette.surfaceHover : palette.surfaceSubtle)
                 )
             )
-            .overlay(
-                Capsule().strokeBorder(
-                    activeAccent.map { $0.opacity(palette.isDark ? 0.56 : 0.36) } ?? palette.borderSubtle,
-                    lineWidth: 1
-                )
-            )
             .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: hoveringOverflowButton)
         }
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
-        .focusEffectDisabled()
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: activeHidden == nil, vertical: false)
         .onHover { hoveringOverflowButton = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(activeHidden == nil ? [] : .isSelected)
         .popover(isPresented: $showOverflowPopover, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(hiddenSpaces) { space in
-                    let isSelected = activeSpaceId == space.id
-                    let accent = workspaceSpaceAccentColor(space.colorHex)
-                    let unread = WorkspaceSpaceEngine.unreadCount(for: space, rollupItems: allRollupItems)
-                    let showCount = unread > 0 && !hideUnreadBadges
-                    Button {
-                        showOverflowPopover = false
-                        onSelectSpace(space.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: space.iconName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(accent)
-                                .frame(width: 14)
-                            Text(space.name)
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(isSelected ? .semibold : .medium)
-                                .foregroundStyle(palette.inkPrimary)
-                                .lineLimit(1)
-                            if space.focusQuietHint {
-                                Image(systemName: "moon.fill")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(palette.inkTertiary)
-                            }
-                            Spacer(minLength: 10)
-                            if showCount {
-                                Text("\(unread)")
-                                    .plumeFont(PlumeTypography.badgeCount)
-                                    .foregroundStyle(isSelected ? accent : palette.inkTertiary)
-                            }
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 9.5, weight: .bold))
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(hiddenSpaces) { space in
+                        let isSelected = activeSpaceId == space.id
+                        let accent = workspaceSpaceAccentColor(space.colorHex)
+                        let unread = WorkspaceSpaceEngine.unreadCount(for: space, rollupItems: allRollupItems)
+                        let showCount = unread > 0 && !hideUnreadBadges
+                        Button {
+                            showOverflowPopover = false
+                            onSelectSpace(space.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: space.iconName)
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(accent)
+                                    .frame(width: 14)
+                                Text(space.name)
+                                    .plumeFont(PlumeTypography.caption)
+                                    .fontWeight(isSelected ? .semibold : .medium)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .lineLimit(1)
+                                if space.focusQuietHint {
+                                    Image(systemName: "moon.fill")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(palette.inkTertiary)
+                                }
+                                Spacer(minLength: 10)
+                                if showCount {
+                                    Text("\(unread)")
+                                        .plumeFont(PlumeTypography.badgeCount)
+                                        .foregroundStyle(isSelected ? accent : palette.inkTertiary)
+                                }
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(accent)
+                                }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .frame(minWidth: 164, alignment: .leading)
+                            .background(
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(isSelected ? accent.opacity(palette.isDark ? 0.2 : 0.12) : .clear)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .frame(minWidth: 164, alignment: .leading)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(isSelected ? accent.opacity(palette.isDark ? 0.2 : 0.12) : .clear)
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .help(space.name)
                     }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
                 }
+                .padding(6)
             }
-            .padding(6)
+            .frame(width: 232)
+            .frame(maxHeight: 300)
+            .scrollIndicators(.visible)
             .background(palette.surfaceCard)
         }
     }

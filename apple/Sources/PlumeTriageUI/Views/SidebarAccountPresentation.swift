@@ -33,6 +33,14 @@ package struct SidebarAccountPresentation: Sendable, Equatable {
             orderedItems = uniqueItems
         }
 
+        return partition(orderedItems, maximumVisibleCount: maximumVisibleCount)
+    }
+
+    package func limited(to count: Int) -> Self {
+        Self.partition(orderedItems, maximumVisibleCount: count)
+    }
+
+    private static func partition(_ orderedItems: [AccountUnreadRollupItem], maximumVisibleCount: Int) -> Self {
         let visibleCount = min(max(0, maximumVisibleCount), orderedItems.count)
         return SidebarAccountPresentation(
             orderedItems: orderedItems,
@@ -56,25 +64,10 @@ package struct SidebarAccountPresentation: Sendable, Equatable {
         return selectedFolderPath.caseInsensitiveCompare(inboxPath) == .orderedSame
     }
 
-    /// Shortens only compact strip labels. The complete name and address stay available to VoiceOver and the popover.
-    package static func compactLabel(for item: AccountUnreadRollupItem) -> String {
+    /// Uses the full account name and lets SwiftUI truncate it only when the available width requires it.
+    package static func displayLabel(for item: AccountUnreadRollupItem) -> String {
         let name = item.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            return String(item.email.prefix(11))
-        }
-
-        let words = name.split(whereSeparator: \.isWhitespace)
-        if let firstWord = words.first, words.count > 1 {
-            let first = String(firstWord)
-            if first.count > 10 {
-                return String(first.prefix(9)) + "…"
-            }
-            let initials = words.dropFirst().compactMap(\.first).map(String.init).joined()
-            return initials.isEmpty ? first : "\(first) \(initials)."
-        }
-
-        guard name.count > 12 else { return name }
-        return String(name.prefix(11)) + "…"
+        return name.isEmpty ? item.email : name
     }
 
     private init(

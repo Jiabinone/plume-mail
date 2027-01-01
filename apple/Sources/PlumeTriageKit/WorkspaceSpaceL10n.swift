@@ -10,8 +10,11 @@ public enum WorkspaceSpaceL10n: Sendable {
         "spaces.switcher.all_tooltip_zero": "All Spaces · %lld accounts",
         "spaces.switcher.space_tooltip": "%@ · %lld accounts · %lld unread",
         "spaces.switcher.space_tooltip_quiet": "%@ · %lld accounts · %lld unread · Focus Quiet Hint",
+        "spaces.switcher.space_tooltip_zero": "%@ · %lld accounts",
+        "spaces.switcher.space_tooltip_quiet_zero": "%@ · %lld accounts · Focus Quiet Hint",
         "spaces.switcher.manage_help": "Manage Workspace Spaces…",
         "spaces.switcher.more_help": "More Workspace Spaces",
+        "spaces.switcher.more_label": "Spaces %lld",
         "spaces.switcher.a11y_bar": "Workspace Spaces Switcher",
         "spaces.switcher.quiet_badge": "Quiet",
 
@@ -117,8 +120,11 @@ public enum WorkspaceSpaceL10n: Sendable {
         "spaces.switcher.all_tooltip_zero": "全部空间 · 共 %lld 个账户",
         "spaces.switcher.space_tooltip": "%@ · %lld 个账户 · %lld 封未读",
         "spaces.switcher.space_tooltip_quiet": "%@ · %lld 个账户 · %lld 封未读 · 专注静音提示",
+        "spaces.switcher.space_tooltip_zero": "%@ · %lld 个账户",
+        "spaces.switcher.space_tooltip_quiet_zero": "%@ · %lld 个账户 · 专注静音提示",
         "spaces.switcher.manage_help": "管理工作空间…",
         "spaces.switcher.more_help": "更多工作空间",
+        "spaces.switcher.more_label": "空间 %lld",
         "spaces.switcher.a11y_bar": "工作空间切换器",
         "spaces.switcher.quiet_badge": "静音",
 

@@ -90,4 +90,17 @@ struct SidebarAccountPresentationTests {
         #expect(presentation.orderedItems.map(\.accountId) == ["work", "personal", "archive"])
         #expect(presentation.visibleItems.count + presentation.overflowItems.count == 3)
     }
+
+    @Test func displayLabelKeepsFullAccountName() {
+        let gmail = AccountUnreadRollupItem(
+            accountId: "personal",
+            displayName: "Personal Gmail",
+            email: "me@example.com",
+            color: .green,
+            inboxFolderPath: "INBOX",
+            unreadCount: 2
+        )
+
+        #expect(SidebarAccountPresentation.displayLabel(for: gmail) == "Personal Gmail")
+    }
 }

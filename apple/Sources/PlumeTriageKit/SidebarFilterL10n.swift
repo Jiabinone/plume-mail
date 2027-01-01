@@ -14,6 +14,7 @@ public enum SidebarFilterL10n: Sendable {
         "sidebar_filter.empty.clear_action": "Clear Filter",
         "sidebar_filter.rollup.tooltip": "%@ (%@) — Open Inbox",
         "sidebar_filter.rollup.tooltip_unread": "%@ (%@) · %lld unread — Open Inbox",
+        "sidebar_filter.rollup.more_label": "Accounts %lld",
         "sidebar_filter.a11y.input": "Filter sidebar folders, labels, and views",
         "sidebar_filter.a11y.rollup_strip": "Account unread summary",
     ]
@@ -28,6 +29,7 @@ public enum SidebarFilterL10n: Sendable {
         "sidebar_filter.empty.clear_action": "清空筛选",
         "sidebar_filter.rollup.tooltip": "%@（%@）— 打开收件箱",
         "sidebar_filter.rollup.tooltip_unread": "%@（%@）· %lld 封未读 — 打开收件箱",
+        "sidebar_filter.rollup.more_label": "账户 %lld",
         "sidebar_filter.a11y.input": "筛选侧边栏文件夹、标签与视图",
         "sidebar_filter.a11y.rollup_strip": "多账户未读概览",
     ]

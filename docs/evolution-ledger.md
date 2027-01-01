@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 18,
+  "last_completed_round": 19,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -925,53 +925,19 @@
       "visual_qa": "PASS: PASS/0。中英通用设置 12 个开关名称与状态均正确。验证码切换 6 次，分组及管理行保持在 146.5、182 点。订阅详情 960/1200 点阅读按钮位于管理区上方。补充侧栏 3408a6a 后 6 张复验 3.327–3.465，正文绘制后 3.404。37 项主仓用例通过，未执行退订、归档、复制和设置修改。",
       "delivered_total": 54,
       "at": "2027-01-01T20:41:47+08:00"
+    },
+    {
+      "round": 19,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: PASS/0。5 张安装版截图 3.335–3.508，未读两种路径中英文各 2→0→2，恢复后无选择。应用锁和 5 分钟等待值、禁用状态均可读。收件箱和已发送仅一个名片按钮，VIP 与安全入口保留。44 项主仓测试通过，后台未能独立捕获名片浮窗。",
+      "delivered_total": 57,
+      "at": "2027-01-01T20:56:30+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "unread-empty-recovery-01",
-      "slug": "unread-empty-recovery",
-      "title": "未读筛选无结果时可以直接查看全部邮件",
-      "commit_sha": "ca31fd853661fada9cfb88fd053a24228f48a4cf",
-      "gate": "swift-targeted(1)",
-      "duration": "752.3s",
-      "touches_ui": true,
-      "summary": "空未读筛选显示恢复按钮，保留当前邮箱与搜索、局部分组语义。恢复时阻止自动选择首封，避免意外标读。15 项空状态回归通过。",
-      "ui_qa_views": [
-        "--view archive",
-        "--view unified_inbox"
-      ]
-    },
-    {
-      "id": "lock-settings-controls-01",
-      "slug": "lock-settings-controls",
-      "title": "应用锁设置可辨认保护范围和等待时间",
-      "commit_sha": "7d5777a625e73d63414dc1d2065d9d9f07394e3b",
-      "gate": "swift-targeted(1)",
-      "duration": "752.7s",
-      "touches_ui": true,
-      "summary": "用可见标题和提示标明应用锁的保护范围与等待时间，保留超时选项禁用逻辑。原生开关、布局、中英名称 5 项通过。",
-      "ui_qa_views": [
-        "--open-settings privacy"
-      ]
-    },
-    {
-      "id": "sender-profile-identity-01",
-      "slug": "sender-profile-identity",
-      "title": "发件人头像和姓名提供一个清晰的读屏入口",
-      "commit_sha": "f167ee94e207596f8d57b41e8b8f79b7fe19caac",
-      "gate": "swift-targeted(1)",
-      "duration": "548.9s",
-      "touches_ui": true,
-      "summary": "名片保留头像与姓名鼠标入口，辅助功能只暴露一个带姓名、地址和操作提示的按钮。文本悬停显示完整身份，地址去重。8 项中英测试通过，将由主仓复核名片与安全按钮。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view sent"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -980,7 +946,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`18`
+- **最近完成轮次**：`19`
 - **已交付项数**：`57`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -1077,3 +1043,4 @@ LEDGER_STATE_END -->
 | R16 | 3 | PASS: PASS/0。已发送、草稿、附件、订阅与主收件箱 3.339–3.489，分组选中和数量切换实测 9 次正确。长地址只省略一次，四条件搜索及移除发件条件后中英文 3.223–3.378。主仓 22 项测试通过，未进行远程搜索。 | 48 | `2027-01-01T20:03:44+08:00` |
 | R17 | 3 | PASS: PASS/0。6 张中英深浅色快照 3.324–3.440，核对标准设置 7 个开关，5 个专用开关另列。补充 ad8be10 后跟进列表实测 2→0→2，空废纸篓可返回收件箱。主仓 30 项回归通过，按键导航用例覆盖、未注入全局按键。 | 51 | `2027-01-01T20:20:24+08:00` |
 | R18 | 3 | PASS: PASS/0。中英通用设置 12 个开关名称与状态均正确。验证码切换 6 次，分组及管理行保持在 146.5、182 点。订阅详情 960/1200 点阅读按钮位于管理区上方。补充侧栏 3408a6a 后 6 张复验 3.327–3.465，正文绘制后 3.404。37 项主仓用例通过，未执行退订、归档、复 | 54 | `2027-01-01T20:41:47+08:00` |
+| R19 | 3 | PASS: PASS/0。5 张安装版截图 3.335–3.508，未读两种路径中英文各 2→0→2，恢复后无选择。应用锁和 5 分钟等待值、禁用状态均可读。收件箱和已发送仅一个名片按钮，VIP 与安全入口保留。44 项主仓测试通过，后台未能独立捕获名片浮窗。 | 57 | `2027-01-01T20:56:30+08:00` |

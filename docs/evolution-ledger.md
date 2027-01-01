@@ -911,6 +911,19 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "attachment-filter-context-01",
+      "slug": "attachment-filter-context",
+      "title": "没有匹配附件时能看清搜索范围并逐项放宽",
+      "commit_sha": "2815d9e28c0f94db41d5efdb418fc305ac992e80",
+      "gate": "swift-targeted(1)",
+      "duration": "767.1s",
+      "touches_ui": true,
+      "summary": "无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -1095,7 +1108,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "temp-mail-address-fit-01",
@@ -1108,6 +1121,19 @@
       "summary": "按实际可用宽度把完整地址、备注与到期时间排到操作上方，复制及删除标签可区分目标，保留切换地址时清理反馈的行为。中英长地址、可见性和创建栏共 13 项用例通过。",
       "ui_qa_views": [
         "--view tempmail"
+      ]
+    },
+    {
+      "id": "attachment-filter-context-01",
+      "slug": "attachment-filter-context",
+      "title": "没有匹配附件时能看清搜索范围并逐项放宽",
+      "commit_sha": "2815d9e28c0f94db41d5efdb418fc305ac992e80",
+      "gate": "swift-targeted(1)",
+      "duration": "767.1s",
+      "touches_ui": true,
+      "summary": "无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。",
+      "ui_qa_views": [
+        "--view attachments"
       ]
     }
   ],
@@ -1124,6 +1150,19 @@
       "ui_qa_views": [
         "--view tempmail"
       ]
+    },
+    {
+      "id": "attachment-filter-context-01",
+      "slug": "attachment-filter-context",
+      "title": "没有匹配附件时能看清搜索范围并逐项放宽",
+      "commit_sha": "2815d9e28c0f94db41d5efdb418fc305ac992e80",
+      "gate": "swift-targeted(1)",
+      "duration": "767.1s",
+      "touches_ui": true,
+      "summary": "无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ]
 }
@@ -1134,7 +1173,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`22`
-- **已交付项数**：`67`
+- **已交付项数**：`68`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -1209,6 +1248,7 @@ LEDGER_STATE_END -->
 | 65 | `reader-security-context-01` | 窄窗能完整看清邮件风险和认证结果 | `02342e88` | swift-targeted(1) | 486.2s | 窄窗允许安全标题、策略和 SPF、DKIM、DMARC 分行，读屏名称、值和悬停带实际风险与策略。没有风险信息时仅说明入口。双语和布局共 12 项测试通过。 |
 | 66 | `reader-compact-toolbar-01` | 窄窗默认给正文多留一行空间 | `e675363a` | swift-targeted(1) | 531.7s | 窄窗常规邮件保留核心动作和阅读工具，更多操作可内联展开。切换邮件收起，已展开工具、提醒弹窗与极窄回退保持原路径。三套 13 项用例通过。 |
 | 67 | `temp-mail-address-fit-01` | 临时邮箱的完整地址在窄窗也能核对 | `a228f42b` | swift-targeted(1) | 767.2s | 按实际可用宽度把完整地址、备注与到期时间排到操作上方，复制及删除标签可区分目标，保留切换地址时清理反馈的行为。中英长地址、可见性和创建栏共 13 项用例通过。 |
+| 68 | `attachment-filter-context-01` | 没有匹配附件时能看清搜索范围并逐项放宽 | `2815d9e2` | swift-targeted(1) | 767.1s | 无结果时显示完整的有效搜索条件。多个条件可逐个移除，保留其他条件与全文检索选项，单条件不重复显示操作。定向 13 项通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

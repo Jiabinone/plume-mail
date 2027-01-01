@@ -55,6 +55,7 @@ public enum MeetingsAgendaL10n: Sendable {
         "meetings.badge.hidden": "Hidden",
         "meetings.badge.sample": "Sample",
         "meetings.badge.conflict": "Conflict: %@",
+        "meetings.badge.conflict_count": "%lld conflicts",
         "meetings.badge.conflict_multi": "Conflicts (%lld): %@",
 
         "meetings.meta.organizer": "Organizer: %@",
@@ -147,6 +148,7 @@ public enum MeetingsAgendaL10n: Sendable {
         "meetings.badge.hidden": "已隐藏",
         "meetings.badge.sample": "示例",
         "meetings.badge.conflict": "冲突：%@",
+        "meetings.badge.conflict_count": "%lld 个时间冲突",
         "meetings.badge.conflict_multi": "与 %lld 项冲突：%@",
 
         "meetings.meta.organizer": "组织者：%@",

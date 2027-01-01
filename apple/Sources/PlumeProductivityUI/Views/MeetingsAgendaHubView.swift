@@ -1,7 +1,7 @@
 import AppKit
 import EventKit
-import PlumeModels
 import PlumeAppCore
+import PlumeModels
 import PlumeProductivityKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -15,12 +15,8 @@ package struct MeetingsAgendaSidebarRow: View {
 
     private var localeCode: String { store.effectiveLocaleCode }
 
+    package init(store: AppStore) { self.store = store }
 
-    package init(
-        store: AppStore
-    ) {
-        self.store = store
-    }
     package var body: some View {
         Button { showMeetingsHub = true } label: {
             HStack(spacing: PlumeMetrics.space2) {
@@ -34,8 +30,7 @@ package struct MeetingsAgendaSidebarRow: View {
                     .lineLimit(1)
                 Spacer(minLength: PlumeMetrics.space1)
             }
-            .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
+            .padding(.horizontal, PlumeMetrics.space2).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius).fill(isHovered ? palette.surfaceHover : .clear))
             .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius))
@@ -79,18 +74,12 @@ struct MeetingsAgendaHubView: View {
         _stateStore = State(initialValue: MeetingsAgendaStateStore(isDemo: demo))
     }
 
-    private var summary: MeetingsAgendaSummary {
-        MeetingsAgendaEngine.summarize(items: allItems)
-    }
+    private var summary: MeetingsAgendaSummary { MeetingsAgendaEngine.summarize(items: allItems) }
 
     private var visibleItems: [MeetingAgendaItem] {
         MeetingsAgendaEngine.filter(
-            items: allItems,
-            bucket: selectedBucket,
-            query: searchQuery,
-            showHidden: showHidden,
-            conflictsOnly: conflictsOnly,
-            localeCode: localeCode
+            items: allItems, bucket: selectedBucket, query: searchQuery,
+            showHidden: showHidden, conflictsOnly: conflictsOnly, localeCode: localeCode
         )
     }
 
@@ -98,30 +87,24 @@ struct MeetingsAgendaHubView: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
-            kpiStrip
-                .padding(.horizontal, PlumeMetrics.space4)
-                .padding(.top, PlumeMetrics.space3)
-                .padding(.bottom, PlumeMetrics.space2)
-            controlsBar
-                .padding(.horizontal, PlumeMetrics.space4)
-                .padding(.bottom, PlumeMetrics.space3)
+            kpiStrip.padding(.horizontal, PlumeMetrics.space4).padding(.top, PlumeMetrics.space3).padding(.bottom, PlumeMetrics.space2)
+            MeetingsAgendaControlsBarView(
+                selectedBucket: $selectedBucket, conflictsOnly: $conflictsOnly,
+                searchQuery: $searchQuery, showHidden: $showHidden, summary: summary, localeCode: localeCode
+            )
+            .padding(.horizontal, PlumeMetrics.space4).padding(.bottom, PlumeMetrics.space3)
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
             contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 760, height: 580)
+        .frame(width: 780, height: 590)
         .background(palette.canvasDetail)
         .task { await reloadAgenda() }
         .onChange(of: isDemoActive) { _, demo in
             stateStore = MeetingsAgendaStateStore(isDemo: demo)
             Task { await reloadAgenda() }
         }
-        .onChange(of: localeCode) { _, _ in
-            if isDemoActive { Task { await reloadAgenda() } }
-        }
-        .onDisappear {
-            copiedResetTask?.cancel()
-            copiedResetTask = nil
-        }
+        .onChange(of: localeCode) { _, _ in if isDemoActive { Task { await reloadAgenda() } } }
+        .onDisappear { copiedResetTask?.cancel(); copiedResetTask = nil }
     }
 
     // MARK: - Header & KPI Strip
@@ -133,8 +116,7 @@ struct MeetingsAgendaHubView: View {
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
                     .strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.22), lineWidth: 1)
                 Image(systemName: "calendar.badge.clock")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(palette.accentPrimary)
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(palette.accentPrimary)
             }
             .frame(width: 32, height: 32)
 
@@ -142,7 +124,12 @@ struct MeetingsAgendaHubView: View {
                 HStack(spacing: PlumeMetrics.space2) {
                     Text(l("meetings.sheet.title")).plumeFont(PlumeTypography.cardTitle).foregroundStyle(palette.inkPrimary)
                     if isDemoActive {
-                        pillBadge(l("meetings.sheet.demo_badge"), fg: palette.accentOtp, bg: palette.accentOtpSoft)
+                        Text(l("meetings.sheet.demo_badge"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(palette.accentOtp)
+                            .padding(.horizontal, 7.5).padding(.vertical, 2.5)
+                            .background(Capsule().fill(palette.accentOtpSoft))
                     }
                 }
                 Text(l("meetings.sheet.subtitle")).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkSecondary).lineLimit(1)
@@ -151,29 +138,23 @@ struct MeetingsAgendaHubView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             PlumeIconButton(
-                systemImage: "arrow.clockwise",
-                isDisabled: isLoading,
-                size: 28,
-                iconSize: 12,
-                helpText: l("meetings.sheet.refresh"),
-                accessibilityLabelText: l("meetings.sheet.refresh")
+                systemImage: "arrow.clockwise", isDisabled: isLoading, size: 28, iconSize: 12,
+                helpText: l("meetings.sheet.refresh"), accessibilityLabelText: l("meetings.sheet.refresh")
             ) { Task { await reloadAgenda() } }
 
             Button { dismiss() } label: {
                 Text(l("meetings.sheet.close"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
+                    .plumeFont(PlumeTypography.caption).fontWeight(.medium)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: palette.surfaceCard, border: palette.borderSubtle))
             }
             .buttonStyle(PlumePressButtonStyle())
             .keyboardShortcut(.escape, modifiers: [])
             .accessibilityLabel(l("meetings.a11y.close"))
         }
-        .padding(.horizontal, PlumeMetrics.space4)
-        .padding(.vertical, PlumeMetrics.space3)
+        .padding(.horizontal, PlumeMetrics.space4).padding(.vertical, PlumeMetrics.space3)
         .background(palette.canvasDetail)
     }
 
@@ -218,91 +199,12 @@ struct MeetingsAgendaHubView: View {
                 Text(value).font(.system(size: 19, weight: .bold).monospacedDigit()).foregroundStyle(palette.inkPrimary)
                 Text(subtitle).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkTertiary).lineLimit(1)
             }
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 9)
+            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(roundedPill(radius: PlumeMetrics.radiusMd, fill: fill, border: border))
             .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd))
         }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985))
-        .focusEffectDisabled()
-    }
-
-    // MARK: - Controls
-
-    private var controlsBar: some View {
-        HStack(spacing: PlumeMetrics.space2 + 2) {
-            bucketTabs
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11.5, weight: .medium)).foregroundStyle(palette.inkTertiary)
-                TextField(l("meetings.search.placeholder"), text: $searchQuery)
-                    .textFieldStyle(.plain).plumeFont(PlumeTypography.callout).foregroundStyle(palette.inkPrimary)
-                if !searchQuery.isEmpty {
-                    Button { searchQuery = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(palette.inkTertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(l("meetings.search.clear"))
-                    .accessibilityLabel(l("meetings.search.clear"))
-                }
-            }
-            .padding(.horizontal, 9).padding(.vertical, 5.5).frame(maxWidth: .infinity)
-            .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: palette.surfaceCard, border: palette.borderSubtle))
-            showHiddenToggle
-        }
-    }
-
-    private var bucketTabs: some View {
-        HStack(spacing: 2) {
-            ForEach(MeetingAgendaBucket.allCases) { bucket in
-                let isSelected = selectedBucket == bucket && !conflictsOnly
-                let count = summary.count(for: bucket)
-                Button {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        conflictsOnly = false; selectedBucket = bucket
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(bucket.localizedTitle(localeCode: localeCode))
-                            .plumeFont(PlumeTypography.caption).fontWeight(isSelected ? .semibold : .medium).lineLimit(1)
-                        Text("\(count)")
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkTertiary)
-                            .padding(.horizontal, 4.5).padding(.vertical, 1)
-                            .background(Capsule().fill(isSelected ? palette.accentPrimarySoft : palette.surfaceSubtle))
-                    }
-                    .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
-                    .padding(.horizontal, 8).padding(.vertical, 4.5)
-                    .background(Capsule().fill(isSelected ? palette.surfaceCardElevated : Color.clear))
-                    .overlay(Capsule().strokeBorder(isSelected ? palette.borderSubtle : Color.clear, lineWidth: 0.75))
-                }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-                .focusEffectDisabled()
-            }
-        }
-        .padding(2.5)
-        .background(Capsule().fill(palette.surfaceSubtle))
-        .overlay(Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1))
-        .accessibilityLabel(l("meetings.a11y.bucket_picker"))
-    }
-
-    private var showHiddenToggle: some View {
-        let labelText = summary.hiddenCount > 0 ? lf("meetings.toggle.show_hidden", Int64(summary.hiddenCount)) : l("meetings.toggle.show_hidden_none")
-        let fill = showHidden ? palette.accentPrimarySoft : palette.surfaceCard
-        let border = showHidden ? palette.accentPrimary.opacity(0.35) : palette.borderSubtle
-        return Button {
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showHidden.toggle() }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: showHidden ? "eye.fill" : "eye.slash").font(.system(size: 11, weight: .medium))
-                Text(labelText).plumeFont(PlumeTypography.caption).fontWeight(showHidden ? .semibold : .medium).lineLimit(1)
-            }
-            .foregroundStyle(showHidden ? palette.accentPrimary : palette.inkSecondary)
-            .padding(.horizontal, 9).padding(.vertical, 5.5)
-            .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: fill, border: border))
-        }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.97))
-        .focusEffectDisabled()
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.985)).focusEffectDisabled()
     }
 
     // MARK: - Content Body & Empty States
@@ -322,10 +224,23 @@ struct MeetingsAgendaHubView: View {
         } else {
             ScrollView(.vertical) {
                 LazyVStack(spacing: PlumeMetrics.space2 + 2) {
-                    ForEach(visibleItems) { meetingCard($0) }
+                    ForEach(visibleItems) { item in
+                        MeetingsAgendaCardView(
+                            item: item,
+                            accountLabel: accountDisplayLabel(for: item.accountId),
+                            timeRangeText: formattedTimeRange(for: item),
+                            localeCode: localeCode,
+                            copiedTokenId: copiedTokenId,
+                            onJoin: { openVerifiedJoinUrl($0) },
+                            onCopyCredentials: { value, tokenId in copyValue(value, tokenId: tokenId) },
+                            onRsvp: { applyRsvp($0, to: item) },
+                            onExportIcs: { exportICS(for: item) },
+                            onOpenEmail: { Task { await openSourceEmail(for: item) } },
+                            onToggleDismissal: { toggleDismissal(for: item) }
+                        )
+                    }
                 }
-                .padding(.horizontal, PlumeMetrics.space4)
-                .padding(.vertical, PlumeMetrics.space3)
+                .padding(.horizontal, PlumeMetrics.space4).padding(.top, PlumeMetrics.space3).padding(.bottom, PlumeMetrics.space4)
             }
             .scrollIndicators(.automatic)
         }
@@ -356,160 +271,6 @@ struct MeetingsAgendaHubView: View {
         }
         .padding(PlumeMetrics.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Meeting Cards
-
-    private func meetingCard(_ item: MeetingAgendaItem) -> some View {
-        let accent = cardAccentColor(for: item)
-        return PlumeGlassCard(
-            cornerRadius: PlumeMetrics.radiusMd,
-            padding: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14),
-            elevation: .card,
-            accentBarColor: accent,
-            tint: item.isDismissed ? nil : accent
-        ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                cardHeaderRow(item: item)
-                cardMainDetails(item: item)
-                cardActionBar(item: item)
-            }
-            .opacity(item.isDismissed ? 0.68 : 1.0)
-        }
-    }
-
-    private func cardHeaderRow(item: MeetingAgendaItem) -> some View {
-        let rsvpPill = rsvpBadgeColors(for: item.rsvpState)
-        return HStack(spacing: 6) {
-            pillBadge(item.platform.displayName(localeCode: localeCode), icon: item.platform.systemImage, fg: palette.accentPrimary, bg: palette.accentPrimarySoft)
-            pillBadge(item.rsvpState.localizedTitle(localeCode: localeCode), fg: rsvpPill.tint, bg: rsvpPill.fill)
-            if item.hasConflict {
-                let conflictText = item.conflictingTitles.count == 1
-                    ? lf("meetings.badge.conflict", item.conflictingTitles[0])
-                    : lf("meetings.badge.conflict_multi", Int64(item.conflictingTitles.count), item.conflictingTitles.joined(separator: ", "))
-                pillBadge(conflictText, icon: "exclamationmark.triangle.fill", fg: palette.accentDanger, bg: palette.accentDangerSoft)
-            }
-            if item.hasIcsInvite {
-                pillBadge(l("meetings.badge.ics"), fg: palette.inkSecondary, bg: palette.surfaceSubtle, monospaced: true)
-            }
-            if item.isDismissed || item.isSample {
-                pillBadge(l(item.isDismissed ? "meetings.badge.hidden" : "meetings.badge.sample"), fg: item.isDismissed ? palette.inkSecondary : palette.inkTertiary, bg: palette.surfaceSubtle)
-            }
-            Spacer(minLength: PlumeMetrics.space2)
-            Text(accountDisplayLabel(for: item.accountId)).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary).lineLimit(1)
-        }
-    }
-
-    private func cardMainDetails(item: MeetingAgendaItem) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space3) {
-                Text(item.title)
-                    .plumeFont(PlumeTypography.cardTitle)
-                    .foregroundStyle(item.rsvpState == .cancelled ? palette.inkSecondary : palette.inkPrimary)
-                    .strikethrough(item.rsvpState == .cancelled, color: palette.inkTertiary)
-                    .lineLimit(1)
-                Spacer(minLength: PlumeMetrics.space2)
-                HStack(spacing: 4) {
-                    Image(systemName: "clock").font(.system(size: 10.5, weight: .medium)).foregroundStyle(palette.inkTertiary)
-                    Text(formattedTimeRange(for: item)).plumeFont(PlumeTypography.caption).fontWeight(.medium).foregroundStyle(palette.inkSecondary).lineLimit(1)
-                }
-            }
-            HStack(spacing: PlumeMetrics.space3) {
-                if let organizer = item.organizer, !organizer.isEmpty {
-                    metaChip(icon: "person.crop.circle", text: lf("meetings.meta.organizer", organizer), color: palette.inkSecondary)
-                }
-                if let location = item.location, !location.isEmpty {
-                    metaChip(icon: "mappin.and.ellipse", text: location, color: palette.inkTertiary)
-                }
-                Spacer(minLength: 0)
-                if let code = item.meetingCode, !code.isEmpty {
-                    Text(lf("meetings.meta.meeting_id", code)).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(palette.inkPrimary).textSelection(.enabled)
-                }
-                if let pass = item.passcode, !pass.isEmpty {
-                    Text(lf("meetings.meta.passcode", pass)).font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(palette.inkSecondary).textSelection(.enabled)
-                }
-            }
-        }
-    }
-
-    private func cardActionBar(item: MeetingAgendaItem) -> some View {
-        HStack(spacing: PlumeMetrics.space2) {
-            if let joinUrl = item.verifiedJoinUrl {
-                Button { openVerifiedJoinUrl(joinUrl) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "video.fill").font(.system(size: 10.5, weight: .semibold))
-                        Text(l("meetings.action.join")).plumeFont(PlumeTypography.caption).fontWeight(.semibold).lineLimit(1)
-                    }
-                    .foregroundStyle(palette.inkOnAccent)
-                    .padding(.horizontal, 10).padding(.vertical, 4.5)
-                    .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.accentPrimary))
-                }
-                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96)).focusEffectDisabled().help(joinUrl.host ?? joinUrl.absoluteString)
-            }
-            if let credentials = item.copyableCredentials {
-                let label = (item.passcode?.isEmpty == false) ? l("meetings.action.copy_id_passcode") : l("meetings.action.copy_credentials")
-                copyButton(tokenId: "\(item.id):creds", value: credentials, label: label)
-            }
-            if item.rsvpState != .cancelled { rsvpMenu(for: item) }
-            Spacer(minLength: PlumeMetrics.space1)
-            secondaryPillButton(l("meetings.action.export_ics"), "square.and.arrow.up") { exportICS(for: item) }
-            secondaryPillButton(l("meetings.action.open_email"), "arrow.up.right.square") { Task { await openSourceEmail(for: item) } }
-            PlumeIconButton(
-                systemImage: item.isDismissed ? "arrow.uturn.backward" : "eye.slash",
-                size: 24,
-                iconSize: 10.5,
-                helpText: l(item.isDismissed ? "meetings.action.restore" : "meetings.action.hide"),
-                accessibilityLabelText: l(item.isDismissed ? "meetings.action.restore" : "meetings.action.hide")
-            ) { toggleDismissal(for: item) }
-        }
-        .padding(.top, 2)
-    }
-
-    private func rsvpMenu(for item: MeetingAgendaItem) -> some View {
-        Menu {
-            Button { applyRsvp(.accepted, to: item) } label: { Label(l("meetings.action.rsvp.accept"), systemImage: "checkmark.circle") }
-            Button { applyRsvp(.tentative, to: item) } label: { Label(l("meetings.action.rsvp.tentative"), systemImage: "questionmark.circle") }
-            Button(role: .destructive) { applyRsvp(.declined, to: item) } label: { Label(l("meetings.action.rsvp.decline"), systemImage: "xmark.circle") }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "envelope.badge").font(.system(size: 10.5, weight: .medium))
-                Text(l("meetings.action.rsvp")).plumeFont(PlumeTypography.caption).fontWeight(.medium)
-                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
-            }
-            .foregroundStyle(palette.inkPrimary)
-            .padding(.horizontal, 8.5).padding(.vertical, 4.5)
-            .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: palette.surfaceSubtle, border: palette.borderSubtle))
-        }
-        .menuStyle(.borderlessButton).fixedSize()
-    }
-
-    private func copyButton(tokenId: String, value: String, label: String) -> some View {
-        let isCopied = copiedTokenId == tokenId
-        let displayLabel = isCopied ? l("meetings.action.copied") : label
-        return Button { copyValue(value, tokenId: tokenId) } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .semibold))
-                Text(displayLabel).plumeFont(PlumeTypography.caption).fontWeight(.semibold).lineLimit(1)
-            }
-            .foregroundStyle(isCopied ? palette.inkOnAccent : palette.inkPrimary)
-            .padding(.horizontal, 8).padding(.vertical, 4.5)
-            .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: isCopied ? palette.accentSuccess : palette.surfaceSubtle, border: isCopied ? palette.accentSuccess : palette.borderSubtle))
-            .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: isCopied)
-        }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96)).focusEffectDisabled().help("\(displayLabel): \(value)")
-    }
-
-    private func secondaryPillButton(_ title: String, _ systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage).font(.system(size: 10.5, weight: .medium))
-                Text(title).plumeFont(PlumeTypography.caption).fontWeight(.medium).lineLimit(1)
-            }
-            .foregroundStyle(palette.inkPrimary)
-            .padding(.horizontal, 8).padding(.vertical, 4.5)
-            .background(roundedPill(radius: PlumeMetrics.radiusSm, fill: palette.surfaceSubtle, border: palette.borderSubtle))
-        }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96)).focusEffectDisabled()
     }
 
     // MARK: - Data Loading & Actions
@@ -569,21 +330,16 @@ struct MeetingsAgendaHubView: View {
         return eventStore.events(matching: eventStore.predicateForEvents(withStart: start, end: end, calendars: nil)).enumerated().map { idx, ev in
             let title = ev.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return CalendarDayEventSlot(
-                id: ev.eventIdentifier ?? "ek-hub-\(idx)",
-                title: title.isEmpty ? "Busy" : title,
-                startDate: ev.startDate,
-                endDate: ev.endDate,
-                isAllDay: ev.isAllDay,
-                calendarName: ev.calendar?.title ?? "",
-                isBusy: ev.availability != .free
+                id: ev.eventIdentifier ?? "ek-hub-\(idx)", title: title.isEmpty ? "Busy" : title,
+                startDate: ev.startDate, endDate: ev.endDate, isAllDay: ev.isAllDay,
+                calendarName: ev.calendar?.title ?? "", isBusy: ev.availability != .free
             )
         }
     }
 
     private func openVerifiedJoinUrl(_ url: URL) {
         guard let safeUrl = MeetingURLValidator.validate(url.absoluteString) else {
-            store.showActionToast(l("meetings.toast.unverified_link"))
-            return
+            store.showActionToast(l("meetings.toast.unverified_link")); return
         }
         NSWorkspace.shared.open(safeUrl)
     }
@@ -607,9 +363,7 @@ struct MeetingsAgendaHubView: View {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             allItems = MeetingsAgendaEngine.detectConflicts(items: updated, externalDayEvents: externalDayEvents)
         }
-        if let calStatus = newState.calendarRsvpStatus,
-           let invite = item.calendarInvite,
-           !item.isSample,
+        if let calStatus = newState.calendarRsvpStatus, let invite = item.calendarInvite, !item.isSample,
            let detail = cachedDetails[item.sourceMessageId] {
             store.prepareCalendarRsvpReply(detail: detail, invite: invite, status: calStatus)
             openWindow(id: "compose")
@@ -618,14 +372,13 @@ struct MeetingsAgendaHubView: View {
     }
 
     private func exportICS(for item: MeetingAgendaItem) {
-        let payload = MeetingICSGenerator.generateICS(for: item)
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = CalendarInviteHelper.safeFilename(summary: item.title)
         if let icsType = UTType(filenameExtension: "ics") { panel.allowedContentTypes = [icsType] }
         guard panel.runModal() == .OK, let destURL = panel.url else { return }
         do {
-            try Data(payload.utf8).write(to: destURL, options: .atomic)
+            try Data(MeetingICSGenerator.generateICS(for: item).utf8).write(to: destURL, options: .atomic)
             store.showActionToast(lf("meetings.toast.exported", destURL.lastPathComponent))
         } catch {
             store.showActionToast(l("meetings.toast.export_failed"))
@@ -636,10 +389,7 @@ struct MeetingsAgendaHubView: View {
         if item.isSample {
             var exists = store.messages.contains(where: { $0.id == item.sourceMessageId })
             if !exists { exists = (try? await store.client.readMessage(id: item.sourceMessageId, allowRemote: false)) != nil }
-            if !exists {
-                store.showActionToast(l("meetings.toast.sample_unavailable"))
-                return
-            }
+            if !exists { store.showActionToast(l("meetings.toast.sample_unavailable")); return }
         }
         await store.openMessageById(item.sourceMessageId)
         dismiss()
@@ -647,13 +397,8 @@ struct MeetingsAgendaHubView: View {
 
     private func toggleDismissal(for item: MeetingAgendaItem) {
         let willDismiss = !item.isDismissed
-        if willDismiss {
-            stateStore.dismiss(item.id)
-            store.showActionToast(l("meetings.toast.hidden"))
-        } else {
-            stateStore.restore(item.id)
-            store.showActionToast(l("meetings.toast.restored"))
-        }
+        if willDismiss { stateStore.dismiss(item.id) } else { stateStore.restore(item.id) }
+        store.showActionToast(l(willDismiss ? "meetings.toast.hidden" : "meetings.toast.restored"))
         let updated = allItems.map { $0.id == item.id ? $0.withDismissed(willDismiss) : $0 }
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             allItems = MeetingsAgendaEngine.detectConflicts(items: updated, externalDayEvents: externalDayEvents)
@@ -661,21 +406,6 @@ struct MeetingsAgendaHubView: View {
     }
 
     // MARK: - Formatting & Styling Helpers
-
-    private func pillBadge(_ text: String, icon: String? = nil, fg: Color, bg: Color, monospaced: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            if let icon { Image(systemName: icon).font(.system(size: 9.5, weight: .semibold)) }
-            Text(text).font(.system(size: 10.5, weight: .semibold, design: monospaced ? .monospaced : .default)).lineLimit(1)
-        }
-        .foregroundStyle(fg).padding(.horizontal, 7.5).padding(.vertical, 2.5).background(Capsule().fill(bg))
-    }
-
-    private func metaChip(icon: String, text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).font(.system(size: 10.5, weight: .medium)).foregroundStyle(palette.inkTertiary)
-            Text(text).plumeFont(PlumeTypography.caption).foregroundStyle(color).lineLimit(1)
-        }
-    }
 
     private func roundedPill(radius: CGFloat, fill: Color, border: Color) -> some View {
         let shape = PlumeMetrics.roundedShape(radius)
@@ -696,24 +426,6 @@ struct MeetingsAgendaHubView: View {
             return "\(datePart) – \(end.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(store.effectiveLocale)))"
         }
         return datePart
-    }
-
-    private func cardAccentColor(for item: MeetingAgendaItem) -> Color {
-        if item.hasConflict { return palette.accentDanger }
-        switch item.rsvpState {
-        case .pending: return palette.accentWarning
-        case .accepted, .tentative: return palette.accentPrimary
-        case .declined, .cancelled: return palette.inkTertiary
-        }
-    }
-
-    private func rsvpBadgeColors(for state: MeetingRsvpState) -> (tint: Color, fill: Color) {
-        switch state {
-        case .pending: return (palette.accentWarning, palette.accentWarningSoft)
-        case .accepted: return (palette.accentSuccess, palette.accentSuccessSoft)
-        case .tentative: return (palette.accentPrimary, palette.accentPrimarySoft)
-        case .declined, .cancelled: return (palette.accentDanger, palette.accentDangerSoft)
-        }
     }
 
     private func l(_ key: String) -> String { MeetingsAgendaL10n.string(key, localeCode: localeCode) }

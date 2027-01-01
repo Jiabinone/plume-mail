@@ -633,7 +633,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "triage-banner-fit-01",
@@ -675,47 +675,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "triage-banner-fit-01",
-      "slug": "triage-banner-fit",
-      "title": "窄窗分类提示显示分类名称和来源",
-      "commit_sha": "65f2a9352eb2ff1e62b645b19a0796e6134575b6",
-      "gate": "swift-targeted(1)",
-      "duration": "521.9s",
-      "touches_ui": true,
-      "summary": "复用原生自适应提示，在窄窗给分类来源单独一行，操作组按宽度换行。中英文深浅色四个实际尺寸测量用例通过，保留原有分类与退订条件。",
-      "ui_qa_views": [
-        "--inbox-tab promotions"
-      ]
-    },
-    {
-      "id": "reply-queue-selection-01",
-      "slug": "reply-queue-selection",
-      "title": "待回复列表打开时看得到正在阅读的邮件",
-      "commit_sha": "8d88073819a4bb56c0f587c28c5c89e48686fcff",
-      "gate": "swift-targeted(1)",
-      "duration": "747.2s",
-      "touches_ui": true,
-      "summary": "对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。",
-      "ui_qa_views": [
-        "--view needs_reply"
-      ]
-    },
-    {
-      "id": "thread-timeline-reveal-01",
-      "slug": "thread-timeline-reveal",
-      "title": "展开会话时直接看到邮件时间线",
-      "commit_sha": "2133b0332b4dc571a3ead90c1226f6d5018b6a71",
-      "gate": "swift-targeted(1)",
-      "duration": "1083.4s",
-      "touches_ui": true,
-      "summary": "手动和启动参数展开会话时，等待信头布局稳定后再滚到时间线；收起复原之前偏移，滚动或新邮件不重复定位，正文保持独立。信头、时间线和助手结果 3 套 17 项测试通过。",
-      "ui_qa_views": [
-        "--expand-thread"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

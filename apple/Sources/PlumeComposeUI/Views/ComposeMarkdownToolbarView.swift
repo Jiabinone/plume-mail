@@ -165,12 +165,16 @@ package struct ComposeMarkdownToolbarView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.inkSecondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .accessibilityLabel(secondaryActions.map { labelText(for: $0) }.joined(separator: ", "))
                 .help(secondaryActions.map { helpText(for: $0) }.joined(separator: ", "))
             }

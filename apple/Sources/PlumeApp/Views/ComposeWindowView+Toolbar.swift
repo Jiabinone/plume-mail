@@ -26,14 +26,15 @@ extension ComposeWindowView {
     private func footerToolbarRow(tier: ComposeFooterDensityTier) -> some View {
         HStack(spacing: CGFloat(tier.itemSpacing)) {
             HStack(spacing: 6) {
-                Toggle(store.lf("compose.followup_toggle", Int64(followUpDays)), isOn: $followUpEnabled)
+                let reminder = store.lf("compose.followup_toggle", Int64(followUpDays))
+                Toggle(followUpEnabled ? store.l("action.follow_up") : reminder, isOn: $followUpEnabled)
                     .toggleStyle(.checkbox)
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.isDark ? palette.inkPrimary.opacity(0.84) : palette.inkSecondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 if followUpEnabled {
-                    Picker("", selection: $followUpDays) {
+                    Picker(store.l("action.follow_up"), selection: $followUpDays) {
                         ForEach([1, 3, 5, 7], id: \.self) { days in
                             Text(store.lf("compose.followup_days", Int64(days))).tag(days)
                         }

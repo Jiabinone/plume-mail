@@ -397,7 +397,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 3,
+  "ui_since_last_qa": 0,
   "pending_round_items": [
     {
       "id": "workspace-settings-copy-01",
@@ -439,47 +439,7 @@
       ]
     }
   ],
-  "recent_ui_tickets": [
-    {
-      "id": "workspace-settings-copy-01",
-      "slug": "workspace-settings-copy",
-      "title": "账户设置直接展示空间与成员数",
-      "commit_sha": "57846eaa787cb830ff564e7062cf4adae01e2413",
-      "gate": "swift-targeted(1)",
-      "duration": "1118.2s",
-      "touches_ui": true,
-      "summary": "简化空间管理与设置卡，单个账户的英文计数在卡片、管理页和提示中保持一致，长名称提供完整提示。10 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-settings accounts"
-      ]
-    },
-    {
-      "id": "compose-preview-width-01",
-      "slug": "compose-preview-width",
-      "title": "窄窗写信默认留足正文宽度",
-      "commit_sha": "efa512fb84fd879b9a4a7604fdbf538562b1c35f",
-      "gate": "swift-targeted(1)",
-      "duration": "1118.6s",
-      "touches_ui": true,
-      "summary": "编辑器在单栏、分栏间复用，按窗口宽度切换时保留显式选择。仅预览可见时渲染预览，8 项定向测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "sync-error-details-01",
-      "slug": "sync-error-details",
-      "title": "连接设置先显示同步状态和重试时间",
-      "commit_sha": "f0114dcff6d781db0bf4d3d05de8f3b2f02e62a7",
-      "gate": "swift-targeted(1)",
-      "duration": "422.7s",
-      "touches_ui": true,
-      "summary": "同步健康与离线队列保留状态、重试次数和操作，服务器报错按条目单独展开。4 项状态和布局测试通过。",
-      "ui_qa_views": [
-        "--open-settings connection"
-      ]
-    }
-  ]
+  "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
 

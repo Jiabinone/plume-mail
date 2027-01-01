@@ -11,7 +11,7 @@ package struct ThreadTimelineView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var isExpanded: Bool = false
+    @Binding private var isExpanded: Bool
     @State private var isHeaderHovered: Bool = false
     @State private var hoveredRowId: String? = nil
     @State private var filterState: ThreadTimelineFilterState = .default
@@ -82,10 +82,12 @@ package struct ThreadTimelineView: View {
 
     package init(
         store: AppStore,
-        currentMessageId: String
+        currentMessageId: String,
+        isExpanded: Binding<Bool>
     ) {
         self.store = store
         self.currentMessageId = currentMessageId
+        _isExpanded = isExpanded
     }
     package var body: some View {
         VStack(spacing: 0) {
@@ -172,7 +174,7 @@ package struct ThreadTimelineView: View {
     private var headerBar: some View {
         HStack(spacing: PlumeMetrics.space2) {
             Button {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -217,7 +219,7 @@ package struct ThreadTimelineView: View {
                         .foregroundStyle(palette.inkTertiary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .animation(
-                            PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),
+                            reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy,
                             value: isExpanded
                         )
 

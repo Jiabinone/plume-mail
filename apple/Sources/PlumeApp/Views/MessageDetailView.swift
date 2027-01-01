@@ -388,7 +388,7 @@ struct MessageDetailView: View {
                     .padding(.vertical, PlumeMetrics.space2)
             }
 
-            ReaderBodyFirstLayout(localeCode: store.effectiveLocaleCode, resultPresentation: resultPresentation) {
+            ReaderBodyFirstLayout(localeCode: store.effectiveLocaleCode, resultPresentation: resultPresentation) { timelineExpanded in
                 VStack(spacing: 0) {
                     detailHeader(detail)
 
@@ -563,8 +563,10 @@ struct MessageDetailView: View {
                         Rectangle()
                             .fill(palette.borderSubtle)
                             .frame(height: 1)
-                        ThreadTimelineView(store: store, currentMessageId: detail.summary.id)
-                            .readerHeaderRow()
+                        ThreadTimelineView(
+                            store: store, currentMessageId: detail.summary.id, isExpanded: timelineExpanded
+                        )
+                        .readerHeaderRow(timelineIsExpanded: timelineExpanded.wrappedValue)
                     }
                 }
             } message: {

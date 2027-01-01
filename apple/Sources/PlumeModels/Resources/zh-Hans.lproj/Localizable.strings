@@ -1287,6 +1287,7 @@
 "diagnostics.sync_health.empty" = "尚未配置邮件账户";
 "diagnostics.loading" = "正在加载诊断数据…";
 "diagnostics.error.load_failed" = "无法加载诊断数据";
+"diagnostics.error.details" = "错误详情";
 "diagnostics.sync_health.state.healthy" = "正常";
 "diagnostics.sync_health.state.idle" = "IDLE 推送";
 "diagnostics.sync_health.state.syncing" = "同步中";
@@ -1299,6 +1300,7 @@
 "diagnostics.sync_health.never_synced" = "尚未同步";
 "diagnostics.sync_health.error_meta" = "连续失败 %d 次 · 下次重试 %@";
 "diagnostics.sync_health.error_count" = "连续失败 %d 次";
+"diagnostics.sync_health.next_retry" = "下次重试 %@";
 "diagnostics.storage.title" = "本地存储与缓存";
 "diagnostics.storage.total_on_disk" = "占用 %@";
 "diagnostics.storage.segment.bodies" = "邮件正文";
@@ -1324,6 +1326,7 @@
 /* Offline Mutation Queue */
 "offline_queue.title" = "离线变更队列";
 "offline_queue.empty" = "所有本地操作均已与邮件服务器同步。";
+"offline_queue.error" = "离线队列出错";
 "offline_queue.retry_all" = "全部重试";
 "offline_queue.retry_now" = "立即重试";
 "offline_queue.discard" = "丢弃";

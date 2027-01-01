@@ -87,7 +87,7 @@ package struct StorageAndSyncHealthView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
             case .error(let err):
-                diagnosticsErrorRow(message: err ?? store.l("diagnostics.error.load_failed"))
+                diagnosticsErrorRow(message: err)
             case .empty:
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                     Text(store.l("diagnostics.sync_health.empty"))
@@ -117,23 +117,31 @@ package struct StorageAndSyncHealthView: View {
         }
     }
 
-    private func diagnosticsErrorRow(message: String) -> some View {
-        HStack(spacing: PlumeMetrics.space2) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(palette.accentDanger)
-            Text(message)
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.accentDanger)
-                .lineLimit(2)
-            Spacer(minLength: PlumeMetrics.space2)
-            Button {
-                Task { await store.refreshDiagnostics() }
-            } label: {
-                Text(store.l("diagnostics.sync_health.retry"))
+    private func diagnosticsErrorRow(message: String?) -> some View {
+        let summary = store.l("diagnostics.error.load_failed")
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: PlumeMetrics.space2) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.accentDanger)
+                    .accessibilityHidden(true)
+                Text(summary)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.accentDanger)
+                Spacer(minLength: PlumeMetrics.space2)
+                Button {
+                    Task { await store.refreshDiagnostics() }
+                } label: {
+                    Text(store.l("diagnostics.sync_health.retry"))
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
+                .disabled(store.isLoadingDiagnostics)
             }
-            .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
-            .disabled(store.isLoadingDiagnostics)
+            SyncErrorDisclosureView(
+                error: message == summary ? nil : message,
+                title: store.l("diagnostics.error.details")
+            )
+            .padding(.leading, 16)
         }
         .padding(.vertical, 4)
     }
@@ -187,21 +195,18 @@ package struct StorageAndSyncHealthView: View {
                 .disabled(isRetrying || item.state == .disabled)
             }
 
-            if let errorMessage = item.lastError, !errorMessage.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(errorMessage)
+            VStack(alignment: .leading, spacing: 2) {
+                if let meta = errorMetaDescription(for: item) {
+                    Text(meta)
                         .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(item.state == .error ? palette.accentDanger : palette.accentWarning)
-                        .lineLimit(2)
-
-                    if item.consecutiveErrors > 0 {
-                        Text(errorMetaDescription(for: item))
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkTertiary)
-                    }
+                        .foregroundStyle(palette.inkTertiary)
                 }
-                .padding(.leading, 16)
+                SyncErrorDisclosureView(
+                    error: item.lastError,
+                    title: store.l("diagnostics.error.details")
+                )
             }
+            .padding(.leading, 16)
         }
         .padding(.vertical, 6)
     }
@@ -268,16 +273,20 @@ package struct StorageAndSyncHealthView: View {
         return String(format: store.l("diagnostics.sync_health.last_sync"), formatted)
     }
 
-    private func errorMetaDescription(for item: AccountSyncHealth) -> String {
+    private func errorMetaDescription(for item: AccountSyncHealth) -> String? {
         if let retryTs = item.nextRetryTs {
             let date = Date(timeIntervalSince1970: TimeInterval(retryTs))
             let formatted = relativeTimeString(for: date)
+            if item.consecutiveErrors == 0 {
+                return String(format: store.l("diagnostics.sync_health.next_retry"), formatted)
+            }
             return String(
                 format: store.l("diagnostics.sync_health.error_meta"),
                 Int(item.consecutiveErrors),
                 formatted
             )
         }
+        guard item.consecutiveErrors > 0 else { return nil }
         return String(format: store.l("diagnostics.sync_health.error_count"), Int(item.consecutiveErrors))
     }
 
@@ -358,9 +367,7 @@ package struct StorageAndSyncHealthView: View {
                             .foregroundStyle(palette.inkTertiary)
                     }
                 } else {
-                    diagnosticsErrorRow(
-                        message: store.diagnosticsError ?? store.l("diagnostics.error.load_failed")
-                    )
+                    diagnosticsErrorRow(message: store.diagnosticsError)
                 }
 
                 SettingsRowDivider()

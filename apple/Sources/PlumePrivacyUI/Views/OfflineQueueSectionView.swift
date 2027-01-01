@@ -56,16 +56,23 @@ struct OfflineQueueSectionView: View {
                     }
                 }
 
-                if let err = store.offlineQueueError, !err.isEmpty {
+                if let err = store.offlineQueueError, !err.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     SettingsRowDivider()
-                    HStack(spacing: PlumeMetrics.space2) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(palette.accentDanger)
-                        Text(err)
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.accentDanger)
-                            .lineLimit(2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: PlumeMetrics.space2) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.accentDanger)
+                                .accessibilityHidden(true)
+                            Text(store.l("offline_queue.error"))
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.accentDanger)
+                        }
+                        SyncErrorDisclosureView(
+                            error: err,
+                            title: store.l("diagnostics.error.details")
+                        )
+                        .padding(.leading, 16)
                     }
                     .padding(.top, 6)
                 }
@@ -163,12 +170,11 @@ struct OfflineQueueSectionView: View {
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkTertiary)
 
-                if let err = item.lastError, !err.isEmpty {
-                    Text(err)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(item.status == .failed ? palette.accentDanger : palette.accentWarning)
-                        .lineLimit(2)
-                }
+                SyncErrorDisclosureView(
+                    error: item.lastError,
+                    title: store.l("diagnostics.error.details")
+                )
+                .id(item.accountId)
             }
             .padding(.leading, 16)
         }

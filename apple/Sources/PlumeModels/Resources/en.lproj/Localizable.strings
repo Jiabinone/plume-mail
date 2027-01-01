@@ -1287,6 +1287,7 @@
 "diagnostics.sync_health.empty" = "No accounts configured yet";
 "diagnostics.loading" = "Loading diagnostics…";
 "diagnostics.error.load_failed" = "Failed to load diagnostics";
+"diagnostics.error.details" = "Error details";
 "diagnostics.sync_health.state.healthy" = "Healthy";
 "diagnostics.sync_health.state.idle" = "IDLE";
 "diagnostics.sync_health.state.syncing" = "Syncing";
@@ -1299,6 +1300,7 @@
 "diagnostics.sync_health.never_synced" = "Never synced";
 "diagnostics.sync_health.error_meta" = "%d consecutive failures · Next retry %@";
 "diagnostics.sync_health.error_count" = "%d consecutive failures";
+"diagnostics.sync_health.next_retry" = "Next retry %@";
 "diagnostics.storage.title" = "Local Storage & Cache";
 "diagnostics.storage.total_on_disk" = "%@ on disk";
 "diagnostics.storage.segment.bodies" = "Message Bodies";
@@ -1324,6 +1326,7 @@
 /* Offline Mutation Queue */
 "offline_queue.title" = "Offline Mutation Queue";
 "offline_queue.empty" = "All local changes are synced with your mail servers.";
+"offline_queue.error" = "Offline queue error";
 "offline_queue.retry_all" = "Retry All";
 "offline_queue.retry_now" = "Retry Now";
 "offline_queue.discard" = "Discard";

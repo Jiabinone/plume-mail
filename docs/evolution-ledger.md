@@ -5,7 +5,7 @@
   "branch": "auto-evolve/20270101",
   "base_branch": "main",
   "started_at": "2027-01-01T14:15:14+08:00",
-  "last_completed_round": 2,
+  "last_completed_round": 3,
   "delivered": [
     {
       "id": "inbox-row-hierarchy-01",
@@ -150,52 +150,19 @@
       "visual_qa": "PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。",
       "delivered_total": 6,
       "at": "2027-01-01T15:07:39+08:00"
+    },
+    {
+      "round": 3,
+      "kind": "round",
+      "count": 3,
+      "visual_qa": "PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。",
+      "delivered_total": 9,
+      "at": "2027-01-01T15:26:35+08:00"
     }
   ],
   "cleanup_batches_done": 0,
   "ui_since_last_qa": 0,
-  "pending_round_items": [
-    {
-      "id": "composer-action-fit-01",
-      "slug": "composer-action-fit",
-      "title": "为跟进与定时发送预留操作空间",
-      "commit_sha": "a0f8473d37f430363f568d6292db7a3f0bf613bb",
-      "gate": "swift-targeted(7)",
-      "duration": "1111.2s",
-      "touches_ui": true,
-      "summary": "稳定浮层收纳低频工具与定时选择，常用操作和发送保持可见。中英双语实际底栏、密度和本地化测试通过。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "composer-format-fit-01",
-      "slug": "composer-format-fit",
-      "title": "让小窗写信的格式工具栏完整显示",
-      "commit_sha": "59bb9845ce9127facf84fa8270ea0ab81288f204",
-      "gate": "swift-targeted(1)",
-      "duration": "938.2s",
-      "touches_ui": true,
-      "summary": "写信格式栏按整体宽度收纳次要命令，保留加粗、斜体、链接和预览检查。4 项定向测试覆盖工具可达性、580 至 760 点布局和中英文。",
-      "ui_qa_views": [
-        "--open-compose"
-      ]
-    },
-    {
-      "id": "related-thread-summary-01",
-      "slug": "related-thread-summary",
-      "title": "给相关会话的主题留出可读空间",
-      "commit_sha": "476976c7a911f09cafdf42154a9c4160829aea61",
-      "gate": "swift-targeted(2)",
-      "duration": "778.6s",
-      "touches_ui": true,
-      "summary": "折叠摘要只显示数量和第一条有意义的主题，展开后可查看推荐依据及完整会话。长主题与空主题 2 项测试通过。",
-      "ui_qa_views": [
-        "--view unified_inbox",
-        "--view otp"
-      ]
-    }
-  ],
+  "pending_round_items": [],
   "recent_ui_tickets": []
 }
 LEDGER_STATE_END -->
@@ -204,7 +171,7 @@ LEDGER_STATE_END -->
 - **演化分支**：`auto-evolve/20270101`
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
-- **最近完成轮次**：`2`
+- **最近完成轮次**：`3`
 - **已交付项数**：`9`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
@@ -237,3 +204,4 @@ LEDGER_STATE_END -->
 | --- | --- | --- | --- | --- |
 | R1 | 3 | PASS: 顺手修后复检: PASS/0，中文浅色 3.408、英文深色 3.440、窄窗交互后 3.266、验证码 3.479，均无警告。首屏正文 211pt，窄窗展开和收起均保留 163pt。窄窗后台缩放首帧抓图曾空白，AX 已确认 Web 内容存在。 | 3 | `2027-01-01T14:48:18+08:00` |
 | R2 | 3 | PASS: PASS/0，搜索 3.429、推广 3.373、发件失败 3.425，命令面板复修后中英 3.353 / 3.425，无失败或警告。实测展开与收起技术信息、搜索和面板关闭。后台方向键未投递。 | 6 | `2027-01-01T15:07:39+08:00` |
+| R3 | 3 | PASS: ui-qa 全部 PASS/0。收件箱 3.504，相关会话 3.297。写信 580 点 3.202、920 点 3.456。660 中文 3.213→3.131→3.064，600 英文 3.228→3.306→3.188，两图低于 3.2 目标，未发现越界。已验跟进和更多操作。 | 9 | `2027-01-01T15:26:35+08:00` |

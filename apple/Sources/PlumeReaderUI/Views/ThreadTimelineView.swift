@@ -174,19 +174,21 @@ package struct ThreadTimelineView: View {
     private var headerBar: some View {
         HStack(spacing: PlumeMetrics.space2) {
             Button {
-                PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy) {
-                    isExpanded.toggle()
-                }
+                // 先完成内容布局，再由信头滚动区统一定位，避免两个动画相互覆盖。
+                isExpanded.toggle()
             } label: {
                 HStack(spacing: PlumeMetrics.space2 - 2) {
                     Image(systemName: "bubble.left.and.bubble.right")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isExpanded ? palette.accentPrimary : palette.inkTertiary)
 
-                    Text(store.lf("detail.conversation_count", Int64(orderedMessages.count)))
+                    Text(position == nil
+                        ? store.lf("detail.conversation_count", Int64(orderedMessages.count))
+                        : ThreadTimelineInsightsL10n.string("thread.timeline.title", localeCode: store.effectiveLocaleCode))
                         .plumeFont(PlumeTypography.caption)
                         .fontWeight(.medium)
                         .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
 
                     if let pos = position {
                         Text("\(pos.current) / \(pos.total)")
@@ -212,7 +214,7 @@ package struct ThreadTimelineView: View {
                             )
                     }
 
-                    headerSummaryBadges
+                    if !isExpanded { headerSummaryBadges }
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -355,7 +357,7 @@ package struct ThreadTimelineView: View {
                         }
                     }
                     .padding(.horizontal, PlumeMetrics.space6)
-                    .padding(.vertical, PlumeMetrics.space2)
+                    .padding(.vertical, PlumeMetrics.space1)
                 }
                 .frame(maxHeight: 230)
                 .onAppear {

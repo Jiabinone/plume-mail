@@ -1,20 +1,46 @@
+import AppKit
+import PlumeReaderKit
+@testable import PlumeReaderUI
+import SwiftUI
 import Testing
 @testable import PlumeApp
 
 @Suite("会话时间线展开定位")
 struct ThreadTimelineRevealTests {
+    @MainActor
+    @Test(arguments: ["en", "zh-Hans"])
+    func filterActionsWrapInsideTheReader(locale: String) {
+        let metrics = ThreadSnapshotMetrics(
+            totalCount: 2, unreadCount: 1, attachmentMessageCount: 2,
+            participants: [], earliestDateTs: nil, latestDateTs: nil
+        )
+        let bar = ThreadTimelineFilterBarView(
+            metrics: metrics, filterState: .constant(.default),
+            filteredCount: 2, localeCode: locale, didCopyDigest: false,
+            onCopyDigest: {}, briefBadgeCount: 3, onOpenBrief: {}, onOpenCaseFile: {}
+        )
+        func height(at width: CGFloat) -> CGFloat {
+            let host = NSHostingView(rootView: bar.frame(width: width))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let wide = height(at: 820)
+        #expect(wide > 25 && wide < 50)
+        #expect(height(at: 434) > wide + 12)
+    }
+
     @Test func openingWaitsForExpandedLayoutAndOnlyRevealsOnce() {
         var reveal = ReaderThreadReveal()
         reveal.setExpanded(true, currentOffset: 245)
 
         #expect(reveal.isExpanded)
-        #expect(reveal.scrollOffset(timelineIsExpanded: false, timelineStart: 350) == nil)
-        #expect(reveal.scrollOffset(timelineIsExpanded: true, timelineStart: nil) == nil)
-        #expect(reveal.scrollOffset(timelineIsExpanded: true, timelineStart: 350) == 350)
+        #expect(reveal.destination(measuredExpansion: false) == nil)
+        #expect(reveal.destination(measuredExpansion: nil) == nil)
+        #expect(reveal.destination(measuredExpansion: true) == .timeline)
 
         reveal.didScroll()
         reveal.setExpanded(true, currentOffset: 350)
-        #expect(reveal.scrollOffset(timelineIsExpanded: true, timelineStart: 374) == nil)
+        #expect(reveal.destination(measuredExpansion: true) == nil)
     }
 
     @Test func collapsingRestoresTheOffsetFromBeforeOpening() {
@@ -24,8 +50,8 @@ struct ThreadTimelineRevealTests {
         reveal.setExpanded(false, currentOffset: 510)
 
         #expect(!reveal.isExpanded)
-        #expect(reveal.scrollOffset(timelineIsExpanded: true, timelineStart: 350) == nil)
-        #expect(reveal.scrollOffset(timelineIsExpanded: false, timelineStart: 350) == 245)
+        #expect(reveal.destination(measuredExpansion: true) == nil)
+        #expect(reveal.destination(measuredExpansion: false) == .restore(245))
     }
 
     @Test func manualScrollingCancelsPendingPlacementAndTheNextMessageStartsClosed() {
@@ -33,10 +59,10 @@ struct ThreadTimelineRevealTests {
         reveal.setExpanded(true, currentOffset: 245)
         reveal.didScroll()
 
-        #expect(reveal.scrollOffset(timelineIsExpanded: true, timelineStart: 350) == nil)
+        #expect(reveal.destination(measuredExpansion: true) == nil)
 
         let nextMessage = ReaderThreadReveal()
         #expect(!nextMessage.isExpanded)
-        #expect(nextMessage.scrollOffset(timelineIsExpanded: false, timelineStart: 320) == nil)
+        #expect(nextMessage.destination(measuredExpansion: false) == nil)
     }
 }

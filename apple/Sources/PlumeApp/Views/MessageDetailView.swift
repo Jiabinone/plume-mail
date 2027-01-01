@@ -566,7 +566,8 @@ struct MessageDetailView: View {
                         ThreadTimelineView(
                             store: store, currentMessageId: detail.summary.id, isExpanded: timelineExpanded
                         )
-                        .readerHeaderRow(timelineIsExpanded: timelineExpanded.wrappedValue)
+                        .readerHeaderRow(isTimeline: true)
+                        .id(ReaderResultPresentation.Destination.timeline)
                     }
                 }
             } message: {

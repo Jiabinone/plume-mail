@@ -31,7 +31,7 @@ struct ThreadTimelineFilterBarView: View {
             }
         }
         .padding(.horizontal, PlumeMetrics.space6)
-        .padding(.vertical, PlumeMetrics.space2)
+        .padding(.vertical, 6)
         .background(palette.surfaceSubtle.opacity(palette.isDark ? 0.30 : 0.42))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(ThreadTimelineInsightsL10n.string("thread.timeline.filter.bar_a11y", localeCode: localeCode))
@@ -40,22 +40,19 @@ struct ThreadTimelineFilterBarView: View {
     // MARK: - Primary Row (Pills + Inline Search + Copy Digest)
 
     private var primaryControlsRow: some View {
-        HStack(spacing: PlumeMetrics.space2) {
+        // 搜索框始终是同一个控件，调窄窗口时只让操作区换行，避免挤宽整个阅读区。
+        PlumeFlowLayout(horizontalSpacing: 6, verticalSpacing: 5) {
             filterModeStrip
-
-            Spacer(minLength: 4)
-
             inlineSearchField
-
-            if let onOpenBrief {
-                openBriefButton(action: onOpenBrief)
+            HStack(spacing: 6) {
+                if let onOpenBrief {
+                    openBriefButton(action: onOpenBrief)
+                }
+                if let onOpenCaseFile {
+                    openCaseFileButton(action: onOpenCaseFile)
+                }
+                copyDigestButton
             }
-
-            if let onOpenCaseFile {
-                openCaseFileButton(action: onOpenCaseFile)
-            }
-
-            copyDigestButton
         }
     }
 
@@ -156,6 +153,7 @@ struct ThreadTimelineFilterBarView: View {
             hoveredMode = hovering ? mode : (hoveredMode == mode ? nil : hoveredMode)
         }
         .accessibilityLabel(title)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private var inlineSearchField: some View {

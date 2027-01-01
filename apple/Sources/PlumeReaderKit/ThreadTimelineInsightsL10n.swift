@@ -5,6 +5,7 @@ import PlumeModels
 /// Thread Timeline 2.0 (collapsed badges, filter bar, participant chips, empty states, and Markdown digest).
 public enum ThreadTimelineInsightsL10n: Sendable {
     public static let enTable: [String: String] = [
+        "thread.timeline.title": "Thread",
         "thread.timeline.badge.unread": "%lld unread",
         "thread.timeline.badge.unread_help": "%lld unread messages in this conversation",
         "thread.timeline.badge.attachments_help": "%lld messages with attachments",
@@ -35,6 +36,7 @@ public enum ThreadTimelineInsightsL10n: Sendable {
     ]
 
     public static let zhHansTable: [String: String] = [
+        "thread.timeline.title": "会话",
         "thread.timeline.badge.unread": "%lld 未读",
         "thread.timeline.badge.unread_help": "此会话中有 %lld 封未读邮件",
         "thread.timeline.badge.attachments_help": "%lld 封包含附件的邮件",

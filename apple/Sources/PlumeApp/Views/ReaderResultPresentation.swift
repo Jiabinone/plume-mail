@@ -1,6 +1,6 @@
 struct ReaderResultPresentation: Equatable {
     enum Section: Hashable { case summary, todos }
-    enum Destination: Hashable { case top, result, bottom }
+    enum Destination: Hashable { case top, result, timeline, bottom }
 
     var isOpen: Bool
     var loading: Section? = nil

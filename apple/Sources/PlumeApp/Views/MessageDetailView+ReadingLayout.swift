@@ -35,6 +35,11 @@ struct ReaderBodyLayoutMetrics {
 }
 
 struct ReaderThreadReveal {
+    enum Destination: Equatable {
+        case timeline
+        case restore(CGFloat)
+    }
+
     private(set) var isExpanded = false
     private var offsetBeforeExpansion: CGFloat = 0
     private var needsScroll = false
@@ -46,9 +51,9 @@ struct ReaderThreadReveal {
         needsScroll = true
     }
 
-    func scrollOffset(timelineIsExpanded: Bool, timelineStart: CGFloat?) -> CGFloat? {
-        guard needsScroll, timelineIsExpanded == isExpanded else { return nil }
-        return isExpanded ? timelineStart : offsetBeforeExpansion
+    func destination(measuredExpansion: Bool?) -> Destination? {
+        guard needsScroll, measuredExpansion == isExpanded else { return nil }
+        return isExpanded ? .timeline : .restore(offsetBeforeExpansion)
     }
 
     mutating func didScroll() {
@@ -58,10 +63,13 @@ struct ReaderThreadReveal {
 
 private enum ReaderHeaderSpace: Hashable { case content }
 
+private struct ReaderHeaderMeasurement: Equatable {
+    let height: CGFloat
+    let expanded: Bool
+}
+
 private struct ReaderHeaderScrollGeometry: Equatable {
     let offset: CGFloat
-    let contentHeight: CGFloat
-    let viewportHeight: CGFloat
     let atEnd: Bool
 }
 
@@ -70,7 +78,6 @@ private struct ReaderHeaderRowBounds: PreferenceKey {
         var rows: [ClosedRange<CGFloat>] = []
         var resultStart: CGFloat?
         var timelineStart: CGFloat?
-        var timelineIsExpanded = false
     }
     static let defaultValue = Value()
 
@@ -78,16 +85,13 @@ private struct ReaderHeaderRowBounds: PreferenceKey {
         let next = nextValue()
         value.rows.append(contentsOf: next.rows)
         if let start = next.resultStart { value.resultStart = start }
-        if let start = next.timelineStart {
-            value.timelineStart = start
-            value.timelineIsExpanded = next.timelineIsExpanded
-        }
+        if let start = next.timelineStart { value.timelineStart = start }
     }
 }
 
 extension View {
     /// 只测量相对于整个信头的位置，用户滚动时分隔线不跟着移动。
-    func readerHeaderRow(isResult: Bool = false, timelineIsExpanded: Bool? = nil) -> some View {
+    func readerHeaderRow(isResult: Bool = false, isTimeline: Bool = false) -> some View {
         background {
             GeometryReader { geometry in
                 let frame = geometry.frame(in: .named(ReaderHeaderSpace.content))
@@ -96,8 +100,7 @@ extension View {
                     value: .init(
                         rows: [frame.minY...frame.maxY],
                         resultStart: isResult ? frame.minY : nil,
-                        timelineStart: timelineIsExpanded == nil ? nil : frame.minY,
-                        timelineIsExpanded: timelineIsExpanded == true
+                        timelineStart: isTimeline ? frame.minY : nil
                     )
                 )
             }
@@ -109,7 +112,7 @@ extension View {
 struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var headerHeight: CGFloat?
+    @State private var headerMeasurement: ReaderHeaderMeasurement?
     @State private var rowBounds = ReaderHeaderRowBounds.Value()
     @State private var anchoredAtResult = false
     @State private var atEnd = false
@@ -117,8 +120,6 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
     @State private var threadReveal = ReaderThreadReveal()
     @State private var headerScrollPosition = ScrollPosition()
     @State private var headerScrollOffset: CGFloat = 0
-    @State private var scrollContentHeight: CGFloat = 0
-    @State private var scrollViewportHeight: CGFloat = 0
 
     let localeCode: String
     let resultPresentation: ReaderResultPresentation
@@ -128,10 +129,11 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let layout = ReaderBodyLayoutMetrics(
-                availableHeight: geometry.size.height, topContentHeight: headerHeight,
+                availableHeight: geometry.size.height, topContentHeight: headerMeasurement?.height,
                 rowBounds: rowBounds.rows, targetOffset: targetOffset
             )
-            let pendingTimelineOffset = threadScrollOffset(for: layout)
+            let expanded = threadReveal.isExpanded
+            let pendingDestination = threadReveal.destination(measuredExpansion: headerMeasurement?.expanded)
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
                     ScrollView {
@@ -140,9 +142,12 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
                             header(timelineExpanded)
                             Color.clear.frame(height: 0).id(ReaderResultPresentation.Destination.bottom)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(width: geometry.size.width, alignment: .leading)
                         .coordinateSpace(name: ReaderHeaderSpace.content)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                        // 冷启动时多个子行的偏好可能合并为一次更新。用外层实测布局确认展开状态。
+                        .onGeometryChange(for: ReaderHeaderMeasurement.self) {
+                            ReaderHeaderMeasurement(height: $0.size.height, expanded: expanded)
+                        } action: { headerMeasurement = $0 }
                     }
                     .onPreferenceChange(ReaderHeaderRowBounds.self) { rowBounds = $0 }
                     .scrollBounceBehavior(.basedOnSize)
@@ -150,25 +155,31 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
                     .onScrollGeometryChange(for: ReaderHeaderScrollGeometry.self) { geometry in
                         ReaderHeaderScrollGeometry(
                             offset: max(0, geometry.contentOffset.y + geometry.contentInsets.top),
-                            contentHeight: geometry.contentSize.height,
-                            viewportHeight: geometry.containerSize.height,
                             atEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 1
                         )
                     } action: { _, current in
                         headerScrollOffset = current.offset
-                        if scrollContentHeight != current.contentHeight { scrollContentHeight = current.contentHeight }
-                        if scrollViewportHeight != current.viewportHeight { scrollViewportHeight = current.viewportHeight }
                         if atEnd != current.atEnd { atEnd = current.atEnd }
                     }
                     .onScrollPhaseChange { _, phase in
-                        if phase == .interacting || phase == .decelerating { threadReveal.didScroll() }
+                        if phase == .interacting { threadReveal.didScroll() }
                     }
                     .frame(height: layout.headerScrollHeight, alignment: .top)
-                    .onChange(of: pendingTimelineOffset) { _, offset in
-                        guard let offset, offset == threadScrollOffset(for: layout) else { return }
+                    .task(id: pendingDestination) {
+                        guard let destination = pendingDestination else { return }
+                        // 时间线的行标识需要等本次布局结束后才能用于定位。
+                        await Task.yield()
+                        guard !Task.isCancelled,
+                              threadReveal.destination(measuredExpansion: headerMeasurement?.expanded) == destination
+                        else { return }
                         threadReveal.didScroll()
                         PlumeMotion.perform(reduceMotion ? PlumeMotion.keyboard : PlumeMotion.snappy) {
-                            headerScrollPosition.scrollTo(y: offset)
+                            switch destination {
+                            case .timeline:
+                                proxy.scrollTo(ReaderResultPresentation.Destination.timeline, anchor: .top)
+                            case .restore(let offset):
+                                headerScrollPosition.scrollTo(y: offset)
+                            }
                         }
                     }
                     .onChange(of: resultPresentation, initial: true) { _, current in
@@ -230,15 +241,5 @@ struct ReaderBodyFirstLayout<Header: View, Message: View>: View {
         if anchoredAtResult { return rowBounds.resultStart ?? 0 }
         if threadReveal.isExpanded { return rowBounds.timelineStart ?? 0 }
         return 0
-    }
-
-    private func threadScrollOffset(for layout: ReaderBodyLayoutMetrics) -> CGFloat? {
-        // 正文和信头独立滚动。只在信头完成本次视口与内容布局后执行一次定位。
-        guard let headerHeight, layout.headerScrollHeight > 0,
-              abs(scrollContentHeight - headerHeight) < 1,
-              abs(scrollViewportHeight - layout.headerScrollHeight) < 1 else { return nil }
-        return threadReveal.scrollOffset(
-            timelineIsExpanded: rowBounds.timelineIsExpanded, timelineStart: rowBounds.timelineStart
-        )
     }
 }

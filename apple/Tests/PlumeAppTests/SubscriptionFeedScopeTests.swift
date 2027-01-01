@@ -54,6 +54,15 @@ struct SubscriptionFeedScopeTests {
         #expect(Set(SubscriptionFeedL10n.enTable.keys) == Set(SubscriptionFeedL10n.zhHansTable.keys))
     }
 
+    @Test func oneIssueHasNaturalSourceCountsAndProgress() {
+        #expect(SubscriptionFeedL10n.formatted(
+            "subs_feed.a11y.source_counts", localeCode: "en", Int64(0), Int64(1)
+        ) == "0 unread, 1 total")
+        #expect(SubscriptionFeedL10n.formatted(
+            "subs_feed.a11y.progress", localeCode: "en", Int64(1), Int64(1)
+        ) == "1 of 1 read")
+    }
+
     private func scope(sender: String?, total: Int, read: Int) -> SubscriptionFeedScope {
         SubscriptionFeedScope(
             senderOptions: senders, selectedSenderFilter: sender, progress: .init(totalCount: total, readCount: read)

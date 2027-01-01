@@ -1099,7 +1099,6 @@
 "attachments.empty_detail.subtitle" = "支持 QuickLook 快速预览、保存副本、在访达中显示或一键跳转原邮件。";
 "attachments.stat.size" = "大小";
 "attachments.stat.type" = "文件类型";
-"attachments.stat.category" = "分类";
 "attachments.action.quicklook" = "QuickLook 预览";
 "attachments.action.preparing" = "正在准备...";
 "attachments.action.save_copy" = "保存副本";
@@ -1289,9 +1288,9 @@
 "diagnostics.error.load_failed" = "无法加载诊断数据";
 "diagnostics.error.details" = "错误详情";
 "diagnostics.sync_health.state.healthy" = "正常";
-"diagnostics.sync_health.state.idle" = "IDLE 推送";
+"diagnostics.sync_health.state.idle" = "实时推送";
 "diagnostics.sync_health.state.syncing" = "同步中";
-"diagnostics.sync_health.state.backoff" = "退避重试";
+"diagnostics.sync_health.state.backoff" = "等待重试";
 "diagnostics.sync_health.state.error" = "异常";
 "diagnostics.sync_health.state.disabled" = "已停用";
 "diagnostics.sync_health.retry" = "立即重试";
@@ -1324,7 +1323,7 @@
 "diagnostics.storage.note" = "清理缓存仅移除本地临时文件，绝不会删除服务器邮件或附件索引记录。";
 
 /* Offline Mutation Queue */
-"offline_queue.title" = "离线变更队列";
+"offline_queue.title" = "离线更改";
 "offline_queue.empty" = "所有本地操作均已与邮件服务器同步。";
 "offline_queue.error" = "离线队列出错";
 "offline_queue.retry_all" = "全部重试";
@@ -1351,7 +1350,7 @@
 "offline_queue.sidebar.failed" = "%d 项同步失败";
 "offline_queue.sidebar.mixed" = "%d 项待同步 · %d 项失败";
 "offline_queue.sidebar.inspect" = "查看";
-"offline_queue.note" = "离线期间执行的操作会持久保存在本地，并在网络恢复后按指数退避自动重放至服务器。";
+"offline_queue.note" = "联网后自动同步本地更改";
 
 /* 域名信任策略与隐私控制中心 */
 "security.signal.domain_policy_suspicious" = "发件域名已被本地「域名信任策略」标记为可疑。";

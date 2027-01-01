@@ -195,18 +195,16 @@ package struct StorageAndSyncHealthView: View {
                 .disabled(isRetrying || item.state == .disabled)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                if let meta = errorMetaDescription(for: item) {
-                    Text(meta)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkTertiary)
-                }
-                SyncErrorDisclosureView(
-                    error: item.lastError,
-                    title: store.l("diagnostics.error.details")
-                )
+            if let meta = errorMetaDescription(for: item) {
+                Text(meta)
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.leading, 16)
             }
-            .padding(.leading, 16)
+            if let error = item.lastError, !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                SyncErrorDisclosureView(error: error, title: store.l("diagnostics.error.details"))
+                    .padding(.leading, 16)
+            }
         }
         .padding(.vertical, 6)
     }

@@ -57,7 +57,7 @@ package struct WorkspaceSpaceStudioSheetView: View {
 
             HStack(spacing: 0) {
                 sidebarColumn
-                    .frame(width: 226)
+                    .frame(width: 244)
                     .background(palette.canvasList.opacity(0.65))
 
                 Rectangle()
@@ -240,15 +240,15 @@ package struct WorkspaceSpaceStudioSheetView: View {
             let created = spaceStore.createFromPreset(preset, accountIds: defaultMember, localeCode: localeCode)
             selectedSpaceId = created.id
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle().fill(tint).frame(width: 6, height: 6)
                 Text(preset.localizedName(localeCode: localeCode))
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
             .padding(.vertical, 5)
             .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceCard))
             .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).strokeBorder(palette.borderSubtle, lineWidth: 1))
@@ -289,17 +289,10 @@ package struct WorkspaceSpaceStudioSheetView: View {
                                 Circle().fill(accent).frame(width: 5.5, height: 5.5)
                             }
                         }
-                        HStack(spacing: 5) {
-                            Text(WorkspaceSpaceL10n.memberCount(validCount, localeCode: localeCode))
-                                .plumeFont(PlumeTypography.timestamp)
-                                .foregroundStyle(palette.inkTertiary)
-                            if unread > 0 {
-                                Text("· \(lf("spaces.studio.unread_pill", Int64(unread)))")
-                                    .plumeFont(PlumeTypography.timestamp)
-                                    .foregroundStyle(accent)
-                            }
-                        }
-                        .lineLimit(1)
+                        WorkspaceMemberSummary(
+                            members: WorkspaceSpaceL10n.memberCount(validCount, localeCode: localeCode),
+                            unread: unread, localeCode: localeCode, accent: accent
+                        )
                     }
                     Spacer(minLength: 0)
                 }

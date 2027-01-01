@@ -80,7 +80,7 @@ struct OfflineQueueSectionView: View {
                 SettingsRowDivider()
                 Text(store.l("offline_queue.note"))
                     .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
+                    .foregroundStyle(palette.inkSecondary)
                     .padding(.top, 6)
             }
         }
@@ -168,13 +168,12 @@ struct OfflineQueueSectionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(metaDescription(for: item))
                     .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
+                    .foregroundStyle(palette.inkSecondary)
 
                 SyncErrorDisclosureView(
                     error: item.lastError,
                     title: store.l("diagnostics.error.details")
                 )
-                .id(item.accountId)
             }
             .padding(.leading, 16)
         }

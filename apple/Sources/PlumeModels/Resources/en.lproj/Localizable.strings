@@ -1099,7 +1099,6 @@
 "attachments.empty_detail.subtitle" = "Preview with QuickLook, save a copy, reveal in Finder, or jump to the source email.";
 "attachments.stat.size" = "Size";
 "attachments.stat.type" = "MIME Type";
-"attachments.stat.category" = "Category";
 "attachments.action.quicklook" = "QuickLook";
 "attachments.action.preparing" = "Loading...";
 "attachments.action.save_copy" = "Save Copy";
@@ -1289,9 +1288,9 @@
 "diagnostics.error.load_failed" = "Failed to load diagnostics";
 "diagnostics.error.details" = "Error details";
 "diagnostics.sync_health.state.healthy" = "Healthy";
-"diagnostics.sync_health.state.idle" = "IDLE";
+"diagnostics.sync_health.state.idle" = "Push enabled";
 "diagnostics.sync_health.state.syncing" = "Syncing";
-"diagnostics.sync_health.state.backoff" = "Backoff";
+"diagnostics.sync_health.state.backoff" = "Waiting to retry";
 "diagnostics.sync_health.state.error" = "Error";
 "diagnostics.sync_health.state.disabled" = "Disabled";
 "diagnostics.sync_health.retry" = "Retry";
@@ -1324,7 +1323,7 @@
 "diagnostics.storage.note" = "Pruning cache only removes local temporary files and never deletes server mail or attachment records.";
 
 /* Offline Mutation Queue */
-"offline_queue.title" = "Offline Mutation Queue";
+"offline_queue.title" = "Offline Changes";
 "offline_queue.empty" = "All local changes are synced with your mail servers.";
 "offline_queue.error" = "Offline queue error";
 "offline_queue.retry_all" = "Retry All";
@@ -1351,7 +1350,7 @@
 "offline_queue.sidebar.failed" = "%d sync failed";
 "offline_queue.sidebar.mixed" = "%d pending · %d failed";
 "offline_queue.sidebar.inspect" = "Inspect";
-"offline_queue.note" = "Changes made while offline are saved locally and automatically replayed with exponential backoff once connectivity returns.";
+"offline_queue.note" = "Changes sync automatically when you reconnect.";
 
 /* Domain Trust Policy & Privacy Control Center */
 "security.signal.domain_policy_suspicious" = "Sender domain is marked as Suspicious by your local Domain Trust Policy.";

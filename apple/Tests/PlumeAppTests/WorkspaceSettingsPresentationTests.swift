@@ -1,3 +1,6 @@
+import AppKit
+import SwiftUI
+import PlumeTriageUI
 import Testing
 import PlumeTriageKit
 
@@ -39,5 +42,19 @@ struct WorkspaceSettingsPresentationTests {
         #expect(WorkspaceSpaceL10n.memberCount(validCount, localeCode: "en") == "2 accounts")
         #expect(WorkspaceSpaceL10n.memberCount(validCount, localeCode: "zh-Hans") == "2 个账户")
         #expect(space.name == "Client Operations and Receipts")
+    }
+}
+
+@Suite("空间管理列表行")
+@MainActor
+struct WorkspaceMemberSummaryTests {
+    @Test func selectionControlsKeepBothCountsVisible() {
+        let view = WorkspaceMemberSummary(members: "1 account", unread: 11, localeCode: "en", accent: .blue)
+        let roomy = NSHostingView(rootView: view.frame(width: 180))
+        let selected = NSHostingView(rootView: view.frame(width: 112))
+        let smallest = NSHostingView(rootView: view.frame(width: 62))
+        #expect(roomy.fittingSize.height > 0)
+        #expect(selected.fittingSize.height == roomy.fittingSize.height)
+        #expect(smallest.fittingSize.height > selected.fittingSize.height)
     }
 }

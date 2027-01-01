@@ -27,7 +27,7 @@ extension MessageDetailView {
                     autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
                     showPaperToggleLabel: false
                 )
-                moreReaderActionsButton(moreActionsExpanded)
+                moreReaderActionsButton(detail, expanded: moreActionsExpanded)
             }
 
             if moreActionsExpanded.wrappedValue {
@@ -43,12 +43,19 @@ extension MessageDetailView {
         .frame(minWidth: 400)
     }
 
-    private func moreReaderActionsButton(_ expanded: Binding<Bool>) -> some View {
+    private func moreReaderActionsButton(_ detail: MessageDetail, expanded: Binding<Bool>) -> some View {
         let isExpanded = expanded.wrappedValue
+        let status = ReaderToolbarStatus(
+            detail.summary,
+            isDraft: isDraftDetail(detail),
+            isExpanded: isExpanded,
+            localeCode: store.effectiveLocaleCode
+        )
         return PlumeIconButton(
             systemImage: isExpanded ? "chevron.up" : "ellipsis",
             isActive: isExpanded,
-            helpText: store.l(isExpanded ? "quick_reply.collapse" : "compose.more_actions")
+            helpText: status.help,
+            accessibilityLabelText: status.name
         ) {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 expanded.wrappedValue = !isExpanded
@@ -59,6 +66,17 @@ extension MessageDetailView {
                 }
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if status.showsStatusIndicator {
+                Circle()
+                    .strokeBorder(palette.inkSecondary, lineWidth: 1.25)
+                    .frame(width: 5, height: 5)
+                    .padding(3)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityValue(Text(verbatim: status.value))
         .accessibilityAddTraits(isExpanded ? .isSelected : [])
         .accessibilityIdentifier("reader.toolbar.moreActions")
     }

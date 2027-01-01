@@ -978,6 +978,20 @@
       "ui_qa_views": [
         "--view subscriptions"
       ]
+    },
+    {
+      "id": "reader-detail-steps-01",
+      "slug": "reader-detail-steps",
+      "title": "更多详情按可见区域逐段查看信头信息",
+      "commit_sha": "190d1169d455dc330f7beae29d77878b3e8ae60b",
+      "gate": "swift-targeted(1)",
+      "duration": "1367.8s",
+      "touches_ui": true,
+      "summary": "按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
     }
   ],
   "blacklist": [],
@@ -1180,9 +1194,39 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "reader-detail-steps-01",
+      "slug": "reader-detail-steps",
+      "title": "更多详情按可见区域逐段查看信头信息",
+      "commit_sha": "190d1169d455dc330f7beae29d77878b3e8ae60b",
+      "gate": "swift-targeted(1)",
+      "duration": "1367.8s",
+      "touches_ui": true,
+      "summary": "按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "reader-detail-steps-01",
+      "slug": "reader-detail-steps",
+      "title": "更多详情按可见区域逐段查看信头信息",
+      "commit_sha": "190d1169d455dc330f7beae29d77878b3e8ae60b",
+      "gate": "swift-targeted(1)",
+      "duration": "1367.8s",
+      "touches_ui": true,
+      "summary": "按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。",
+      "ui_qa_views": [
+        "--view unified_inbox",
+        "--inbox-tab all --select-message gmail:INBOX:109"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -1191,7 +1235,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`24`
-- **已交付项数**：`72`
+- **已交付项数**：`73`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`1`
@@ -1271,6 +1315,7 @@ LEDGER_STATE_END -->
 | 70 | `risk-aware-reply-chips-01` | 可疑邮件不再主动建议确认或跟进 | `75663914` | swift-targeted(1) | 670.8s | 已有风险或可疑、拦截策略时停止显示建议回复，保留普通手动回复能力。测试覆盖 12 个风险和策略组合；正式两套 8 项通过。 |
 | 71 | `inbox-reveal-selection-01` | 定位到收件箱深处的邮件时同步显示选中行 | `8edb7aaf` | swift-targeted(1) | 593.3s | 常规邮箱和收件箱在定位深处邮件后按真实渲染顺序滚至选中行，手动滚动和同一封刷新不重复定位。保留紧急队列原有定位。4 套 17 项测试通过。 |
 | 72 | `subscription-row-identity-01` | 订阅来源同名时能核对地址和选中状态 | `23608040` | swift-targeted(1) | 1394.3s | 补全订阅来源名称、独立邮箱、筛选数和原生复选框状态。工作树 3 套 11 项 Swift 测试及行数检查通过。 |
+| 73 | `reader-detail-steps-01` | 更多详情按可见区域逐段查看信头信息 | `190d1169` | swift-targeted(1) | 1367.8s | 按实测滚动区、行边界和实际位置逐步移动信头，到末尾才返回顶部。三套 18 项 Swift 测试通过，覆盖超高卡片、手动滚动与窗口变化。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 1. [UI QA #24] 收件箱定位深处邮件并打开快捷回复时，偶发已选行仍在视口外。等待列表就绪后核对实际位置，多次复测且避免干扰用户滚动。

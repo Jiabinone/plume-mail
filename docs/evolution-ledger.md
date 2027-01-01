@@ -696,6 +696,19 @@
         "--view scheduled",
         "--view unified_inbox"
       ]
+    },
+    {
+      "id": "specialized-settings-labels-01",
+      "slug": "specialized-settings-labels",
+      "title": "补全专注、滑动与系统搜索选项的读屏名称",
+      "commit_sha": "db793278916b0d060a20e56d8e071dfec410c8fc",
+      "gate": "swift-targeted(1)",
+      "duration": "707.9s",
+      "touches_ui": true,
+      "summary": "专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
     }
   ],
   "blacklist": [],
@@ -840,9 +853,37 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 0,
-  "pending_round_items": [],
-  "recent_ui_tickets": []
+  "ui_since_last_qa": 1,
+  "pending_round_items": [
+    {
+      "id": "specialized-settings-labels-01",
+      "slug": "specialized-settings-labels",
+      "title": "补全专注、滑动与系统搜索选项的读屏名称",
+      "commit_sha": "db793278916b0d060a20e56d8e071dfec410c8fc",
+      "gate": "swift-targeted(1)",
+      "duration": "707.9s",
+      "touches_ui": true,
+      "summary": "专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
+    }
+  ],
+  "recent_ui_tickets": [
+    {
+      "id": "specialized-settings-labels-01",
+      "slug": "specialized-settings-labels",
+      "title": "补全专注、滑动与系统搜索选项的读屏名称",
+      "commit_sha": "db793278916b0d060a20e56d8e071dfec410c8fc",
+      "gate": "swift-targeted(1)",
+      "duration": "707.9s",
+      "touches_ui": true,
+      "summary": "专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。",
+      "ui_qa_views": [
+        "--open-settings general"
+      ]
+    }
+  ]
 }
 LEDGER_STATE_END -->
 
@@ -851,7 +892,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`17`
-- **已交付项数**：`51`
+- **已交付项数**：`52`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -910,6 +951,7 @@ LEDGER_STATE_END -->
 | 49 | `settings-toggle-labels-01` | 让设置开关读出名称和开关状态 | `47e43ac1` | swift-targeted(1) | 836.8s | 通用开关和快捷粘贴使用已有双语标题，移除重复文本播报，保留原生状态。离屏测试核对控件、状态与布局，共 10 项通过；完整辅助功能名称待演示核验。 |
 | 50 | `keyboard-visible-order-01` | 上一封和下一封按屏幕上的邮件顺序移动 | `fa341d45` | swift-targeted(1) | 533.2s | 导航和菜单共用画面实际显示的邮件顺序，保留普通置顶和边界行为，不进入被筛掉的邮件。三套定向测试共 13 项通过，含六类邮箱正反向移动、空分组和过期顺序。 |
 | 51 | `empty-mailbox-context-01` | 空邮箱不再提示选择不存在的邮件 | `6620ef90` | swift-targeted(1) | 550.0s | 将真正空邮箱、加载、搜索无结果、已有邮件未选中与定时发件分别展示。草稿和收藏等可主动返回收件箱，保留搜索原行为。10 项定向测试通过，合入后将在主仓接入已发布的实际可见行数。 |
+| 52 | `specialized-settings-labels-01` | 补全专注、滑动与系统搜索选项的读屏名称 | `db793278` | swift-targeted(1) | 707.9s | 专注、完整滑动和 Spotlight 开关沿用双语可见标题，保留提示、状态和禁用条件。离屏 NSSwitch 与通用控件共 5 项用例通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

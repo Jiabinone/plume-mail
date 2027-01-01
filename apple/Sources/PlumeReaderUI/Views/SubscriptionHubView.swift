@@ -26,10 +26,6 @@ package struct SubscriptionHubListView: View {
         store.isUnsubscribingSender == "__bulk__"
     }
 
-    private var inactiveCount: Int {
-        store.subscriptions.filter { $0.isInactive && !$0.isUnsubscribed }.count
-    }
-
     private var filteredSubscriptions: [SubscriptionSenderSummary] {
         SubscriptionHubFilterEngine.filterAndSort(
             store.subscriptions,
@@ -116,26 +112,32 @@ package struct SubscriptionHubListView: View {
             } else if isMultiSelectMode {
                 List {
                     ForEach(filteredSubscriptions) { sender in
-                        let isChecked = selectedBulkSenders.contains(sender.senderAddr)
+                        let row = SubscriptionSenderRowView(
+                            sender: sender,
+                            selection: .bulk(isChecked: selectedBulkSenders.contains(sender.senderAddr)),
+                            store: store
+                        )
                         Button {
                             toggleBulkSelection(sender.senderAddr)
                         } label: {
-                            SubscriptionSenderRowView(
-                                sender: sender,
-                                isSelected: isChecked,
-                                isMultiSelectMode: true,
-                                isBulkChecked: isChecked,
-                                store: store
-                            )
+                            row
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(
-                            SubscriptionBulkCleanupL10n.formatted(
-                                "subs_bulk.row.select_toggle",
-                                localeCode: store.effectiveLocaleCode,
-                                sender.displayName
+                        // 保留整行按钮的外观，读屏通过原生复选框报告勾选状态。
+                        .accessibilityRepresentation {
+                            Toggle(
+                                row.accessibilityLabel,
+                                isOn: Binding(
+                                    get: { selectedBulkSenders.contains(sender.senderAddr) },
+                                    set: { isChecked in
+                                        if isChecked != selectedBulkSenders.contains(sender.senderAddr) {
+                                            toggleBulkSelection(sender.senderAddr)
+                                        }
+                                    }
+                                )
                             )
-                        )
+                            .toggleStyle(.checkbox)
+                        }
                         .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
                         .listRowSeparator(.hidden)
                         .listRowBackground(palette.canvasList)
@@ -266,15 +268,11 @@ package struct SubscriptionHubListView: View {
         ScrollViewReader { proxy in
             List(selection: $store.selectedSubscriptionSender) {
                 ForEach(filteredSubscriptions) { sender in
-                    let isSelected = store.selectedSubscriptionSender == sender.senderAddr
                     SubscriptionSenderRowView(
                         sender: sender,
-                        isSelected: isSelected,
-                        isMultiSelectMode: false,
-                        isBulkChecked: false,
+                        selection: .single(isSelected: store.selectedSubscriptionSender == sender.senderAddr),
                         store: store
                     )
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .tag(sender.senderAddr)
                     .id(sender.senderAddr)
                     .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
@@ -342,9 +340,10 @@ package struct SubscriptionHubListView: View {
             )
 
             if feedController.mode == .manage {
+                let counts = SubscriptionFilterCounts(store.subscriptions)
                 HStack(spacing: PlumeMetrics.space1 + 2) {
                     ForEach(SubscriptionFilter.allCases) { filter in
-                        filterPill(filter)
+                        filterPill(filter, count: counts[filter])
                     }
                     Spacer(minLength: 0)
                 }
@@ -465,19 +464,20 @@ package struct SubscriptionHubListView: View {
     }
 
     @ViewBuilder
-    private func filterPill(_ filter: SubscriptionFilter) -> some View {
+    private func filterPill(_ filter: SubscriptionFilter, count: Int) -> some View {
         let isActive = store.subscriptionFilter == filter
+        let title = filter.localizedTitle(localeCode: store.effectiveLocaleCode)
         Button {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 store.subscriptionFilter = filter
             }
         } label: {
             HStack(spacing: 4) {
-                Text(filter.localizedTitle(localeCode: store.effectiveLocaleCode))
+                Text(title)
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(isActive ? .semibold : .medium)
-                if filter == .inactive && inactiveCount > 0 {
-                    Text("\(inactiveCount)")
+                if filter == .inactive && count > 0 {
+                    Text("\(count)")
                         .plumeFont(PlumeTypography.badgeCount)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -506,23 +506,54 @@ package struct SubscriptionHubListView: View {
         }
         .buttonStyle(PlumePressButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(store.lf("subscriptions.header.count", Int64(count))))
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
 private struct SubscriptionSenderRowView: View {
     let sender: SubscriptionSenderSummary
-    let isSelected: Bool
-    let isMultiSelectMode: Bool
-    let isBulkChecked: Bool
+    let selection: SubscriptionRowSelection
     let store: AppStore
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered: Bool = false
 
+    private var identity: SubscriptionRowIdentity { SubscriptionRowIdentity(sender) }
+
+    private var recentActivity: String {
+        store.lf("subscriptions.row.recent_30d", Int64(sender.recent30dCount))
+    }
+
+    private var readRate: String {
+        store.lf("subscriptions.row.read_rate", Int64(sender.readRatePct))
+    }
+
+    private var unreadCount: String? {
+        guard sender.unreadCount > 0 else { return nil }
+        return SubscriptionBulkCleanupL10n.formatted(
+            "subs_bulk.row.unread_count",
+            localeCode: store.effectiveLocaleCode,
+            Int64(sender.unreadCount)
+        )
+    }
+
+    private var status: String? {
+        if sender.isUnsubscribed { return store.l("subscriptions.badge.unsubscribed") }
+        if sender.isInactive { return store.l("subscriptions.badge.inactive") }
+        return nil
+    }
+
+    var accessibilityLabel: String {
+        [identity.accessibilityLabel, status, recentActivity, readRate, unreadCount]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
     private var avatarMonogram: String {
-        let trimmed = sender.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.first.map { String($0).uppercased() } ?? "@"
+        identity.title.first.map { String($0).uppercased() } ?? "@"
     }
 
     private var avatarColor: Color {
@@ -535,10 +566,10 @@ private struct SubscriptionSenderRowView: View {
     var body: some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
         HStack(alignment: .top, spacing: PlumeMetrics.space2 + 2) {
-            if isMultiSelectMode {
-                Image(systemName: isBulkChecked ? "checkmark.circle.fill" : "circle")
+            if let isChecked = selection.bulkChecked {
+                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isBulkChecked ? palette.accentPrimary : palette.inkTertiary)
+                    .foregroundStyle(isChecked ? palette.accentPrimary : palette.inkTertiary)
                     .padding(.top, 7)
                     .transition(.opacity)
             }
@@ -553,37 +584,36 @@ private struct SubscriptionSenderRowView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(sender.displayName)
+                    Text(identity.title)
                         .plumeFont(PlumeTypography.callout)
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
+                        .truncationMode(identity.secondaryAddress == nil ? .middle : .tail)
+                        .help(identity.title)
 
                     Spacer(minLength: 4)
 
-                    if sender.isUnsubscribed {
+                    if let status {
                         statusPill(
-                            text: store.l("subscriptions.badge.unsubscribed"),
-                            fg: palette.accentSuccess,
-                            bg: palette.accentSuccessSoft
-                        )
-                    } else if sender.isInactive {
-                        statusPill(
-                            text: store.l("subscriptions.badge.inactive"),
-                            fg: palette.accentWarning,
-                            bg: palette.accentWarningSoft
+                            text: status,
+                            fg: sender.isUnsubscribed ? palette.accentSuccess : palette.accentWarning,
+                            bg: sender.isUnsubscribed ? palette.accentSuccessSoft : palette.accentWarningSoft
                         )
                     }
                 }
 
-                Text(sender.senderAddr)
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if let address = identity.secondaryAddress {
+                    Text(address)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(address)
+                }
 
                 HStack(spacing: 5) {
-                    Text(store.lf("subscriptions.row.recent_30d", Int64(sender.recent30dCount)))
+                    Text(recentActivity)
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -593,23 +623,17 @@ private struct SubscriptionSenderRowView: View {
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
 
-                    Text(store.lf("subscriptions.row.read_rate", Int64(sender.readRatePct)))
+                    Text(readRate)
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(sender.isInactive && !sender.isUnsubscribed ? palette.accentWarning : palette.inkSecondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
-                    if sender.unreadCount > 0 {
+                    if let unreadCount {
                         Text("·")
                             .plumeFont(PlumeTypography.timestamp)
                             .foregroundStyle(palette.inkTertiary)
-                        Text(
-                            SubscriptionBulkCleanupL10n.formatted(
-                                "subs_bulk.row.unread_count",
-                                localeCode: store.effectiveLocaleCode,
-                                Int64(sender.unreadCount)
-                            )
-                        )
+                        Text(unreadCount)
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
@@ -630,20 +654,23 @@ private struct SubscriptionSenderRowView: View {
         .padding(.vertical, PlumeMetrics.space2 + 2)
         .background(
             shape.fill(
-                isSelected
+                selection.isHighlighted
                     ? palette.surfaceSelection
                     : (isHovered ? palette.surfaceHover : Color.clear)
             )
         )
         .overlay(
             shape.strokeBorder(
-                isSelected ? palette.surfaceSelectionBorder : Color.clear,
+                selection.isHighlighted ? palette.surfaceSelectionBorder : Color.clear,
                 lineWidth: 1
             )
         )
         .contentShape(shape)
         .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(accessibilityLabel))
+        .accessibilityAddTraits(selection.isSingleSelected ? .isSelected : [])
     }
 
     private func statusPill(text: String, fg: Color, bg: Color) -> some View {

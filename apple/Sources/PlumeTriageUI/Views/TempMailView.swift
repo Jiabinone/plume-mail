@@ -461,7 +461,11 @@ package struct TempMailMessagesDetailView: View {
             case .noMatches:
                 detailEmptyState(icon: "tray", title: "inbox", subtitle: "show_matching")
             case .unselected:
-                detailEmptyState(icon: "envelope", title: "select_alias", subtitle: "view_mail")
+                TempMailEmptyState(
+                    icon: "envelope",
+                    title: TempMailHubL10n.string("tempmail.hub.detail.select_alias", localeCode: store.effectiveLocaleCode),
+                    subtitle: visibility.mailSummary(localeCode: store.effectiveLocaleCode)
+                )
             case .noMessages(let alias):
                 selectedInbox(alias, nowTs: nowTs) {
                     detailEmptyState(icon: "tray", title: "no_messages", subtitle: "awaiting_mail")

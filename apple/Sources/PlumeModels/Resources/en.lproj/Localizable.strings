@@ -700,9 +700,6 @@
 "tempmail.copy_address" = "Copy Address";
 "tempmail.delete_alias" = "Delete Alias";
 "tempmail.from_prefix" = "From: %@";
-"tempmail.empty_detail.title" = "Select a Temp Alias";
-"tempmail.empty_detail.description" = "Generate a disposable alias or select one on the left to inspect incoming messages.";
-"tempmail.no_messages" = "No messages received for this alias yet.";
 
 /* Relative Time */
 "time.now" = "Now";

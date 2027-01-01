@@ -700,9 +700,6 @@
 "tempmail.copy_address" = "复制地址";
 "tempmail.delete_alias" = "删除别名";
 "tempmail.from_prefix" = "发件人：%@";
-"tempmail.empty_detail.title" = "选择一个临时邮箱别名";
-"tempmail.empty_detail.description" = "在左侧生成新的临时邮箱，或选择一个别名查看收到的邮件。";
-"tempmail.no_messages" = "该临时邮箱暂未收到任何邮件。";
 
 /* Relative Time */
 "time.now" = "刚刚";

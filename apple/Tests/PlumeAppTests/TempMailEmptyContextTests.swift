@@ -46,6 +46,20 @@ struct TempMailEmptyContextTests {
         #expect(Set(TempMailHubL10n.enTable.keys) == Set(TempMailHubL10n.zhHansTable.keys))
     }
 
+    @Test func onlyVisibleAddressesWithMailContributeToTheHint() {
+        var first = alias("first")
+        first.messageCount = 2
+        var second = alias("second")
+        second.messageCount = 1
+        func visible(_ query: String) -> TempAliasVisibility {
+            TempAliasVisibility(aliases: [first, second, alias("empty")], query: query, filter: .all, nowTs: now)
+        }
+        #expect(visible("").mailSummary(localeCode: "en") == "2 addresses have mail.")
+        #expect(visible("first").mailSummary(localeCode: "en") == "1 address has mail.")
+        #expect(visible("").mailSummary(localeCode: "zh-Hans") == "2 个地址有来信。")
+        #expect(visible("empty").mailSummary(localeCode: "zh-Hans") == "暂无来信。")
+    }
+
     private func alias(_ id: String) -> TempAlias {
         TempAlias(
             id: id, address: "\(id)@example.test", domain: "example.test",

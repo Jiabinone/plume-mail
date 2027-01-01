@@ -346,6 +346,19 @@
       "ui_qa_views": [
         "--view subscriptions"
       ]
+    },
+    {
+      "id": "attachment-extract-layout-01",
+      "slug": "attachment-extract-layout",
+      "title": "窄窗完整展示附件提取结果和操作",
+      "commit_sha": "d62df98c01387a927c621070ca8f68a5e034832c",
+      "gate": "swift-targeted(1)",
+      "duration": "503.4s",
+      "touches_ui": true,
+      "summary": "提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ],
   "blacklist": [],
@@ -418,7 +431,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "subscription-visible-selection-01",
@@ -431,6 +444,19 @@
       "summary": "同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。",
       "ui_qa_views": [
         "--view subscriptions"
+      ]
+    },
+    {
+      "id": "attachment-extract-layout-01",
+      "slug": "attachment-extract-layout",
+      "title": "窄窗完整展示附件提取结果和操作",
+      "commit_sha": "d62df98c01387a927c621070ca8f68a5e034832c",
+      "gate": "swift-targeted(1)",
+      "duration": "503.4s",
+      "touches_ui": true,
+      "summary": "提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。",
+      "ui_qa_views": [
+        "--view attachments"
       ]
     }
   ],
@@ -447,6 +473,19 @@
       "ui_qa_views": [
         "--view subscriptions"
       ]
+    },
+    {
+      "id": "attachment-extract-layout-01",
+      "slug": "attachment-extract-layout",
+      "title": "窄窗完整展示附件提取结果和操作",
+      "commit_sha": "d62df98c01387a927c621070ca8f68a5e034832c",
+      "gate": "swift-targeted(1)",
+      "duration": "503.4s",
+      "touches_ui": true,
+      "summary": "提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。",
+      "ui_qa_views": [
+        "--view attachments"
+      ]
     }
   ]
 }
@@ -457,7 +496,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`8`
-- **已交付项数**：`25`
+- **已交付项数**：`26`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -490,6 +529,7 @@ LEDGER_STATE_END -->
 | 23 | `compose-preview-width-01` | 窄窗写信默认留足正文宽度 | `efa512fb` | swift-targeted(1) | 1118.6s | 编辑器在单栏、分栏间复用，按窗口宽度切换时保留显式选择。仅预览可见时渲染预览，8 项定向测试通过。 |
 | 24 | `sync-error-details-01` | 连接设置先显示同步状态和重试时间 | `f0114dcf` | swift-targeted(1) | 422.7s | 同步健康与离线队列保留状态、重试次数和操作，服务器报错按条目单独展开。4 项状态和布局测试通过。 |
 | 25 | `subscription-visible-selection-01` | 让订阅详情始终对应可见的发件人 | `2d4abd15` | swift-targeted(1) | 651.2s | 同步订阅列表高亮、自动定位与详情，排序变化时保留有效选择，普通刷新与多选时不抢回滚动位置。10 个定向状态测试通过。 |
+| 26 | `attachment-extract-layout-01` | 窄窗完整展示附件提取结果和操作 | `d62df98c` | swift-targeted(1) | 503.4s | 提取结果标题、状态和字符数保留完整内容，窄区操作自动分行。3 项布局测试含中英文 5 个场景通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

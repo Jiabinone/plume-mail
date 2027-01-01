@@ -55,20 +55,66 @@ extension AppStore {
                     service: record.service,
                     subject: record.subject,
                     messageId: record.messageId,
-                    localeCode: effectiveLocaleCode
+                    localeCode: effectiveLocaleCode,
+                    accountId: record.accountId,
+                    senderAddress: record.from.address,
+                    category: .primary
                 )
             }
+            let otpDemoActive = isDemoMode || launchDemoMode
+            let otpSenderIsVip = isSenderVip(address: record.from.address)
+            let otpWebhookEvent = WebhookEventPayload(
+                kind: .otpDetected,
+                messageId: record.messageId,
+                accountId: record.accountId,
+                senderName: record.from.displayLabel,
+                senderAddress: record.from.address,
+                subject: record.subject,
+                snippet: "",
+                category: .primary,
+                isVip: otpSenderIsVip,
+                otpCode: record.code,
+                otpService: record.service,
+                timestamp: record.dateTs
+            )
+            Task { @MainActor in
+                await WebhookNotifierService.shared.dispatchEvent(otpWebhookEvent, isDemo: otpDemoActive)
+            }
         case .newMessage(let msg):
+            let isVipSender = msg.isVip || isSenderVip(address: msg.from.address)
             if settings.notificationsEnabled && msg.otpCode == nil {
-                let isVipSender = msg.isVip || isSenderVip(address: msg.from.address)
                 NotificationService.shared.notifyNewMail(
                     messageId: msg.id,
                     from: msg.from.displayLabel,
                     subject: msg.subject,
                     snippet: msg.snippet,
                     isVip: isVipSender,
-                    isOtp: false
+                    isOtp: false,
+                    accountId: msg.accountId,
+                    senderAddress: msg.from.address,
+                    category: msg.category,
+                    localeCode: effectiveLocaleCode
                 )
+            }
+            if msg.otpCode == nil {
+                let msgDemoActive = isDemoMode || launchDemoMode
+                let msgWebhookEvent = WebhookEventPayload(
+                    kind: isVipSender ? .vipMessage : .newMessage,
+                    messageId: msg.id,
+                    accountId: msg.accountId,
+                    senderName: msg.from.displayLabel,
+                    senderAddress: msg.from.address,
+                    subject: msg.subject,
+                    snippet: msg.snippet,
+                    category: msg.category,
+                    isVip: isVipSender,
+                    otpCode: nil,
+                    otpService: nil,
+                    timestamp: msg.dateTs
+                )
+                Task { @MainActor in
+                    await WebhookNotifierService.shared.dispatchEvent(msgWebhookEvent, isDemo: msgDemoActive)
+                }
             }
             Task {
                 await refreshCounts()
@@ -76,9 +122,16 @@ extension AppStore {
                 await loadScreenerPending()
             }
         case .outboxUpdated(let item):
-            if case .smart(.scheduled) = selection, !isPendingOutboxStatus(item.status) {
-                outboxItems.removeAll { $0.id == item.id }
-                if selectedOutboxId == item.id {
+            if case .smart(.scheduled) = selection {
+                if !OutboxQueuePartition.isVisibleStatus(item.status) {
+                    outboxItems.removeAll { $0.id == item.id }
+                } else if let idx = outboxItems.firstIndex(where: { $0.id == item.id }) {
+                    outboxItems[idx] = item
+                    outboxItems = OutboxQueuePartition.partition(outboxItems).allVisible
+                } else {
+                    outboxItems = OutboxQueuePartition.partition([item] + outboxItems).allVisible
+                }
+                if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
                     selectedOutboxId = outboxItems.first?.id
                 }
             } else if let idx = outboxItems.firstIndex(where: { $0.id == item.id }) {

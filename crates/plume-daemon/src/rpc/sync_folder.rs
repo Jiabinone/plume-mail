@@ -220,6 +220,23 @@ pub(crate) async fn sync_folder_with_backend(
         let references_for_followup = m.references.clone();
         let from_addr_for_followup = m.from.address.clone();
         let date_ts_for_followup = m.date_ts;
+        let ooo_payload = (is_inbox
+            && !is_initial_sync
+            && !existed_before
+            && !is_draft
+            && !effective_is_read
+            && !thread_muted
+            && !state.config.demo_mode
+            && otp_code.is_none())
+        .then(|| {
+            (
+                m.message_id_header.clone(),
+                m.subject.clone(),
+                m.is_automated || has_list_unsubscribe,
+                unsub_info.https_url.clone(),
+                unsub_info.mailto.clone(),
+            )
+        });
         let remote_labels = m.remote_labels;
         let ai_otp_payload = if is_inbox
             && !is_initial_sync
@@ -277,7 +294,8 @@ pub(crate) async fn sync_folder_with_backend(
             reply_to: m.reply_to,
             raw_size: m.raw_size,
         };
-        if state.store.upsert_message(input).await.is_ok() && !remote_labels.is_empty() {
+        let upsert_ok = state.store.upsert_message(input).await.is_ok();
+        if upsert_ok && !remote_labels.is_empty() {
             let label_now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
             let mut remote_label_ids = Vec::with_capacity(remote_labels.len());
             for name in remote_labels {
@@ -416,6 +434,26 @@ pub(crate) async fn sync_folder_with_backend(
 
         if !suppress_new_message && let Some(summary) = candidate_summary {
             new_inbox_summaries.push(summary);
+        }
+
+        if upsert_ok
+            && !suppress_new_message
+            && let Some((mid, subj, auto, unsub_url, unsub_mailto)) = ooo_payload
+            && let Some(acct_email) = own_account_addr.as_deref()
+        {
+            let input = super::ooo_dispatch::OooDispatchInput {
+                account_id,
+                account_email: acct_email,
+                msg_id: &msg_id,
+                sender_addr: &from_addr_for_followup,
+                subject: &subj,
+                message_id_header: mid.as_deref(),
+                references: &references_for_followup,
+                is_automated: auto,
+                list_unsubscribe_url: unsub_url.as_deref(),
+                list_unsubscribe_mailto: unsub_mailto.as_deref(),
+            };
+            super::ooo_dispatch::maybe_dispatch_ooo_reply(state, input).await;
         }
 
         if is_inbox

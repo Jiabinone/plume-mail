@@ -404,6 +404,7 @@ extension MessageListView {
                 )
             }
         }
+        .messageRowDraggable(msg, store: store)
     }
 
     // MARK: - Dynamic Swipe Action Helpers

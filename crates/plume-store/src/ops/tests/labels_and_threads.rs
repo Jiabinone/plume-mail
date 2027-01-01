@@ -610,3 +610,227 @@ async fn schema_v8_muted_threads_crud_hydration_and_search() {
         .unwrap();
     assert!(found_after_unmute.is_empty());
 }
+
+#[tokio::test]
+async fn merge_labels_atomic_dedup_keep_sources_and_validation() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::initialize_schema(&conn).unwrap();
+    upsert_account(&mut conn, &sample_account()).unwrap();
+
+    let acct = AccountId::new("work");
+    let mk_msg = |uid: u32, subject: &str| UpsertMessageInput {
+        id: MessageId::new(format!("work:INBOX:{uid}")),
+        account_id: acct.clone(),
+        folder_path: FolderPath::new("INBOX"),
+        uid: MessageUid(uid),
+        message_id_header: Some(format!("<merge-{uid}@example.com>")),
+        thread_id: format!("t-merge-{uid}"),
+        in_reply_to: None,
+        references: vec![],
+        subject: subject.to_owned(),
+        from_name: Some("Alice".to_owned()),
+        from_addr: "alice@example.com".to_owned(),
+        to: vec![EmailAddress::new(None, "me@example.com")],
+        cc: vec![],
+        date_ts: 1_767_300_000 + (uid as i64) * 60,
+        snippet: format!("Snippet {subject}"),
+        text_body: format!("Body {subject}"),
+        html_body: None,
+        attachments: vec![],
+        is_read: false,
+        is_starred: false,
+        is_draft: false,
+        needs_reply: false,
+        snooze_until_ts: None,
+        follow_up_at_ts: None,
+        otp_code: None,
+        otp_service: None,
+        is_automated: false,
+        list_unsubscribe_url: None,
+        list_unsubscribe_mailto: None,
+        list_unsubscribe_post: false,
+        authentication_results: None,
+        reply_to: None,
+        raw_size: 128,
+    };
+
+    let m1 = MessageId::new("work:INBOX:1");
+    let m2 = MessageId::new("work:INBOX:2");
+    let m3 = MessageId::new("work:INBOX:3");
+    upsert_message(&mut conn, &mk_msg(1, "Shared")).unwrap();
+    upsert_message(&mut conn, &mk_msg(2, "Only A")).unwrap();
+    upsert_message(&mut conn, &mk_msg(3, "Only B")).unwrap();
+
+    let mk_label = |id: &str, name: &str, color: &str, pos: i64| MailLabel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        color: color.to_owned(),
+        position: pos,
+        message_count: 0,
+        created_at_ts: 1_767_300_000,
+        updated_at_ts: 1_767_300_000,
+    };
+    upsert_label(
+        &mut conn,
+        &mk_label("target", "Client A", "indigo", 0),
+        1_767_300_010,
+    )
+    .unwrap();
+    upsert_label(
+        &mut conn,
+        &mk_label("src-a", "Client-A", "teal", 1),
+        1_767_300_020,
+    )
+    .unwrap();
+    upsert_label(
+        &mut conn,
+        &mk_label("src-b", "client_a", "amber", 2),
+        1_767_300_030,
+    )
+    .unwrap();
+
+    // m1 has BOTH target and src-a (tests INSERT OR IGNORE avoiding PK conflict)
+    set_message_labels(
+        &mut conn,
+        &m1,
+        &["target".to_owned(), "src-a".to_owned()],
+        1_767_300_040,
+    )
+    .unwrap();
+    set_message_labels(&mut conn, &m2, &["src-a".to_owned()], 1_767_300_050).unwrap();
+    set_message_labels(&mut conn, &m3, &["src-b".to_owned()], 1_767_300_060).unwrap();
+
+    // Validation: empty target, empty sources, self-merge, missing target, missing source (no partial delete)
+    assert!(matches!(
+        merge_labels(&mut conn, &["src-a".to_owned()], "  ", true, 1_767_300_100),
+        Err(StoreError::InvalidState(_))
+    ));
+    assert!(matches!(
+        merge_labels(&mut conn, &[], "target", true, 1_767_300_100),
+        Err(StoreError::InvalidState(_))
+    ));
+    assert!(matches!(
+        merge_labels(
+            &mut conn,
+            &["src-a".to_owned(), "target".to_owned()],
+            "target",
+            true,
+            1_767_300_100
+        ),
+        Err(StoreError::InvalidState(_))
+    ));
+    assert!(matches!(
+        merge_labels(
+            &mut conn,
+            &["src-a".to_owned()],
+            "missing",
+            true,
+            1_767_300_100
+        ),
+        Err(StoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        merge_labels(
+            &mut conn,
+            &["src-a".to_owned(), "missing".to_owned()],
+            "target",
+            true,
+            1_767_300_100
+        ),
+        Err(StoreError::NotFound(_))
+    ));
+    // Transaction rolled back: src-a still exists and m2 still lacks target
+    assert_eq!(list_labels(&mut conn).unwrap().len(), 3);
+    assert_eq!(get_message_summary(&mut conn, &m2).unwrap().labels.len(), 1);
+    assert_eq!(
+        get_message_summary(&mut conn, &m2).unwrap().labels[0].id,
+        "src-a"
+    );
+
+    // Non-destructive merge (delete_sources = false) copies src-b -> target without deleting src-b
+    let (merged_keep, migrated_keep, target_after_keep, all_keep) = merge_labels(
+        &mut conn,
+        &["src-b".to_owned()],
+        "target",
+        false,
+        1_767_300_200,
+    )
+    .unwrap();
+    assert_eq!(merged_keep, 1);
+    assert_eq!(migrated_keep, 1);
+    assert_eq!(target_after_keep.id, "target");
+    assert_eq!(target_after_keep.message_count, 2); // m1, m3
+    assert_eq!(all_keep.len(), 3);
+    assert_eq!(
+        all_keep
+            .iter()
+            .find(|l| l.id == "src-b")
+            .unwrap()
+            .message_count,
+        1
+    );
+
+    // Destructive multi-source merge with duplicate source id in request
+    let (merged_del, migrated_del, target_final, all_final) = merge_labels(
+        &mut conn,
+        &["src-a".to_owned(), "src-a".to_owned(), "src-b".to_owned()],
+        "target",
+        true,
+        1_767_300_300,
+    )
+    .unwrap();
+    assert_eq!(merged_del, 2);
+    // m1 already had target, m3 already got target from keep-merge, only m2 is newly linked
+    assert_eq!(migrated_del, 1);
+    assert_eq!(target_final.message_count, 3);
+    assert_eq!(target_final.updated_at_ts, 1_767_300_300);
+    assert_eq!(all_final.len(), 1);
+    assert_eq!(all_final[0].id, "target");
+    for msg in [&m1, &m2, &m3] {
+        let lbls = get_message_summary(&mut conn, msg).unwrap().labels;
+        assert_eq!(lbls.len(), 1);
+        assert_eq!(lbls[0].id, "target");
+    }
+}
+
+#[tokio::test]
+async fn reorder_labels_rewrites_positions_and_appends_omitted() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::initialize_schema(&conn).unwrap();
+
+    let mk = |id: &str, name: &str, pos: i64| MailLabel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        color: "indigo".to_owned(),
+        position: pos,
+        message_count: 0,
+        created_at_ts: 1_767_400_000,
+        updated_at_ts: 1_767_400_000,
+    };
+    upsert_label(&mut conn, &mk("l1", "Alpha", 0), 1_767_400_010).unwrap();
+    upsert_label(&mut conn, &mk("l2", "Beta", 1), 1_767_400_020).unwrap();
+    upsert_label(&mut conn, &mk("l3", "Gamma", 2), 1_767_400_030).unwrap();
+    upsert_label(&mut conn, &mk("l4", "Delta", 3), 1_767_400_040).unwrap();
+
+    // Only specify l3, unknown, duplicate l3, l1 -> omitted l2, l4 must follow in prior order
+    let reordered = reorder_labels(
+        &mut conn,
+        &[
+            "l3".to_owned(),
+            "does-not-exist".to_owned(),
+            "l3".to_owned(),
+            "l1".to_owned(),
+        ],
+        1_767_400_100,
+    )
+    .unwrap();
+    let ids: Vec<&str> = reordered.iter().map(|l| l.id.as_str()).collect();
+    let positions: Vec<i64> = reordered.iter().map(|l| l.position).collect();
+    assert_eq!(ids, vec!["l3", "l1", "l2", "l4"]);
+    assert_eq!(positions, vec![0, 1, 2, 3]);
+
+    // Empty reorder preserves existing order and normalizes positions cleanly
+    let unchanged = reorder_labels(&mut conn, &[], 1_767_400_200).unwrap();
+    let unchanged_ids: Vec<&str> = unchanged.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(unchanged_ids, vec!["l3", "l1", "l2", "l4"]);
+}

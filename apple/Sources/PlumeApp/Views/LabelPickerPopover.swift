@@ -85,6 +85,7 @@ struct LabelPickerPopover: View {
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
 
     @State private var searchText: String = ""
     @State private var isShowingForm: Bool = false
@@ -131,6 +132,27 @@ struct LabelPickerPopover: View {
             }
 
             labelListSection
+
+            Divider().opacity(0.6)
+            Button {
+                onDismiss()
+                store.selectedSettingsTab = .rules
+                store.openLabelManagerStudio()
+                openSettings()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 10.5, weight: .semibold))
+                    Text(LabelManagerL10n.string("labels.manager.open_button", localeCode: store.effectiveLocaleCode))
+                        .plumeFont(PlumeTypography.caption).fontWeight(.medium)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(palette.inkTertiary)
+                }
+                .foregroundStyle(palette.inkSecondary)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
         .padding(12)
         .frame(width: 276)

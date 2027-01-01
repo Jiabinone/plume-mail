@@ -10,35 +10,64 @@ extension MessageDetailView {
     }
 }
 
+private struct ReaderGalleryLightboxPresentation: Identifiable {
+    let id = UUID()
+    let index: Int
+}
+
 private struct MessageAttachmentsStripView: View {
     let detail: MessageDetail
     @Bindable var store: AppStore
     @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
+    @State private var lightboxPresentation: ReaderGalleryLightboxPresentation?
+
+    private var imageItems: [ReaderImageItem] {
+        ReaderImageGalleryEngine.extractImageItems(from: detail)
+    }
 
     var body: some View {
-        AttachmentFlowLayout(
-            horizontalSpacing: PlumeMetrics.space2,
-            verticalSpacing: PlumeMetrics.space2
-        ) {
-            ForEach(detail.attachments) { att in
-                let key = "\(detail.summary.id):\(att.partId)"
-                let report = AttachmentSafetyAnalyzer.assess(
-                    filename: att.filename,
-                    contentType: att.contentType,
-                    sizeBytes: att.sizeBytes
-                )
-                let helpText = resolvedHelpText(for: report)
+        VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+            if !imageItems.isEmpty {
+                ReaderImageGalleryStripView(
+                    detail: detail,
+                    items: imageItems,
+                    store: store
+                ) { selectedIndex in
+                    lightboxPresentation = ReaderGalleryLightboxPresentation(index: selectedIndex)
+                }
+            }
 
-                AttachmentChipButton(
-                    filename: report.sanitizedDisplayName,
-                    sizeText: AttachmentSizeFormatter.format(bytes: att.sizeBytes, locale: store.effectiveLocale),
-                    isDownloading: store.downloadingAttachmentKeys.contains(key),
-                    safetyReport: report,
-                    localeCode: store.effectiveLocaleCode,
-                    helpText: helpText
-                ) {
-                    if report.requiresConfirmation {
-                        pendingRiskRequest = AttachmentRiskConfirmationRequest(report: report) {
+            AttachmentFlowLayout(
+                horizontalSpacing: PlumeMetrics.space2,
+                verticalSpacing: PlumeMetrics.space2
+            ) {
+                ForEach(detail.attachments) { att in
+                    let key = "\(detail.summary.id):\(att.partId)"
+                    let report = AttachmentSafetyAnalyzer.assess(
+                        filename: att.filename,
+                        contentType: att.contentType,
+                        sizeBytes: att.sizeBytes
+                    )
+                    let helpText = resolvedHelpText(for: report)
+
+                    AttachmentChipButton(
+                        filename: report.sanitizedDisplayName,
+                        sizeText: AttachmentSizeFormatter.format(bytes: att.sizeBytes, locale: store.effectiveLocale),
+                        isDownloading: store.downloadingAttachmentKeys.contains(key),
+                        safetyReport: report,
+                        localeCode: store.effectiveLocaleCode,
+                        helpText: helpText
+                    ) {
+                        if report.requiresConfirmation {
+                            pendingRiskRequest = AttachmentRiskConfirmationRequest(report: report) {
+                                Task {
+                                    await store.downloadAndPreviewAttachment(
+                                        messageId: detail.summary.id,
+                                        partId: att.partId
+                                    )
+                                }
+                            }
+                        } else {
                             Task {
                                 await store.downloadAndPreviewAttachment(
                                     messageId: detail.summary.id,
@@ -46,23 +75,24 @@ private struct MessageAttachmentsStripView: View {
                                 )
                             }
                         }
-                    } else {
-                        Task {
-                            await store.downloadAndPreviewAttachment(
-                                messageId: detail.summary.id,
-                                partId: att.partId
-                            )
-                        }
                     }
                 }
             }
+            .padding(.horizontal, PlumeMetrics.space6)
+            .padding(.vertical, 2)
         }
-        .padding(.horizontal, PlumeMetrics.space6)
-        .padding(.vertical, 2)
         .attachmentRiskConfirmationAlert(
             request: $pendingRiskRequest,
             localeCode: store.effectiveLocaleCode
         )
+        .sheet(item: $lightboxPresentation) { presentation in
+            ReaderImageLightboxSheetView(
+                detail: detail,
+                items: imageItems,
+                initialIndex: presentation.index,
+                store: store
+            )
+        }
     }
 
     private func resolvedHelpText(for report: AttachmentSafetyReport) -> String {

@@ -497,6 +497,24 @@ impl MailSender for JmapBackend {
             if !req.references.is_empty() {
                 obj.insert("references".to_owned(), serde_json::json!(req.references));
             }
+            if let Some(auto_val) = req
+                .auto_submitted
+                .as_deref()
+                .and_then(plume_core::sanitize_header_value)
+            {
+                obj.insert(
+                    "header:Auto-Submitted".to_owned(),
+                    serde_json::json!(auto_val),
+                );
+                obj.insert(
+                    "header:X-Auto-Response-Suppress".to_owned(),
+                    serde_json::json!("All"),
+                );
+                obj.insert(
+                    "header:Precedence".to_owned(),
+                    serde_json::json!("auto_reply"),
+                );
+            }
             if let Some(html) = &req.html_body {
                 body_values.insert("2".to_owned(), serde_json::json!({ "value": html }));
                 obj.insert(

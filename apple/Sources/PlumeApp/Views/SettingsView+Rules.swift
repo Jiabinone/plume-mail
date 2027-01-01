@@ -9,56 +9,84 @@ struct RulesSettingsTab: View {
     @State private var aiPrompt: String = ""
     @State private var pendingDeleteRule: MailRule? = nil
     @State private var pendingImportPreview: MailRuleImportPreview? = nil
+    @State private var showSieveStudio: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
-                // Header
-                HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                    Text(store.l("rules.title"))
-                        .plumeFont(PlumeTypography.windowTitle)
-                        .foregroundStyle(palette.inkPrimary)
+                // Header (two crisp single-line rows so Import/Export/Sieve never wrap asymmetrically)
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                    HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                        Text(store.l("rules.title"))
+                            .plumeFont(PlumeTypography.windowTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                            .lineLimit(1)
 
-                    Spacer(minLength: PlumeMetrics.space2)
+                        Spacer(minLength: PlumeMetrics.space2)
 
-                    Button {
-                        if let preview = RulePortabilityFilePanel.previewImport(store: store) {
-                            pendingImportPreview = preview
+                        Button {
+                            store.openNewRuleEditor()
+                        } label: {
+                            Label(store.l("rules.new_button"), systemImage: "plus")
                         }
-                    } label: {
-                        Label(
-                            RuleTemplatesAndPortabilityL10n.string(
-                                "rules.portability.import_button",
-                                localeCode: store.effectiveLocaleCode
-                            ),
-                            systemImage: "square.and.arrow.down"
-                        )
+                        .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
+                        .focusEffectDisabled()
                     }
-                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
-                    .focusEffectDisabled()
 
-                    Button {
-                        RulePortabilityFilePanel.exportRules(store: store)
-                    } label: {
-                        Label(
-                            RuleTemplatesAndPortabilityL10n.string(
-                                "rules.portability.export_button",
-                                localeCode: store.effectiveLocaleCode
-                            ),
-                            systemImage: "square.and.arrow.up"
-                        )
-                    }
-                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
-                    .focusEffectDisabled()
-                    .disabled(store.mailRules.isEmpty)
+                    HStack(alignment: .center, spacing: PlumeMetrics.space2) {
+                        Button {
+                            if let preview = RulePortabilityFilePanel.previewImport(store: store) {
+                                pendingImportPreview = preview
+                            }
+                        } label: {
+                            Label(
+                                RuleTemplatesAndPortabilityL10n.string(
+                                    "rules.portability.import_button",
+                                    localeCode: store.effectiveLocaleCode
+                                ),
+                                systemImage: "square.and.arrow.down"
+                            )
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                        .focusEffectDisabled()
 
-                    Button {
-                        store.openNewRuleEditor()
-                    } label: {
-                        Label(store.l("rules.new_button"), systemImage: "plus")
+                        Button {
+                            RulePortabilityFilePanel.exportRules(store: store)
+                        } label: {
+                            Label(
+                                RuleTemplatesAndPortabilityL10n.string(
+                                    "rules.portability.export_button",
+                                    localeCode: store.effectiveLocaleCode
+                                ),
+                                systemImage: "square.and.arrow.up"
+                            )
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                        .focusEffectDisabled()
+                        .disabled(store.mailRules.isEmpty)
+
+                        Button {
+                            showSieveStudio = true
+                        } label: {
+                            Label(
+                                SieveRulesL10n.string(
+                                    "sieve.settings.button",
+                                    localeCode: store.effectiveLocaleCode
+                                ),
+                                systemImage: "terminal"
+                            )
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                        .help(
+                            SieveRulesL10n.string(
+                                "sieve.settings.button_help",
+                                localeCode: store.effectiveLocaleCode
+                            )
+                        )
+                        .focusEffectDisabled()
+
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
-                    .focusEffectDisabled()
                 }
                 .padding(.horizontal, PlumeMetrics.space1)
 
@@ -142,8 +170,14 @@ struct RulesSettingsTab: View {
                 // Conflict Auditor & Live Dry-Run Simulator
                 RulesAuditorAndSimulatorView(store: store)
 
+                // Rule Execution Audit Log & Activity Studio
+                RuleExecutionLogView(store: store)
+
                 // Auto-Expiry & Inbox Retention Policies Card
                 RetentionPoliciesView(store: store)
+
+                // Custom Labels Manager & Health Studio Card
+                LabelManagerSettingsCardView(store: store)
             }
 
             SettingsFooterBar {
@@ -173,6 +207,17 @@ struct RulesSettingsTab: View {
                 store: store,
                 preview: preview
             )
+        }
+        .sheet(isPresented: $showSieveStudio) {
+            SieveStudioSheetView(store: store)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { store.isLabelManagerPresented },
+                set: { store.isLabelManagerPresented = $0 }
+            )
+        ) {
+            LabelManagerStudioSheetView(store: store)
         }
         .alert(
             store.l("rules.delete_confirm.title"),

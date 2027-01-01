@@ -3,12 +3,17 @@ pub mod demo;
 pub mod rpc;
 pub mod scheduler;
 pub mod server;
+pub mod sync_activity;
 pub mod sync_worker;
 
-use plume_core::{AccountId, MessageId, SecretValue, SyncHealthState, Vault};
+use crate::sync_activity::{StoredSyncActivityEvent, push_sync_event, take_duration_ms};
+use plume_core::{
+    AccountId, MessageId, SecretValue, SyncActivityKind, SyncHealthState, Vault,
+    scrub_sync_error_message,
+};
 use plume_protocol::{DaemonEvent, OAuthSessionStatus};
 use plume_store::Store;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -61,6 +66,9 @@ pub struct AccountSyncHealthTelemetry {
     pub backoff_secs: Option<u64>,
     pub next_retry_ts: Option<i64>,
     pub last_error: Option<String>,
+    pub active_started_at: Option<Instant>,
+    pub recent_events: VecDeque<StoredSyncActivityEvent>,
+    pub demo_activity_cleared: bool,
 }
 
 impl Default for AccountSyncHealthTelemetry {
@@ -73,6 +81,9 @@ impl Default for AccountSyncHealthTelemetry {
             backoff_secs: None,
             next_retry_ts: None,
             last_error: None,
+            active_started_at: None,
+            recent_events: VecDeque::new(),
+            demo_activity_cleared: false,
         }
     }
 }
@@ -110,15 +121,27 @@ impl DaemonState {
     }
 
     pub fn record_sync_started(&self, account_id: &AccountId) {
+        let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
         let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(account_id.clone()).or_default();
         entry.state = SyncHealthState::Syncing;
         entry.idle_active = false;
         entry.backoff_secs = None;
         entry.next_retry_ts = None;
+        entry.active_started_at = Some(Instant::now());
+        push_sync_event(
+            &mut entry.recent_events,
+            now_ts,
+            SyncActivityKind::Started,
+            None,
+            None,
+            entry.consecutive_errors,
+            None,
+        );
     }
 
     pub fn record_sync_idle(&self, account_id: &AccountId) {
+        let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
         let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(account_id.clone()).or_default();
         entry.state = SyncHealthState::Idle;
@@ -127,11 +150,22 @@ impl DaemonState {
         entry.backoff_secs = None;
         entry.next_retry_ts = None;
         entry.last_error = None;
+        entry.active_started_at = None;
+        push_sync_event(
+            &mut entry.recent_events,
+            now_ts,
+            SyncActivityKind::IdleEntered,
+            None,
+            None,
+            0,
+            None,
+        );
     }
 
     pub fn record_sync_success(&self, account_id: &AccountId, now_ts: i64) {
         let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(account_id.clone()).or_default();
+        let duration_ms = take_duration_ms(&mut entry.active_started_at);
         entry.state = SyncHealthState::Healthy;
         entry.idle_active = false;
         entry.last_sync_ts = Some(now_ts);
@@ -139,6 +173,15 @@ impl DaemonState {
         entry.backoff_secs = None;
         entry.next_retry_ts = None;
         entry.last_error = None;
+        push_sync_event(
+            &mut entry.recent_events,
+            now_ts,
+            SyncActivityKind::Succeeded,
+            duration_ms,
+            None,
+            0,
+            None,
+        );
     }
 
     pub fn record_sync_backoff(
@@ -148,25 +191,94 @@ impl DaemonState {
         backoff_secs: u64,
         now_ts: i64,
     ) {
+        let scrubbed = scrub_sync_error_message(&error);
         let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(account_id.clone()).or_default();
+        let duration_ms = take_duration_ms(&mut entry.active_started_at);
         entry.state = SyncHealthState::Backoff;
         entry.idle_active = false;
         entry.consecutive_errors = entry.consecutive_errors.saturating_add(1);
         entry.backoff_secs = Some(backoff_secs);
         entry.next_retry_ts = Some(now_ts.saturating_add(backoff_secs as i64));
-        entry.last_error = Some(error);
+        entry.last_error = Some(scrubbed.clone());
+        let consecutive = entry.consecutive_errors;
+        push_sync_event(
+            &mut entry.recent_events,
+            now_ts,
+            SyncActivityKind::Backoff,
+            duration_ms,
+            Some(backoff_secs),
+            consecutive,
+            Some(&scrubbed),
+        );
     }
 
     pub fn record_sync_error(&self, account_id: &AccountId, error: String) {
+        let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+        let scrubbed = scrub_sync_error_message(&error);
         let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.entry(account_id.clone()).or_default();
+        let duration_ms = take_duration_ms(&mut entry.active_started_at);
         entry.state = SyncHealthState::Error;
         entry.idle_active = false;
         entry.consecutive_errors = entry.consecutive_errors.saturating_add(1);
         entry.backoff_secs = None;
         entry.next_retry_ts = None;
-        entry.last_error = Some(error);
+        entry.last_error = Some(scrubbed.clone());
+        let consecutive = entry.consecutive_errors;
+        push_sync_event(
+            &mut entry.recent_events,
+            now_ts,
+            SyncActivityKind::Error,
+            duration_ms,
+            None,
+            consecutive,
+            Some(&scrubbed),
+        );
+    }
+
+    pub fn clear_sync_activity(
+        &self,
+        account_filter: Option<&AccountId>,
+        known_demo_accounts: &[AccountId],
+    ) -> u64 {
+        let mut map = self.sync_health.lock().unwrap_or_else(|e| e.into_inner());
+        sync_activity::clear_sync_activity_map(
+            &mut map,
+            account_filter,
+            known_demo_accounts,
+            self.config.demo_mode,
+        )
+    }
+
+    pub fn sync_activity_report(
+        &self,
+        accounts: &[plume_core::AccountInfo],
+        account_filter: Option<&AccountId>,
+        level_filter: Option<plume_core::SyncActivityLevel>,
+        limit: Option<usize>,
+        now_ts: i64,
+    ) -> plume_core::SyncActivityReport {
+        let telemetry = self.sync_health_snapshot();
+        if self.config.demo_mode {
+            demo::build_demo_sync_activity_report(
+                accounts,
+                &telemetry,
+                account_filter,
+                level_filter,
+                limit,
+                now_ts,
+            )
+        } else {
+            sync_activity::build_sync_activity_report(
+                accounts,
+                &telemetry,
+                account_filter,
+                level_filter,
+                limit,
+                now_ts,
+            )
+        }
     }
 
     pub fn remove_sync_health(&self, account_id: &AccountId) {

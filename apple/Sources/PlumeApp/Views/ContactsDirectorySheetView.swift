@@ -35,8 +35,9 @@ struct ContactsDirectorySettingsCard: View {
                     Text(ContactsDirectoryL10n.string("contacts.settings.card_subtitle", localeCode: locale))
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .layoutPriority(1)
 
                 Spacer(minLength: PlumeMetrics.space2)
 
@@ -72,6 +73,8 @@ struct ContactsDirectorySheetView: View {
 
     @State private var contactStore: ContactAutocompleteStore
     @State private var contactsRevision: Int = 0
+    @State private var groupStore: ContactGroupsStore
+    @State private var groupsRevision: Int = 0
     @State private var activeMode: ContactsSheetMode = .directory
     @State private var searchQuery: String = ""
     @State private var selectedFilter: ContactsDirectoryFilter = .all
@@ -86,6 +89,7 @@ struct ContactsDirectorySheetView: View {
     @State private var formError: String? = nil
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
+    @State private var showSignatureHarvester: Bool = false
 
     private var localeCode: String { store.effectiveLocaleCode }
     private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
@@ -96,6 +100,9 @@ struct ContactsDirectorySheetView: View {
         let initial = ContactAutocompleteStore(storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: demo))
         _ = initial.seedDemoContactsIfEmpty(isDemoMode: demo)
         _contactStore = State(initialValue: initial)
+        let initialGroups = ContactGroupsStore(storageURL: ContactGroupsStore.defaultStorageURL(isDemoMode: demo))
+        _ = initialGroups.seedDemoGroupsIfEmpty(isDemoMode: demo)
+        _groupStore = State(initialValue: initialGroups)
     }
 
     private var vipEmailSet: Set<String> {
@@ -144,6 +151,20 @@ struct ContactsDirectorySheetView: View {
                 }
                 Divider().overlay(palette.borderSubtle)
                 listBody
+            } else if activeMode == .groups {
+                ContactsGroupsSectionView(
+                    store: store,
+                    groupStore: groupStore,
+                    contactStore: contactStore,
+                    groupsRevision: $groupsRevision,
+                    onComposeToGroup: { group in
+                        composeToGroup(group)
+                    },
+                    onFeedback: { msg, isErr in
+                        feedbackMessage = msg
+                        feedbackIsError = isErr
+                    }
+                )
             } else {
                 ContactsDiscoverySectionView(
                     mode: activeMode,
@@ -165,11 +186,24 @@ struct ContactsDirectorySheetView: View {
         }
         .frame(width: 740, height: 560)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $showSignatureHarvester) {
+            SignatureHarvesterSheetView(
+                store: store,
+                contactStore: contactStore,
+                onContactsChanged: { contactsRevision += 1 },
+                onDismissParent: { dismiss() }
+            )
+        }
         .onChange(of: isDemoActive) { _, demo in
             let nextStore = ContactAutocompleteStore(storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: demo))
             _ = nextStore.seedDemoContactsIfEmpty(isDemoMode: demo)
             contactStore = nextStore
             contactsRevision += 1
+
+            let nextGroupStore = ContactGroupsStore(storageURL: ContactGroupsStore.defaultStorageURL(isDemoMode: demo))
+            _ = nextGroupStore.seedDemoGroupsIfEmpty(isDemoMode: demo)
+            groupStore = nextGroupStore
+            groupsRevision += 1
         }
     }
 
@@ -191,6 +225,12 @@ struct ContactsDirectorySheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            Button { showSignatureHarvester = true } label: {
+                Label(SignatureHarvesterL10n.string("harvester.entry.button", localeCode: localeCode), systemImage: "person.text.rectangle.fill")
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .help(SignatureHarvesterL10n.string("harvester.entry.help", localeCode: localeCode))
 
             Button { importFromFilePanel() } label: {
                 Label(l("contacts.portability.import"), systemImage: "square.and.arrow.down")
@@ -561,6 +601,20 @@ struct ContactsDirectorySheetView: View {
         case .manual: l("contacts.source.manual")
         case .vipOnly: l("contacts.source.vip_only")
         }
+    }
+
+    private func composeToGroup(_ group: ContactGroupRecord) {
+        let joined = group.members.joined(separator: ", ")
+        store.prepareNewCompose()
+        switch group.defaultRole {
+        case .to:
+            store.composeState.to = joined
+        case .cc:
+            store.composeState.cc = joined
+        case .bcc:
+            store.composeState.bcc = joined
+        }
+        openWindow(id: "compose")
     }
 
     private func l(_ key: String) -> String { ContactsDirectoryL10n.string(key, localeCode: localeCode) }

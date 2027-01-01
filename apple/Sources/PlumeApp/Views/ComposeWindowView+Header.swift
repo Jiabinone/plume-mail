@@ -10,6 +10,21 @@ extension ComposeWindowView {
                 HStack(spacing: PlumeMetrics.space2) {
                     fromAccountMenu
                     Spacer(minLength: PlumeMetrics.space2)
+                    if isComposeDemoMode {
+                        ComposeTimezoneDemoPillButton(
+                            to: store.composeState.to,
+                            cc: store.composeState.cc,
+                            bcc: store.composeState.bcc,
+                            localeCode: store.effectiveLocaleCode,
+                            isDemoMode: isComposeDemoMode,
+                            onApplyDemoRecipients: { sampleLine in
+                                let trimmed = store.composeState.to.trimmingCharacters(in: .whitespacesAndNewlines)
+                                store.composeState.to = trimmed.isEmpty ? sampleLine : "\(trimmed), \(sampleLine)"
+                                draftSaved = false
+                                scheduleDraftAutosave()
+                            }
+                        )
+                    }
                 }
             }
 
@@ -31,87 +46,34 @@ extension ComposeWindowView {
                 }
             )
 
-            hairlineDivider
-
-            headerRow(label: store.l("compose.to"), topAlignLabel: true) {
-                PlumeRecipientField(
-                    text: $store.composeState.to,
-                    placeholder: store.l("compose.to_placeholder"),
-                    removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
-                    localeCode: store.effectiveLocaleCode,
-                    contactStore: contactStore,
-                    autocompleteRevision: $autocompleteRevision
-                ) {
+            ComposeRecipientTimezoneStripView(
+                to: store.composeState.to,
+                cc: store.composeState.cc,
+                bcc: store.composeState.bcc,
+                localeCode: store.effectiveLocaleCode,
+                isDemoMode: isComposeDemoMode,
+                onScheduleAt: { date in
+                    scheduleDate = date
+                    showSchedulePicker = true
+                },
+                onApplyDemoRecipients: { sampleLine in
+                    let trimmed = store.composeState.to.trimmingCharacters(in: .whitespacesAndNewlines)
+                    store.composeState.to = trimmed.isEmpty ? sampleLine : "\(trimmed), \(sampleLine)"
                     draftSaved = false
                     scheduleDraftAutosave()
                 }
-            }
-            .zIndex(4)
+            )
 
-            hairlineDivider
-
-            headerRow(label: store.l("compose.cc"), topAlignLabel: true) {
-                HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2) {
-                    PlumeRecipientField(
-                        text: $store.composeState.cc,
-                        placeholder: store.l("compose.cc_placeholder"),
-                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
-                        localeCode: store.effectiveLocaleCode,
-                        contactStore: contactStore,
-                        autocompleteRevision: $autocompleteRevision
-                    ) {
-                        draftSaved = false
-                        scheduleDraftAutosave()
-                    }
-
-                    if !showBccField {
-                        Button {
-                            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                                showBccField = true
-                            }
-                        } label: {
-                            Text(store.l("compose.bcc_toggle"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(palette.inkSecondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
-                                        .fill(palette.surfaceSubtle)
-                                )
-                                .overlay(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
-                                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
-                        .help(store.l("compose.bcc_toggle_help"))
-                        .fixedSize()
-                    }
+            ComposeRecipientRowsBlock(
+                store: store,
+                contactStore: contactStore,
+                autocompleteRevision: $autocompleteRevision,
+                showBccField: $showBccField,
+                onMutated: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
                 }
-            }
-            .zIndex(3)
-
-            if showBccField {
-                hairlineDivider
-
-                headerRow(label: store.l("compose.bcc"), topAlignLabel: true) {
-                    PlumeRecipientField(
-                        text: $store.composeState.bcc,
-                        placeholder: store.l("compose.bcc_placeholder"),
-                        removeAccessibilityFormat: { store.lf("compose.recipient.remove", $0) },
-                        localeCode: store.effectiveLocaleCode,
-                        contactStore: contactStore,
-                        autocompleteRevision: $autocompleteRevision
-                    ) {
-                        draftSaved = false
-                        scheduleDraftAutosave()
-                    }
-                }
-                .zIndex(2)
-                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
-            }
+            )
 
             hairlineDivider
 
@@ -142,6 +104,10 @@ extension ComposeWindowView {
     }
 
     // MARK: - Header Helpers
+
+    private var isComposeDemoMode: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
 
     private var selectedComposeAccount: AccountInfo? {
         store.accounts.first(where: { $0.id == store.composeState.accountId }) ?? store.accounts.first
@@ -255,13 +221,18 @@ extension ComposeWindowView {
 
 // MARK: - Tokenized Recipient Field
 
-private struct PlumeRecipientField: View {
+struct PlumeRecipientField: View {
     @Binding var text: String
     let placeholder: String
     let removeAccessibilityFormat: (String) -> String
     let localeCode: String
+    let fieldRole: ContactGroupDefaultRole
+    let otherFieldEmails: Set<String>
     let contactStore: ContactAutocompleteStore
+    let groupStore: ContactGroupsStore
     @Binding var autocompleteRevision: Int
+    @Binding var groupsRevision: Int
+    let onExpandIntoBcc: ((ContactGroupRecord) -> Void)?
     let onValueChanged: () -> Void
 
     @Environment(\.plumePalette) private var palette
@@ -274,15 +245,22 @@ private struct PlumeRecipientField: View {
     @State private var isHoveringPopover: Bool = false
     @FocusState private var isFocused: Bool
 
+    private var activeGroupSuggestions: [ContactGroupRecord] {
+        _ = groupsRevision
+        let query = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, dismissedQuery != query else { return [] }
+        return groupStore.search(query: query, limit: 5)
+    }
+
     private var activeSuggestions: [ContactSuggestion] {
         _ = autocompleteRevision
         let query = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, dismissedQuery != query else { return [] }
+        guard !query.isEmpty, query != "@", dismissedQuery != query else { return [] }
         return contactStore.search(query: query, excluding: Set(tokens), limit: 6)
     }
 
     private var isPopoverVisible: Bool {
-        (isFocused || isHoveringPopover) && !activeSuggestions.isEmpty
+        (isFocused || isHoveringPopover) && (!activeGroupSuggestions.isEmpty || !activeSuggestions.isEmpty)
     }
 
     var body: some View {
@@ -306,35 +284,35 @@ private struct PlumeRecipientField: View {
                         .foregroundStyle(palette.inkPrimary)
                         .focused($isFocused)
                         .onSubmit {
+                            let groups = activeGroupSuggestions
                             let suggestions = activeSuggestions
-                            if isPopoverVisible, !suggestions.isEmpty {
-                                let safeIndex = min(max(0, highlightedIndex), suggestions.count - 1)
-                                acceptSuggestion(suggestions[safeIndex])
+                            if isPopoverVisible, !(groups.isEmpty && suggestions.isEmpty) {
+                                acceptHighlighted(groups: groups, contacts: suggestions)
                             } else {
                                 commitDraftInput()
                             }
                         }
                         .onKeyPress(.downArrow) {
-                            let suggestions = activeSuggestions
-                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
+                            let total = activeGroupSuggestions.count + activeSuggestions.count
+                            guard isPopoverVisible, total > 0 else { return .ignored }
                             PlumeMotion.perform(PlumeMotion.keyboard) {
-                                highlightedIndex = (highlightedIndex + 1) % suggestions.count
+                                highlightedIndex = (highlightedIndex + 1) % total
                             }
                             return .handled
                         }
                         .onKeyPress(.upArrow) {
-                            let suggestions = activeSuggestions
-                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
+                            let total = activeGroupSuggestions.count + activeSuggestions.count
+                            guard isPopoverVisible, total > 0 else { return .ignored }
                             PlumeMotion.perform(PlumeMotion.keyboard) {
-                                highlightedIndex = (highlightedIndex - 1 + suggestions.count) % suggestions.count
+                                highlightedIndex = (highlightedIndex - 1 + total) % total
                             }
                             return .handled
                         }
                         .onKeyPress(.tab) {
+                            let groups = activeGroupSuggestions
                             let suggestions = activeSuggestions
-                            guard isPopoverVisible, !suggestions.isEmpty else { return .ignored }
-                            let safeIndex = min(max(0, highlightedIndex), suggestions.count - 1)
-                            acceptSuggestion(suggestions[safeIndex])
+                            guard isPopoverVisible, !(groups.isEmpty && suggestions.isEmpty) else { return .ignored }
+                            acceptHighlighted(groups: groups, contacts: suggestions)
                             return .handled
                         }
                         .onKeyPress(.escape) {
@@ -378,21 +356,60 @@ private struct PlumeRecipientField: View {
                 .frame(height: 0)
                 .overlay(alignment: .topLeading) {
                     if isPopoverVisible {
+                        let groups = activeGroupSuggestions
                         let suggestions = activeSuggestions
-                        let safeIndex = min(max(0, highlightedIndex), max(0, suggestions.count - 1))
-                        ContactAutocompletePopoverView(
-                            suggestions: suggestions,
-                            highlightedIndex: safeIndex,
-                            localeCode: localeCode,
-                            onSelect: { suggestion in
-                                acceptSuggestion(suggestion)
-                            },
-                            onTogglePin: { suggestion in
-                                contactStore.togglePin(email: suggestion.email)
-                                autocompleteRevision += 1
+                        let safeIndex = ComposeAutocompleteMergedLayout.clampHighlightedIndex(
+                            highlightedIndex,
+                            groupCount: groups.count,
+                            contactCount: suggestions.count
+                        )
+                        let expandIntoBccAction: ((ContactGroupRecord) -> Void)? = onExpandIntoBcc.map { route in
+                            { group in
+                                PlumeMotion.perform(PlumeMotion.keyboard) {
+                                    clearDraftAndResetPopover()
+                                }
+                                publishCombined()
+                                route(group)
                                 isFocused = true
                             }
-                        )
+                        }
+                        let togglePinAction: (ContactSuggestion) -> Void = { suggestion in
+                            contactStore.togglePin(email: suggestion.email)
+                            autocompleteRevision += 1
+                            isFocused = true
+                        }
+                        Group {
+                            if !groups.isEmpty && !suggestions.isEmpty {
+                                ComposeAutocompleteMergedPopoverView(
+                                    groups: groups,
+                                    suggestions: suggestions,
+                                    highlightedIndex: safeIndex,
+                                    activeFieldRole: fieldRole,
+                                    localeCode: localeCode,
+                                    onSelectGroup: { acceptGroup($0) },
+                                    onExpandIntoBcc: expandIntoBccAction,
+                                    onSelectContact: { acceptSuggestion($0) },
+                                    onTogglePin: togglePinAction
+                                )
+                            } else if !groups.isEmpty {
+                                ComposeGroupAutocompletePopoverView(
+                                    groups: groups,
+                                    highlightedIndex: safeIndex,
+                                    activeFieldRole: fieldRole,
+                                    localeCode: localeCode,
+                                    onSelectGroup: { acceptGroup($0) },
+                                    onExpandIntoBcc: expandIntoBccAction
+                                )
+                            } else if !suggestions.isEmpty {
+                                ContactAutocompletePopoverView(
+                                    suggestions: suggestions,
+                                    highlightedIndex: safeIndex,
+                                    localeCode: localeCode,
+                                    onSelect: { acceptSuggestion($0) },
+                                    onTogglePin: togglePinAction
+                                )
+                            }
+                        }
                         .padding(.top, 6)
                         .onHover { hovering in
                             isHoveringPopover = hovering
@@ -409,16 +426,47 @@ private struct PlumeRecipientField: View {
         }
     }
 
-    private func acceptSuggestion(_ suggestion: ContactSuggestion) {
+    private func acceptHighlighted(groups: [ContactGroupRecord], contacts: [ContactSuggestion]) {
+        let total = groups.count + contacts.count
+        guard total > 0 else { return }
+        let safeIndex = min(max(0, highlightedIndex), total - 1)
+        if safeIndex < groups.count {
+            acceptGroup(groups[safeIndex])
+        } else {
+            acceptSuggestion(contacts[safeIndex - groups.count])
+        }
+    }
+
+    private func acceptGroup(_ group: ContactGroupRecord) {
+        let expansion = ContactGroupExpander.expand(
+            group: group,
+            existingTokens: tokens,
+            existingOtherFieldEmails: otherFieldEmails
+        )
         PlumeMotion.perform(PlumeMotion.keyboard) {
-            _ = appendTokenIfNeeded(suggestion.formattedRecipient)
-            draftInput = ""
-            dismissedQuery = nil
-            highlightedIndex = 0
-            isHoveringPopover = false
+            for recipient in expansion.addedRecipients {
+                _ = appendTokenIfNeeded(recipient)
+            }
+            clearDraftAndResetPopover()
         }
         publishCombined()
         isFocused = true
+    }
+
+    private func acceptSuggestion(_ suggestion: ContactSuggestion) {
+        PlumeMotion.perform(PlumeMotion.keyboard) {
+            _ = appendTokenIfNeeded(suggestion.formattedRecipient)
+            clearDraftAndResetPopover()
+        }
+        publishCombined()
+        isFocused = true
+    }
+
+    private func clearDraftAndResetPopover() {
+        draftInput = ""
+        dismissedQuery = nil
+        highlightedIndex = 0
+        isHoveringPopover = false
     }
 
     @ViewBuilder

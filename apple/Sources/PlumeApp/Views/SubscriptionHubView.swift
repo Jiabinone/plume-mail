@@ -13,6 +13,7 @@ struct SubscriptionHubListView: View {
     @State private var isMultiSelectMode: Bool = false
     @State private var selectedBulkSenders: Set<String> = []
     @State private var showBulkUnsubscribeConfirm: Bool = false
+    @State private var showDigestIssue: Bool = false
 
     private var feedController: SubscriptionFeedController {
         SubscriptionFeedController.shared(for: store)
@@ -221,6 +222,9 @@ struct SubscriptionHubListView: View {
                 )
             )
         }
+        .sheet(isPresented: $showDigestIssue) {
+            SubscriptionDigestIssueSheetView(store: store)
+        }
         .onChange(of: store.subscriptionFilter) { _, _ in
             syncSelectedSenderWithFilteredList()
         }
@@ -259,63 +263,23 @@ struct SubscriptionHubListView: View {
 
     private var hubHeader: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space2 + 2) {
-            HStack(spacing: PlumeMetrics.space2) {
-                ZStack {
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(palette.accentPrimarySoft)
-                    Image(systemName: "newspaper")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimary)
-                }
-                .frame(width: 26, height: 26)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(SmartFolder.subscriptions.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkPrimary)
-                        .lineLimit(1)
-                    Text(store.lf("subscriptions.header.count", Int64(store.subscriptions.count)))
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkTertiary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    hubTitleCluster
+                    Spacer(minLength: PlumeMetrics.space2)
+                    hubActionButtons
                 }
 
-                Spacer(minLength: PlumeMetrics.space2)
-
-                Button {
-                    Task { await store.runAiSubscriptionDigest() }
-                } label: {
-                    HStack(spacing: 5) {
-                        if store.isLoadingSubscriptionDigest {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.72)
-                                .frame(width: 12, height: 12)
-                            Text(store.l("subscriptions.ai_digest.loading"))
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(store.l("subscriptions.ai_digest.button"))
-                        }
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        hubTitleCluster
+                        Spacer(minLength: 0)
                     }
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.accentAi)
-                    .padding(.horizontal, PlumeMetrics.space2 + 2)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule().fill(palette.accentAiSoft)
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            palette.accentAi.opacity(palette.isDark ? 0.36 : 0.22),
-                            lineWidth: 1
-                        )
-                    )
+                    HStack(spacing: PlumeMetrics.space2) {
+                        hubActionButtons
+                        Spacer(minLength: 0)
+                    }
                 }
-                .buttonStyle(PlumePressButtonStyle())
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isLoadingSubscriptionDigest)
             }
 
             SubscriptionHubModeSwitcher(
@@ -367,6 +331,89 @@ struct SubscriptionHubListView: View {
         }
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
+    }
+
+    private var hubTitleCluster: some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            ZStack {
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.accentPrimarySoft)
+                Image(systemName: "newspaper")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+            }
+            .frame(width: 26, height: 26)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(SmartFolder.subscriptions.localizedTitle(localeCode: store.effectiveLocaleCode))
+                    .plumeFont(PlumeTypography.callout)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                Text(store.lf("subscriptions.header.count", Int64(store.subscriptions.count)))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .foregroundStyle(palette.inkTertiary)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var hubActionButtons: some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            Button { showDigestIssue = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "book.pages").font(.system(size: 10.5, weight: .semibold))
+                    Text(SubscriptionDigestL10n.string("subs_digest.hub.button", localeCode: store.effectiveLocaleCode))
+                        .lineLimit(1)
+                }
+                .plumeFont(PlumeTypography.caption).fontWeight(.semibold)
+                .foregroundStyle(palette.accentPrimary)
+                .padding(.horizontal, PlumeMetrics.space2 + 2).padding(.vertical, 5)
+                .background(Capsule().fill(palette.accentPrimarySoft))
+                .overlay(Capsule().strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.22), lineWidth: 1))
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .help(SubscriptionDigestL10n.string("subs_digest.hub.button_help", localeCode: store.effectiveLocaleCode))
+
+            Button {
+                Task { await store.runAiSubscriptionDigest() }
+            } label: {
+                HStack(spacing: 5) {
+                    if store.isLoadingSubscriptionDigest {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.72)
+                            .frame(width: 12, height: 12)
+                        Text(store.l("subscriptions.ai_digest.loading"))
+                            .lineLimit(1)
+                    } else {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(store.l("subscriptions.ai_digest.button"))
+                            .lineLimit(1)
+                    }
+                }
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.accentAi)
+                .padding(.horizontal, PlumeMetrics.space2 + 2)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule().fill(palette.accentAiSoft)
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        palette.accentAi.opacity(palette.isDark ? 0.36 : 0.22),
+                        lineWidth: 1
+                    )
+                )
+            }
+            .buttonStyle(PlumePressButtonStyle())
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(store.isLoadingSubscriptionDigest)
+        }
     }
 
     @ViewBuilder

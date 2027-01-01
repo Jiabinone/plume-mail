@@ -176,8 +176,8 @@ struct SidebarSyncActivityBar: View {
             }
         }
         .padding(.horizontal, hasContent ? PlumeMetrics.space2 : 0)
-        .padding(.top, hasContent ? 6 : 0)
-        .padding(.bottom, hasContent ? 2 : 0)
+        .padding(.top, hasContent ? 8 : 0)
+        .padding(.bottom, hasContent ? 4 : 0)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.syncActivity)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.offlineQueue.totalCount)
     }
@@ -199,15 +199,16 @@ struct SidebarSyncActivityBar: View {
                 borderColor: accent.opacity(palette.isDark ? 0.42 : 0.30)
             ) {
                 if presentation.isMixed {
-                    // Two-row compact layout prevents ellipsis truncation at default sidebar width (~216pt) in EN & ZH.
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
+                    // Prefer single-row compact pill when width fits (saves ~22pt above sidebar footer);
+                    // gracefully fall back to two-row layout when sidebar is narrowed.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
                             Image(systemName: iconName)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(accent)
-                                .frame(width: 14, height: 14)
+                                .frame(width: 13, height: 13)
 
-                            Text(presentation.primaryText)
+                            Text(presentation.fullSummary)
                                 .plumeFont(PlumeTypography.caption)
                                 .fontWeight(.medium)
                                 .foregroundStyle(palette.inkPrimary)
@@ -215,7 +216,7 @@ struct SidebarSyncActivityBar: View {
                                 .monospacedDigit()
                                 .fixedSize(horizontal: true, vertical: false)
 
-                            Spacer(minLength: PlumeMetrics.space1)
+                            Spacer(minLength: 4)
 
                             offlineQueueInspectButton(
                                 presentation: presentation,
@@ -223,21 +224,45 @@ struct SidebarSyncActivityBar: View {
                             )
                         }
 
-                        if let secondaryText = presentation.secondaryText {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(palette.accentDanger)
-                                    .frame(width: 5, height: 5)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: iconName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .frame(width: 14, height: 14)
 
-                                Text(secondaryText)
+                                Text(presentation.primaryText)
                                     .plumeFont(PlumeTypography.caption)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(palette.accentDanger)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(palette.inkPrimary)
                                     .lineLimit(1)
                                     .monospacedDigit()
                                     .fixedSize(horizontal: true, vertical: false)
+
+                                Spacer(minLength: PlumeMetrics.space1)
+
+                                offlineQueueInspectButton(
+                                    presentation: presentation,
+                                    accent: accent
+                                )
                             }
-                            .padding(.leading, 20)
+
+                            if let secondaryText = presentation.secondaryText {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(palette.accentDanger)
+                                        .frame(width: 5, height: 5)
+
+                                    Text(secondaryText)
+                                        .plumeFont(PlumeTypography.caption)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.accentDanger)
+                                        .lineLimit(1)
+                                        .monospacedDigit()
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                                .padding(.leading, 20)
+                            }
                         }
                     }
                 } else {

@@ -7,6 +7,7 @@ public enum ContactsDiscoveryL10n: Sendable {
         "contacts.mode.directory": "Directory",
         "contacts.mode.discover": "Discover",
         "contacts.mode.domains": "Domains",
+        "contacts.mode.groups": "Groups",
 
         "contacts.discover.header": "Frequent Unsaved Senders",
         "contacts.discover.subtitle": "Real human correspondents from your mailbox, filtering out automated & no-reply senders.",
@@ -40,6 +41,7 @@ public enum ContactsDiscoveryL10n: Sendable {
         "contacts.mode.directory": "通讯录",
         "contacts.mode.discover": "发现联系人",
         "contacts.mode.domains": "域名分组",
+        "contacts.mode.groups": "快捷群组",
 
         "contacts.discover.header": "高频未收录发件人",
         "contacts.discover.subtitle": "自动从已加载邮件中发现高频真实往来发件人，已过滤通知与 noreply 地址。",

@@ -7,10 +7,16 @@ struct AttachmentsHubDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
     @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
+    @State private var pdfPrivacyTarget: IndexedAttachmentItem?
+    @State private var zipInspectorTarget: IndexedAttachmentItem?
+    @State private var imageMetadataTarget: IndexedAttachmentItem?
+    @State private var csvExplorerTarget: IndexedAttachmentItem?
+    @State private var nestedEmlTarget: IndexedAttachmentItem?
 
     private var selectedItem: IndexedAttachmentItem? {
         guard let id = store.selectedAttachmentId else { return nil }
-        return store.indexedAttachments.first(where: { $0.id == id })
+        return store.combinedVisibleAttachments().first(where: { $0.id == id })
+            ?? store.indexedAttachments.first(where: { $0.id == id })
     }
 
     var body: some View {
@@ -19,6 +25,7 @@ struct AttachmentsHubDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                         attachmentStudioCard(item)
+                        AttachmentExtractedContentCardView(item: item, store: store)
                         sourceEmailCard(item)
                     }
                     .padding(PlumeMetrics.space5)
@@ -33,9 +40,12 @@ struct AttachmentsHubDetailView: View {
             }
         }
         .background(palette.canvasDetail)
-        .sheet(item: $store.quickLookSession) { session in
-            AttachmentQuickLookSheet(session: session, store: store)
-        }
+        .sheet(item: $store.quickLookSession) { AttachmentQuickLookSheet(session: $0, store: store) }
+        .sheet(item: $pdfPrivacyTarget) { PdfPrivacyInspectorSheetView(item: $0, store: store) }
+        .sheet(item: $zipInspectorTarget) { ZipArchiveInspectorSheetView(item: $0, store: store) }
+        .sheet(item: $imageMetadataTarget) { ImageMetadataInspectorSheetView(item: $0, store: store) }
+        .sheet(item: $csvExplorerTarget) { CsvDataExplorerSheetView(item: $0, store: store) }
+        .sheet(item: $nestedEmlTarget) { NestedEmlViewerSheetView(item: $0, store: store) }
         .attachmentRiskConfirmationAlert(
             request: $pendingRiskRequest,
             localeCode: store.effectiveLocaleCode
@@ -148,10 +158,10 @@ struct AttachmentsHubDetailView: View {
                     Button {
                         if safetyReport.requiresConfirmation {
                             pendingRiskRequest = AttachmentRiskConfirmationRequest(report: safetyReport) {
-                                Task { await store.quickLookAttachment(item) }
+                                Task { await store.quickLookAndIndexAttachment(item) }
                             }
                         } else {
-                            Task { await store.quickLookAttachment(item) }
+                            Task { await store.quickLookAndIndexAttachment(item) }
                         }
                     } label: {
                         HStack(spacing: 6) {
@@ -208,6 +218,86 @@ struct AttachmentsHubDetailView: View {
                     .focusEffectDisabled()
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(isBusy)
+
+                    if item.filename.lowercased().hasSuffix(".pdf") || item.contentType.lowercased().contains("pdf") {
+                        Button { pdfPrivacyTarget = item } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "shield.lefthalf.filled").font(.system(size: 11.5, weight: .semibold))
+                                Text(PdfPrivacyL10n.string("pdf_privacy.hub.button", localeCode: store.effectiveLocaleCode))
+                            }
+                            .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentPrimarySoft))
+                            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                        .help(PdfPrivacyL10n.string("pdf_privacy.hub.button_help", localeCode: store.effectiveLocaleCode))
+                    }
+
+                    if ZipArchiveInspectorEngine.isZipAttachment(filename: item.filename, contentType: item.contentType) {
+                        Button { zipInspectorTarget = item } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.zipper").font(.system(size: 11.5, weight: .semibold))
+                                Text(ZipArchiveInspectorL10n.string("zip_inspector.hub.button", localeCode: store.effectiveLocaleCode))
+                            }
+                            .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentPrimarySoft))
+                            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                        .help(ZipArchiveInspectorL10n.string("zip_inspector.hub.button_help", localeCode: store.effectiveLocaleCode))
+                    }
+
+                    if ImageMetadataInspectorEngine.isImageAttachment(filename: item.filename, contentType: item.contentType) {
+                        Button { imageMetadataTarget = item } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "camera.metering.center.weighted").font(.system(size: 11.5, weight: .semibold))
+                                Text(ImageMetadataInspectorL10n.string("image_inspector.hub.button", localeCode: store.effectiveLocaleCode))
+                            }
+                            .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentPrimarySoft))
+                            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                        .help(ImageMetadataInspectorL10n.string("image_inspector.hub.button_help", localeCode: store.effectiveLocaleCode))
+                    }
+
+                    if CsvDataExplorerEngine.isCsvAttachment(filename: item.filename, contentType: item.contentType) {
+                        Button { csvExplorerTarget = item } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "tablecells").font(.system(size: 11.5, weight: .semibold))
+                                Text(CsvDataExplorerL10n.string("csv_explorer.hub.button", localeCode: store.effectiveLocaleCode))
+                            }
+                            .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentPrimarySoft))
+                            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                        .help(CsvDataExplorerL10n.string("csv_explorer.hub.button_help", localeCode: store.effectiveLocaleCode))
+                    }
+
+                    if NestedEmlViewerEngine.isNestedEmlAttachment(filename: item.filename, contentType: item.contentType) {
+                        Button { nestedEmlTarget = item } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "envelope.open.fill").font(.system(size: 11.5, weight: .semibold))
+                                Text(NestedEmlViewerL10n.string("nested_eml.hub.button", localeCode: store.effectiveLocaleCode))
+                            }
+                            .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                            .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentPrimarySoft))
+                            .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                        }
+                        .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                        .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                        .help(NestedEmlViewerL10n.string("nested_eml.hub.button_help", localeCode: store.effectiveLocaleCode))
+                    }
 
                     Button {
                         Task { await store.revealAttachmentInFinder(item) }
@@ -433,6 +523,11 @@ private struct AttachmentQuickLookSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.plumePalette) private var palette
     @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
+    @State private var pdfPrivacyTarget: IndexedAttachmentItem?
+    @State private var zipInspectorTarget: IndexedAttachmentItem?
+    @State private var imageMetadataTarget: IndexedAttachmentItem?
+    @State private var csvExplorerTarget: IndexedAttachmentItem?
+    @State private var nestedEmlTarget: IndexedAttachmentItem?
 
     private var safetyReport: AttachmentSafetyReport {
         AttachmentSafetyAnalyzer.assess(

@@ -141,6 +141,7 @@ async fn outbox_idempotency_undo_and_snooze_expiry() {
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
     let a = store.enqueue_outbox(req.clone(), 1000, 5).await.unwrap();
     let b = store.enqueue_outbox(req, 1001, 5).await.unwrap();
@@ -168,6 +169,7 @@ async fn outbox_idempotency_undo_and_snooze_expiry() {
         send_at_ts: Some(2000),
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
     let s = store.enqueue_outbox(req2, 1000, 5).await.unwrap();
     assert_eq!(s.status, OutboxStatus::Scheduled);
@@ -644,4 +646,195 @@ async fn account_signature_round_trips_through_store_config_and_account_info() {
     let infos = store.list_account_infos().await.unwrap();
     assert_eq!(infos.len(), 1);
     assert_eq!(infos[0].signature.as_deref(), Some("Best regards,\nAlice"));
+}
+
+#[tokio::test]
+async fn retry_outbox_resets_failed_and_rejects_non_failed_states() {
+    let store = Store::open_in_memory().unwrap();
+    store.upsert_account(sample_account()).await.unwrap();
+
+    let scheduled_req = SendRequest {
+        account_id: AccountId::new("work"),
+        idempotency_key: "retry-scheduled".to_owned(),
+        to: vec![EmailAddress::new(None, "bob@example.com")],
+        cc: vec![],
+        bcc: vec![],
+        subject: "Later".to_owned(),
+        text_body: "Body".to_owned(),
+        html_body: None,
+        in_reply_to: None,
+        references: vec![],
+        attachments: vec![],
+        undo_window_secs: None,
+        send_at_ts: Some(5000),
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: None,
+    };
+    let scheduled = store.enqueue_outbox(scheduled_req, 1000, 5).await.unwrap();
+    assert!(matches!(
+        store.retry_outbox(scheduled.id.clone(), 1100).await,
+        Err(StoreError::InvalidState(_))
+    ));
+
+    // Transition to failed with an error message and verify retry resets fields cleanly.
+    let failed = store
+        .update_outbox_status(
+            scheduled.id.clone(),
+            OutboxStatus::Failed,
+            Some("421 Connection timed out".to_owned()),
+            1200,
+        )
+        .await
+        .unwrap();
+    assert_eq!(failed.status, OutboxStatus::Failed);
+    assert_eq!(
+        failed.last_error.as_deref(),
+        Some("421 Connection timed out")
+    );
+
+    let retried = store.retry_outbox(failed.id.clone(), 1300).await.unwrap();
+    assert_eq!(retried.status, OutboxStatus::Queued);
+    assert_eq!(retried.last_error, None);
+    assert_eq!(retried.undo_until_ts, None);
+    assert_eq!(retried.send_at_ts, None);
+    assert_eq!(retried.updated_at_ts, 1300);
+
+    // Retrying again from Queued must fail.
+    assert!(matches!(
+        store.retry_outbox(retried.id, 1400).await,
+        Err(StoreError::InvalidState(_))
+    ));
+
+    // Missing ID returns NotFound.
+    assert!(matches!(
+        store.retry_outbox(OutboxId::new("missing-id"), 1400).await,
+        Err(StoreError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn discard_outbox_deletes_failed_or_canceled_and_rejects_active_states() {
+    let store = Store::open_in_memory().unwrap();
+    store.upsert_account(sample_account()).await.unwrap();
+
+    let make_req = |key: &str, send_at: Option<i64>| SendRequest {
+        account_id: AccountId::new("work"),
+        idempotency_key: key.to_owned(),
+        to: vec![EmailAddress::new(None, "carol@example.com")],
+        cc: vec![],
+        bcc: vec![],
+        subject: format!("Subject {key}"),
+        text_body: "Body".to_owned(),
+        html_body: None,
+        in_reply_to: None,
+        references: vec![],
+        attachments: vec![],
+        undo_window_secs: Some(0),
+        send_at_ts: send_at,
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: None,
+    };
+
+    let queued = store
+        .enqueue_outbox(make_req("disc-queued", None), 1000, 5)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.discard_outbox(queued.id.clone()).await,
+        Err(StoreError::InvalidState(_))
+    ));
+
+    let failed = store
+        .update_outbox_status(
+            queued.id.clone(),
+            OutboxStatus::Failed,
+            Some("535 Auth expired".to_owned()),
+            1010,
+        )
+        .await
+        .unwrap();
+    let discarded_failed = store.discard_outbox(failed.id.clone()).await.unwrap();
+    assert_eq!(discarded_failed.id, failed.id);
+    assert_eq!(discarded_failed.status, OutboxStatus::Failed);
+    assert!(matches!(
+        store.discard_outbox(failed.id).await,
+        Err(StoreError::NotFound(_))
+    ));
+
+    let sched = store
+        .enqueue_outbox(make_req("disc-sched", Some(5000)), 1000, 5)
+        .await
+        .unwrap();
+    let canceled = store.cancel_outbox(sched.id, 1020).await.unwrap();
+    let discarded_canceled = store.discard_outbox(canceled.id.clone()).await.unwrap();
+    assert_eq!(discarded_canceled.id, canceled.id);
+    assert_eq!(discarded_canceled.status, OutboxStatus::Canceled);
+    assert!(store.list_outbox(false).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn get_outbox_request_preserves_payload_and_pending_filter_excludes_failed() {
+    let store = Store::open_in_memory().unwrap();
+    store.upsert_account(sample_account()).await.unwrap();
+
+    let req = SendRequest {
+        account_id: AccountId::new("work"),
+        idempotency_key: "payload-fidelity-001".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("Alice".to_owned()),
+            "alice@example.com",
+        )],
+        cc: vec![EmailAddress::new(Some("Bob".to_owned()), "bob@example.com")],
+        bcc: vec![EmailAddress::new(None, "audit@example.com")],
+        subject: "Quarterly Report".to_owned(),
+        text_body: "Plain body content".to_owned(),
+        html_body: Some("<p>HTML body content</p>".to_owned()),
+        in_reply_to: Some("<orig-1@example.com>".to_owned()),
+        references: vec![
+            "<root@example.com>".to_owned(),
+            "<orig-1@example.com>".to_owned(),
+        ],
+        attachments: vec![],
+        undo_window_secs: Some(0),
+        send_at_ts: None,
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: None,
+    };
+    let queued = store.enqueue_outbox(req.clone(), 1000, 0).await.unwrap();
+    let failed = store
+        .update_outbox_status(
+            queued.id.clone(),
+            OutboxStatus::Failed,
+            Some("550 Recipient rejected".to_owned()),
+            1005,
+        )
+        .await
+        .unwrap();
+
+    // Backward compatibility: list_outbox(true) excludes failed, list_outbox(false) includes failed.
+    assert!(store.list_outbox(true).await.unwrap().is_empty());
+    let all = store.list_outbox(false).await.unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].id, failed.id);
+    assert_eq!(all[0].status, OutboxStatus::Failed);
+
+    let (item, loaded_req) = store.get_outbox_request(failed.id.clone()).await.unwrap();
+    assert_eq!(item.id, failed.id);
+    assert_eq!(loaded_req.account_id, req.account_id);
+    assert_eq!(loaded_req.to, req.to);
+    assert_eq!(loaded_req.cc, req.cc);
+    assert_eq!(loaded_req.bcc, req.bcc);
+    assert_eq!(loaded_req.subject, req.subject);
+    assert_eq!(loaded_req.text_body, req.text_body);
+    assert_eq!(loaded_req.html_body, req.html_body);
+    assert_eq!(loaded_req.in_reply_to, req.in_reply_to);
+    assert_eq!(loaded_req.references, req.references);
+
+    assert!(matches!(
+        store.get_outbox_request(OutboxId::new("nope")).await,
+        Err(StoreError::NotFound(_))
+    ));
 }

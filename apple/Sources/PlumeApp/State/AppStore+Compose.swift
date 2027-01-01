@@ -375,10 +375,12 @@ extension AppStore {
         case .canceled:
             break
         }
-        if case .smart(.scheduled) = selection, isPendingOutboxStatus(item.status) {
+        if case .smart(.scheduled) = selection, OutboxQueuePartition.isVisibleStatus(item.status) {
             Task { [weak self] in
                 guard let self else { return }
-                self.outboxItems = (try? await self.client.listOutbox(pendingOnly: true)) ?? self.outboxItems
+                if let items = try? await self.client.listOutbox(pendingOnly: false) {
+                    self.outboxItems = OutboxQueuePartition.partition(items).allVisible
+                }
             }
         }
     }
@@ -578,7 +580,7 @@ extension AppStore {
             guard activeUndoToast?.id == outboxId else { return }
             if let items = try? await client.listOutbox(pendingOnly: false) {
                 if case .smart(.scheduled) = selection {
-                    outboxItems = items.filter { isPendingOutboxStatus($0.status) }
+                    outboxItems = OutboxQueuePartition.partition(items).allVisible
                 } else {
                     outboxItems = items
                 }
@@ -631,8 +633,15 @@ extension AppStore {
                     activeUndoToast = nil
                 }
             }
-            let pendingOnly = (selection == .smart(.scheduled))
-            outboxItems = (try? await client.listOutbox(pendingOnly: pendingOnly)) ?? outboxItems.filter { $0.id != outboxId }
+            if let items = try? await client.listOutbox(pendingOnly: false) {
+                if case .smart(.scheduled) = selection {
+                    outboxItems = OutboxQueuePartition.partition(items).allVisible
+                } else {
+                    outboxItems = items
+                }
+            } else {
+                outboxItems = outboxItems.filter { $0.id != outboxId }
+            }
             if let sel = selectedOutboxId, !outboxItems.contains(where: { $0.id == sel }) {
                 selectedOutboxId = outboxItems.first?.id
             }

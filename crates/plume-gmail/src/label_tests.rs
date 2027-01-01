@@ -487,6 +487,7 @@ fn build_raw_mime_falls_back_to_octet_stream_on_invalid_attachment_mime() {
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
 
     let raw = backend.build_raw_mime(&req).unwrap();

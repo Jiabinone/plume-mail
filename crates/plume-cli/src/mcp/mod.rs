@@ -1,10 +1,16 @@
 pub mod automation_ops;
 pub mod config;
 pub mod governance;
+pub mod hygiene_ops;
 pub mod inbox_ops;
+pub mod ops_control;
 pub mod outbox_receipts_ops;
 pub mod prompts;
+pub mod rule_audit_ops;
+pub mod scheduling_ops;
+pub mod search_trust_ops;
 pub mod security_ops;
+pub mod sync_label_ops;
 pub mod tools;
 pub mod workflows;
 
@@ -13,11 +19,23 @@ mod automation_ops_tests;
 #[cfg(test)]
 mod governance_tests;
 #[cfg(test)]
+mod hygiene_ops_tests;
+#[cfg(test)]
 mod inbox_ops_tests;
+#[cfg(test)]
+mod ops_control_tests;
 #[cfg(test)]
 mod outbox_receipts_ops_tests;
 #[cfg(test)]
+mod rule_audit_ops_tests;
+#[cfg(test)]
+mod scheduling_ops_tests;
+#[cfg(test)]
+mod search_trust_ops_tests;
+#[cfg(test)]
 mod security_ops_tests;
+#[cfg(test)]
+mod sync_label_ops_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

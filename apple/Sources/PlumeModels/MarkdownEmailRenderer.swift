@@ -61,7 +61,7 @@ public enum MarkdownEmailRenderer: Sendable {
             font-size: 13.5px;
             line-height: 1.65;
             color: \(textColor);
-            padding: 14px 18px 24px 18px;
+            padding: 14px 18px 40px 18px;
             word-wrap: break-word;
             overflow-wrap: break-word;
             -webkit-font-smoothing: antialiased;

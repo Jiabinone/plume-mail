@@ -92,22 +92,131 @@ struct SidebarAccountRollupStripView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredAccountId: String? = nil
+    @State private var showOverflowPopover: Bool = false
+    @State private var hoveringOverflowButton: Bool = false
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
                 ForEach(items) { item in
-                    accountPill(for: item)
+                    accountPill(for: item, allowTruncation: false)
                 }
+                Spacer(minLength: 0)
             }
             .padding(.vertical, 1)
+
+            if items.count <= 3 {
+                HStack(spacing: 4) {
+                    ForEach(items) { item in
+                        accountPill(for: item, allowTruncation: true)
+                    }
+                }
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(items.prefix(2)) { item in
+                        accountPill(for: item, allowTruncation: true)
+                    }
+                    accountOverflowMenu(for: Array(items.dropFirst(2)))
+                }
+                .padding(.vertical, 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(SidebarFilterL10n.string("sidebar_filter.a11y.rollup_strip", localeCode: localeCode))
     }
 
     @ViewBuilder
-    private func accountPill(for item: AccountUnreadRollupItem) -> some View {
+    private func accountOverflowMenu(for hiddenItems: [AccountUnreadRollupItem]) -> some View {
+        let hasActiveHidden = hiddenItems.contains(where: { isInboxSelected(for: $0) })
+        let a11y = SidebarFilterL10n.string("sidebar_filter.a11y.rollup_strip", localeCode: localeCode)
+
+        Button {
+            showOverflowPopover.toggle()
+        } label: {
+            HStack(spacing: 2.5) {
+                Text("+\(hiddenItems.count)")
+                    .plumeFont(PlumeTypography.badgeCount)
+                    .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkSecondary))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(hasActiveHidden ? palette.accentPrimary : (hoveringOverflowButton ? palette.inkPrimary : palette.inkTertiary))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule().fill(
+                    hasActiveHidden
+                        ? palette.surfaceSelection
+                        : (hoveringOverflowButton ? palette.surfaceHover : palette.surfaceSubtle)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    hasActiveHidden ? palette.surfaceSelectionBorder : palette.borderSubtle,
+                    lineWidth: 1
+                )
+            )
+            .animation(PlumeMotion.adaptive(PlumeMotion.hover, reduceMotion: reduceMotion), value: hoveringOverflowButton)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { hoveringOverflowButton = $0 }
+        .help(a11y)
+        .accessibilityLabel(a11y)
+        .popover(isPresented: $showOverflowPopover, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(hiddenItems) { item in
+                    let isSelected = isInboxSelected(for: item)
+                    let showCount = item.unreadCount > 0 && !hideUnreadBadges
+                    Button {
+                        showOverflowPopover = false
+                        onSelectAccount(item)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(item.color.swiftUIColor)
+                                .frame(width: 7, height: 7)
+                            Text(item.displayName)
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(isSelected ? .semibold : .medium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 10)
+                            if showCount {
+                                Text("\(item.unreadCount)")
+                                    .plumeFont(PlumeTypography.badgeCount)
+                                    .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkTertiary)
+                            }
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(palette.accentPrimary)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(minWidth: 164, alignment: .leading)
+                        .background(
+                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                .fill(isSelected ? palette.surfaceSelection : .clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(6)
+            .background(palette.surfaceCard)
+        }
+    }
+
+    @ViewBuilder
+    private func accountPill(for item: AccountUnreadRollupItem, allowTruncation: Bool) -> some View {
         let isSelected = isInboxSelected(for: item)
         let isHovered = hoveredAccountId == item.accountId
         let showCount = item.unreadCount > 0 && !hideUnreadBadges
@@ -129,25 +238,30 @@ struct SidebarAccountRollupStripView: View {
         Button {
             onSelectAccount(item)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 3.5) {
                 Circle()
                     .fill(item.color.swiftUIColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6.5, height: 6.5)
+                    .fixedSize()
 
                 Text(item.displayName)
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: !allowTruncation, vertical: false)
 
                 if showCount {
                     Text("\(item.unreadCount)")
                         .plumeFont(PlumeTypography.badgeCount)
                         .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkTertiary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
             .background(
                 Capsule().fill(
                     isSelected

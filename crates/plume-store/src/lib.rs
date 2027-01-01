@@ -2,7 +2,10 @@ pub mod ops;
 pub mod schema;
 mod store_duplicates;
 mod store_insights;
+mod store_ooo;
 mod store_productivity;
+mod store_recurring;
+mod store_rule_audit;
 mod store_storage_hogs;
 
 pub use ops::RagRetrievalFilter;
@@ -13,8 +16,9 @@ use plume_core::{
     MessageId, MessageSummary, MessageUid, OFFLINE_MUTATION_MAX_ATTEMPTS, OfflineMutationPayload,
     OfflineMutationStatus, OtpRecord, OutboxId, OutboxItem, OutboxStatus, RagEmailCandidate,
     RetentionPolicy, RetentionPreview, RetentionRunResult, ScreenerCandidate, ScreenerDecision,
-    ScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary, SecurityAuditReport,
-    SendRequest, SmartFolder,
+    ScreenerDecisionRecord, ScreenerDecisionResult, ScreenerSummary, SearchIndexAction,
+    SearchIndexHealthReport, SearchIndexMaintenanceResult, SecurityAuditReport, SendRequest,
+    SmartFolder,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -568,6 +572,24 @@ impl Store {
             .await
     }
 
+    pub async fn retry_outbox(&self, outbox_id: OutboxId, now_ts: i64) -> StoreResult<OutboxItem> {
+        self.exec(move |conn| ops::retry_outbox(conn, &outbox_id, now_ts))
+            .await
+    }
+
+    pub async fn discard_outbox(&self, outbox_id: OutboxId) -> StoreResult<OutboxItem> {
+        self.exec(move |conn| ops::discard_outbox(conn, &outbox_id))
+            .await
+    }
+
+    pub async fn get_outbox_request(
+        &self,
+        outbox_id: OutboxId,
+    ) -> StoreResult<(OutboxItem, SendRequest)> {
+        self.exec(move |conn| ops::get_outbox_request(conn, &outbox_id))
+            .await
+    }
+
     pub async fn promote_due_outbox(&self, now_ts: i64) -> StoreResult<Vec<OutboxItem>> {
         self.exec(move |conn| ops::promote_due_outbox(conn, now_ts))
             .await
@@ -711,5 +733,23 @@ impl Store {
             ops::audit_inbox_security(conn, account_id.as_deref(), limit, max_findings, now_ts)
         })
         .await
+    }
+
+    pub async fn get_search_index_health(
+        &self,
+        run_integrity_check: bool,
+        now_ts: i64,
+    ) -> StoreResult<SearchIndexHealthReport> {
+        self.exec(move |conn| ops::compute_search_index_health(conn, run_integrity_check, now_ts))
+            .await
+    }
+
+    pub async fn maintain_search_index(
+        &self,
+        action: SearchIndexAction,
+        now_ts: i64,
+    ) -> StoreResult<SearchIndexMaintenanceResult> {
+        self.exec(move |conn| ops::maintain_search_index(conn, action, now_ts))
+            .await
     }
 }

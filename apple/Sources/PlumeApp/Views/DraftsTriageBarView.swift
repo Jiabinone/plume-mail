@@ -25,7 +25,7 @@ struct DraftsTriageBarView: View {
             filterSegmentedBar
             actionAndSortRow
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(cardShape.fill(palette.surfaceCard))
         .overlay(
@@ -34,7 +34,7 @@ struct DraftsTriageBarView: View {
                 lineWidth: 1
             )
         )
-        .padding(.horizontal, PlumeMetrics.space2 + 2)
+        .padding(.horizontal, PlumeMetrics.space2)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, 2)
     }
@@ -43,12 +43,13 @@ struct DraftsTriageBarView: View {
 
     private var filterSegmentedBar: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 3) {
+            HStack(spacing: 2) {
                 ForEach(DraftsTriageFilter.allCases) { item in
-                    filterPillButton(for: item, stretch: true)
+                    filterPillButton(for: item, stretch: false)
                 }
             }
             .padding(2.5)
+            .fixedSize(horizontal: true, vertical: false)
             .background(Capsule().fill(palette.surfaceSubtle))
             .overlay(
                 Capsule().strokeBorder(
@@ -59,13 +60,14 @@ struct DraftsTriageBarView: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2) {
                         ForEach(DraftsTriageFilter.allCases) { item in
                             filterPillButton(for: item, stretch: false)
                                 .id(item)
                         }
                     }
                     .padding(2.5)
+                    .padding(.trailing, 4)
                 }
                 .onAppear {
                     proxy.scrollTo(filter, anchor: .center)
@@ -103,9 +105,9 @@ struct DraftsTriageBarView: View {
                 filter = item
             }
         } label: {
-            HStack(spacing: 3.5) {
+            HStack(spacing: 2.5) {
                 Text(item.localizedTitle(localeCode: localeCode))
-                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                    .font(.system(size: 10.5, weight: isActive ? .semibold : .medium))
                     .foregroundStyle(
                         isActive
                             ? palette.inkPrimary
@@ -116,14 +118,14 @@ struct DraftsTriageBarView: View {
 
                 if showCountBadge {
                     Text(count > 99 ? "99+" : "\(count)")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(
                             isActive || (item == .stale && count > 0)
                                 ? tint
                                 : palette.inkTertiary
                         )
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 3.5)
                         .padding(.vertical, 0.5)
                         .background {
                             if isActive || (item == .stale && count > 0) {
@@ -133,9 +135,9 @@ struct DraftsTriageBarView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .frame(maxWidth: stretch ? .infinity : nil, minHeight: 22)
-            .padding(.horizontal, stretch ? 5 : 7)
+            .padding(.horizontal, stretch ? 4.5 : 6)
             .padding(.vertical, 2)
+            .frame(maxWidth: stretch ? .infinity : nil, minHeight: 22)
             .background {
                 if isActive {
                     let activePill = Capsule()

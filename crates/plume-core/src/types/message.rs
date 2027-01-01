@@ -171,6 +171,8 @@ pub struct SendRequest {
     pub follow_up_after_secs: Option<u64>,
     #[serde(default)]
     pub draft_uid: Option<MessageUid>,
+    #[serde(default)]
+    pub auto_submitted: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

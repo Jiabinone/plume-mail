@@ -543,6 +543,8 @@ struct AiSettingsTab: View {
                         }
                     }
                 }
+
+                AiCustomPromptsSettingsCardView(store: store)
             }
 
             SettingsFooterBar {

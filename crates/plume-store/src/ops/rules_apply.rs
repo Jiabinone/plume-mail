@@ -1,5 +1,6 @@
 use super::get_mail_rule;
 use super::map_message_summary;
+use super::rule_audit::{format_rule_actions_summary, record_rule_execution_in_tx};
 use super::rules_crud::{
     RuleCandidateRow, eval_rule_against_candidate, load_inbox_rule_candidates, map_mail_rule,
 };
@@ -7,7 +8,7 @@ use crate::{StoreError, StoreResult};
 use plume_core::{
     AccountId, FolderPath, MailCategory, MailRule, MessageId, MessageSummary, RuleAction,
     RuleActionKind, RuleAffectedMessage, RuleApplyMessageResult, RuleEvalInput, RuleRunResult,
-    evaluate_rule, validate_rule,
+    RuleTriggerSource, evaluate_rule, validate_rule,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -368,6 +369,7 @@ pub fn apply_mail_rule_to_existing(
         std::collections::HashMap::new();
     let mut result = RuleRunResult::default();
     let mut seen_accounts: std::collections::HashSet<AccountId> = std::collections::HashSet::new();
+    let actions_summary = format_rule_actions_summary(&rule.actions);
 
     for candidate in candidates {
         if !eval_rule_against_candidate(&rule, &candidate) {
@@ -386,6 +388,18 @@ pub fn apply_mail_rule_to_existing(
             &mut acc,
         )?;
         let moved_to_folder = apply_collected_actions_in_tx(&tx, &candidate.summary, &acc)?;
+        record_rule_execution_in_tx(
+            &tx,
+            &rule.id,
+            &rule.name,
+            candidate.summary.id.as_str(),
+            candidate.summary.account_id.as_str(),
+            &candidate.summary.subject,
+            &candidate.summary.from.address,
+            &actions_summary,
+            RuleTriggerSource::ManualRun,
+            now_ts,
+        )?;
 
         result.matched_count += 1;
         result
@@ -493,6 +507,7 @@ pub fn apply_enabled_rules_to_message(
         std::collections::HashMap::new();
     let mut acc = CollectedRuleActions::default();
     let mut matched_rule_ids = Vec::new();
+    let mut matched_rule_snapshots: Vec<(&str, &str, String)> = Vec::new();
 
     for rule in &enabled_rules {
         let eval_input = RuleEvalInput {
@@ -511,6 +526,11 @@ pub fn apply_enabled_rules_to_message(
             continue;
         }
         matched_rule_ids.push(rule.id.clone());
+        matched_rule_snapshots.push((
+            rule.id.as_str(),
+            rule.name.as_str(),
+            format_rule_actions_summary(&rule.actions),
+        ));
         fold_rule_actions(
             &tx,
             candidate.summary.account_id.as_str(),
@@ -527,10 +547,22 @@ pub fn apply_enabled_rules_to_message(
 
     let target_folder = if !matched_rule_ids.is_empty() {
         let moved = apply_collected_actions_in_tx(&tx, &candidate.summary, &acc)?;
-        for rid in &matched_rule_ids {
+        for (rid, rname, actions_summary) in &matched_rule_snapshots {
             tx.execute(
                 "UPDATE mail_rules SET hit_count = hit_count + 1, last_hit_ts = ?2 WHERE id = ?1",
                 params![rid, now_ts],
+            )?;
+            record_rule_execution_in_tx(
+                &tx,
+                rid,
+                rname,
+                candidate.summary.id.as_str(),
+                candidate.summary.account_id.as_str(),
+                &candidate.summary.subject,
+                &candidate.summary.from.address,
+                actions_summary,
+                RuleTriggerSource::AutoSync,
+                now_ts,
             )?;
         }
         moved

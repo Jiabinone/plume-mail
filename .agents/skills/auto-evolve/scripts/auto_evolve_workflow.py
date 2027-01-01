@@ -688,7 +688,7 @@ async def run_tdd_worker(
      - 纯 Swift：`PLUME_BG_QOS=1 bash scripts/with-build-lock.sh swift test --package-path apple --disable-xctest --disable-index-store --filter <本票新增或改动测试名>`
      - 纯 Rust：`PLUME_BG_QOS=1 bash scripts/with-build-lock.sh cargo test -p <改动crate>` 与 `PLUME_BG_QOS=1 bash scripts/with-build-lock.sh cargo clippy -p <改动crate> --all-targets -- -D warnings`
      - 双端改动：分别执行上述定向 Rust crate 测试/clippy 与定向 Swift `--filter` 测试。
-   - **禁止**在隔离工人分支内运行全量 `scripts/test-all.sh`、`scripts/build-macos-app.sh` 或 `peekaboo` 视觉截图（合入主仓后由主控在热缓存上统一跑增量全量门禁与批量 Zero-Hijack 视觉快检）。
+   - **禁止**在隔离工人分支内运行全量 `scripts/test-all.sh`、`scripts/build-macos-app.sh` 或 `peekaboo` 视觉截图（合入主仓后由主控在热缓存上统一跑增量编译与定向门禁、以及批量 Zero-Hijack 视觉快检；全量 `scripts/test-all.sh` 留给最终收官 Release 门禁）。
 7. **提交并导出隔离 Bundle**：
    - `git add -A && git commit -m "feat({ticket['slug']}): {ticket['title']}"`
    - 确认 `git rev-list --count "$START_SHA..HEAD"` >= 1
@@ -755,6 +755,60 @@ async def run_tdd_worker(
             }
 
 
+def _extract_touched_rust_crates(changed_files: list[str]) -> list[str]:
+    dirs: set[str] = set()
+    for f in changed_files:
+        norm = normalize_path(f)
+        if norm.startswith("crates/"):
+            parts = norm.split("/")
+            if len(parts) >= 2 and parts[1]:
+                dirs.add(parts[1])
+    crates: set[str] = set()
+    for d in sorted(dirs):
+        cargo_toml = REPO_ROOT / "crates" / d / "Cargo.toml"
+        if not cargo_toml.is_file():
+            continue
+        try:
+            content = cargo_toml.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        m = re.search(r'^\s*name\s*=\s*"([^"]+)"', content, flags=re.MULTILINE)
+        if m:
+            crates.add(m.group(1))
+    return sorted(crates)
+
+
+def _extract_touched_swift_test_filters(changed_files: list[str]) -> list[str]:
+    filters: set[str] = set()
+    for f in changed_files:
+        norm = normalize_path(f)
+        if not (norm.startswith("apple/Tests/") and norm.endswith(".swift")):
+            continue
+        path = REPO_ROOT / norm
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        file_syms: set[str] = set()
+        for m in re.finditer(
+            r"@Suite(?:\([^)]*\))?\s+(?:(?:public|internal|private|fileprivate|final|@MainActor)\s+)*(?:struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            content,
+        ):
+            file_syms.add(m.group(1))
+        for m in re.finditer(
+            r"\b(?:struct|class|actor|enum)\s+([A-Za-z_][A-Za-z0-9_]*Tests)\b",
+            content,
+        ):
+            file_syms.add(m.group(1))
+        if not file_syms:
+            for m in re.finditer(r"@Test(?:\([^)]*\))?\s+func\s+([A-Za-z_][A-Za-z0-9_]*)", content):
+                file_syms.add(m.group(1))
+        filters.update(file_syms)
+    return sorted(filters)
+
+
 async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tuple[bool, str, str]:
     has_rust = any(
         f.startswith("crates/") or f in ("Cargo.toml", "Cargo.lock") for f in changed_files
@@ -762,54 +816,93 @@ async def run_smart_incremental_gate(changed_files: list[str], tag: str) -> tupl
     has_swift = any(f.startswith("apple/") for f in changed_files)
 
     logs_out: list[str] = []
-    if has_swift and not has_rust:
-        gate_desc = "swift-only"
-        rc, out, err, _ = await run_build_cmd(
-            ["bash", "scripts/test-all.sh", "--swift-only"],
-            label=f"{tag} 增量门禁 (swift-only)",
-        )
-        logs_out.append(out[-3000:] + "\n" + err[-2000:])
-        return (rc == 0, gate_desc, "\n".join(logs_out))
-
-    if has_rust and not has_swift:
-        gate_desc = "rust-only+clippy"
-        rc1, out1, err1, _ = await run_build_cmd(
-            ["bash", "scripts/test-all.sh", "--rust-only"],
-            label=f"{tag} 增量门禁 (rust-only)",
-        )
-        logs_out.append(out1[-3000:] + "\n" + err1[-2000:])
-        if rc1 != 0:
-            return (False, gate_desc, "\n".join(logs_out))
-        rc2, out2, err2, _ = await run_build_cmd(
-            ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
-            label=f"{tag} Clippy 检查",
-        )
-        logs_out.append(out2[-2000:] + "\n" + err2[-2000:])
-        return (rc2 == 0, gate_desc, "\n".join(logs_out))
-
-    if has_rust and has_swift:
-        gate_desc = "full+clippy"
-        rc1, out1, err1, _ = await run_build_cmd(
-            ["bash", "scripts/test-all.sh"],
-            label=f"{tag} 全量增量门禁 (Rust+Swift)",
-        )
-        logs_out.append(out1[-3000:] + "\n" + err1[-2000:])
-        if rc1 != 0:
-            return (False, gate_desc, "\n".join(logs_out))
-        rc2, out2, err2, _ = await run_build_cmd(
-            ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
-            label=f"{tag} Clippy 检查",
-        )
-        logs_out.append(out2[-2000:] + "\n" + err2[-2000:])
-        return (rc2 == 0, gate_desc, "\n".join(logs_out))
-
-    gate_desc = "line-check"
-    rc, out, err, _ = await run_cmd(
+    rc_lines, out_lines, err_lines, _ = await run_cmd(
         ["bash", "scripts/check-file-lines.sh"],
         label=f"{tag} 文件行数红线检查",
     )
-    logs_out.append(out[-1500:] + "\n" + err[-1500:])
-    return (rc == 0, gate_desc, "\n".join(logs_out))
+    logs_out.append(out_lines[-1500:] + "\n" + err_lines[-1500:])
+    if rc_lines != 0:
+        return (False, "line-check", "\n".join(logs_out))
+
+    if not has_rust and not has_swift:
+        return (True, "line-check", "\n".join(logs_out))
+
+    desc_parts: list[str] = []
+
+    if has_rust:
+        touched_crates = _extract_touched_rust_crates(changed_files)
+        rc_chk, out_chk, err_chk, _ = await run_build_cmd(
+            ["cargo", "check", "--workspace", "--all-targets"],
+            label=f"{tag} Rust 全仓编译检查",
+        )
+        logs_out.append(out_chk[-2000:] + "\n" + err_chk[-2000:])
+        if rc_chk != 0:
+            return (False, "rust-check", "\n".join(logs_out))
+
+        if touched_crates:
+            pkg_args: list[str] = []
+            for c in touched_crates:
+                pkg_args.extend(["-p", c])
+            crates_label = ",".join(touched_crates)
+            rc_t, out_t, err_t, _ = await run_build_cmd(
+                ["cargo", "test", *pkg_args],
+                label=f"{tag} Rust 定向单测 ({crates_label})",
+            )
+            logs_out.append(out_t[-3000:] + "\n" + err_t[-2000:])
+            if rc_t != 0:
+                return (False, f"rust-targeted({crates_label})", "\n".join(logs_out))
+            rc_c, out_c, err_c, _ = await run_build_cmd(
+                ["cargo", "clippy", *pkg_args, "--all-targets", "--", "-D", "warnings"],
+                label=f"{tag} Rust 定向 Clippy ({crates_label})",
+            )
+            logs_out.append(out_c[-2000:] + "\n" + err_c[-2000:])
+            if rc_c != 0:
+                return (False, f"rust-targeted({crates_label})+clippy", "\n".join(logs_out))
+            desc_parts.append(f"rust-targeted({crates_label})+clippy")
+        else:
+            rc_c, out_c, err_c, _ = await run_build_cmd(
+                ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+                label=f"{tag} Rust Clippy 检查",
+            )
+            logs_out.append(out_c[-2000:] + "\n" + err_c[-2000:])
+            if rc_c != 0:
+                return (False, "rust-workspace+clippy", "\n".join(logs_out))
+            desc_parts.append("rust-workspace+clippy")
+
+    if has_swift:
+        swift_filters = _extract_touched_swift_test_filters(changed_files)
+        rc_sb, out_sb, err_sb, _ = await run_build_cmd(
+            ["swift", "build", "--package-path", "apple", "--build-tests", "--disable-index-store"],
+            label=f"{tag} Swift 全仓编译检查",
+        )
+        logs_out.append(out_sb[-2000:] + "\n" + err_sb[-2000:])
+        if rc_sb != 0:
+            return (False, "swift-build", "\n".join(logs_out))
+
+        if swift_filters:
+            filter_regex = "|".join(re.escape(sym) for sym in swift_filters)
+            rc_st, out_st, err_st, _ = await run_build_cmd(
+                [
+                    "swift",
+                    "test",
+                    "--package-path",
+                    "apple",
+                    "--disable-xctest",
+                    "--disable-index-store",
+                    "--filter",
+                    filter_regex,
+                ],
+                label=f"{tag} Swift 定向单测 ({len(swift_filters)} 项)",
+            )
+            logs_out.append(out_st[-3000:] + "\n" + err_st[-2000:])
+            if rc_st != 0:
+                return (False, f"swift-targeted({len(swift_filters)})", "\n".join(logs_out))
+            desc_parts.append(f"swift-targeted({len(swift_filters)})")
+        else:
+            desc_parts.append("swift-build")
+
+    gate_desc = "+".join(desc_parts) if desc_parts else "line-check"
+    return (True, gate_desc, "\n".join(logs_out))
 
 
 FIX_SCHEMA = {
@@ -992,7 +1085,7 @@ async def run_batch_ui_qa(state: dict, batch_idx: int) -> str:
 Zero-Hijack 视觉快检发现以下问题：
 {issues_blob}
 
-请尽量修复明显视觉/布局缺陷（不引入三方依赖、不超文件行数红线），运行 `bash scripts/test-all.sh --swift-only` 验证通过，但不要 `git commit`（主控统一提交）。非阻断的微小打磨可写入 `deferred_notes`。
+请尽量修复明显视觉/布局缺陷（不引入三方依赖、不超文件行数红线），运行 `swift build --package-path apple --build-tests --disable-index-store`（如改动测试文件再附加定向 `swift test --filter`）验证通过，但不要 `git commit`（主控统一提交）。非阻断的微小打磨可写入 `deferred_notes`。
 """
 
         async def _run_ui_fix():
@@ -1431,7 +1524,7 @@ async def run_closing_phase(state: dict, stop_reason: str) -> None:
                 else:
                     fix_p = f"""修复收官延迟 UI QA 第 {r} 轮发现的视觉问题：
 {json.dumps(res, ensure_ascii=False, indent=2)}
-修复后跑 `bash scripts/test-all.sh --swift-only` 验证，不要 git commit。"""
+修复后跑 `swift build --package-path apple --build-tests --disable-index-store`（如改动测试文件再附加定向 `swift test --filter`）验证，不要 git commit。"""
 
                     async def _fix_def():
                         return await agent(

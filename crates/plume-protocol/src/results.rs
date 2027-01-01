@@ -1,6 +1,6 @@
 use plume_core::{
-    AiModelInfo, AiSummaryResult, MailCategory, MailRule, MessageId, MessageSummary, MessageUid,
-    RulePreviewResult, ScreenerCandidate, ScreenerDecisionRecord, ScreenerSummary,
+    AiModelInfo, AiSummaryResult, MailCategory, MailLabel, MailRule, MessageId, MessageSummary,
+    MessageUid, RulePreviewResult, ScreenerCandidate, ScreenerDecisionRecord, ScreenerSummary,
     SenderPreference,
 };
 use serde::{Deserialize, Serialize};
@@ -178,4 +178,12 @@ pub struct ScreenerDecideResult {
 pub struct ScreenerResetResult {
     pub removed: bool,
     pub summary: ScreenerSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelMergeResult {
+    pub merged_source_count: usize,
+    pub migrated_links: usize,
+    pub target_label: MailLabel,
+    pub labels: Vec<MailLabel>,
 }

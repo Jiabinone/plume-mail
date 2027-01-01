@@ -7,12 +7,31 @@ struct ComposeAttachmentBudgetBarView: View {
     let isDemoMode: Bool
     let onRemove: (UUID) -> Void
     let onClearFailed: ([UUID]) -> Void
+    var onInspectImagePrivacy: ((ComposeAttachment) -> ImagePrivacyMetadataSummary?)? = nil
+    var onIsImageCleaned: ((UUID) -> Bool)? = nil
+    var onLastImageOptimizationResult: ((UUID) -> ImageOptimizationResult?)? = nil
+    var onOptimizeImage: ((UUID, ImagePrivacyOptions) async -> ImageOptimizationResult?)? = nil
+    var onOptimizeAllImages: ((ImagePrivacyOptions) async -> (processed: Int, savedBytes: Int))? = nil
+    var watermarkRecipientHint: String? = nil
+    var onIsAttachmentWatermarked: ((UUID) -> Bool)? = nil
+    var onLastWatermarkResult: ((UUID) -> WatermarkResult?)? = nil
+    var onLoadWatermarkSourceData: ((ComposeAttachment) -> Data?)? = nil
+    var onApplyWatermark: ((UUID, WatermarkOptions) async -> WatermarkResult?)? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var onIsPdfEncrypted: ((UUID) -> Bool)? = nil
+    var onLastPdfEncryptResult: ((UUID) -> PdfEncryptResult?)? = nil
+    var onActivePdfPasswords: (() -> [(filename: String, password: String)])? = nil
+    var onEncryptPdfAttachment: ((UUID, PdfEncryptionOptions) async -> (result: PdfEncryptResult?, errorMessage: String?))? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sortMode: ComposeAttachmentSortMode = .addedOrder
     @State private var dismissedDemoIds: Set<UUID> = []
+    @State private var demoImagePrivacy = ComposeImagePrivacyDemoState()
+    @State private var demoWatermark = ComposeWatermarkDemoState()
+    @State private var demoPdfEncrypt = ComposePdfEncryptDemoState()
 
     static func isDemoBudgetPreviewEnabled(
         isDemoMode: Bool,
@@ -32,9 +51,39 @@ struct ComposeAttachmentBudgetBarView: View {
         guard Self.isDemoBudgetPreviewEnabled(isDemoMode: isDemoMode) else {
             return []
         }
-        return ComposeAttachmentBudgetEngine
+        var list = ComposeAttachmentBudgetEngine
             .demoBudgetAttachments(localeCode: localeCode)
-            .filter { !dismissedDemoIds.contains($0.id) }
+        if !dismissedDemoIds.contains(ComposeImagePrivacyDemoState.demoPhotoId) {
+            list.append(demoImagePrivacy.attachment(localeCode: localeCode))
+        }
+        if !dismissedDemoIds.contains(ComposeWatermarkDemoState.demoPdfId) {
+            var pdfAtt = demoWatermark.pdfAttachment(localeCode: localeCode)
+            if demoPdfEncrypt.encryptedIds.contains(ComposePdfEncryptDemoState.demoPdfId),
+               !demoPdfEncrypt.currentPdfBytes.isEmpty {
+                pdfAtt.sizeBytes = demoPdfEncrypt.currentPdfBytes.count
+            }
+            list.append(pdfAtt)
+        }
+        return list.filter { !dismissedDemoIds.contains($0.id) }
+    }
+
+    private func resolvePasswordLeaks(activeList: [ComposeAttachment]) -> [PdfPasswordLeakMatch] {
+        let activePasswords: [(filename: String, password: String)]
+        if isShowingDemoPreview {
+            activePasswords = activeList.compactMap { att in
+                guard let pw = demoPdfEncrypt.activePasswords[att.id], !pw.isEmpty else {
+                    return nil
+                }
+                return (filename: att.filename, password: pw)
+            }
+        } else {
+            activePasswords = onActivePdfPasswords?() ?? []
+        }
+        return PdfEncryptEngine.detectPasswordLeaks(
+            subject: composeSubject,
+            body: composeBody,
+            activePasswords: activePasswords
+        )
     }
 
     var body: some View {
@@ -42,10 +91,18 @@ struct ComposeAttachmentBudgetBarView: View {
         if !activeList.isEmpty {
             let report = ComposeAttachmentBudgetEngine.analyze(activeList)
             let displayed = ComposeAttachmentBudgetEngine.sorted(activeList, mode: sortMode)
+            let leakMatches = resolvePasswordLeaks(activeList: activeList)
             let containerShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+            let borderColor = leakMatches.isEmpty
+                ? headerBorderColor(for: report)
+                : palette.accentDanger.opacity(palette.isDark ? 0.50 : 0.40)
 
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                 headerRow(report: report, attachmentCount: activeList.count, activeList: activeList)
+
+                if !leakMatches.isEmpty {
+                    passwordLeakBanner(matches: leakMatches)
+                }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: PlumeMetrics.space2) {
@@ -60,9 +117,32 @@ struct ComposeAttachmentBudgetBarView: View {
             .padding(.vertical, PlumeMetrics.space2)
             .background(containerShape.fill(palette.surfaceSubtle))
             .overlay(
-                containerShape.strokeBorder(headerBorderColor(for: report), lineWidth: 1)
+                containerShape.strokeBorder(borderColor, lineWidth: 1)
             )
         }
+    }
+
+    private func passwordLeakBanner(matches: [PdfPasswordLeakMatch]) -> some View {
+        let bannerShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+        return HStack(alignment: .center, spacing: PlumeMetrics.space2) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(palette.accentDanger)
+
+            Text(ComposePdfEncryptPopoverView.leakBannerText(matches: matches, localeCode: localeCode))
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.accentDanger)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, PlumeMetrics.space2 + 2)
+        .padding(.vertical, PlumeMetrics.space1 + 2)
+        .background(bannerShape.fill(palette.accentDangerSoft))
+        .overlay(
+            bannerShape.strokeBorder(palette.accentDanger.opacity(0.32), lineWidth: 1)
+        )
     }
 
     // MARK: - Header Budget Meter & Actions
@@ -106,6 +186,10 @@ struct ComposeAttachmentBudgetBarView: View {
             ? ComposeAttachmentBudgetL10n.string("compose.budget.count_single", localeCode: localeCode)
             : ComposeAttachmentBudgetL10n.format("compose.budget.count", localeCode: localeCode, Int64(attachmentCount))
 
+        let imageAttachments = activeList.filter { ImagePrivacyHelper.isImageAttachment($0) && $0.error == nil }
+        let watermarkableAttachments = activeList.filter { ComposeWatermarkHelper.isWatermarkSupported($0) && $0.error == nil }
+        let pdfAttachments = activeList.filter { PdfEncryptEngine.isPdfAttachment($0) && $0.error == nil }
+
         return HStack(spacing: compact ? 6 : PlumeMetrics.space2) {
             HStack(spacing: compact ? 5 : 7) {
                 budgetProgressBar(ratio: report.usageRatio, tier: report.tier, width: compact ? 44 : 56)
@@ -128,6 +212,55 @@ struct ComposeAttachmentBudgetBarView: View {
 
             if let summary = riskSummaryBadge(report: report, attachments: activeList) {
                 summary
+            }
+
+            if !imageAttachments.isEmpty {
+                ComposeImagePrivacyChipButton(
+                    imageAttachments: imageAttachments,
+                    localeCode: localeCode,
+                    compact: compact,
+                    isShowingDemoPreview: isShowingDemoPreview,
+                    demoState: demoImagePrivacy,
+                    onInspectImagePrivacy: onInspectImagePrivacy,
+                    onIsImageCleaned: onIsImageCleaned,
+                    onLastImageOptimizationResult: onLastImageOptimizationResult,
+                    onOptimizeImage: onOptimizeImage,
+                    onOptimizeAllImages: onOptimizeAllImages
+                )
+            }
+
+            if !watermarkableAttachments.isEmpty {
+                ComposeWatermarkChipButton(
+                    supportedAttachments: watermarkableAttachments,
+                    localeCode: localeCode,
+                    compact: compact,
+                    isShowingDemoPreview: isShowingDemoPreview,
+                    demoState: demoWatermark,
+                    recipientHint: watermarkRecipientHint,
+                    onIsWatermarked: onIsAttachmentWatermarked,
+                    onLastResult: onLastWatermarkResult,
+                    onLoadSourceData: onLoadWatermarkSourceData,
+                    onApplyWatermark: onApplyWatermark
+                )
+            }
+
+            if !pdfAttachments.isEmpty {
+                ComposePdfEncryptChipButton(
+                    pdfAttachments: pdfAttachments,
+                    localeCode: localeCode,
+                    compact: compact,
+                    composeSubject: composeSubject,
+                    composeBody: composeBody,
+                    isShowingDemoPreview: isShowingDemoPreview,
+                    demoState: demoPdfEncrypt,
+                    demoWatermarkBytes: demoWatermark.appliedIds.contains(ComposeWatermarkDemoState.demoPdfId)
+                        ? demoWatermark.currentPdfBytes
+                        : nil,
+                    onIsPdfEncrypted: onIsPdfEncrypted,
+                    onLastPdfEncryptResult: onLastPdfEncryptResult,
+                    onActivePdfPasswords: onActivePdfPasswords,
+                    onEncryptPdf: onEncryptPdfAttachment
+                )
             }
 
             if isShowingDemoPreview && !compact {

@@ -2,10 +2,11 @@ use super::{emit_counts, map_store_err, parse_params};
 use crate::DaemonState;
 use plume_core::{CachePruneRequest, CachePruneResult};
 use plume_protocol::{
-    ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse, SecurityAuditInboxParams,
-    SecurityDeletePolicyParams, SecurityListPoliciesParams, SecurityPrivacyStatsParams,
-    SecurityUpsertPolicyParams, StorageCleanupDuplicatesParams, StorageEvictCacheParams,
-    StorageScanDuplicatesParams, StorageSpaceHogsParams, TempAliasCreateParams, TempAliasIdParams,
+    ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse, SearchIndexHealthParams,
+    SearchMaintainIndexParams, SecurityAuditInboxParams, SecurityDeletePolicyParams,
+    SecurityListPoliciesParams, SecurityPrivacyStatsParams, SecurityUpsertPolicyParams,
+    StorageCleanupDuplicatesParams, StorageEvictCacheParams, StorageScanDuplicatesParams,
+    StorageSpaceHogsParams, TempAliasCreateParams, TempAliasIdParams,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -278,6 +279,36 @@ pub(super) async fn dispatch(
             {
                 Ok(report) => {
                     RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "search.index_health" => {
+            let p: SearchIndexHealthParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .get_search_index_health(p.should_run_integrity_check(), now)
+                .await
+            {
+                Ok(report) => {
+                    RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "search.maintain_index" => {
+            let p: SearchMaintainIndexParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.maintain_search_index(p.action, now).await {
+                Ok(result) => {
+                    RpcResponse::ok(id, serde_json::to_value(result).unwrap_or(Value::Null))
                 }
                 Err(e) => map_store_err(&id, e),
             }

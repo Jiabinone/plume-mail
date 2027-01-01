@@ -5,6 +5,7 @@ struct ContactAutocompletePopoverView: View {
     let suggestions: [ContactSuggestion]
     let highlightedIndex: Int
     let localeCode: String
+    var showsChrome: Bool = true
     let onSelect: (ContactSuggestion) -> Void
     let onTogglePin: (ContactSuggestion) -> Void
 
@@ -12,28 +13,38 @@ struct ContactAutocompletePopoverView: View {
     @State private var hoveredEmail: String? = nil
 
     var body: some View {
-        PlumeGlassCard(
-            cornerRadius: PlumeMetrics.radiusMd,
-            padding: EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6),
-            elevation: .floating
-        ) {
-            VStack(alignment: .leading, spacing: 4) {
-                headerRow
-
-                VStack(spacing: 2) {
-                    ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
-                        suggestionRow(suggestion, isHighlighted: index == highlightedIndex)
-                    }
+        if showsChrome {
+            PlumeGlassCard(
+                cornerRadius: PlumeMetrics.radiusMd,
+                padding: EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6),
+                elevation: .floating
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionContent
+                    footerHintRow
                 }
+            }
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+                    .fill(palette.surfaceCardElevated.opacity(palette.isDark ? 0.96 : 0.98))
+            )
+            .frame(width: 380)
+        } else {
+            sectionContent
+        }
+    }
 
-                footerHintRow
+    private var sectionContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            headerRow
+
+            VStack(spacing: 2) {
+                ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                    suggestionRow(suggestion, isHighlighted: index == highlightedIndex)
+                        .id(ComposeAutocompleteMergedLayout.contactRowID(index))
+                }
             }
         }
-        .background(
-            PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                .fill(palette.surfaceCardElevated.opacity(palette.isDark ? 0.96 : 0.98))
-        )
-        .frame(width: 380)
     }
 
     private var headerRow: some View {

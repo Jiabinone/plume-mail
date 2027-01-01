@@ -14,5 +14,6 @@ mod screener_tests;
 mod search;
 mod sender_prefs;
 mod subscriptions;
+mod sync_activity;
 mod sync_health;
 mod triage_categories;

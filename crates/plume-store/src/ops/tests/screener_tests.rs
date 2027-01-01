@@ -188,6 +188,7 @@ async fn screener_filters_vip_own_account_replied_outbox_and_non_inbox() {
                 send_at_ts: Some(9_999_999),
                 follow_up_after_secs: None,
                 draft_uid: None,
+                auto_submitted: None,
             },
             3_000,
             5,

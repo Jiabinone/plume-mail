@@ -20,6 +20,7 @@ struct ReceiptExpenseLedgerSheetView: View {
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
     @State private var lastExportURL: URL? = nil
+    @State private var showRenewalRadar: Bool = false
 
     init(store: AppStore) {
         self.store = store
@@ -65,6 +66,9 @@ struct ReceiptExpenseLedgerSheetView: View {
             exportTask?.cancel()
             exportTask = nil
         }
+        .sheet(isPresented: $showRenewalRadar) {
+            RenewalRadarSheetView(store: store, attachments: sourceAttachments)
+        }
     }
 
     // MARK: - Header
@@ -105,6 +109,15 @@ struct ReceiptExpenseLedgerSheetView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             if isLoadingAllReceipts { ProgressView().controlSize(.small) }
+
+            Button { showRenewalRadar = true } label: {
+                Label(RenewalRadarL10n.string("radar.entry_button", localeCode: localeCode), systemImage: "calendar.badge.clock")
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .disabled(isExportingBundle)
+            .help(RenewalRadarL10n.string("radar.entry_help", localeCode: localeCode))
 
             Button(l("ledger.reset_overrides")) { resetOverrides() }
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))

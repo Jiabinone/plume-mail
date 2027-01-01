@@ -12,19 +12,23 @@ extension MessageDetailView {
         hasHiddenStructuredCards: Bool
     ) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: PlumeMetrics.space1) {
-                detailActionReplyCluster(detail)
-                actionBarDivider
-                detailActionTriageCluster(detail)
-                Spacer(minLength: PlumeMetrics.space2)
-                detailActionUtilityCluster(
-                    detail,
-                    showingHtmlBody: showingHtmlBody,
-                    effectiveForceLightPaper: effectiveForceLightPaper,
-                    autoRecommendedLightPaper: autoRecommendedLightPaper,
-                    hasHiddenStructuredCards: hasHiddenStructuredCards
-                )
-            }
+            singleLineDetailActionBar(
+                detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
+                autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
+                showPaperToggleLabel: true
+            )
+
+            singleLineDetailActionBar(
+                detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
+                autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
+                showPaperToggleLabel: false
+            )
+
+            singleLineDetailActionBar(
+                detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
+                autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
+                showPaperToggleLabel: false, compact: true
+            )
 
             VStack(alignment: .leading, spacing: PlumeMetrics.space1) {
                 HStack(spacing: PlumeMetrics.space1) {
@@ -35,7 +39,8 @@ extension MessageDetailView {
                         showingHtmlBody: showingHtmlBody,
                         effectiveForceLightPaper: effectiveForceLightPaper,
                         autoRecommendedLightPaper: autoRecommendedLightPaper,
-                        hasHiddenStructuredCards: hasHiddenStructuredCards
+                        hasHiddenStructuredCards: hasHiddenStructuredCards,
+                        showPaperToggleLabel: true
                     )
                 }
 
@@ -44,11 +49,11 @@ extension MessageDetailView {
                     Spacer(minLength: 0)
                 }
             }
+            .padding(.horizontal, PlumeMetrics.space5)
         }
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showTranslationBar)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: expandedTopCapsule)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: store.showAiPanel)
-        .padding(.horizontal, PlumeMetrics.space5)
         .padding(.vertical, PlumeMetrics.space2)
         .background {
             if reduceTransparency {
@@ -280,13 +285,40 @@ extension MessageDetailView {
         }
     }
 
+    private func singleLineDetailActionBar(
+        _ detail: MessageDetail,
+        showingHtmlBody: Bool,
+        effectiveForceLightPaper: Bool,
+        autoRecommendedLightPaper: Bool,
+        hasHiddenStructuredCards: Bool,
+        showPaperToggleLabel: Bool,
+        compact: Bool = false
+    ) -> some View {
+        HStack(spacing: compact ? 1 : PlumeMetrics.space1) {
+            detailActionReplyCluster(detail)
+            actionBarDivider
+            detailActionTriageCluster(detail)
+            Spacer(minLength: compact ? PlumeMetrics.space1 : PlumeMetrics.space2)
+            detailActionUtilityCluster(
+                detail,
+                showingHtmlBody: showingHtmlBody,
+                effectiveForceLightPaper: effectiveForceLightPaper,
+                autoRecommendedLightPaper: autoRecommendedLightPaper,
+                hasHiddenStructuredCards: hasHiddenStructuredCards,
+                showPaperToggleLabel: showPaperToggleLabel
+            )
+        }
+        .padding(.horizontal, compact ? PlumeMetrics.space3 : PlumeMetrics.space5)
+    }
+
     @ViewBuilder
     private func detailActionUtilityCluster(
         _ detail: MessageDetail,
         showingHtmlBody: Bool,
         effectiveForceLightPaper: Bool,
         autoRecommendedLightPaper: Bool,
-        hasHiddenStructuredCards: Bool
+        hasHiddenStructuredCards: Bool,
+        showPaperToggleLabel: Bool = true
     ) -> some View {
         // Cluster 3: Intelligence & View (Twin Morphing Capsules + Link & Export)
         let isTranslationExpanded = store.showTranslationBar && expandedTopCapsule != .ai
@@ -348,13 +380,15 @@ extension MessageDetailView {
         readAloudToolbarButton(detail)
 
         if palette.isDark && showingHtmlBody {
+            let paperLabel = store.l(effectiveForceLightPaper ? "detail.html.adaptive_dark" : "detail.html.light_paper")
             PlumeIconButton(
                 systemImage: effectiveForceLightPaper ? "moon.stars" : "doc.plaintext",
-                label: store.l(effectiveForceLightPaper ? "detail.html.adaptive_dark" : "detail.html.light_paper"),
+                label: showPaperToggleLabel ? paperLabel : nil,
                 isActive: effectiveForceLightPaper,
                 activeTint: palette.accentPrimary,
                 iconSize: 12,
-                helpText: store.l("detail.html.paper_toggle_help")
+                helpText: store.l("detail.html.paper_toggle_help"),
+                accessibilityLabelText: paperLabel
             ) {
                 let newLightPaper = !effectiveForceLightPaper
                 manualLightPaperOverride = (detail.summary.id, newLightPaper)
@@ -367,6 +401,7 @@ extension MessageDetailView {
                     )
                 }
             }
+            .fixedSize()
         }
 
         DeepLinkCopyMenuButton(summary: detail.summary, store: store)

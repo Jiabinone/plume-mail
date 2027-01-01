@@ -241,6 +241,19 @@ pub struct LabelDeleteParams {
     pub id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelMergeParams {
+    pub source_label_ids: Vec<String>,
+    pub target_label_id: String,
+    #[serde(default = "default_true")]
+    pub delete_sources: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelReorderParams {
+    pub label_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageSetLabelsParams {
     pub message_id: MessageId,
@@ -546,4 +559,8 @@ fn default_limit() -> usize {
 
 fn default_temp_ttl() -> u64 {
     3600
+}
+
+fn default_true() -> bool {
+    true
 }

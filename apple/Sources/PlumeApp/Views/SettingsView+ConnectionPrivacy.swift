@@ -14,6 +14,10 @@ struct ConnectionSettingsTab: View {
             SettingsScrollContainer {
                 StorageAndSyncHealthView(store: store)
 
+                SyncActivityLogEntryCardView(store: store)
+
+                LocalArchiveSettingsCardView(store: store)
+
                 SettingsSectionCard(title: store.l("settings.connection.mode")) {
                     HStack(alignment: .top, spacing: PlumeMetrics.space3) {
                         SettingsSelectableCard(
@@ -188,6 +192,8 @@ struct PrivacySettingsTab: View {
         VStack(spacing: 0) {
             SettingsScrollContainer {
                 PrivacyPolicyDashboardView(store: store)
+
+                AppLockSettingsCardView(store: store)
 
                 SettingsSectionCard(
                     title: store.l("settings.privacy.section"),

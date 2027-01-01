@@ -141,21 +141,51 @@ extension MessageDetailView {
         )
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space5) {
-                HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space3) {
-                    Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                        .plumeFont(PlumeTypography.detailSubject)
-                        .foregroundStyle(palette.inkPrimary)
-                        .textSelection(.enabled)
-                    Spacer(minLength: PlumeMetrics.space2)
-                    Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(palette.accentPrimarySoft))
-                        .overlay(Capsule().strokeBorder(palette.accentPrimary.opacity(0.22), lineWidth: 1))
-                        .foregroundStyle(palette.accentPrimary)
+            VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+                HStack(alignment: .top, spacing: PlumeMetrics.space3) {
+                    ZStack {
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                            .fill(item.status == .failed ? palette.accentDangerSoft : palette.accentPrimarySoft)
+                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
+                            .strokeBorder(
+                                (item.status == .failed ? palette.accentDanger : palette.accentPrimary)
+                                    .opacity(palette.isDark ? 0.34 : 0.22),
+                                lineWidth: 1
+                            )
+                        Image(systemName: item.status == .failed ? "exclamationmark.triangle.fill" : "calendar.badge.clock")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(item.status == .failed ? palette.accentDanger : palette.accentPrimary)
+                    }
+                    .frame(width: 38, height: 38)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
+                            .plumeFont(PlumeTypography.detailSubject)
+                            .foregroundStyle(palette.inkPrimary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 8) {
+                            Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.semibold)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(item.status == .failed ? palette.accentDangerSoft : palette.accentPrimarySoft))
+                                .overlay(Capsule().strokeBorder((item.status == .failed ? palette.accentDanger : palette.accentPrimary).opacity(0.24), lineWidth: 1))
+                                .foregroundStyle(item.status == .failed ? palette.accentDanger : palette.accentPrimary)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            if let relativeSendAt {
+                                Text(relativeSendAt)
+                                    .plumeFont(PlumeTypography.timestamp)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 0)
                 }
 
                 PlumeGlassCard(
@@ -165,10 +195,17 @@ extension MessageDetailView {
                 ) {
                     VStack(alignment: .leading, spacing: 11) {
                         scheduledMetaRow(label: store.l("scheduled.meta.from")) {
-                            Text(senderDisplay)
-                                .plumeFont(PlumeTypography.callout)
-                                .foregroundStyle(palette.inkPrimary)
-                                .textSelection(.enabled)
+                            HStack(spacing: 7) {
+                                if let acc = store.accounts.first(where: { $0.id == item.accountId }) {
+                                    Circle()
+                                        .fill(acc.color.swiftUIColor)
+                                        .frame(width: 8, height: 8)
+                                }
+                                Text(senderDisplay)
+                                    .plumeFont(PlumeTypography.callout)
+                                    .foregroundStyle(palette.inkPrimary)
+                                    .textSelection(.enabled)
+                            }
                         }
 
                         Rectangle()
@@ -229,68 +266,72 @@ extension MessageDetailView {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                PlumeGlassCard(
-                    cornerRadius: PlumeMetrics.radiusMd,
-                    padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16),
-                    elevation: .flat
-                ) {
-                    HStack(alignment: .center, spacing: PlumeMetrics.space3) {
-                        ZStack {
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .fill(palette.accentPrimarySoft)
-                                .frame(width: 36, height: 36)
-                            Image(systemName: "clock.badge.checkmark")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(palette.accentPrimary)
-                        }
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(store.l("scheduled.delivery_card.title"))
-                                .plumeFont(PlumeTypography.cardTitle)
-                                .foregroundStyle(palette.inkPrimary)
-                            Text(store.l("scheduled.delivery_card.desc"))
-                                .plumeFont(PlumeTypography.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: PlumeMetrics.space3)
-
-                        if item.status == .scheduled || item.status == .undoWindow {
-                            let isCanceling = store.cancelingOutboxIds.contains(item.id)
-                            Button(role: .destructive) {
-                                Task { await store.undoSend(outboxId: item.id) }
-                            } label: {
-                                HStack(spacing: 6) {
-                                    if isCanceling {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                            .scaleEffect(0.8)
-                                    } else {
-                                        Image(systemName: "xmark.circle")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                    }
-                                    Text(store.l("action.cancel_send"))
-                                        .plumeFont(PlumeTypography.caption)
-                                        .fontWeight(.semibold)
-                                }
-                                .foregroundStyle(palette.accentDanger)
-                                .padding(.horizontal, PlumeMetrics.space3 + 2)
-                                .padding(.vertical, 7)
-                                .background(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                        .fill(palette.surfaceCardElevated)
-                                )
-                                .overlay(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                        .strokeBorder(palette.accentDanger.opacity(0.45), lineWidth: 1)
-                                )
+                if item.status == .failed {
+                    OutboxRecoveryDetailCard(store: store, item: item)
+                } else {
+                    PlumeGlassCard(
+                        cornerRadius: PlumeMetrics.radiusMd,
+                        padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16),
+                        elevation: .flat
+                    ) {
+                        HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                            ZStack {
+                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                    .fill(palette.accentPrimarySoft)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: "clock.badge.checkmark")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(palette.accentPrimary)
                             }
-                            .buttonStyle(PlumePressButtonStyle())
-                            .disabled(isCanceling)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(store.l("scheduled.delivery_card.title"))
+                                    .plumeFont(PlumeTypography.cardTitle)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(store.l("scheduled.delivery_card.desc"))
+                                    .plumeFont(PlumeTypography.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer(minLength: PlumeMetrics.space3)
+
+                            if item.status == .scheduled || item.status == .undoWindow {
+                                let isCanceling = store.cancelingOutboxIds.contains(item.id)
+                                Button(role: .destructive) {
+                                    Task { await store.undoSend(outboxId: item.id) }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if isCanceling {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .scaleEffect(0.8)
+                                        } else {
+                                            Image(systemName: "xmark.circle")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        Text(store.l("action.cancel_send"))
+                                            .plumeFont(PlumeTypography.caption)
+                                            .fontWeight(.semibold)
+                                    }
+                                    .foregroundStyle(palette.accentDanger)
+                                    .padding(.horizontal, PlumeMetrics.space3 + 2)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .fill(palette.surfaceCardElevated)
+                                    )
+                                    .overlay(
+                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                            .strokeBorder(palette.accentDanger.opacity(0.45), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(PlumePressButtonStyle())
+                                .disabled(isCanceling)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: 680, alignment: .leading)

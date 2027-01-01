@@ -1,14 +1,20 @@
 use super::accounts::{build_backend, resolve_account_secret};
 use super::{emit_counts, map_store_err, parse_params, resolve_special_folder};
 use crate::{DaemonState, attachments};
-use plume_core::{DraftRequest, MessageId, MessageUid, SendRequest, SpecialUse};
+use plume_core::{DraftRequest, MessageId, MessageUid, OutboxId, SendRequest, SpecialUse};
 use plume_protocol::{
     DaemonEvent, DraftSavedResult, ERR_INVALID_PARAMS, FollowUpSetParams, MessageIdParams,
     OutboxCancelParams, OutboxListParams, RpcResponse, SnoozeSetParams,
 };
 use plume_store::UpsertMessageInput;
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::Arc;
+
+#[derive(Debug, Deserialize)]
+struct OutboxIdParam {
+    outbox_id: OutboxId,
+}
 
 pub(super) async fn dispatch(
     state: &Arc<DaemonState>,
@@ -177,6 +183,48 @@ pub(super) async fn dispatch(
             });
             match state.store.list_outbox(p.pending_only).await {
                 Ok(list) => RpcResponse::ok(id, serde_json::to_value(list).unwrap_or(Value::Null)),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "outbox.retry" => {
+            let p: OutboxIdParam = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.retry_outbox(p.outbox_id, now).await {
+                Ok(item) => {
+                    let _ = state
+                        .events_tx
+                        .send(DaemonEvent::OutboxUpdated { item: item.clone() });
+                    emit_counts(state).await;
+                    RpcResponse::ok(id, serde_json::to_value(item).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "outbox.discard" => {
+            let p: OutboxIdParam = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.discard_outbox(p.outbox_id).await {
+                Ok(item) => {
+                    emit_counts(state).await;
+                    RpcResponse::ok(id, serde_json::to_value(item).unwrap_or(Value::Null))
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "outbox.get_request" => {
+            let p: OutboxIdParam = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            match state.store.get_outbox_request(p.outbox_id).await {
+                Ok((item, request)) => {
+                    RpcResponse::ok(id, json!({ "item": item, "request": request }))
+                }
                 Err(e) => map_store_err(&id, e),
             }
         }

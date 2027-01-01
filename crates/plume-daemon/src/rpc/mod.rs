@@ -13,8 +13,12 @@ mod messages;
 mod messages_mutations;
 mod oauth;
 mod offline_queue;
+mod ooo;
+mod ooo_dispatch;
 mod organization;
+mod recurring;
 mod retention;
+mod rule_audit;
 mod rules;
 mod screener;
 mod search_query;
@@ -228,6 +232,14 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         | "accounts.sync_now" => {
             accounts::dispatch(state, id, req.method.as_str(), req.params).await
         }
+        "accounts.list_ooo"
+        | "accounts.get_ooo"
+        | "accounts.set_ooo"
+        | "accounts.preview_ooo"
+        | "accounts.list_ooo_log"
+        | "accounts.clear_ooo_log" => {
+            ooo::dispatch(state, id, req.method.as_str(), req.params).await
+        }
         "oauth.start" | "oauth.status" | "oauth.cancel" => {
             oauth::dispatch(state, id, req.method.as_str(), req.params).await
         }
@@ -253,8 +265,9 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         | "attachments.download" => {
             attachments::dispatch(state, id, req.method.as_str(), req.params).await
         }
-        "drafts.save" | "send.enqueue" | "send.cancel" | "outbox.list" | "snooze.set"
-        | "snooze.cancel" | "followup.set" | "followup.dismiss" | "otp.list" => {
+        "drafts.save" | "send.enqueue" | "send.cancel" | "outbox.list" | "outbox.retry"
+        | "outbox.discard" | "outbox.get_request" | "snooze.set" | "snooze.cancel"
+        | "followup.set" | "followup.dismiss" | "otp.list" => {
             compose::dispatch(state, id, req.method.as_str(), req.params).await
         }
         "privacy.trust_sender"
@@ -275,6 +288,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         | "labels.list"
         | "labels.upsert"
         | "labels.delete"
+        | "labels.merge"
+        | "labels.reorder"
         | "messages.set_labels"
         | "messages.batch_set_labels"
         | "threads.set_muted"
@@ -298,6 +313,20 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "rules.delete" => rules::handle_rules_delete(state, &id, req.params).await,
         "rules.preview" => rules::handle_rules_preview(state, &id, req.params).await,
         "rules.run" => rules::handle_rules_run(state, &id, req.params).await,
+        "rules.audit_log" => rule_audit::handle_rules_audit_log(state, &id, req.params).await,
+        "rules.hit_stats" => rule_audit::handle_rules_hit_stats(state, id).await,
+        "rules.clear_audit_log" => {
+            rule_audit::handle_rules_clear_audit_log(state, &id, req.params).await
+        }
+        "recurring.list"
+        | "recurring.upsert"
+        | "recurring.delete"
+        | "recurring.set_paused"
+        | "recurring.list_runs"
+        | "recurring.preview"
+        | "recurring.run_now" => {
+            recurring::dispatch(state, id, req.method.as_str(), req.params).await
+        }
         "retention.list" | "retention.upsert" | "retention.delete" | "retention.preview"
         | "retention.run" => retention::dispatch(state, id, req.method.as_str(), req.params).await,
         "inbox.insights" => insights::handle_inbox_insights(state, &id, req.params).await,
@@ -336,6 +365,10 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
             ai_polish_translate::dispatch(state, id, req.method.as_str(), req.params).await
         }
         "sync.health" => sync_account::handle_sync_health(state, id).await,
+        "sync.activity_log" => sync_account::handle_sync_activity_log(state, &id, req.params).await,
+        "sync.clear_activity_log" => {
+            sync_account::handle_sync_clear_activity_log(state, &id, req.params).await
+        }
         "offline_queue.list" | "offline_queue.retry_now" | "offline_queue.discard" => {
             offline_queue::dispatch(state, id, req.method.as_str(), req.params).await
         }
@@ -350,6 +383,8 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         | "storage.evict_message_cache"
         | "storage.scan_duplicates"
         | "storage.cleanup_duplicates"
+        | "search.index_health"
+        | "search.maintain_index"
         | "security.list_policies"
         | "security.upsert_policy"
         | "security.delete_policy"

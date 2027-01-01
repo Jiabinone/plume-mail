@@ -263,6 +263,13 @@ public enum ReplyTemplateRenderer {
             resolvedSenderName = trimmedEmail
         }
 
+        let resolvedFirstName: String
+        if !trimmedName.isEmpty {
+            resolvedFirstName = trimmedName.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? trimmedName
+        } else {
+            resolvedFirstName = resolvedSenderName
+        }
+
         let cleanedSubject = stripSubjectPrefixes(context.subject ?? "")
         let resolvedMyName = context.myName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
@@ -274,6 +281,9 @@ public enum ReplyTemplateRenderer {
         )
 
         var output = body
+        output = output.replacingOccurrences(of: "{{first_name}}", with: resolvedFirstName)
+        output = output.replacingOccurrences(of: "{{name}}", with: resolvedSenderName)
+        output = output.replacingOccurrences(of: "{{email}}", with: trimmedEmail)
         output = output.replacingOccurrences(of: "{{sender_name}}", with: resolvedSenderName)
         output = output.replacingOccurrences(of: "{{sender_email}}", with: trimmedEmail)
         output = output.replacingOccurrences(of: "{{subject}}", with: cleanedSubject)

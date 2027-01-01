@@ -31,6 +31,21 @@ public struct EmailActionTask: Codable, Sendable, Equatable, Identifiable, Hasha
     }
 }
 
+/// Snapshot of a message's persisted checklist record for cross-inbox aggregation.
+public struct PersistedMessageTaskRecord: Sendable, Equatable {
+    public let messageId: String
+    public let tasks: [EmailActionTask]
+    public let dismissedExtractedIds: Set<String>
+    public let updatedAtTs: Int64
+
+    public init(messageId: String, tasks: [EmailActionTask], dismissedExtractedIds: Set<String> = [], updatedAtTs: Int64 = 0) {
+        self.messageId = messageId
+        self.tasks = tasks
+        self.dismissedExtractedIds = dismissedExtractedIds
+        self.updatedAtTs = updatedAtTs
+    }
+}
+
 // MARK: - Deterministic Bilingual Extractor
 
 /// Zero-latency, dependency-free deterministic extractor that identifies high-confidence
@@ -602,6 +617,15 @@ public final class EmailActionTaskStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return !(records[messageId]?.dismissedExtractedIds.isEmpty ?? true)
+    }
+
+    /// Returns all persisted message task records ordered from most recently updated.
+    public func allPersistedRecords() -> [PersistedMessageTaskRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return records.values
+            .sorted { $0.updatedAtTs > $1.updatedAtTs }
+            .map { PersistedMessageTaskRecord(messageId: $0.messageId, tasks: $0.tasks, dismissedExtractedIds: $0.dismissedExtractedIds, updatedAtTs: $0.updatedAtTs) }
     }
 
     @discardableResult

@@ -4,15 +4,15 @@ import SwiftUI
 
 struct MainSplitView: View {
     @Bindable var store: AppStore
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var keyDownMonitor: Any? = nil
+    @State var keyDownMonitor: Any? = nil
     @State private var showFocusPopover: Bool = false
     @State private var focusController = FocusModeController.shared
     @State private var snoozeController = SmartSnoozeController.shared
-    @State private var goToChordController = GoToChordController()
+    @State var goToChordController = GoToChordController()
     @State private var showTriageSprintSheet: Bool = false
 
     var body: some View {
@@ -24,7 +24,7 @@ struct MainSplitView: View {
 
                 NavigationSplitView {
                     SidebarView(store: store)
-                        .navigationSplitViewColumnWidth(min: 212, ideal: 232, max: 268)
+                        .navigationSplitViewColumnWidth(min: 224, ideal: 248, max: 280)
                 } content: {
                     Group {
                         if case .smart(.tempMail) = store.selection {
@@ -294,156 +294,6 @@ struct MainSplitView: View {
         .onDisappear {
             goToChordController.cancel()
             removeKeyboardMonitor()
-        }
-    }
-
-    private func executeGoToChordTarget(_ target: GoToChordTarget) {
-        switch target {
-        case .smartFolder(let folder):
-            store.selection = .smart(folder)
-        case .openSettings:
-            openSettings()
-        }
-    }
-
-    private func installKeyboardMonitorIfNeeded() {
-        guard keyDownMonitor == nil else { return }
-        let appStore = store
-        let chordController = goToChordController
-        let openSettingsAction = openSettings
-        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let isQuestionMark = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-                && event.characters == "?"
-            let disallowed: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
-            let isEscape = event.modifierFlags.intersection(disallowed).isEmpty && event.keyCode == 53
-            let isCmdZ = event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
-                && event.charactersIgnoringModifiers?.lowercased() == "z"
-            let isTriageSprintShortcut = event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .shift]
-                && event.charactersIgnoringModifiers?.lowercased() == "i"
-            let keyChar = event.modifierFlags.intersection(disallowed).isEmpty
-                ? event.charactersIgnoringModifiers?.lowercased()
-                : nil
-            let isNavKey = keyChar == "j" || keyChar == "k"
-            let isReadingKey = keyChar == "t" || keyChar == "s" || keyChar == "h"
-            let isArmed = chordController.isArmed
-            let isGoToTrigger = keyChar == "g"
-            guard isArmed || isGoToTrigger || isQuestionMark || isNavKey || isReadingKey || isEscape || isCmdZ || isTriageSprintShortcut else {
-                return event
-            }
-            if SmartSnoozeController.shared.isPresented {
-                chordController.cancel()
-                if isEscape {
-                    PlumeMotion.perform(PlumeMotion.keyboard) {
-                        SmartSnoozeController.shared.dismiss()
-                    }
-                    return nil
-                }
-                return event
-            }
-            guard !appStore.showCommandPalette, !appStore.showEmptyTrashConfirm, !appStore.showBriefingSheet else {
-                chordController.cancel()
-                return event
-            }
-            guard let keyWindow = NSApp.keyWindow,
-                  keyWindow.parent == nil,
-                  keyWindow.sheetParent == nil,
-                  keyWindow.attachedSheet == nil else {
-                chordController.cancel()
-                return event
-            }
-            guard let rawId = keyWindow.identifier?.rawValue,
-                  rawId == "main" || rawId.hasPrefix("main-") else {
-                chordController.cancel()
-                return event
-            }
-            if let responder = keyWindow.firstResponder,
-               responder is NSText || responder is NSTextView || responder is NSTextField {
-                chordController.cancel()
-                return event
-            }
-            if isQuestionMark {
-                chordController.cancel()
-                PlumeMotion.perform(PlumeMotion.keyboard) {
-                    appStore.showShortcutsSheet.toggle()
-                }
-                return nil
-            }
-            if isTriageSprintShortcut && !appStore.showShortcutsSheet {
-                chordController.cancel()
-                NotificationCenter.default.post(name: .plumeOpenTriageSprint, object: nil)
-                return nil
-            }
-            if !appStore.showShortcutsSheet, isArmed || isGoToTrigger {
-                let rawCharacters = event.charactersIgnoringModifiers ?? event.characters ?? ""
-                switch chordController.handleKeyDown(
-                    characters: rawCharacters,
-                    keyCode: event.keyCode,
-                    modifiers: event.modifierFlags
-                ) {
-                case .armed:
-                    return nil
-                case .navigate(let target):
-                    switch target {
-                    case .smartFolder(let folder):
-                        appStore.selection = .smart(folder)
-                    case .openSettings:
-                        openSettingsAction()
-                    }
-                    return nil
-                case .cancelled(let consumeEvent):
-                    if consumeEvent { return nil }
-                case .ignored:
-                    break
-                }
-            }
-            if isEscape {
-                return appStore.handleEscapeShortcut() ? nil : event
-            }
-            if isCmdZ {
-                guard !appStore.showShortcutsSheet, appStore.canUndoTriage else {
-                    return event
-                }
-                Task { @MainActor in
-                    await appStore.performTriageUndo()
-                }
-                return nil
-            }
-            guard !appStore.showShortcutsSheet else {
-                return event
-            }
-            if case .smart(.tempMail) = appStore.selection { return event }
-            if case .smart(.subscriptions) = appStore.selection { return event }
-            if case .smart(.attachments) = appStore.selection { return event }
-            if case .smart(.scheduled) = appStore.selection { return event }
-            if isNavKey {
-                appStore.selectNextMessage(delta: keyChar == "j" ? 1 : -1)
-                return nil
-            }
-            if keyChar == "h" {
-                let targets = appStore.selectedMessages.filter { !$0.isDraft }
-                guard !targets.isEmpty else { return event }
-                PlumeMotion.perform(PlumeMotion.keyboard) {
-                    SmartSnoozeController.shared.open(for: targets)
-                }
-                return nil
-            }
-            guard appStore.selectedDetail != nil else { return event }
-            if keyChar == "t" {
-                appStore.handleTranslateCycleShortcut()
-                return nil
-            }
-            if keyChar == "s" {
-                appStore.triggerAiSummarizeShortcut()
-                return nil
-            }
-            return event
-        }
-    }
-
-    private func removeKeyboardMonitor() {
-        if let monitor = keyDownMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyDownMonitor = nil
         }
     }
 

@@ -3,7 +3,9 @@ use crate::attachments_cmd::AttachmentsCommandArgs;
 use crate::audit::{AuditFormat, SecurityPolicyAction};
 use crate::batch_and_drafts::{BatchCommandArgs, DraftsAction, resolve_target_timestamp};
 use crate::contacts_cmd::ContactsCommandArgs;
+use crate::hygiene_cmd::{OutboxCommandArgs, StorageCommandArgs};
 use crate::otp_cmd::OtpCommandArgs;
+use crate::scheduling_cmd::{OooCommandArgs, RecurringCommandArgs};
 use crate::workflow_cmds::{LabelsAction, RulesAction};
 use clap::{Parser, Subcommand, ValueEnum};
 use plume_core::{
@@ -13,8 +15,8 @@ use plume_core::{
 use plume_protocol::{
     AccountIdParams, AiMessageParams, AttachmentDownloadParams, FollowUpSetParams,
     MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams,
-    MessagesListParams, OutboxCancelParams, OutboxListParams, RpcRequest, SnoozeSetParams,
-    TempAliasCreateParams, TempAliasIdParams,
+    MessagesListParams, OutboxCancelParams, RpcRequest, SnoozeSetParams, TempAliasCreateParams,
+    TempAliasIdParams,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -113,11 +115,8 @@ pub enum CliCommand {
     },
     /// Cancel an outgoing email still in UndoWindow or Scheduled state
     CancelSend { outbox_id: String },
-    /// List outbox queue items
-    Outbox {
-        #[arg(long)]
-        pending_only: bool,
-    },
+    /// List, inspect, retry, or discard outbox queue items
+    Outbox(OutboxCommandArgs),
     /// Update read/starred flags
     Flag {
         message_id: String,
@@ -374,6 +373,14 @@ pub enum CliCommand {
     Contacts(ContactsCommandArgs),
     /// List, safely download, and export receipt/invoice expense ledgers from attachments
     Attachments(AttachmentsCommandArgs),
+    /// Manage recurring scheduled emails
+    Recurring(RecurringCommandArgs),
+    /// Manage per-account out-of-office auto-replies and cooldown logs
+    Ooo(OooCommandArgs),
+    /// Inspect space hogs, evict cache, clean duplicates, prune cache, and vacuum storage
+    Storage(StorageCommandArgs),
+    /// List muted conversation threads
+    Muted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -559,6 +566,7 @@ pub(crate) fn build_rpc_request_with_now(
                 send_at_ts: *send_at_ts,
                 follow_up_after_secs: None,
                 draft_uid: None,
+                auto_submitted: None,
             };
             rpc_req("send.enqueue", req)?
         }
@@ -566,12 +574,6 @@ pub(crate) fn build_rpc_request_with_now(
             "send.cancel",
             OutboxCancelParams {
                 outbox_id: OutboxId::new(outbox_id),
-            },
-        )?,
-        CliCommand::Outbox { pending_only } => rpc_req(
-            "outbox.list",
-            OutboxListParams {
-                pending_only: *pending_only,
             },
         )?,
         CliCommand::Flag {
@@ -765,6 +767,11 @@ pub(crate) fn build_rpc_request_with_now(
         | CliCommand::Audit { .. }
         | CliCommand::Security { .. }
         | CliCommand::Contacts(_)
-        | CliCommand::Attachments(_) => unreachable!(),
+        | CliCommand::Attachments(_)
+        | CliCommand::Recurring(_)
+        | CliCommand::Ooo(_)
+        | CliCommand::Outbox(_)
+        | CliCommand::Storage(_)
+        | CliCommand::Muted => unreachable!(),
     })
 }

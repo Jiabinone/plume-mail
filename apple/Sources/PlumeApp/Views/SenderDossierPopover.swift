@@ -113,6 +113,12 @@ struct SenderDossierPopover: View {
                 }
             )
 
+            SenderSignatureCardView(
+                store: store,
+                senderAddr: senderAddr,
+                fallbackName: displayName
+            )
+
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)

@@ -10,6 +10,9 @@ struct ThreadTimelineFilterBarView: View {
     let localeCode: String
     let didCopyDigest: Bool
     let onCopyDigest: () -> Void
+    var briefBadgeCount: Int = 0
+    var onOpenBrief: (() -> Void)? = nil
+    var onOpenCaseFile: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,6 +44,14 @@ struct ThreadTimelineFilterBarView: View {
             Spacer(minLength: 4)
 
             inlineSearchField
+
+            if let onOpenBrief {
+                openBriefButton(action: onOpenBrief)
+            }
+
+            if let onOpenCaseFile {
+                openCaseFileButton(action: onOpenCaseFile)
+            }
 
             copyDigestButton
         }
@@ -188,7 +199,7 @@ struct ThreadTimelineFilterBarView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)
-        .frame(minWidth: 115, idealWidth: 155, maxWidth: 205)
+        .frame(minWidth: 96, idealWidth: 140, maxWidth: 195)
         .background(fieldShape.fill(palette.surfaceCard.opacity(palette.isDark ? 0.65 : 0.92)))
         .overlay(
             fieldShape.strokeBorder(
@@ -247,6 +258,81 @@ struct ThreadTimelineFilterBarView: View {
         .help(helpText)
         .accessibilityLabel(helpText)
         .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: didCopyDigest)
+    }
+
+    private func openBriefButton(action: @escaping () -> Void) -> some View {
+        let title = ThreadBriefL10n.string("thread.brief.trigger.title", localeCode: localeCode)
+        let helpText = ThreadBriefL10n.string("thread.brief.trigger.help", localeCode: localeCode)
+
+        return Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "text.badge.checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                    .lineLimit(1)
+
+                if briefBadgeCount > 0 {
+                    Text("\(briefBadgeCount)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.accentPrimary)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 0.5)
+                        .background(
+                            Capsule().fill(palette.accentPrimary.opacity(palette.isDark ? 0.24 : 0.14))
+                        )
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(palette.accentPrimarySoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24),
+                    lineWidth: 0.75
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .disabled(metrics.totalCount == 0)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    private func openCaseFileButton(action: @escaping () -> Void) -> some View {
+        let title = ThreadCaseFileL10n.string("case_file.trigger.title", localeCode: localeCode)
+        let helpText = ThreadCaseFileL10n.string("case_file.trigger.help", localeCode: localeCode)
+
+        return Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.inkSecondary)
+
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(palette.surfaceCard.opacity(palette.isDark ? 0.65 : 0.90)))
+            .overlay(Capsule().strokeBorder(palette.borderSubtle, lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .disabled(metrics.totalCount == 0)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     // MARK: - Participant Chips Row

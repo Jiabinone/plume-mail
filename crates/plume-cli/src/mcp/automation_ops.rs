@@ -1,3 +1,23 @@
+use super::hygiene_ops::{
+    call_hygiene_ops_tool, hygiene_ops_resources, hygiene_ops_tool_tier, hygiene_ops_tools,
+    read_hygiene_ops_resource,
+};
+use super::ops_control::{
+    call_ops_control_tool, ops_control_resources, ops_control_tool_tier, ops_control_tools,
+    read_ops_control_resource,
+};
+use super::rule_audit_ops::{
+    call_rule_audit_ops_tool, read_rule_audit_ops_resource, rule_audit_ops_resources,
+    rule_audit_ops_tool_tier, rule_audit_ops_tools,
+};
+use super::scheduling_ops::{
+    call_scheduling_ops_tool, read_scheduling_ops_resource, scheduling_ops_resources,
+    scheduling_ops_tool_tier, scheduling_ops_tools,
+};
+use super::search_trust_ops::{
+    call_search_trust_ops_tool, read_search_trust_ops_resource, search_trust_ops_resources,
+    search_trust_ops_tool_tier, search_trust_ops_tools,
+};
 use super::tools::{MAX_LIST_LIMIT, McpServerConfig, RpcBackend, ToolTier, req_str, rpc_request};
 use plume_protocol::{
     OfflineQueueDiscardParams, OfflineQueueRetryParams, RetentionPolicyIdParams,
@@ -20,7 +40,11 @@ pub fn automation_ops_tool_tier(name: &str) -> Option<ToolTier> {
         | "plume_run_retention_policy"
         | "plume_retry_offline_queue"
         | "plume_discard_offline_mutation" => Some(ToolTier::Triage),
-        _ => None,
+        _ => scheduling_ops_tool_tier(name)
+            .or_else(|| hygiene_ops_tool_tier(name))
+            .or_else(|| rule_audit_ops_tool_tier(name))
+            .or_else(|| ops_control_tool_tier(name))
+            .or_else(|| search_trust_ops_tool_tier(name)),
     }
 }
 
@@ -141,6 +165,11 @@ pub fn automation_ops_tools(config: &McpServerConfig) -> Vec<Value> {
         ]);
     }
 
+    tools.extend(scheduling_ops_tools(config));
+    tools.extend(hygiene_ops_tools(config));
+    tools.extend(rule_audit_ops_tools(config));
+    tools.extend(ops_control_tools(config));
+    tools.extend(search_trust_ops_tools(config));
     tools
 }
 
@@ -161,13 +190,25 @@ pub async fn call_automation_ops_tool<B: RpcBackend>(
         "plume_discard_offline_mutation" => {
             Some(dispatch_discard_offline_mutation(args, backend).await)
         }
-        _ => None,
+        _ => match call_scheduling_ops_tool(name, args, backend).await {
+            Some(res) => Some(res),
+            None => match call_hygiene_ops_tool(name, args, backend).await {
+                Some(res) => Some(res),
+                None => match call_rule_audit_ops_tool(name, args, backend).await {
+                    Some(res) => Some(res),
+                    None => match call_ops_control_tool(name, args, backend).await {
+                        Some(res) => Some(res),
+                        None => call_search_trust_ops_tool(name, args, backend).await,
+                    },
+                },
+            },
+        },
     }
 }
 
 /// Read-only MCP resources exposed for Automation Rules, Retention Policies, and Offline Queue.
 pub fn automation_ops_resources() -> Vec<Value> {
-    vec![
+    let mut resources = vec![
         json!({
             "uri": "plume://automation/rules",
             "name": "Automation Rules",
@@ -186,7 +227,13 @@ pub fn automation_ops_resources() -> Vec<Value> {
             "description": "Pending, retrying, and failed mutations in the offline sync queue.",
             "mimeType": "application/json"
         }),
-    ]
+    ];
+    resources.extend(scheduling_ops_resources());
+    resources.extend(hygiene_ops_resources());
+    resources.extend(rule_audit_ops_resources());
+    resources.extend(ops_control_resources());
+    resources.extend(search_trust_ops_resources());
+    resources
 }
 
 /// Read an Automation or Offline Queue MCP resource by URI.
@@ -208,11 +255,23 @@ pub async fn read_automation_ops_resource<B: RpcBackend>(
                 .await
                 .map_err(|e| (-32603, e)),
         ),
-        _ => None,
+        _ => match read_scheduling_ops_resource(uri, backend).await {
+            Some(res) => Some(res),
+            None => match read_hygiene_ops_resource(uri, backend).await {
+                Some(res) => Some(res),
+                None => match read_rule_audit_ops_resource(uri, backend).await {
+                    Some(res) => Some(res),
+                    None => match read_ops_control_resource(uri, backend).await {
+                        Some(res) => Some(res),
+                        None => read_search_trust_ops_resource(uri, backend).await,
+                    },
+                },
+            },
+        },
     }
 }
 
-fn clamp_u64_param(
+pub(super) fn clamp_u64_param(
     args: &Value,
     key: &str,
     min: u64,
@@ -227,7 +286,7 @@ fn clamp_u64_param(
     }
 }
 
-fn opt_nonempty_str(args: &Value, key: &str) -> Result<Option<String>, String> {
+pub(super) fn opt_nonempty_str(args: &Value, key: &str) -> Result<Option<String>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => {

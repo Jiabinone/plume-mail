@@ -73,6 +73,60 @@ pub fn cancel_outbox(
     }
 }
 
+pub fn retry_outbox(
+    conn: &mut Connection,
+    outbox_id: &OutboxId,
+    now_ts: i64,
+) -> StoreResult<OutboxItem> {
+    let item = get_outbox_by_id(conn, outbox_id)?;
+    if item.status != OutboxStatus::Failed {
+        return Err(StoreError::InvalidState(format!(
+            "cannot retry outbox item in state '{:?}'",
+            item.status
+        )));
+    }
+    conn.execute(
+        "UPDATE outbox
+         SET status = 'queued', last_error = NULL, undo_until_ts = NULL, send_at_ts = NULL, updated_at_ts = ?2
+         WHERE id = ?1",
+        params![outbox_id.as_str(), now_ts],
+    )?;
+    get_outbox_by_id(conn, outbox_id)
+}
+
+pub fn discard_outbox(conn: &mut Connection, outbox_id: &OutboxId) -> StoreResult<OutboxItem> {
+    let item = get_outbox_by_id(conn, outbox_id)?;
+    match item.status {
+        OutboxStatus::Failed | OutboxStatus::Canceled => {
+            conn.execute(
+                "DELETE FROM outbox WHERE id = ?1",
+                params![outbox_id.as_str()],
+            )?;
+            Ok(item)
+        }
+        other => Err(StoreError::InvalidState(format!(
+            "cannot discard outbox item in state '{other:?}'"
+        ))),
+    }
+}
+
+pub fn get_outbox_request(
+    conn: &mut Connection,
+    outbox_id: &OutboxId,
+) -> StoreResult<(OutboxItem, SendRequest)> {
+    let payload_json: String = conn
+        .query_row(
+            "SELECT payload_json FROM outbox WHERE id = ?1",
+            params![outbox_id.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("outbox '{outbox_id}'")))?;
+    let req: SendRequest = serde_json::from_str(&payload_json)?;
+    let item = get_outbox_by_id(conn, outbox_id)?;
+    Ok((item, req))
+}
+
 pub fn promote_due_outbox(conn: &mut Connection, now_ts: i64) -> StoreResult<Vec<OutboxItem>> {
     let ids: Vec<OutboxId> = {
         let mut stmt = conn.prepare(
@@ -224,6 +278,7 @@ fn map_outbox_item(r: &Row<'_>) -> rusqlite::Result<OutboxItem> {
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     });
     let status_str: String = r.get(4)?;
     let status = parse_outbox_status(&status_str);

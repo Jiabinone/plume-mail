@@ -154,6 +154,31 @@ extension CommandPaletteView {
                     Task { await store.deleteMessages(selectedTargets) }
                 }
             )
+
+            for macro in store.quickActionMacros {
+                let ordered = QuickActionMacroEngine.executionOrder(for: macro.steps)
+                let stepHint = QuickActionMacroL10n.format(
+                    "macro.palette.subtitle",
+                    localeCode: localeCode,
+                    Int64(ordered.count),
+                    macro.hasDestructiveStep
+                        ? QuickActionMacroL10n.string("macro.palette.destructive_hint", localeCode: localeCode)
+                        : selectionSubtitle
+                )
+                selectionCommands.append(
+                    PaletteItem(
+                        id: "sel-macro-\(macro.id)",
+                        group: .selection,
+                        title: macro.name,
+                        subtitle: stepHint,
+                        searchKeywords: "macro quick triage batch \(macro.name) 宏 快捷 批处理 分拣",
+                        icon: macro.systemImage,
+                        shortcut: nil
+                    ) {
+                        Task { await store.runQuickMacro(macro, on: selectedTargets) }
+                    }
+                )
+            }
         }
 
         var actionCommands: [PaletteItem] = [
@@ -541,6 +566,27 @@ extension CommandPaletteView {
                     shortcut: nil
                 ) {
                     store.showEmptyTrashConfirm = true
+                }
+            )
+        }
+        if !store.isAppLocked {
+            actionCommands.append(
+                PaletteItem(
+                    id: "lock-app-now",
+                    group: .action,
+                    title: AppLockL10n.string("app_lock.menu.lock_now", localeCode: localeCode),
+                    subtitle: store.isAppLockDemoActive
+                        ? AppLockL10n.string("app_lock.palette.preview_subtitle", localeCode: localeCode)
+                        : AppLockL10n.string("app_lock.palette.subtitle", localeCode: localeCode),
+                    searchKeywords: "lock app privacy touch id biometric shield security 锁定 应用锁 隐私 触控 锁屏",
+                    icon: "lock.fill",
+                    shortcut: "⌃⌘L"
+                ) {
+                    if store.isAppLockDemoActive {
+                        store.enterLockPreview()
+                    } else if !store.isAppLocked {
+                        store.lockAppNow(reason: .manual)
+                    }
                 }
             )
         }

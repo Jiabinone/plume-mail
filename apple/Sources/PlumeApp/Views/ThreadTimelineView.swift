@@ -15,6 +15,9 @@ struct ThreadTimelineView: View {
     @State private var filterState: ThreadTimelineFilterState = .default
     @State private var didCopyDigest: Bool = false
     @State private var copyFeedbackTask: Task<Void, Never>? = nil
+    @State private var showBriefSheet: Bool = false
+    @State private var showRevisionDiffSheet: Bool = false
+    @State private var showCaseFileSheet: Bool = false
 
     private var orderedMessages: [MessageSummary] {
         ThreadTimelineHelper.orderedChronologically(store.threadMessages)
@@ -34,6 +37,20 @@ struct ThreadTimelineView: View {
 
     private var filteredMessages: [MessageSummary] {
         ThreadTimelineInsightsEngine.filter(orderedMessages, state: filterState)
+    }
+
+    private var threadBrief: ThreadExecutiveBrief {
+        var bodyTextById: [String: String] = [:]
+        if let detail = store.selectedDetail, !detail.textBody.isEmpty {
+            bodyTextById[detail.summary.id] = detail.textBody
+        }
+        return ThreadBriefEngine.build(
+            messages: orderedMessages,
+            bodyTextById: bodyTextById,
+            vipAddresses: vipAddresses,
+            isDemo: store.isDemoMode || store.launchDemoMode,
+            localeCode: store.effectiveLocaleCode
+        )
     }
 
     private var threadIdentitySignature: [String] {
@@ -75,7 +92,14 @@ struct ThreadTimelineView: View {
                     filteredCount: filteredMessages.count,
                     localeCode: store.effectiveLocaleCode,
                     didCopyDigest: didCopyDigest,
-                    onCopyDigest: copyMarkdownDigest
+                    onCopyDigest: copyMarkdownDigest,
+                    briefBadgeCount: threadBrief.totalExtractedCount,
+                    onOpenBrief: {
+                        showBriefSheet = true
+                    },
+                    onOpenCaseFile: {
+                        showCaseFileSheet = true
+                    }
                 )
 
                 Rectangle()
@@ -99,10 +123,37 @@ struct ThreadTimelineView: View {
             copyFeedbackTask?.cancel()
             copyFeedbackTask = nil
             didCopyDigest = false
+            showBriefSheet = false
+            showRevisionDiffSheet = false
+            showCaseFileSheet = false
         }
         .onDisappear {
             copyFeedbackTask?.cancel()
             copyFeedbackTask = nil
+        }
+        .sheet(isPresented: $showBriefSheet) {
+            ThreadBriefSheetView(
+                brief: threadBrief,
+                localeCode: store.effectiveLocaleCode,
+                onJumpToMessage: { messageId in
+                    Task { await store.openThreadMessage(id: messageId) }
+                }
+            )
+            .environment(\.plumePalette, palette)
+        }
+        .sheet(isPresented: $showRevisionDiffSheet) {
+            EmailRevisionDiffSheetView(
+                store: store,
+                currentMessageId: currentMessageId
+            )
+            .environment(\.plumePalette, palette)
+        }
+        .sheet(isPresented: $showCaseFileSheet) {
+            ThreadCaseFileSheetView(
+                store: store,
+                currentMessageId: currentMessageId
+            )
+            .environment(\.plumePalette, palette)
         }
     }
 
@@ -174,6 +225,10 @@ struct ThreadTimelineView: View {
                 }
             }
 
+            if orderedMessages.count >= 2 || store.isDemoMode || store.launchDemoMode {
+                revisionDiffButton
+            }
+
             stepperControls
         }
         .padding(.horizontal, PlumeMetrics.space6)
@@ -229,6 +284,43 @@ struct ThreadTimelineView: View {
             PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
                 .strokeBorder(palette.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private var revisionDiffButton: some View {
+        let locale = store.effectiveLocaleCode
+        let title = EmailRevisionDiffL10n.string("email_diff.trigger.title", localeCode: locale)
+        let helpText = EmailRevisionDiffL10n.string("email_diff.trigger.help", localeCode: locale)
+
+        return Button {
+            showRevisionDiffSheet = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                    .fill(palette.surfaceCard.opacity(palette.isDark ? 0.65 : 0.88))
+            )
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+                    .strokeBorder(palette.borderSubtle, lineWidth: 1)
+            )
+            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2))
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.94))
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     // MARK: - Expanded Timeline List

@@ -36,6 +36,7 @@ struct SecurityAuditCardView: View {
 
     @State private var selectedFilter: SeverityFilter = .all
     @State private var copiedMarkdown: Bool = false
+    @State private var showCredentialLeakRadar: Bool = false
 
     private var localeCode: String {
         store.effectiveLocaleCode
@@ -53,7 +54,10 @@ struct SecurityAuditCardView: View {
     var body: some View {
         SettingsSectionCard(
             title: s("security.audit.section_title"),
-            footer: s("security.audit.section_footer")
+            footer: s("security.audit.section_footer"),
+            headerAccessory: {
+                credentialLeakRadarButton
+            }
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 headerRow
@@ -117,9 +121,31 @@ struct SecurityAuditCardView: View {
                 }
             }
         }
+        .sheet(isPresented: $showCredentialLeakRadar) {
+            CredentialLeakRadarSheetView(store: store, onOpenMessage: onOpenMessage)
+        }
     }
 
     // MARK: - Header & Grade Badge
+
+    private var credentialLeakRadarButton: some View {
+        Button {
+            showCredentialLeakRadar = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "key.viewfinder")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(CredentialLeakL10n.string("cred_leak.entry.button", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+        .fixedSize(horizontal: true, vertical: false)
+        .focusEffectDisabled()
+        .help(CredentialLeakL10n.string("cred_leak.entry.button_help", localeCode: localeCode))
+    }
 
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -139,12 +165,16 @@ struct SecurityAuditCardView: View {
                     .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
 
                     if let report, report.summary.highRiskCount > 0 {
                         Text("\(report.summary.highRiskCount) \(SecurityAuditL10n.severityLabel(.high, localeCode: localeCode))")
                             .plumeFont(PlumeTypography.timestamp)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.accentDanger)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(
@@ -164,7 +194,10 @@ struct SecurityAuditCardView: View {
                 )
                 .plumeFont(PlumeTypography.timestamp)
                 .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 8)
 
@@ -178,9 +211,11 @@ struct SecurityAuditCardView: View {
                         Text(copiedMarkdown ? s("security.audit.copied") : s("security.audit.copy_markdown"))
                             .plumeFont(PlumeTypography.timestamp)
                             .fontWeight(.medium)
+                            .lineLimit(1)
                     }
                 }
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(report == nil)
 
                 Button {
@@ -192,9 +227,11 @@ struct SecurityAuditCardView: View {
                         Text(s("security.audit.rescan"))
                             .plumeFont(PlumeTypography.timestamp)
                             .fontWeight(.medium)
+                            .lineLimit(1)
                     }
                 }
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .fixedSize(horizontal: true, vertical: false)
                 .disabled(isLoading)
             }
         }
@@ -324,6 +361,8 @@ struct SecurityAuditCardView: View {
                 .plumeFont(PlumeTypography.timestamp)
                 .fontWeight(.semibold)
                 .foregroundStyle(sevColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2.5)
                 .background(
@@ -359,9 +398,11 @@ struct SecurityAuditCardView: View {
                             Text(s("security.audit.action.open_message"))
                                 .plumeFont(PlumeTypography.timestamp)
                                 .fontWeight(.medium)
+                                .lineLimit(1)
                         }
                     }
                     .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                    .fixedSize(horizontal: true, vertical: false)
                     .help(s("security.audit.action.open_message_help"))
                     .accessibilityLabel(s("security.audit.action.open_message_help"))
                 }
@@ -398,22 +439,40 @@ struct SecurityAuditCardView: View {
     }
 
     private func findingSummaryContent(_ finding: SecurityAuditFinding, domain: String?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(SecurityAuditL10n.categoryLabel(finding.category, localeCode: localeCode))
-                    .plumeFont(PlumeTypography.callout)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
+        let categoryTitle = SecurityAuditL10n.categoryLabel(finding.category, localeCode: localeCode)
+        let hostText = domain ?? finding.senderAddr
 
-                Text("·")
-                    .foregroundStyle(palette.inkTertiary)
+        return VStack(alignment: .leading, spacing: 3) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(categoryTitle)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                Text(domain ?? finding.senderAddr)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    Text("·")
+                        .foregroundStyle(palette.inkTertiary)
+
+                    Text(hostText)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(categoryTitle)
+                        .plumeFont(PlumeTypography.callout)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+
+                    Text(hostText)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
 
             Text(finding.subject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false

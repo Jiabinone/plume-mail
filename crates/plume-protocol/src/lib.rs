@@ -3,14 +3,20 @@ mod insights;
 mod params;
 mod results;
 mod retention;
+mod rule_audit;
+mod search_health;
 mod storage_hogs;
+mod sync_activity;
 
 pub use events::*;
 pub use insights::*;
 pub use params::*;
 pub use results::*;
 pub use retention::*;
+pub use rule_audit::*;
+pub use search_health::*;
 pub use storage_hogs::*;
+pub use sync_activity::*;
 
 use plume_core::SmartFolderCounts;
 use serde::{Deserialize, Serialize};

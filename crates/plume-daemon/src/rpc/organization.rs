@@ -6,11 +6,11 @@ use plume_core::{
     AccountId, FolderPath, MailBackend, MessageId, MessageUid, OfflineMutationPayload,
 };
 use plume_protocol::{
-    ERR_INVALID_PARAMS, LabelDeleteParams, LabelUpsertParams, MessageSetLabelsParams,
-    MessagesBatchSetLabelsParams, ReplyTemplateDeleteParams, ReplyTemplateUpsertParams,
-    RpcResponse, SavedSearchDeleteParams, SavedSearchUpsertParams, SenderPrefAddrParams,
-    SenderPrefResult, SenderPrefUpsertParams, SenderProfileParams, SenderVipSetParams,
-    ThreadMuteParams, TrustSenderParams,
+    ERR_INVALID_PARAMS, LabelDeleteParams, LabelMergeParams, LabelMergeResult, LabelReorderParams,
+    LabelUpsertParams, MessageSetLabelsParams, MessagesBatchSetLabelsParams,
+    ReplyTemplateDeleteParams, ReplyTemplateUpsertParams, RpcResponse, SavedSearchDeleteParams,
+    SavedSearchUpsertParams, SenderPrefAddrParams, SenderPrefResult, SenderPrefUpsertParams,
+    SenderProfileParams, SenderVipSetParams, ThreadMuteParams, TrustSenderParams,
 };
 use plume_store::EnqueueOfflineMutationInput;
 use serde_json::{Value, json};
@@ -267,6 +267,42 @@ pub(super) async fn dispatch(
             };
             match state.store.delete_label(p.id).await {
                 Ok(deleted) => RpcResponse::ok(id, json!({ "deleted": deleted })),
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "labels.merge" => {
+            let p: LabelMergeParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state
+                .store
+                .merge_labels(p.source_label_ids, p.target_label_id, p.delete_sources, now)
+                .await
+            {
+                Ok((merged_source_count, migrated_links, target_label, labels)) => {
+                    super::ok_serialized(
+                        id,
+                        LabelMergeResult {
+                            merged_source_count,
+                            migrated_links,
+                            target_label,
+                            labels,
+                        },
+                    )
+                }
+                Err(e) => map_store_err(&id, e),
+            }
+        }
+        "labels.reorder" => {
+            let p: LabelReorderParams = match parse_params(params) {
+                Ok(v) => v,
+                Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+            };
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            match state.store.reorder_labels(p.label_ids, now).await {
+                Ok(labels) => super::ok_serialized(id, labels),
                 Err(e) => map_store_err(&id, e),
             }
         }

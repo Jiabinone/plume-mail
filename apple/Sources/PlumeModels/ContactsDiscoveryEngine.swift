@@ -6,6 +6,7 @@ public enum ContactsSheetMode: String, CaseIterable, Identifiable, Sendable {
     case directory
     case discover
     case domains
+    case groups
 
     public var id: String { rawValue }
 }

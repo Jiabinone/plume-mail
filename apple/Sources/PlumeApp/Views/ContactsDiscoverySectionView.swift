@@ -55,6 +55,7 @@ struct ContactsModeSegmentedBar: View {
         case .directory: "person.2"
         case .discover: "sparkles"
         case .domains: "building.2"
+        case .groups: "person.3"
         }
     }
 }
@@ -82,7 +83,7 @@ struct ContactsDiscoverySectionView: View {
             discoverContent
         case .domains:
             domainsContent
-        case .directory:
+        case .directory, .groups:
             EmptyView()
         }
     }

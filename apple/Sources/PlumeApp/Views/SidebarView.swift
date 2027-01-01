@@ -28,6 +28,12 @@ struct SidebarView: View {
     @State var pendingDeleteAccount: AccountInfo? = nil
     @State var isDeletingAccount: Bool = false
     @State var sidebarFilterQuery: String = ""
+    @State private var showWorkspaceSpacesStudio: Bool = false
+
+    private var workspaceSpaceStore: WorkspaceSpaceStore { .shared }
+    private var isDemoSessionActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
 
     let focusFolders: [SmartFolder] = [
         .unifiedInbox, .needsReply, .followUp, .snoozed, .starred
@@ -55,9 +61,26 @@ struct SidebarView: View {
                     .padding(.bottom, 4)
 
                     if store.accounts.count >= 2 && !isFiltering {
+                        let allRollups = accountRollupItems
+                        let visibleRollups = WorkspaceSpaceEngine.filterRollupItems(
+                            allRollups,
+                            for: workspaceSpaceStore.activeSpace
+                        )
                         let target = selectedAccountInboxTarget
+
+                        WorkspaceSpaceSwitcherView(
+                            spaces: workspaceSpaceStore.pinnedSpaces,
+                            activeSpaceId: workspaceSpaceStore.activeSpaceId,
+                            allRollupItems: allRollups,
+                            hideUnreadBadges: FocusModeController.shared.shouldHideUnreadBadges,
+                            localeCode: store.effectiveLocaleCode,
+                            onSelectSpace: selectWorkspaceSpace,
+                            onOpenStudio: { showWorkspaceSpacesStudio = true }
+                        )
+                        .padding(.bottom, 3)
+
                         SidebarAccountRollupStripView(
-                            items: accountRollupItems,
+                            items: visibleRollups,
                             selectedAccountId: target.accountId,
                             selectedFolderPath: target.path,
                             hideUnreadBadges: FocusModeController.shared.shouldHideUnreadBadges,
@@ -79,9 +102,20 @@ struct SidebarView: View {
                 // Single exact titlebar clearance (52pt toolbar + 4pt breathing room)
                 // matching the middle column's search bar alignment without double inset.
                 .padding(.top, 56)
-                .padding(.bottom, PlumeMetrics.space3)
+                .padding(.bottom, PlumeMetrics.space4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask(
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 12)
+                }
+            )
             .clipped()
             .scrollIndicators(.automatic)
             .scrollContentBackground(.hidden)
@@ -109,6 +143,20 @@ struct SidebarView: View {
         }
         .onChange(of: FocusModeController.shared.shouldHideUnreadBadges) { _, _ in
             store.updateDockBadge(store.totalUnread)
+        }
+        .task(id: "\(isDemoSessionActive):\(store.accounts.count):\(store.effectiveLocaleCode)") {
+            workspaceSpaceStore.syncDemoSession(
+                isDemo: isDemoSessionActive,
+                accountIds: store.accounts.map(\.id),
+                localeCode: store.effectiveLocaleCode
+            )
+        }
+        .sheet(isPresented: $showWorkspaceSpacesStudio) {
+            WorkspaceSpaceStudioSheetView(
+                store: store,
+                onSelectSpace: selectWorkspaceSpace
+            )
+            .plumeThemeScope()
         }
         .alert(
             store.l("settings.accounts.delete_confirm.title"),
@@ -142,7 +190,7 @@ struct SidebarView: View {
         key: String,
         title: String,
         isExpanded: Binding<Bool>,
-        topPadding: CGFloat = PlumeMetrics.space3
+        topPadding: CGFloat = PlumeMetrics.space2 + 1
     ) -> some View {
         let hovering = hoveredSectionKey == key
         Button {
@@ -254,8 +302,8 @@ struct SidebarView: View {
                 )
             }
         }
-        .padding(.top, PlumeMetrics.space3)
-        .padding(.bottom, 2)
+        .padding(.top, PlumeMetrics.space2 + 1)
+        .padding(.bottom, 1)
     }
 
     var accountsSectionHeader: some View {
@@ -408,13 +456,41 @@ struct SidebarView: View {
                 }
             }
             .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, PlumeMetrics.space2)
+            .padding(.vertical, 6)
         }
         .background(palette.canvasSidebar)
         .clipShape(Rectangle())
     }
 
     // MARK: - Helpers
+
+    private func selectWorkspaceSpace(_ spaceId: String?) {
+        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+            workspaceSpaceStore.selectSpace(spaceId)
+            let currentFolderAccountId: String? = {
+                if case .folder(let accountId, _, _) = store.selection {
+                    return accountId
+                }
+                return nil
+            }()
+            if let fallback = WorkspaceSpaceEngine.preferredTargetAfterSpaceSwitch(
+                currentAccountId: currentFolderAccountId,
+                activeSpace: workspaceSpaceStore.activeSpace,
+                rollupItems: accountRollupItems,
+                folders: store.folders,
+                localeCode: store.effectiveLocaleCode
+            ) {
+                store.activeSavedSearchId = nil
+                switch fallback {
+                case .accountInbox(let accountId, let path, let displayName):
+                    expandedAccountIds.insert(accountId)
+                    store.selectSidebar(.folder(accountId: accountId, path: path, displayName: displayName))
+                case .unifiedInbox:
+                    store.selectSidebar(.smart(.unifiedInbox))
+                }
+            }
+        }
+    }
 
     private func selectAccountInbox(_ item: AccountUnreadRollupItem) {
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {

@@ -194,7 +194,8 @@ extension AppStore {
                 switch targetSelection {
                 case .smart(let sf):
                     if sf == .scheduled {
-                        fetchedOutbox = try await client.listOutbox(pendingOnly: true)
+                        let rawOutbox = try await client.listOutbox(pendingOnly: false)
+                        fetchedOutbox = OutboxQueuePartition.partition(rawOutbox).allVisible
                     } else if sf == .subscriptions {
                         isLoadingSubscriptions = true
                         defer {

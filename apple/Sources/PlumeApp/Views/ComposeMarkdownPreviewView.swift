@@ -84,6 +84,17 @@ struct ComposeMarkdownPreviewView: View {
                     .background(palette.canvasDetail)
                     .opacity(isWebViewReady ? 1 : 0)
                 }
+                .mask(
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 16)
+                    }
+                )
             }
         }
         .background(palette.canvasDetail)
@@ -115,7 +126,7 @@ private struct InstantNativeMarkdownPreview: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
             .padding(.top, 14)
-            .padding(.bottom, 24)
+            .padding(.bottom, 40)
         }
     }
 

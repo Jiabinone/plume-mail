@@ -13,11 +13,16 @@ struct SentReplyRadarBarView: View {
     let localeCode: String
     let onTrack3Days: (MessageSummary) -> Void
     let onNudge: (MessageSummary) -> Void
+    var openBounceCount: Int = 0
+    var resolveOpenBounceCount: (() -> Int)? = nil
+    var bounceSheetContent: (() -> BounceRecoverySheetView)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterNamespace
     @State private var hoveredFilter: SentReplyRadarFilter? = nil
+    @State private var showBounceRadarSheet: Bool = false
+    @State private var liveOpenBounceCount: Int? = nil
 
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
@@ -38,6 +43,21 @@ struct SentReplyRadarBarView: View {
         .padding(.horizontal, PlumeMetrics.space2)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, 2)
+        .sheet(isPresented: $showBounceRadarSheet) {
+            if let bounceSheetContent {
+                bounceSheetContent()
+            }
+        }
+        .onAppear {
+            if let resolveOpenBounceCount {
+                liveOpenBounceCount = resolveOpenBounceCount()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BounceRecoveryStore.didChangeNotification)) { _ in
+            if let resolveOpenBounceCount {
+                liveOpenBounceCount = resolveOpenBounceCount()
+            }
+        }
     }
 
     // MARK: - Reply Status Filter Pills
@@ -188,67 +208,125 @@ struct SentReplyRadarBarView: View {
             let statusColor = statusAccent(for: status)
             let statusSoft = statusSoftFill(for: status)
 
-            HStack(spacing: 5) {
-                HStack(spacing: 3.5) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 5.5, height: 5.5)
-                    Text(badgeText)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    statusBadge(
+                        badgeText: badgeText,
+                        statusColor: statusColor,
+                        statusSoft: statusSoft,
+                        allowCompression: false
+                    )
+                    Spacer(minLength: 2)
+                    if msg.followUpAtTs == nil && status != .replied {
+                        trackActionPill(for: msg)
+                    }
+                    nudgeActionPill(for: msg)
+                    if bounceSheetContent != nil {
+                        bounceRadarButton
+                    }
+                    sortToggleButton(compact: true)
                 }
-                .foregroundStyle(statusColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Capsule().fill(statusSoft))
-                .fixedSize(horizontal: true, vertical: false)
 
-                Spacer(minLength: 2)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        statusBadge(
+                            badgeText: badgeText,
+                            statusColor: statusColor,
+                            statusSoft: statusSoft,
+                            allowCompression: true
+                        )
+                        Spacer(minLength: 2)
+                        if bounceSheetContent != nil {
+                            bounceRadarButton
+                        }
+                        sortToggleButton(compact: true)
+                    }
 
-                if msg.followUpAtTs == nil && status != .replied {
-                    compactActionPill(
-                        systemImage: "bell.badge",
-                        title: SentReplyRadarL10n.string("sent.radar.action.track_3d", localeCode: localeCode),
-                        help: SentReplyRadarL10n.string("sent.radar.action.track_3d_help", localeCode: localeCode),
-                        foreground: palette.inkPrimary,
-                        background: palette.surfaceSubtle,
-                        border: palette.borderSubtle
-                    ) {
-                        onTrack3Days(msg)
+                    PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                        if msg.followUpAtTs == nil && status != .replied {
+                            trackActionPill(for: msg)
+                        }
+                        nudgeActionPill(for: msg)
                     }
                 }
-
-                compactActionPill(
-                    systemImage: "paperplane.fill",
-                    title: SentReplyRadarL10n.string("sent.radar.action.nudge", localeCode: localeCode),
-                    help: SentReplyRadarL10n.string("sent.radar.action.nudge_help", localeCode: localeCode),
-                    foreground: palette.accentPrimary,
-                    background: palette.accentPrimarySoft,
-                    border: palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24)
-                ) {
-                    onNudge(msg)
-                }
-
-                sortToggleButton(compact: true)
             }
         } else {
-            HStack(spacing: 6) {
-                PlumeKeycapBadge(
-                    text: SentReplyRadarL10n.string("sent.radar.shortcut.nav_badge", localeCode: localeCode)
-                )
-                .help(SentReplyRadarL10n.string("sent.radar.shortcut.nav_help", localeCode: localeCode))
-
-                Text(SentReplyRadarL10n.string("sent.radar.select_hint", localeCode: localeCode))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
-
-                sortToggleButton(compact: false)
+            ViewThatFits(in: .horizontal) {
+                emptySelectionRow(compactSort: false)
+                emptySelectionRow(compactSort: true)
             }
+        }
+    }
+
+    private func statusBadge(
+        badgeText: String,
+        statusColor: Color,
+        statusSoft: Color,
+        allowCompression: Bool
+    ) -> some View {
+        HStack(spacing: 3.5) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 5.5, height: 5.5)
+            Text(badgeText)
+                .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
+        }
+        .foregroundStyle(statusColor)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3.5)
+        .background(Capsule().fill(statusSoft))
+        .fixedSize(horizontal: !allowCompression, vertical: false)
+    }
+
+    private func trackActionPill(for msg: MessageSummary) -> some View {
+        compactActionPill(
+            systemImage: "bell.badge",
+            title: SentReplyRadarL10n.string("sent.radar.action.track_3d", localeCode: localeCode),
+            help: SentReplyRadarL10n.string("sent.radar.action.track_3d_help", localeCode: localeCode),
+            foreground: palette.inkPrimary,
+            background: palette.surfaceSubtle,
+            border: palette.borderSubtle
+        ) {
+            onTrack3Days(msg)
+        }
+    }
+
+    private func nudgeActionPill(for msg: MessageSummary) -> some View {
+        compactActionPill(
+            systemImage: "paperplane.fill",
+            title: SentReplyRadarL10n.string("sent.radar.action.nudge", localeCode: localeCode),
+            help: SentReplyRadarL10n.string("sent.radar.action.nudge_help", localeCode: localeCode),
+            foreground: palette.accentPrimary,
+            background: palette.accentPrimarySoft,
+            border: palette.accentPrimary.opacity(palette.isDark ? 0.36 : 0.24)
+        ) {
+            onNudge(msg)
+        }
+    }
+
+    private func emptySelectionRow(compactSort: Bool) -> some View {
+        HStack(spacing: 6) {
+            PlumeKeycapBadge(
+                text: SentReplyRadarL10n.string("sent.radar.shortcut.nav_badge", localeCode: localeCode)
+            )
+            .help(SentReplyRadarL10n.string("sent.radar.shortcut.nav_help", localeCode: localeCode))
+
+            Text(SentReplyRadarL10n.string("sent.radar.select_hint", localeCode: localeCode))
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkTertiary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if bounceSheetContent != nil {
+                bounceRadarButton
+            }
+
+            sortToggleButton(compact: compactSort)
         }
     }
 
@@ -280,6 +358,46 @@ struct SentReplyRadarBarView: View {
         .fixedSize(horizontal: true, vertical: false)
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    private var bounceRadarButton: some View {
+        let effectiveCount = liveOpenBounceCount ?? openBounceCount
+        let hasOpen = effectiveCount > 0
+        let fg = hasOpen ? palette.accentDanger : palette.inkSecondary
+        let bg = hasOpen ? palette.accentDangerSoft : palette.surfaceSubtle
+        let border = hasOpen
+            ? palette.accentDanger.opacity(palette.isDark ? 0.36 : 0.24)
+            : palette.borderSubtle
+
+        return Button {
+            showBounceRadarSheet = true
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: "envelope.badge.shield.half.filled")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(BounceRecoveryL10n.string("bounce.radar.button", localeCode: localeCode))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                if hasOpen {
+                    Text(effectiveCount > 99 ? "99+" : "\(effectiveCount)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 0.5)
+                        .background(Capsule().fill(palette.accentDanger.opacity(palette.isDark ? 0.24 : 0.14)))
+                }
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(bg))
+            .overlay(Capsule().strokeBorder(border, lineWidth: 1))
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help(BounceRecoveryL10n.string("bounce.radar.button_help", localeCode: localeCode))
+        .accessibilityLabel(BounceRecoveryL10n.string("bounce.radar.button_help", localeCode: localeCode))
     }
 
     private func sortToggleButton(compact: Bool) -> some View {
@@ -351,6 +469,22 @@ extension MessageListView {
     var sentReplyRadarBar: some View {
         let selectedSent = displayedMessages.first(where: { store.selectedMessageIds.contains($0.id) })
             ?? store.selectedMessages.first
+        let computeOpenBounceCount: () -> Int = {
+            let isDemo = store.isDemoMode || store.launchDemoMode
+            let ownAddresses = Set(store.accounts.map { BounceRecoveryStore.normalizeRecipient($0.email.address) })
+            let hygiene = BounceRecoveryStore.shared(isDemoMode: isDemo).snapshot()
+            let scannedBounces = BounceRecoveryEngine.scanMessages(
+                store.messages + store.recentUnreadMessages,
+                ownAddresses: ownAddresses,
+                hygieneState: hygiene
+            )
+            let effectiveBounces = (scannedBounces.isEmpty && isDemo)
+                ? BounceRecoveryEngine.demoShowcaseItems(localeCode: store.effectiveLocaleCode, hygieneState: hygiene)
+                : scannedBounces
+            return effectiveBounces.filter { $0.resolutionState == .open }.count
+        }
+        let openBounceCount = computeOpenBounceCount()
+
         return SentReplyRadarBarView(
             summary: SentReplyRadarEngine.summarize(store.messages, threadCounts: sentThreadCounts),
             threadCounts: sentThreadCounts,
@@ -363,6 +497,11 @@ extension MessageListView {
             },
             onNudge: { msg in
                 nudgeSentMessage(msg)
+            },
+            openBounceCount: openBounceCount,
+            resolveOpenBounceCount: computeOpenBounceCount,
+            bounceSheetContent: {
+                BounceRecoverySheetView(store: store)
             }
         )
         .task(id: sentThreadProbeKey) {

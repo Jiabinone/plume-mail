@@ -13,6 +13,7 @@ struct MultiSelectBatchWorkbenchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLabelPopover: Bool = false
+    @State private var showVaultExportSheet: Bool = false
     @State private var copiedMarkdown: Bool = false
     @State private var copiedResetTask: Task<Void, Never>? = nil
     @State private var isSnoozingBatch: Bool = false
@@ -63,6 +64,9 @@ struct MultiSelectBatchWorkbenchView: View {
         .onDisappear {
             copiedResetTask?.cancel()
             copiedResetTask = nil
+        }
+        .sheet(isPresented: $showVaultExportSheet) {
+            KnowledgeVaultExportSheetView(store: store, initialMessages: targets)
         }
     }
 
@@ -377,6 +381,15 @@ struct MultiSelectBatchWorkbenchView: View {
                     ) {
                         copyMarkdownDigest()
                     }
+
+                    batchActionButton(
+                        title: KnowledgeVaultL10n.string("vault.entry.batch_button", localeCode: localeCode),
+                        systemImage: "books.vertical",
+                        tint: palette.accentPrimary
+                    ) {
+                        showVaultExportSheet = true
+                    }
+                    .help(KnowledgeVaultL10n.string("vault.entry.batch_help", localeCode: localeCode))
 
                     batchActionButton(
                         title: l(allInTrash ? "batch.workbench.action.delete_permanently" : "batch.workbench.action.delete"),

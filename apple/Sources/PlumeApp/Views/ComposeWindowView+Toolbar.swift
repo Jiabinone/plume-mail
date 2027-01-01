@@ -110,12 +110,52 @@ extension ComposeWindowView {
 
             attachButton
 
+            ComposeDraftHistoryButton(
+                store: store,
+                onRestored: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                }
+            )
+
             templatesButton(compact: !tier.showsTemplatesLabel)
 
             ComposeMeetingTimesButton(
                 store: store,
                 isMarkdown: formatMode == .markdown,
                 onInserted: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                }
+            )
+
+            ComposeCalendarInviteButton(
+                store: store,
+                isMarkdown: formatMode == .markdown,
+                onDraftMutated: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                }
+            )
+
+            ComposeMailMergeButton(
+                store: store,
+                isMarkdown: formatMode == .markdown,
+                followUpDays: followUpEnabled ? followUpDays : nil,
+                contactStore: contactStore,
+                onDraftMutated: {
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                },
+                onBatchEnqueued: {
+                    autocompleteRevision += 1
+                }
+            )
+
+            ComposeQuoteCleanerButton(
+                store: store,
+                compact: tier == .compactAllSecondary,
+                onMutated: {
                     draftSaved = false
                     scheduleDraftAutosave()
                 }
@@ -279,6 +319,30 @@ extension ComposeWindowView {
                         await store.removeComposeAttachment(id: id)
                     }
                 }
+            },
+            onInspectImagePrivacy: { store.imagePrivacySummary(for: $0) },
+            onIsImageCleaned: { store.isComposeImagePrivacyCleaned(id: $0) },
+            onLastImageOptimizationResult: { store.lastComposeImageOptimizationResult(id: $0) },
+            onOptimizeImage: { id, options in
+                await store.optimizeComposeAttachment(id: id, options: options)
+            },
+            onOptimizeAllImages: { options in
+                await store.optimizeAllComposeImages(options: options)
+            },
+            watermarkRecipientHint: store.watermarkRecipientHint(),
+            onIsAttachmentWatermarked: { store.isComposeAttachmentWatermarked(id: $0) },
+            onLastWatermarkResult: { store.lastComposeWatermarkResult(id: $0) },
+            onLoadWatermarkSourceData: { store.watermarkSourceData(for: $0) },
+            onApplyWatermark: { id, options in
+                await store.applyWatermarkToComposeAttachment(id: id, options: options)
+            },
+            composeSubject: store.composeState.subject,
+            composeBody: store.composeState.body,
+            onIsPdfEncrypted: { store.isComposePdfEncrypted(id: $0) },
+            onLastPdfEncryptResult: { store.lastComposePdfEncryptResult(id: $0) },
+            onActivePdfPasswords: { store.activePdfPasswordsForLeakGuard() },
+            onEncryptPdfAttachment: { id, options in
+                await store.encryptComposePdfAttachment(id: id, options: options)
             }
         )
     }

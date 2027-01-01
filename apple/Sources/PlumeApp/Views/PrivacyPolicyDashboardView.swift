@@ -41,6 +41,23 @@ struct PrivacyPolicyDashboardView: View {
     @State private var isLoading: Bool = false
     @State private var isSubmitting: Bool = false
     @State private var busyDomains: Set<String> = []
+    @State private var showTrackerRadarSheet: Bool = false
+
+    private var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
+
+    private var isUsingDemoShowcase: Bool {
+        isDemoActive && stats.topTrackerHosts.isEmpty
+    }
+
+    private var effectiveStats: PrivacyShieldStats {
+        isUsingDemoShowcase ? TrackerRadarEngine.demoShowcaseStats() : stats
+    }
+
+    private var effectivePolicyCount: Int {
+        isUsingDemoShowcase ? max(stats.totalPolicyCount, policies.count) : stats.totalPolicyCount
+    }
 
     private var filteredPolicies: [DomainTrustPolicy] {
         guard let target = selectedFilter.trustLevel else { return policies }
@@ -72,6 +89,25 @@ struct PrivacyPolicyDashboardView: View {
         .task {
             await reloadAll()
         }
+        .sheet(isPresented: $showTrackerRadarSheet) {
+            TrackerRadarSheetView(
+                store: store,
+                stats: effectiveStats,
+                policies: policies,
+                busyDomains: busyDomains,
+                isDemoSample: isUsingDemoShowcase,
+                isRefreshing: isLoading,
+                onApplyDomainPolicy: { domain, level in
+                    await applyTrackerDomainPolicy(domain: domain, level: level)
+                },
+                onDeleteDomainPolicy: { domain in
+                    await deletePolicy(domain)
+                },
+                onRefresh: {
+                    await reloadAll()
+                }
+            )
+        }
     }
 
     // MARK: - Privacy Shield Overview
@@ -85,19 +121,19 @@ struct PrivacyPolicyDashboardView: View {
                 HStack(spacing: PlumeMetrics.space2 + 2) {
                     kpiTile(
                         title: store.l("privacy.dashboard.kpi.trackers_blocked"),
-                        value: "\(stats.totalTrackersBlocked)",
+                        value: "\(effectiveStats.totalTrackersBlocked)",
                         icon: "eye.slash.fill",
                         tint: palette.accentDanger
                     )
                     kpiTile(
                         title: store.l("privacy.dashboard.kpi.messages_scanned"),
-                        value: "\(stats.messagesScanned)",
+                        value: "\(effectiveStats.messagesScanned)",
                         icon: "envelope.badge.shield.half.filled",
                         tint: palette.accentPrimary
                     )
                     kpiTile(
                         title: store.l("privacy.dashboard.kpi.active_policies"),
-                        value: "\(stats.totalPolicyCount)",
+                        value: "\(effectivePolicyCount)",
                         icon: "checkmark.shield.fill",
                         tint: palette.accentSuccess
                     )
@@ -106,12 +142,24 @@ struct PrivacyPolicyDashboardView: View {
                 SettingsRowDivider()
 
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(store.l("privacy.dashboard.top_hosts_title"))
                             .plumeFont(PlumeTypography.callout)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.inkPrimary)
                         Spacer()
+                        Button {
+                            showTrackerRadarSheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(TrackerRadarL10n.string("tracker_radar.dashboard.inspect", localeCode: store.effectiveLocaleCode))
+                            }
+                        }
+                        .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                        .help(TrackerRadarL10n.string("tracker_radar.dashboard.inspect_help", localeCode: store.effectiveLocaleCode))
+
                         Button {
                             Task { await reloadAll() }
                         } label: {
@@ -145,17 +193,23 @@ struct PrivacyPolicyDashboardView: View {
                         )
                     }
 
-                    if stats.topTrackerHosts.isEmpty {
+                    if effectiveStats.topTrackerHosts.isEmpty {
                         Text(store.l("privacy.dashboard.top_hosts_empty"))
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkTertiary)
                             .padding(.vertical, PlumeMetrics.space1)
                     } else {
-                        let maxHits = stats.topTrackerHosts.map(\.blockedCount).max() ?? 1
+                        let previewHosts = Array(effectiveStats.topTrackerHosts.prefix(5))
+                        let maxHits = previewHosts.map(\.blockedCount).max() ?? 1
                         VStack(spacing: 10) {
-                            ForEach(stats.topTrackerHosts) { stat in
+                            ForEach(previewHosts) { stat in
                                 trackerHostRow(stat, maxCount: maxHits)
                             }
+                        }
+                        if isUsingDemoShowcase {
+                            Text(TrackerRadarL10n.string("tracker_radar.dashboard.demo_hint", localeCode: store.effectiveLocaleCode))
+                                .plumeFont(PlumeTypography.timestamp)
+                                .foregroundStyle(palette.inkTertiary)
                         }
                     }
                 }
@@ -194,6 +248,17 @@ struct PrivacyPolicyDashboardView: View {
 
     private func trackerHostRow(_ stat: TrackerHostStat, maxCount: Int) -> some View {
         let fraction = DomainTrustPolicyHelper.barWidthFraction(count: stat.blockedCount, maxCount: maxCount)
+        let attribution = TrackerRadarEngine.attribute(host: stat.host)
+        let badgeFg: Color = switch attribution.risk {
+        case .high: palette.accentDanger
+        case .medium: palette.accentWarning
+        case .low: palette.accentPrimary
+        }
+        let badgeBg: Color = switch attribution.risk {
+        case .high: palette.accentDangerSoft
+        case .medium: palette.accentWarningSoft
+        case .low: palette.accentPrimarySoft
+        }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(stat.host)
@@ -201,6 +266,13 @@ struct PrivacyPolicyDashboardView: View {
                     .foregroundStyle(palette.inkPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                Text(attribution.displayVendorName(localeCode: store.effectiveLocaleCode))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(badgeFg)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(badgeBg))
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(store.lf("privacy.dashboard.host_hits", Int64(stat.blockedCount), Int64(stat.messageCount)))
                     .plumeFont(PlumeTypography.timestamp)
@@ -463,7 +535,7 @@ struct PrivacyPolicyDashboardView: View {
         defer { isLoading = false }
         async let auditTask: Void = rescanAudit()
         do {
-            async let fetchedStats = store.client.privacyShieldStats(topLimit: 4)
+            async let fetchedStats = store.client.privacyShieldStats(topLimit: 24)
             async let fetchedPolicies = store.client.listDomainTrustPolicies(level: nil)
             let (s, p) = try await (fetchedStats, fetchedPolicies)
             stats = s
@@ -505,6 +577,23 @@ struct PrivacyPolicyDashboardView: View {
             await reloadAll()
         } catch {
             auditError = error.localizedDescription
+        }
+    }
+
+    private func applyTrackerDomainPolicy(domain: String, level: DomainTrustLevel) async {
+        guard !busyDomains.contains(domain) else { return }
+        busyDomains.insert(domain)
+        defer { busyDomains.remove(domain) }
+        do {
+            _ = try await store.client.upsertDomainTrustPolicy(
+                domain: domain,
+                level: level,
+                note: nil
+            )
+            loadError = nil
+            await reloadAll()
+        } catch {
+            loadError = error.localizedDescription
         }
     }
 

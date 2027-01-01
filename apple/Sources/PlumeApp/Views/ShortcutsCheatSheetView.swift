@@ -5,11 +5,17 @@ struct ShortcutsCheatSheetView: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
     @FocusState private var isFocused: Bool
+    @State private var shortcutStore = KeyboardShortcutStore.shared
+    @State private var showStudioSheet: Bool = false
+    @State private var gridContentHeight: CGFloat = 0
+
+    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     private var groups: [ShortcutGroup] {
         ShortcutsCatalog.groups(
             localeCode: store.effectiveLocaleCode,
-            otpShortcutDisplay: store.otpQuickPasteShortcut.displayString
+            otpShortcutDisplay: store.otpQuickPasteShortcut.displayString,
+            customBindings: shortcutStore.resolvedBindings
         )
     }
 
@@ -38,8 +44,24 @@ struct ShortcutsCheatSheetView: View {
                         }
                     }
                     .padding(PlumeMetrics.space4)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { height in
+                        gridContentHeight = height
+                    }
                 }
-                .frame(maxHeight: 460)
+                .frame(maxHeight: min(gridContentHeight > 0 ? gridContentHeight : 540, 560))
+                .mask(
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 12)
+                    }
+                )
 
                 Rectangle()
                     .fill(palette.borderSubtle)
@@ -55,13 +77,21 @@ struct ShortcutsCheatSheetView: View {
         .onAppear {
             isFocused = true
         }
+        .task(id: isDemoActive) {
+            shortcutStore.configureDemoModeIfNeeded(isDemo: isDemoActive)
+        }
         .onKeyPress(.escape) {
+            guard !showStudioSheet else { return .ignored }
             closeSheet()
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "?")) { _ in
+            guard !showStudioSheet else { return .ignored }
             closeSheet()
             return .handled
+        }
+        .sheet(isPresented: $showStudioSheet) {
+            KeyboardShortcutsStudioSheetView(store: store, shortcutStore: shortcutStore)
         }
     }
 
@@ -93,6 +123,14 @@ struct ShortcutsCheatSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space3)
+
+            Text(shortcutStore.activePreset.localizedTitle(localeCode: store.effectiveLocaleCode))
+                .plumeFont(PlumeTypography.timestamp)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.accentPrimary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .continuous).fill(palette.accentPrimarySoft))
 
             Button {
                 closeSheet()
@@ -175,6 +213,10 @@ struct ShortcutsCheatSheetView: View {
                 .plumeFont(PlumeTypography.caption)
                 .foregroundStyle(palette.inkTertiary)
             Spacer(minLength: 0)
+            Button(KeyboardShortcutL10n.string("shortcuts.cheatsheet.customize", localeCode: store.effectiveLocaleCode)) {
+                showStudioSheet = true
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
         }
         .padding(.horizontal, PlumeMetrics.space4)
         .padding(.vertical, PlumeMetrics.space2)

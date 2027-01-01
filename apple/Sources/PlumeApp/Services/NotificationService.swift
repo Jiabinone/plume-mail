@@ -9,6 +9,77 @@ enum NotificationTestResult: Sendable, Equatable {
     case failed(String)
 }
 
+struct DeliveredNotificationSnapshot: Sendable, Equatable {
+    let identifier: String
+    let otpCode: String?
+}
+
+protocol NotificationCenterClient: AnyObject, Sendable {
+    func setDelegate(_ delegate: UNUserNotificationCenterDelegate?)
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func requestAuthorization(
+        options: UNAuthorizationOptions,
+        completionHandler: @escaping @Sendable (Bool, Error?) -> Void
+    )
+    func authorizationStatus() async -> UNAuthorizationStatus
+    func add(_ request: UNNotificationRequest) async throws
+    func add(_ request: UNNotificationRequest)
+    func deliveredNotifications() async -> [DeliveredNotificationSnapshot]
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+}
+
+private final class SystemNotificationCenterClient: NotificationCenterClient, Sendable {
+    func setDelegate(_ delegate: UNUserNotificationCenterDelegate?) {
+        UNUserNotificationCenter.current().delegate = delegate
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
+    }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await UNUserNotificationCenter.current().requestAuthorization(options: options)
+    }
+
+    func requestAuthorization(
+        options: UNAuthorizationOptions,
+        completionHandler: @escaping @Sendable (Bool, Error?) -> Void
+    ) {
+        UNUserNotificationCenter.current().requestAuthorization(
+            options: options,
+            completionHandler: completionHandler
+        )
+    }
+
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return settings.authorizationStatus
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        try await UNUserNotificationCenter.current().add(request)
+    }
+
+    func add(_ request: UNNotificationRequest) {
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
+    func deliveredNotifications() async -> [DeliveredNotificationSnapshot] {
+        let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+        return delivered.map {
+            DeliveredNotificationSnapshot(
+                identifier: $0.request.identifier,
+                otpCode: $0.request.content.userInfo["otp_code"] as? String
+            )
+        }
+    }
+
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+}
+
 @MainActor
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationService()
@@ -16,14 +87,34 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     var onOpenMessage: ((String) -> Void)?
     var onMailAction: ((String, MailNotificationAction) -> Void)?
 
-    private var isAppBundle: Bool {
-        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    private let injectedCenterClient: (any NotificationCenterClient)?
+    private let isAppBundleProvider: @Sendable () -> Bool
+    private var systemCenterClient: SystemNotificationCenterClient?
+
+    init(
+        centerClient: (any NotificationCenterClient)? = nil,
+        isAppBundleProvider: @escaping @Sendable () -> Bool = {
+            Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+        }
+    ) {
+        self.injectedCenterClient = centerClient
+        self.isAppBundleProvider = isAppBundleProvider
+        super.init()
+    }
+
+    private func activeCenter() -> (any NotificationCenterClient)? {
+        guard isAppBundleProvider() else { return nil }
+        if let injectedCenterClient {
+            return injectedCenterClient
+        }
+        let system = systemCenterClient ?? SystemNotificationCenterClient()
+        systemCenterClient = system
+        return system
     }
 
     func configure(localeCode: String = AppLanguage.system.resolveLocaleCode()) {
-        guard isAppBundle else { return }
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
+        guard let center = activeCenter() else { return }
+        center.setDelegate(self)
 
         let pasteOtp = UNNotificationAction(
             identifier: NotificationActionIdentifier.pasteOtp,
@@ -77,30 +168,26 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    private nonisolated static func fetchAuthorizationStatus() async -> UNAuthorizationStatus {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
-        return settings.authorizationStatus
-    }
-
-    private nonisolated static func removeDeliveredOtpNotifications(matchingCode trimmed: String) async {
-        let center = UNUserNotificationCenter.current()
+    private nonisolated static func removeDeliveredOtpNotifications(
+        matchingCode trimmed: String,
+        center: any NotificationCenterClient
+    ) async {
         let delivered = await center.deliveredNotifications()
         let matching = delivered
-            .filter { ($0.request.content.userInfo["otp_code"] as? String) == trimmed }
-            .map(\.request.identifier)
+            .filter { $0.otpCode == trimmed }
+            .map(\.identifier)
         if !matching.isEmpty {
             center.removeDeliveredNotifications(withIdentifiers: matching)
         }
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus {
-        guard isAppBundle else { return .notDetermined }
-        return await Self.fetchAuthorizationStatus()
+        guard let center = activeCenter() else { return .notDetermined }
+        return await center.authorizationStatus()
     }
 
     func requestAuthorization() async -> UNAuthorizationStatus {
-        guard isAppBundle else { return .notDetermined }
-        let center = UNUserNotificationCenter.current()
+        guard let center = activeCenter() else { return .notDetermined }
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         return await authorizationStatus()
     }
@@ -112,7 +199,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func sendTestNotification(localeCode: String) async -> NotificationTestResult {
-        guard isAppBundle else {
+        guard let center = activeCenter() else {
             return .failed("Not running from .app bundle")
         }
         var status = await authorizationStatus()
@@ -128,7 +215,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         let req = UNNotificationRequest(identifier: "test-\(UUID().uuidString)", content: content, trigger: nil)
         do {
-            try await UNUserNotificationCenter.current().add(req)
+            try await center.add(req)
             return .sent
         } catch {
             return .failed(error.localizedDescription)
@@ -140,16 +227,32 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         service: String?,
         subject: String,
         messageId: String? = nil,
-        localeCode: String = AppLanguage.system.resolveLocaleCode()
+        localeCode: String = AppLanguage.system.resolveLocaleCode(),
+        accountId: String? = nil,
+        senderAddress: String? = nil,
+        category: MailCategory = .primary
     ) {
         let decision = FocusModeController.shared.shouldDeliverNotification(isVip: false, isOtp: true)
-        if case .hold = decision {
-            let resolvedSender: String
-            if let trimmed = service?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-                resolvedSender = trimmed
-            } else {
-                resolvedSender = L10n.string("otp.title", localeCode: localeCode)
-            }
+        let resolvedSender: String
+        if let trimmed = service?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            resolvedSender = trimmed
+        } else {
+            resolvedSender = L10n.string("otp.title", localeCode: localeCode)
+        }
+        let evalInput = NotificationEvalInput(
+            accountId: accountId,
+            senderAddress: senderAddress,
+            senderName: resolvedSender,
+            subject: subject,
+            snippet: subject,
+            category: category,
+            isVip: false,
+            isOtp: true,
+            otpCode: code,
+            localeCode: localeCode
+        )
+        let eval = NotificationRulesStore.shared.evaluate(evalInput, focusDecision: decision)
+        if eval.shouldHoldInFocus {
             FocusModeController.shared.recordHeldNotification(
                 messageId: messageId ?? "otp-\(code)",
                 senderName: resolvedSender,
@@ -157,27 +260,26 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             )
             return
         }
-        guard isAppBundle else { return }
+        guard eval.shouldNotify else { return }
+        guard let center = activeCenter() else { return }
         let content = UNMutableNotificationContent()
-        content.title = service.map { L10n.format("otp.banner_service", localeCode: localeCode, $0) }
-            ?? L10n.string("otp.title", localeCode: localeCode)
-        content.subtitle = code
-        content.body = subject
-        content.sound = .default
+        content.title = eval.rendered.title
+        content.subtitle = eval.rendered.subtitle
+        content.body = eval.rendered.body
+        content.sound = eval.shouldPlaySound ? .default : nil
         content.categoryIdentifier = NotificationCategoryIdentifier.otp
         content.userInfo = ["otp_code": code]
         let req = UNNotificationRequest(identifier: "otp-\(code)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
+        center.add(req)
     }
 
     func dismissOtpNotifications(forCode code: String) {
-        guard isAppBundle else { return }
+        guard let center = activeCenter() else { return }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: ["otp-\(trimmed)"])
         Task.detached(priority: .utility) {
-            await Self.removeDeliveredOtpNotifications(matchingCode: trimmed)
+            await Self.removeDeliveredOtpNotifications(matchingCode: trimmed, center: center)
         }
     }
 
@@ -187,10 +289,27 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         subject: String,
         snippet: String,
         isVip: Bool = false,
-        isOtp: Bool = false
+        isOtp: Bool = false,
+        accountId: String? = nil,
+        senderAddress: String? = nil,
+        category: MailCategory = .primary,
+        localeCode: String = AppLanguage.system.resolveLocaleCode()
     ) {
         let decision = FocusModeController.shared.shouldDeliverNotification(isVip: isVip, isOtp: isOtp)
-        if case .hold = decision {
+        let evalInput = NotificationEvalInput(
+            accountId: accountId,
+            senderAddress: senderAddress,
+            senderName: from,
+            subject: subject,
+            snippet: snippet,
+            category: category,
+            isVip: isVip,
+            isOtp: isOtp,
+            otpCode: nil,
+            localeCode: localeCode
+        )
+        let eval = NotificationRulesStore.shared.evaluate(evalInput, focusDecision: decision)
+        if eval.shouldHoldInFocus {
             FocusModeController.shared.recordHeldNotification(
                 messageId: messageId,
                 senderName: from,
@@ -198,17 +317,18 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             )
             return
         }
-        guard isAppBundle else { return }
+        guard eval.shouldNotify else { return }
+        guard let center = activeCenter() else { return }
         let content = UNMutableNotificationContent()
-        content.title = from
-        content.subtitle = subject
-        content.body = snippet
-        content.sound = .default
+        content.title = eval.rendered.title
+        content.subtitle = eval.rendered.subtitle
+        content.body = eval.rendered.body
+        content.sound = eval.shouldPlaySound ? .default : nil
         content.categoryIdentifier = NotificationCategoryIdentifier.mail
         content.threadIdentifier = "plume-inbox"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "mail-\(messageId)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
+        center.add(req)
     }
 
     func notifySnoozeExpired(
@@ -232,7 +352,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             )
             return
         }
-        guard isAppBundle else { return }
+        guard let center = activeCenter() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = resolvedSubject
@@ -241,7 +361,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "plume-reminders"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "snooze-\(messageId)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
+        center.add(req)
     }
 
     func notifyFollowUpDue(
@@ -263,7 +383,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             )
             return
         }
-        guard isAppBundle else { return }
+        guard let center = activeCenter() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = L10n.format("notification.follow_up_due.body", localeCode: localeCode, resolvedSubject)
@@ -272,10 +392,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "plume-reminders"
         content.userInfo = ["message_id": messageId]
         let req = UNNotificationRequest(identifier: "followup-\(messageId)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req)
+        center.add(req)
     }
 
-    private func dispatchRoute(_ route: NotificationRouteResult, notificationIdentifier: String) {
+    func dispatchRoute(_ route: NotificationRouteResult, notificationIdentifier: String) {
         switch route {
         case .otpPaste(let code):
             Task { @MainActor in
@@ -297,8 +417,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             NSPasteboard.general.setString(code, forType: .string)
 
         case .mail(let messageId, let action):
-            if !action.activatesApplication && isAppBundle {
-                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
+            if !action.activatesApplication, let center = activeCenter() {
+                center.removeDeliveredNotifications(withIdentifiers: [notificationIdentifier])
             }
             if let onMailAction {
                 onMailAction(messageId, action)

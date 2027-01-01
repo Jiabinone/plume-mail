@@ -1,14 +1,62 @@
 use async_trait::async_trait;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
+    message::{
+        Attachment, Mailbox, MultiPart, SinglePart,
+        header::{ContentType, Header, HeaderName, HeaderValue},
+    },
     transport::smtp::{
         authentication::{Credentials, Mechanism},
         client::{Tls, TlsParameters},
     },
 };
-use plume_core::{AccountConfig, CoreError, MailSender, Result, SecretValue, SendRequest};
+use plume_core::{
+    AccountConfig, CoreError, MailSender, Result, SecretValue, SendRequest, sanitize_header_value,
+};
+use std::error::Error as StdError;
 use std::time::Duration;
+
+#[derive(Clone)]
+struct AutoSubmittedHeader(String);
+impl Header for AutoSubmittedHeader {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("Auto-Submitted")
+    }
+    fn parse(s: &str) -> std::result::Result<Self, Box<dyn StdError + Send + Sync>> {
+        Ok(Self(s.to_owned()))
+    }
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+struct AutoResponseSuppressHeader(String);
+impl Header for AutoResponseSuppressHeader {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("X-Auto-Response-Suppress")
+    }
+    fn parse(s: &str) -> std::result::Result<Self, Box<dyn StdError + Send + Sync>> {
+        Ok(Self(s.to_owned()))
+    }
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+struct PrecedenceHeader(String);
+impl Header for PrecedenceHeader {
+    fn name() -> HeaderName {
+        HeaderName::new_from_ascii_str("Precedence")
+    }
+    fn parse(s: &str) -> std::result::Result<Self, Box<dyn StdError + Send + Sync>> {
+        Ok(Self(s.to_owned()))
+    }
+    fn display(&self) -> HeaderValue {
+        HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
 
 pub const SMTP_SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -46,6 +94,16 @@ impl SmtpSender {
         }
         if !req.references.is_empty() {
             builder = builder.references(req.references.join(" "));
+        }
+        if let Some(auto_val) = req
+            .auto_submitted
+            .as_deref()
+            .and_then(sanitize_header_value)
+        {
+            builder = builder
+                .header(AutoSubmittedHeader(auto_val))
+                .header(AutoResponseSuppressHeader("All".to_owned()))
+                .header(PrecedenceHeader("auto_reply".to_owned()));
         }
 
         let body_part = if let Some(html) = &req.html_body {
@@ -203,6 +261,7 @@ mod tests {
             send_at_ts: None,
             follow_up_after_secs: None,
             draft_uid: None,
+            auto_submitted: None,
         };
         let msg = sender.build_message(&req).unwrap();
         let raw = String::from_utf8(msg.formatted()).unwrap();
@@ -262,6 +321,7 @@ mod tests {
             send_at_ts: None,
             follow_up_after_secs: None,
             draft_uid: None,
+            auto_submitted: None,
         };
 
         let msg = sender.build_message(&req).unwrap();
@@ -335,6 +395,7 @@ mod tests {
             send_at_ts: None,
             follow_up_after_secs: None,
             draft_uid: None,
+            auto_submitted: None,
         };
 
         let msg = sender.build_message(&req).unwrap();
@@ -435,6 +496,7 @@ mod tests {
             send_at_ts: None,
             follow_up_after_secs: None,
             draft_uid: None,
+            auto_submitted: None,
         };
         let started = std::time::Instant::now();
         let err = sender
@@ -450,5 +512,57 @@ mod tests {
             "SMTP send took too long to time out: {:?}, err={err}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn build_message_emits_rfc3834_headers_and_rejects_crlf() {
+        let account = AccountConfig {
+            id: AccountId::new("work"),
+            display_name: "Work".to_owned(),
+            email: EmailAddress::new(Some("Alice".to_owned()), "alice@example.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::ImapSmtp,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let sender = SmtpSender::new(account, SecretValue::new("secret"));
+        let mut req = SendRequest {
+            account_id: AccountId::new("work"),
+            idempotency_key: "k-ooo".to_owned(),
+            to: vec![EmailAddress::new(None, "bob@example.com")],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Out of Office: Hi".to_owned(),
+            text_body: "Back Monday.".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            undo_window_secs: Some(0),
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+            auto_submitted: Some("auto-replied".to_owned()),
+        };
+        let raw = String::from_utf8(sender.build_message(&req).unwrap().formatted()).unwrap();
+        assert!(raw.contains("Auto-Submitted: auto-replied"), "raw:\n{raw}");
+        assert!(raw.contains("X-Auto-Response-Suppress: All"), "raw:\n{raw}");
+        assert!(raw.contains("Precedence: auto_reply"), "raw:\n{raw}");
+
+        req.auto_submitted = Some("auto-replied\r\nBcc: evil@attacker.com".to_owned());
+        let raw_bad = String::from_utf8(sender.build_message(&req).unwrap().formatted()).unwrap();
+        assert!(!raw_bad.contains("Auto-Submitted:"), "raw:\n{raw_bad}");
+        assert!(
+            !raw_bad.contains("X-Auto-Response-Suppress:"),
+            "raw:\n{raw_bad}"
+        );
+        assert!(!raw_bad.contains("evil@attacker.com"), "raw:\n{raw_bad}");
     }
 }

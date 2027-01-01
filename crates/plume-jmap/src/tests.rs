@@ -148,6 +148,7 @@ async fn send_message_uploads_blobs_and_includes_cc_bcc_threading_and_attachment
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: Some("auto-replied".to_owned()),
     };
 
     backend.send_message(&req).await.unwrap();
@@ -158,6 +159,9 @@ async fn send_message_uploads_blobs_and_includes_cc_bcc_threading_and_attachment
 
     let api_json: serde_json::Value = serde_json::from_str(&api_payload.lock().await).unwrap();
     let draft = &api_json["methodCalls"][0][1]["create"]["draft1"];
+    assert_eq!(draft["header:Auto-Submitted"], "auto-replied");
+    assert_eq!(draft["header:X-Auto-Response-Suppress"], "All");
+    assert_eq!(draft["header:Precedence"], "auto_reply");
     assert_eq!(draft["to"][0]["email"], "bob@example.com");
     assert_eq!(draft["cc"][0]["email"], "carol@example.com");
     assert_eq!(draft["bcc"][0]["email"], "audit@example.com");
@@ -240,6 +244,7 @@ async fn send_message_with_attachments_fails_cleanly_when_session_lacks_upload_u
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
 
     let err = backend.send_message(&req).await.unwrap_err();
@@ -458,4 +463,64 @@ async fn jmap_http_client_times_out_stalled_endpoint() {
         .await
         .unwrap_err();
     assert!(err.is_timeout(), "expected timeout error, got: {err}");
+}
+
+#[tokio::test]
+async fn send_message_omits_rfc3834_headers_when_crlf_injected() {
+    let api_payload = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+    let ap = api_payload.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let (first_line, _headers, body) = read_http_request(&mut sock).await;
+            let resp_body = if first_line.starts_with("GET /jmap/session") {
+                serde_json::json!({
+                    "apiUrl": format!("http://{addr}/jmap/api"),
+                    "primaryAccounts": { "urn:ietf:params:jmap:mail": "acct-42" }
+                })
+                .to_string()
+            } else {
+                *ap.lock().await = String::from_utf8_lossy(&body).into_owned();
+                serde_json::json!({ "methodResponses": [["Email/set", {}, "e0"]] }).to_string()
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        }
+    });
+
+    let backend = JmapBackend::new(
+        sample_jmap_account(None, Some(&format!("http://{addr}/jmap/session"))),
+        SecretValue::new("tok"),
+    )
+    .unwrap();
+    let req = SendRequest {
+        account_id: AccountId::new("fastmail"),
+        idempotency_key: "k-crlf".to_owned(),
+        to: vec![EmailAddress::new(None, "bob@example.com")],
+        cc: vec![],
+        bcc: vec![],
+        subject: "Test".to_owned(),
+        text_body: "Body".to_owned(),
+        html_body: None,
+        in_reply_to: None,
+        references: vec![],
+        attachments: vec![],
+        undo_window_secs: None,
+        send_at_ts: None,
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: Some("auto-replied\r\nBcc: evil@attacker.com".to_owned()),
+    };
+    backend.send_message(&req).await.unwrap();
+    server.await.unwrap();
+    let api_json: serde_json::Value = serde_json::from_str(&api_payload.lock().await).unwrap();
+    let draft = &api_json["methodCalls"][0][1]["create"]["draft1"];
+    assert!(draft.get("header:Auto-Submitted").is_none());
+    assert!(draft.get("header:X-Auto-Response-Suppress").is_none());
 }

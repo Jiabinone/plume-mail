@@ -378,9 +378,11 @@ struct SettingsActionButtonStyle: ButtonStyle {
             }
 
             configuration.label
+                .lineLimit(1)
                 .plumeFont(compact ? PlumeTypography.caption : PlumeTypography.callout)
                 .fontWeight(.medium)
                 .foregroundStyle(fg)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, compact ? 10 : 13)
                 .padding(.vertical, compact ? 4.5 : 6)
                 .background(shape.fill(bg))

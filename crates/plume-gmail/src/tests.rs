@@ -152,6 +152,7 @@ async fn send_message_transmits_rfc5322_mime_with_cc_bcc_threading_and_attachmen
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
 
     let raw_returned = backend.send_message(&req).await.unwrap();
@@ -294,6 +295,7 @@ async fn send_message_supports_bcc_only_recipients() {
         send_at_ts: None,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
 
     let raw_returned = backend.send_message(&req).await.unwrap();

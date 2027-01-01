@@ -32,6 +32,11 @@ struct ComposeWindowView: View {
     @State var expandSnippetVariablesToken: Int = 0
     @State var hasAppliedDemoSlashSample: Bool = false
     @State var clarityAutoBreakSnapshot: (before: String, after: String)? = nil
+    @State var deliverabilitySubjectSnapshot: (before: String, after: String)? = nil
+    @State var hasAppliedDemoDeliverabilitySample: Bool = false
+    @State var showTableStudio: Bool = false
+    @State var lastLinkSanitizeUndo: String? = nil
+    @State var autoCleanLinksOnSend: Bool = false
 
     // Contact Autocomplete & Local Draft Recovery state
     @State var contactStore: ContactAutocompleteStore
@@ -199,6 +204,14 @@ struct ComposeWindowView: View {
         )
     }
 
+    private var deliverabilityReport: ComposeDeliverabilityReport {
+        ComposeDeliverabilityEngine.analyze(
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+    }
+
     var effectiveSnippetTemplates: [ReplyTemplate] {
         ComposeSnippetEngine.effectiveTemplates(
             base: store.replyTemplates,
@@ -255,6 +268,9 @@ struct ComposeWindowView: View {
                 showDemoSampleButton: store.isDemoMode,
                 clarityReport: clarityReport,
                 canUndoAutoBreak: clarityAutoBreakSnapshot?.after == store.composeState.body,
+                deliverabilityReport: deliverabilityReport,
+                canUndoDeliverabilitySubjectFix: deliverabilitySubjectSnapshot?.after == store.composeState.subject,
+                isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
                 onModeChanged: { newMode in
                     if ComposeFormatPreferenceStore.shouldPersistModeChange(isDemoMode: store.isDemoMode) {
                         formatPreferenceStore.saveDefaultMode(newMode)
@@ -282,12 +298,33 @@ struct ComposeWindowView: View {
                     store.composeState.body = snapshot.before
                     clarityAutoBreakSnapshot = nil
                     draftSaved = false; scheduleDraftAutosave()
+                },
+                onNormalizeDeliverabilitySubject: {
+                    let before = store.composeState.subject
+                    let fixed = ComposeDeliverabilityEngine.normalizeSubject(before)
+                    guard fixed != before else { return }
+                    deliverabilitySubjectSnapshot = (before: before, after: fixed)
+                    store.composeState.subject = fixed
+                    draftSaved = false; scheduleDraftAutosave()
+                },
+                onUndoDeliverabilitySubjectFix: {
+                    guard let snapshot = deliverabilitySubjectSnapshot, snapshot.after == store.composeState.subject else { return }
+                    store.composeState.subject = snapshot.before
+                    deliverabilitySubjectSnapshot = nil
+                    draftSaved = false; scheduleDraftAutosave()
+                },
+                onLoadDeliverabilityDemoSample: {
+                    applyDeliverabilityDemoSample()
+                },
+                onOpenTableStudio: {
+                    showTableStudio = true
                 }
             )
 
             // Body writing studio (Plain or Markdown Edit / Split / Preview)
             composeBodyStudio
-                .frame(minHeight: 220)
+                .frame(minHeight: 110, maxHeight: .infinity)
+                .layoutPriority(-1)
                 .background(palette.canvasDetail)
 
             composeStatusPanels
@@ -295,8 +332,9 @@ struct ComposeWindowView: View {
             // Floating Frosted Footer Toolbar
             footerToolbar
                 .padding(.horizontal, 12)
-                .padding(.top, PlumeMetrics.space1)
+                .padding(.top, PlumeMetrics.space2)
                 .padding(.bottom, PlumeMetrics.space3)
+                .layoutPriority(1)
         }
         .background(palette.canvasDetail)
         .background(ComposeWindowChromeBridge(isDark: palette.isDark))
@@ -391,6 +429,18 @@ struct ComposeWindowView: View {
                 .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
         }
 
+        // Conditional Outbound Link Privacy Sanitizer (zero height on clean drafts)
+        ComposeLinkSanitizerBarView(
+            bodyText: $store.composeState.body,
+            signatureBlock: activeSignatureBlock,
+            localeCode: store.effectiveLocaleCode,
+            isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
+            autoCleanOnSend: $autoCleanLinksOnSend,
+            undoBeforeBody: $lastLinkSanitizeUndo,
+            onBodyCommitted: { draftSaved = false; scheduleDraftAutosave() },
+            onSwitchToMarkdownMode: { if formatMode == .plain { formatMode = .markdown } }
+        )
+
         // Inline `/` Slash-Command Snippets, Interactive Variable Studio & Unresolved Placeholder Guard
         ComposeSlashSnippetBarView(
             bodyText: $store.composeState.body,
@@ -414,8 +464,12 @@ struct ComposeWindowView: View {
         content
             .onAppear {
                 targetLanguage = defaultTargetLanguage
+                autoCleanLinksOnSend = OutboundLinkSanitizerPreferences.load(
+                    isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo")
+                ).autoCleanOnSend
                 applyLaunchMarkdownDemoIfNeeded()
                 applyLaunchSlashDemoIfNeeded()
+                applyLaunchDeliverabilityDemoIfNeeded()
                 activeComposeSessionKey = store.composeState.sessionId.uuidString
                 captureCurrentDraftSnapshotMirror()
                 if !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -427,6 +481,7 @@ struct ComposeWindowView: View {
             }
             .onChange(of: store.isDemoMode) { _, isDemo in
                 if isDemo {
+                    autoCleanLinksOnSend = OutboundLinkSanitizerPreferences.load(isDemoMode: true).autoCleanOnSend
                     contactStore = ContactAutocompleteStore(
                         storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: true)
                     )
@@ -437,6 +492,7 @@ struct ComposeWindowView: View {
                     refreshDraftRecoveryStatus()
                     applyLaunchMarkdownDemoIfNeeded()
                     applyLaunchSlashDemoIfNeeded()
+                    applyLaunchDeliverabilityDemoIfNeeded()
                 }
             }
             .onChange(of: store.composeState.body) { _, _ in
@@ -460,6 +516,8 @@ struct ComposeWindowView: View {
                 isSending = false
                 showTemplatesPopover = false
                 clarityAutoBreakSnapshot = nil
+                deliverabilitySubjectSnapshot = nil
+                lastLinkSanitizeUndo = nil
                 showBccField = !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 resetTranslationStateForNewSession()
                 store.clearComposePolishState()
@@ -567,6 +625,33 @@ struct ComposeWindowView: View {
             .translationTask(translationConfiguration) { session in
                 await handleSystemTranslation(session)
             }
+            .sheet(isPresented: $showTableStudio) {
+                ComposeTableStudioSheetView(
+                    localeCode: store.effectiveLocaleCode,
+                    isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
+                    onInsertMarkdown: { markdown in
+                        insertTableMarkdown(markdown)
+                    }
+                )
+                .plumeThemeScope()
+            }
+    }
+
+    func insertTableMarkdown(_ markdown: String) {
+        let updated = ComposeTableStudioEngine.insertTableMarkdown(
+            markdown,
+            into: store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        guard updated != store.composeState.body else { return }
+        if formatMode == .plain {
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                formatMode = .markdown
+            }
+        }
+        store.composeState.body = updated
+        draftSaved = false
+        scheduleDraftAutosave()
     }
 
     private func applyLaunchSlashDemoIfNeeded() {
@@ -605,5 +690,30 @@ struct ComposeWindowView: View {
                 expandSnippetVariablesToken += 1
             }
         }
+    }
+
+    private func applyLaunchDeliverabilityDemoIfNeeded() {
+        let isDemoLaunch = store.isDemoMode || CommandLine.arguments.contains("--demo")
+        guard isDemoLaunch,
+              !hasAppliedDemoDeliverabilitySample,
+              ProcessInfo.processInfo.environment["PLUME_DEMO_DELIVERABILITY"] == "1" else {
+            return
+        }
+        hasAppliedDemoDeliverabilitySample = true
+        applyDeliverabilityDemoSample()
+    }
+
+    private func applyDeliverabilityDemoSample() {
+        let sample = ComposeDeliverabilityEngine.demoSample(localeCode: store.effectiveLocaleCode)
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        deliverabilitySubjectSnapshot = nil
+        store.composeState.subject = sample.subject
+        store.composeState.body = ComposeSignatureHelper.rejoin(
+            editableBody: sample.body,
+            trailingSignatureBlock: split.trailingSignatureBlock
+        )
     }
 }

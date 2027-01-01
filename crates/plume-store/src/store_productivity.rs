@@ -296,6 +296,34 @@ impl Store {
         self.exec(move |conn| ops::delete_label(conn, &id)).await
     }
 
+    pub async fn merge_labels(
+        &self,
+        source_label_ids: Vec<String>,
+        target_label_id: String,
+        delete_sources: bool,
+        now_ts: i64,
+    ) -> StoreResult<(usize, usize, MailLabel, Vec<MailLabel>)> {
+        self.exec(move |conn| {
+            ops::merge_labels(
+                conn,
+                &source_label_ids,
+                &target_label_id,
+                delete_sources,
+                now_ts,
+            )
+        })
+        .await
+    }
+
+    pub async fn reorder_labels(
+        &self,
+        label_ids: Vec<String>,
+        now_ts: i64,
+    ) -> StoreResult<Vec<MailLabel>> {
+        self.exec(move |conn| ops::reorder_labels(conn, &label_ids, now_ts))
+            .await
+    }
+
     pub async fn set_message_labels(
         &self,
         message_id: MessageId,

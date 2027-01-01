@@ -19,6 +19,7 @@ struct MessageListView: View {
     @State var isSavingView: Bool = false
     @State var showBulkLabelPopover: Bool = false
     @State var showInsightsSheet: Bool = false
+    @State var showActionItemsHub: Bool = false
     @State var followUpFilter: FollowUpRadarFilter = .all
     @State var followUpSort: FollowUpRadarSort = .mostUrgent
     @State var snoozedFilter: SnoozedQueueFilter = .all
@@ -153,6 +154,10 @@ struct MessageListView: View {
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
+            if case .smart(.scheduled) = store.selection {
+                OutboxFailedSummaryBar(store: store)
+            }
+
             if isFollowUpView && !store.messages.isEmpty {
                 followUpRadarBar
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
@@ -235,12 +240,17 @@ struct MessageListView: View {
         .sheet(isPresented: $showInsightsSheet) {
             InboxInsightsSheetView(store: store)
         }
+        .sheet(isPresented: $showActionItemsHub) {
+            ActionItemsHubSheetView(store: store)
+        }
         .task(id: store.isConnected) {
             if store.isConnected {
                 await store.loadScreenerPending()
+                if case .smart(.scheduled) = store.selection { await store.refreshOutboxWithFailures() }
             }
         }
         .onChange(of: store.selection) { _, newSelection in
+            if case .smart(.scheduled) = newSelection, store.isConnected { Task { await store.refreshOutboxWithFailures() } }
             if case .smart(.unifiedInbox) = newSelection, store.isConnected {
                 Task { await store.loadScreenerPending() }
             }
@@ -533,88 +543,15 @@ struct MessageListView: View {
                 List(selection: $store.selectedOutboxId) {
                     ForEach(store.outboxItems) { item in
                         let isSelected = store.selectedOutboxId == item.id
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: PlumeMetrics.space2) {
-                                Text(item.subject.isEmpty ? store.l("common.no_subject") : item.subject)
-                                    .plumeFont(PlumeTypography.cardTitle)
-                                    .foregroundStyle(palette.inkPrimary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(item.status.localizedTitle(localeCode: store.effectiveLocaleCode))
-                                    .plumeFont(PlumeTypography.badgeCount)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(palette.accentPrimarySoft))
-                                    .foregroundStyle(palette.accentPrimary)
-                            }
-                            Text(store.lf("common.to_prefix", item.to.map(\.address).joined(separator: ", ")))
-                                .plumeFont(PlumeTypography.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .lineLimit(1)
-                            if let sendAt = item.sendAtTs {
-                                let formatted = Date(timeIntervalSince1970: TimeInterval(sendAt)).formatted(
-                                    Date.FormatStyle(date: .abbreviated, time: .shortened, locale: store.effectiveLocale)
-                                )
-                                Text(store.lf("scheduled.send_at", formatted))
-                                    .plumeFont(PlumeTypography.timestamp)
-                                    .foregroundStyle(palette.inkSecondary)
-                            }
-                            if item.status == .scheduled || item.status == .undoWindow {
-                                let isCanceling = store.cancelingOutboxIds.contains(item.id)
-                                Button(role: .destructive) {
-                                    Task { await store.undoSend(outboxId: item.id) }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        if isCanceling {
-                                            ProgressView()
-                                                .controlSize(.small)
-                                                .scaleEffect(0.7)
-                                                .frame(width: 12, height: 12)
-                                        }
-                                        Text(store.l("action.cancel_send"))
-                                            .plumeFont(PlumeTypography.caption)
-                                            .fontWeight(.medium)
-                                    }
-                                    .foregroundStyle(palette.accentDanger)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(
-                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                            .fill(isSelected ? palette.surfaceCardElevated : palette.accentDangerSoft)
-                                    )
-                                    .overlay(
-                                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                            .strokeBorder(
-                                                palette.accentDanger.opacity(isSelected ? 0.42 : 0.28),
-                                                lineWidth: 1
-                                            )
-                                    )
-                                }
-                                .buttonStyle(PlumePressButtonStyle())
-                                .disabled(isCanceling)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                                .fill(isSelected ? palette.surfaceSelection : Color.clear)
-                        )
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
-                                .strokeBorder(
-                                    isSelected
-                                        ? (palette.isDark || palette.increasedContrast
-                                            ? palette.surfaceSelectionBorder
-                                            : palette.accentPrimary.opacity(0.18))
-                                        : Color.clear,
-                                    lineWidth: 1
-                                )
+                        ScheduledOutboxRowView(
+                            store: store,
+                            item: item,
+                            isSelected: isSelected
                         )
                         .tag(item.id)
                         .listRowSeparator(.hidden)
                         .listRowBackground(palette.canvasList)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
+                        .listRowInsets(EdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8))
                     }
                 }
                 .listStyle(.plain)

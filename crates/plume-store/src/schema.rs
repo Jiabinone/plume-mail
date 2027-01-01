@@ -337,6 +337,80 @@ CREATE TABLE IF NOT EXISTS retention_policies (
 
 CREATE INDEX IF NOT EXISTS idx_retention_policies_enabled
     ON retention_policies(enabled, updated_at_ts DESC);
+
+CREATE TABLE IF NOT EXISTS account_out_of_office (
+    account_id TEXT PRIMARY KEY,
+    config_json TEXT NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ooo_reply_log (
+    account_id TEXT NOT NULL,
+    sender_addr TEXT NOT NULL,
+    last_replied_ts INTEGER NOT NULL,
+    PRIMARY KEY (account_id, sender_addr)
+);
+
+CREATE TABLE IF NOT EXISTS recurring_schedules (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    to_json TEXT NOT NULL,
+    cc_json TEXT NOT NULL DEFAULT '[]',
+    bcc_json TEXT NOT NULL DEFAULT '[]',
+    subject TEXT NOT NULL,
+    text_body TEXT NOT NULL DEFAULT '',
+    cadence TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    minute INTEGER NOT NULL,
+    tz_offset_minutes INTEGER NOT NULL DEFAULT 0,
+    weekday INTEGER,
+    day_of_month INTEGER,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_run_ts INTEGER,
+    end_at_ts INTEGER,
+    max_runs INTEGER,
+    run_count INTEGER NOT NULL DEFAULT 0,
+    last_run_ts INTEGER,
+    last_outbox_id TEXT,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_recurring_schedules_due
+    ON recurring_schedules(enabled, next_run_ts);
+
+CREATE TABLE IF NOT EXISTS recurring_runs (
+    id TEXT PRIMARY KEY,
+    schedule_id TEXT NOT NULL,
+    scheduled_for_ts INTEGER NOT NULL,
+    outbox_id TEXT,
+    status TEXT NOT NULL,
+    created_at_ts INTEGER NOT NULL,
+    FOREIGN KEY (schedule_id) REFERENCES recurring_schedules(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_recurring_runs_schedule
+    ON recurring_runs(schedule_id, created_at_ts DESC);
+
+CREATE TABLE IF NOT EXISTS rule_execution_logs (
+    id TEXT PRIMARY KEY,
+    rule_id TEXT NOT NULL,
+    rule_name TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    message_subject TEXT NOT NULL DEFAULT '',
+    from_addr TEXT NOT NULL DEFAULT '',
+    actions_summary TEXT NOT NULL DEFAULT '',
+    trigger_source TEXT NOT NULL DEFAULT 'auto_sync',
+    executed_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rule_exec_logs_ts
+    ON rule_execution_logs(executed_at_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_rule_exec_logs_rule
+    ON rule_execution_logs(rule_id, executed_at_ts DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -513,6 +587,14 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (12)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (13)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (14)",
         [],
     )?;
 

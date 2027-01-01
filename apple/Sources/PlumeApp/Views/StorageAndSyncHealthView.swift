@@ -5,14 +5,27 @@ struct StorageAndSyncHealthView: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showSearchIndexHealth = false
+    @State private var searchIndexRefreshToken = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
             syncHealthCard
             OfflineQueueSectionView(store: store)
             storageCard
+            SearchIndexHealthEntryCardView(
+                store: store,
+                refreshToken: searchIndexRefreshToken,
+                onOpenStudio: { showSearchIndexHealth = true }
+            )
             StorageSpaceHogsCardView(store: store)
             DuplicateCleanerCardView(store: store)
+        }
+        .sheet(
+            isPresented: $showSearchIndexHealth,
+            onDismiss: { searchIndexRefreshToken &+= 1 }
+        ) {
+            SearchIndexHealthSheetView(store: store)
         }
         .task {
             await store.refreshDiagnostics()

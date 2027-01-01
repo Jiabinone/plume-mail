@@ -12,6 +12,9 @@ struct AccountsSettingsTab: View {
     @State private var deletingAccountIds: Set<String> = []
     @State private var showContactsDirectory: Bool = false
     @State private var showSignatureStudio: Bool = false
+    @State private var showOutOfOfficeStudio: Bool = false
+    @State private var showServiceFootprintAtlas: Bool = false
+    @State private var showWorkspaceSpacesStudio: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -92,7 +95,10 @@ struct AccountsSettingsTab: View {
                     }
 
                     ContactsDirectorySettingsCard(store: store, showSheet: $showContactsDirectory)
+                    WorkspaceSpaceSettingsCardView(store: store, showSheet: $showWorkspaceSpacesStudio)
                     SignatureStudioSettingsCard(store: store, showSheet: $showSignatureStudio)
+                    OutOfOfficeSettingsCard(store: store, showSheet: $showOutOfOfficeStudio)
+                    ServiceFootprintSettingsCardView(store: store, showSheet: $showServiceFootprintAtlas)
                 }
             }
         }
@@ -125,6 +131,18 @@ struct AccountsSettingsTab: View {
         }
         .sheet(isPresented: $showSignatureStudio) {
             SignatureStudioSheetView(store: store)
+                .plumeThemeScope()
+        }
+        .sheet(isPresented: $showOutOfOfficeStudio) {
+            OutOfOfficeStudioSheetView(store: store)
+                .plumeThemeScope()
+        }
+        .sheet(isPresented: $showServiceFootprintAtlas) {
+            ServiceFootprintAtlasSheetView(store: store)
+                .plumeThemeScope()
+        }
+        .sheet(isPresented: $showWorkspaceSpacesStudio) {
+            WorkspaceSpaceStudioSheetView(store: store)
                 .plumeThemeScope()
         }
     }

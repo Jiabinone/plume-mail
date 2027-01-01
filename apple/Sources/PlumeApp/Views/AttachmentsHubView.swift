@@ -7,6 +7,7 @@ private struct AttachmentFilterTaskKey: Equatable {
     let category: AttachmentCategory
     let accountId: String?
     let searchQuery: String
+    let includeContentSearch: Bool
 }
 
 struct AttachmentsHubListView: View {
@@ -15,6 +16,11 @@ struct AttachmentsHubListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showExpenseLedger: Bool = false
+    @State private var showVersionDiff: Bool = false
+
+    private var visibleAttachments: [IndexedAttachmentItem] {
+        store.combinedVisibleAttachments()
+    }
 
     private var hasActiveFilter: Bool {
         store.attachmentCategoryFilter != .all
@@ -24,9 +30,9 @@ struct AttachmentsHubListView: View {
 
     private var displayedHeaderCount: Int64 {
         if hasActiveFilter {
-            return Int64(store.indexedAttachments.count)
+            return Int64(visibleAttachments.count)
         }
-        return max(Int64(store.indexedAttachments.count), Int64(store.smartCounts.attachments))
+        return max(Int64(visibleAttachments.count), Int64(store.smartCounts.attachments))
     }
 
     private var selectedAccountDisplayName: String {
@@ -45,13 +51,13 @@ struct AttachmentsHubListView: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
-            if store.isLoadingAttachments && store.indexedAttachments.isEmpty {
+            if store.isLoadingAttachments && visibleAttachments.isEmpty {
                 VStack(spacing: PlumeMetrics.space3) {
                     ProgressView()
                         .controlSize(.regular)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if store.indexedAttachments.isEmpty {
+            } else if visibleAttachments.isEmpty {
                 AttachmentsHubEmptyState(
                     icon: hasActiveFilter ? "line.3.horizontal.decrease.circle" : "paperclip",
                     title: hasActiveFilter
@@ -63,7 +69,7 @@ struct AttachmentsHubListView: View {
                 )
             } else {
                 List(selection: $store.selectedAttachmentId) {
-                    ForEach(store.indexedAttachments) { item in
+                    ForEach(visibleAttachments) { item in
                         AttachmentRowView(
                             item: item,
                             isSelected: store.selectedAttachmentId == item.id,
@@ -87,7 +93,8 @@ struct AttachmentsHubListView: View {
                 isConnected: store.isConnected,
                 category: store.attachmentCategoryFilter,
                 accountId: store.attachmentAccountFilter,
-                searchQuery: store.attachmentSearchQuery
+                searchQuery: store.attachmentSearchQuery,
+                includeContentSearch: store.includeAttachmentContentSearch
             )
         ) {
             guard store.isConnected else { return }
@@ -98,9 +105,24 @@ struct AttachmentsHubListView: View {
                 guard !Task.isCancelled else { return }
             }
             await store.loadAttachments(expectedGeneration: generation)
+            guard !Task.isCancelled else { return }
+            if trimmed.isEmpty {
+                store.cacheBaseAttachmentCatalog(store.indexedAttachments)
+            } else if store.includeAttachmentContentSearch {
+                await store.refreshBaseAttachmentCatalogIfNeeded()
+                let merged = store.combinedVisibleAttachments()
+                if let sel = store.selectedAttachmentId, !merged.contains(where: { $0.id == sel }) {
+                    store.selectedAttachmentId = merged.first?.id
+                } else if store.selectedAttachmentId == nil {
+                    store.selectedAttachmentId = merged.first?.id
+                }
+            }
         }
         .sheet(isPresented: $showExpenseLedger) {
             ReceiptExpenseLedgerSheetView(store: store)
+        }
+        .sheet(isPresented: $showVersionDiff) {
+            AttachmentVersionDiffSheetView(store: store)
         }
     }
 
@@ -126,6 +148,7 @@ struct AttachmentsHubListView: View {
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
                 }
+                .layoutPriority(1)
 
                 Spacer(minLength: PlumeMetrics.space2)
 
@@ -134,7 +157,7 @@ struct AttachmentsHubListView: View {
                 }
             }
 
-            // Compact search capsule + Expense Ledger trigger
+            // Compact search capsule + Content toggle
             HStack(spacing: PlumeMetrics.space2) {
                 HStack(spacing: PlumeMetrics.space2) {
                     Image(systemName: "magnifyingglass")
@@ -148,6 +171,7 @@ struct AttachmentsHubListView: View {
                     .textFieldStyle(.plain)
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkPrimary)
+                    .frame(minWidth: 0, maxWidth: .infinity)
 
                     if !store.attachmentSearchQuery.isEmpty {
                         Button {
@@ -163,6 +187,7 @@ struct AttachmentsHubListView: View {
                         .accessibilityLabel(store.l("list.search.clear"))
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(
@@ -172,7 +197,14 @@ struct AttachmentsHubListView: View {
                     Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
                 )
 
+                AttachmentContentSearchToggleChip(store: store)
+            }
+
+            // Wrapping tool actions — avoids competing with the search field width
+            AttachmentFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                AttachmentIndexContentsButton(store: store)
                 expenseLedgerButton
+                versionDiffButton
             }
 
             // Wrapping category pills — zero horizontal right-edge clipping
@@ -182,6 +214,7 @@ struct AttachmentsHubListView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(PlumeMetrics.space3)
         .background(reduceTransparency ? palette.canvasList : palette.canvasList.opacity(0.95))
     }
@@ -201,7 +234,7 @@ struct AttachmentsHubListView: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4.5)
             .background(Capsule().fill(palette.accentPrimarySoft))
             .overlay(
                 Capsule().strokeBorder(
@@ -214,6 +247,33 @@ struct AttachmentsHubListView: View {
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
         .help(ReceiptExpenseLedgerL10n.string("ledger.hub.open_help", localeCode: store.effectiveLocaleCode))
+    }
+
+    private var versionDiffButton: some View {
+        Button {
+            showVersionDiff = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.left.arrow.right.square")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(AttachmentVersionDiffL10n.string("diff.hub.open_button", localeCode: store.effectiveLocaleCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .background(Capsule().fill(palette.surfaceSubtle))
+            .overlay(
+                Capsule().strokeBorder(palette.borderSubtle, lineWidth: 1)
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .help(AttachmentVersionDiffL10n.string("diff.hub.open_help", localeCode: store.effectiveLocaleCode))
     }
 
     private var accountFilterMenu: some View {
@@ -251,6 +311,7 @@ struct AttachmentsHubListView: View {
                     .plumeFont(PlumeTypography.caption)
                     .fontWeight(.medium)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
             }
@@ -270,7 +331,7 @@ struct AttachmentsHubListView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .focusEffectDisabled()
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: 160, alignment: .trailing)
     }
 
     @ViewBuilder
@@ -426,6 +487,17 @@ private struct AttachmentRowView: View {
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkTertiary)
                     .fixedSize(horizontal: true, vertical: false)
+                }
+
+                if let contentMatch = store.matchedContentSnippet(
+                    for: item.id,
+                    query: store.attachmentSearchQuery
+                ) {
+                    AttachmentContentSnippetView(
+                        match: contentMatch,
+                        localeCode: store.effectiveLocaleCode
+                    )
+                    .padding(.top, 2)
                 }
             }
         }

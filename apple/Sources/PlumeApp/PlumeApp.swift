@@ -10,7 +10,7 @@ struct PlumeMailApp: App {
 
     /// True when focus is inside a text input (Search, Compose, Settings, Command Palette, Shortcuts Sheet) or outside the main window.
     private var isEditingTextInput: Bool {
-        if store.showCommandPalette || store.showShortcutsSheet { return true }
+        if store.isAppLocked || store.showCommandPalette || store.showShortcutsSheet { return true }
         guard let keyWindow = NSApp.keyWindow else { return true }
         if keyWindow.parent != nil || keyWindow.sheetParent != nil { return true }
         guard let rawId = keyWindow.identifier?.rawValue,
@@ -63,21 +63,29 @@ struct PlumeMailApp: App {
                     }
                 }
                 .modifier(SpotlightIndexSyncModifier(store: store))
+                .modifier(AppLockOverlayModifier(store: store))
+                .task(id: store.isDemoMode || store.launchDemoMode) {
+                    KeyboardShortcutStore.shared.configureDemoModeIfNeeded(
+                        isDemo: store.isDemoMode || store.launchDemoMode
+                    )
+                }
         }
         .defaultLaunchBehavior(.presented)
         .defaultSize(width: 1200, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
+            let activeBindings = KeyboardShortcutStore.shared.resolvedBindings
+
             CommandGroup(replacing: .newItem) {
-                Button(store.l("menu.new_message")) {
+                Button(plumeMenuTitle(store.l("menu.new_message"), actionId: .compose, bindings: activeBindings)) {
                     store.prepareNewCompose()
                     openWindow(id: "compose")
                 }
-                .keyboardShortcut("n", modifiers: .command)
+                .plumeDynamicShortcut(.compose, bindings: activeBindings)
             }
 
             CommandGroup(replacing: .printItem) {
-                Button(store.l("export.print")) {
+                Button(plumeMenuTitle(store.l("export.print"), actionId: .print, bindings: activeBindings)) {
                     guard let detail = store.selectedDetail else { return }
                     let labelNames = detail.summary.labels.map(\.name)
                     let localeCode = store.effectiveLocaleCode
@@ -93,44 +101,44 @@ struct PlumeMailApp: App {
                         }
                     }
                 }
-                .keyboardShortcut("p", modifiers: .command)
+                .plumeDynamicShortcut(.print, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
             }
 
             CommandMenu(store.l("menu.mail")) {
-                Button(store.l("menu.reply")) {
+                Button(plumeMenuTitle(store.l("menu.reply"), actionId: .reply, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         store.prepareReply(detail: detail, replyAll: false)
                         openWindow(id: "compose")
                     }
                 }
-                .keyboardShortcut("r", modifiers: .command)
+                .plumeDynamicShortcut(.reply, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
 
-                Button(store.l("menu.reply_all")) {
+                Button(plumeMenuTitle(store.l("menu.reply_all"), actionId: .replyAll, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         store.prepareReply(detail: detail, replyAll: true)
                         openWindow(id: "compose")
                     }
                 }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.replyAll, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
 
-                Button(store.l("menu.forward")) {
+                Button(plumeMenuTitle(store.l("menu.forward"), actionId: .forward, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         store.prepareForward(detail: detail)
                         openWindow(id: "compose")
                     }
                 }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.forward, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
 
                 Divider()
 
-                Button(store.l("menu.toggle_read")) {
+                Button(plumeMenuTitle(store.l("menu.toggle_read"), actionId: .toggleRead, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     let targets = store.selectedMessages
                     if !targets.isEmpty {
@@ -138,29 +146,35 @@ struct PlumeMailApp: App {
                         Task { await store.setMessagesRead(targets, isRead: markRead) }
                     }
                 }
-                .keyboardShortcut("u", modifiers: .command)
+                .plumeDynamicShortcut(.toggleRead, bindings: activeBindings)
                 .disabled(store.selectedMessages.isEmpty)
 
-                Button(store.l("menu.toggle_star")) {
+                Button(plumeMenuTitle(store.l("menu.toggle_star"), actionId: .toggleStar, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     let targets = store.selectedMessages
                     if !targets.isEmpty {
                         Task { await store.toggleStar(targets) }
                     }
                 }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.toggleStar, bindings: activeBindings)
                 .disabled(store.selectedMessages.isEmpty)
 
-                Button(store.l(store.selectedDetail?.summary.isMuted == true ? "action.unmute_thread" : "action.mute_thread")) {
+                Button(
+                    plumeMenuTitle(
+                        store.l(store.selectedDetail?.summary.isMuted == true ? "action.unmute_thread" : "action.mute_thread"),
+                        actionId: .toggleMute,
+                        bindings: activeBindings
+                    )
+                ) {
                     guard !isEditingTextInput else { return }
                     if let detail = store.selectedDetail {
                         Task { await store.toggleThreadMute(for: detail.summary) }
                     }
                 }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.toggleMute, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
 
-                Button(store.l("menu.archive")) {
+                Button(plumeMenuTitle(store.l("menu.archive"), actionId: .archive, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     let targets = store.selectedMessages.filter {
                         !store.isMessageInTrash($0) && !store.isMessageInArchive($0)
@@ -169,13 +183,13 @@ struct PlumeMailApp: App {
                         Task { await store.archiveMessages(targets) }
                     }
                 }
-                .keyboardShortcut("e", modifiers: .command)
+                .plumeDynamicShortcut(.archive, bindings: activeBindings)
                 .disabled(
                     store.selectedMessages.isEmpty
                         || store.selectedMessages.allSatisfy { store.isMessageInTrash($0) || store.isMessageInArchive($0) }
                 )
 
-                Button(store.l("menu.snooze")) {
+                Button(plumeMenuTitle(store.l("menu.snooze"), actionId: .snooze, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     let selectedNonDrafts = store.selectedMessages.filter { !$0.isDraft }
                     let targets: [MessageSummary]
@@ -191,13 +205,13 @@ struct PlumeMailApp: App {
                         SmartSnoozeController.shared.open(for: targets)
                     }
                 }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.snooze, bindings: activeBindings)
                 .disabled(
                     store.selectedMessages.filter({ !$0.isDraft }).isEmpty
                         && (store.selectedDetail == nil || store.selectedDetail?.summary.isDraft == true)
                 )
 
-                Button(store.l("menu.delete")) {
+                Button(plumeMenuTitle(store.l("menu.delete"), actionId: .delete, bindings: activeBindings)) {
                     if isEditingTextInput {
                         if let tv = NSApp.keyWindow?.firstResponder as? NSTextView {
                             tv.deleteToBeginningOfLine(nil)
@@ -209,23 +223,23 @@ struct PlumeMailApp: App {
                         Task { await store.deleteMessages(targets) }
                     }
                 }
-                .keyboardShortcut(.delete, modifiers: .command)
+                .plumeDynamicShortcut(.delete, bindings: activeBindings)
                 .disabled(store.selectedMessages.isEmpty)
 
                 Divider()
 
-                Button(store.l("menu.translate")) {
+                Button(plumeMenuTitle(store.l("menu.translate"), actionId: .translate, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     store.handleTranslateCycleShortcut()
                 }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.translate, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil)
 
-                Button(store.l("menu.ai_summarize")) {
+                Button(plumeMenuTitle(store.l("menu.ai_summarize"), actionId: .aiSummary, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     store.triggerAiSummarizeShortcut()
                 }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.aiSummary, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil || store.aiLoading)
 
                 Button(store.l("menu.ai_todos")) {
@@ -235,11 +249,11 @@ struct PlumeMailApp: App {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(store.selectedDetail == nil || store.aiLoading)
 
-                Button(store.l("menu.ai_draft_reply")) {
+                Button(plumeMenuTitle(store.l("menu.ai_draft_reply"), actionId: .aiDraft, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     store.triggerAiDraftReplyShortcut()
                 }
-                .keyboardShortcut("r", modifiers: [.command, .option])
+                .plumeDynamicShortcut(.aiDraft, bindings: activeBindings)
                 .disabled(store.selectedDetail == nil || (store.aiLoading && !store.isStreamingSummary))
 
                 Divider()
@@ -259,48 +273,62 @@ struct PlumeMailApp: App {
 
                 Divider()
 
-                Button(store.l("reader.zoom.in")) {
+                Button(plumeMenuTitle(store.l("reader.zoom.in"), actionId: .zoomIn, bindings: activeBindings)) {
                     store.zoomInReader()
                 }
-                .keyboardShortcut("=", modifiers: .command)
+                .plumeDynamicShortcut(.zoomIn, bindings: activeBindings)
                 .disabled(!ReaderZoom.canStepUp(store.readerZoom))
 
-                Button(store.l("reader.zoom.out")) {
+                Button(plumeMenuTitle(store.l("reader.zoom.out"), actionId: .zoomOut, bindings: activeBindings)) {
                     store.zoomOutReader()
                 }
-                .keyboardShortcut("-", modifiers: .command)
+                .plumeDynamicShortcut(.zoomOut, bindings: activeBindings)
                 .disabled(!ReaderZoom.canStepDown(store.readerZoom))
 
-                Button(store.l("reader.zoom.reset")) {
+                Button(plumeMenuTitle(store.l("reader.zoom.reset"), actionId: .zoomReset, bindings: activeBindings)) {
                     store.resetReaderZoom()
                 }
-                .keyboardShortcut("0", modifiers: .command)
+                .plumeDynamicShortcut(.zoomReset, bindings: activeBindings)
                 .disabled(abs(store.readerZoom - ReaderZoom.defaultValue) <= 0.001)
 
                 Divider()
 
-                Button(store.l("menu.next_message")) {
+                Button(plumeMenuTitle(store.l("menu.next_message"), actionId: .nextMessage, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     store.selectNextMessage(delta: 1)
                 }
-                .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                .plumeDynamicShortcut(.nextMessage, bindings: activeBindings)
 
-                Button(store.l("menu.previous_message")) {
+                Button(plumeMenuTitle(store.l("menu.previous_message"), actionId: .prevMessage, bindings: activeBindings)) {
                     guard !isEditingTextInput else { return }
                     store.selectNextMessage(delta: -1)
                 }
-                .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                .plumeDynamicShortcut(.prevMessage, bindings: activeBindings)
 
                 Divider()
 
-                Button(store.l("menu.sync_all")) {
+                Button(plumeMenuTitle(store.l("menu.sync_all"), actionId: .syncAll, bindings: activeBindings)) {
                     Task { await store.syncAllAccounts() }
                 }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .plumeDynamicShortcut(.syncAll, bindings: activeBindings)
+
+                Divider()
+
+                Button(
+                    plumeMenuTitle(
+                        AppLockL10n.string("app_lock.menu.lock_now", localeCode: store.effectiveLocaleCode),
+                        actionId: .lockApp,
+                        bindings: activeBindings
+                    )
+                ) {
+                    store.lockAppNow(reason: .manual)
+                }
+                .plumeDynamicShortcut(.lockApp, bindings: activeBindings)
+                .disabled(store.isAppLockDemoActive || store.isAppLocked)
             }
 
             CommandMenu(store.l("menu.go")) {
-                Button(store.l("menu.command_palette")) {
+                Button(plumeMenuTitle(store.l("menu.command_palette"), actionId: .commandPalette, bindings: activeBindings)) {
                     if let mainWindow = NSApp.windows.first(where: {
                         let rawId = $0.identifier?.rawValue ?? ""
                         return rawId == "main" || rawId.hasPrefix("main-")
@@ -311,9 +339,9 @@ struct PlumeMailApp: App {
                         store.showCommandPalette.toggle()
                     }
                 }
-                .keyboardShortcut("k", modifiers: .command)
+                .plumeDynamicShortcut(.commandPalette, bindings: activeBindings)
 
-                Button(store.l("menu.shortcuts")) {
+                Button(plumeMenuTitle(store.l("menu.shortcuts"), actionId: .cheatSheet, bindings: activeBindings)) {
                     if let mainWindow = NSApp.windows.first(where: {
                         let rawId = $0.identifier?.rawValue ?? ""
                         return rawId == "main" || rawId.hasPrefix("main-")
@@ -324,7 +352,7 @@ struct PlumeMailApp: App {
                         store.showShortcutsSheet.toggle()
                     }
                 }
-                .keyboardShortcut("/", modifiers: .command)
+                .plumeDynamicShortcut(.cheatSheet, bindings: activeBindings)
 
                 Divider()
 
@@ -393,6 +421,7 @@ struct PlumeMailApp: App {
                 .environment(\.locale, store.effectiveLocale)
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
+                .modifier(AppLockSecondaryWindowModifier(store: store))
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 720, height: 560)
@@ -402,6 +431,7 @@ struct PlumeMailApp: App {
                 .environment(\.locale, store.effectiveLocale)
                 .preferredColorScheme(store.effectiveAppearance.colorScheme)
                 .plumeThemeScope()
+                .modifier(AppLockSecondaryWindowModifier(store: store))
         }
 
         MenuBarExtra {

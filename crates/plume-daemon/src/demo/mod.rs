@@ -5,11 +5,14 @@ mod fixtures;
 mod messages;
 mod messages_extra;
 mod messages_sent;
+mod rule_audit;
+mod sync_activity;
 
 #[cfg(test)]
 mod tests;
 
 pub use attachments::{demo_attachment_bytes, seed_demo_attachment_cache};
+pub use sync_activity::{build_demo_sync_activity_report, count_visible_demo_activity_entries};
 
 use crate::AccountSyncHealthTelemetry;
 use drafts::build_demo_draft_messages;
@@ -24,8 +27,8 @@ use messages_extra::build_secondary_demo_messages;
 use messages_sent::build_sent_demo_messages;
 use plume_core::{
     AccountColor, AccountConfig, AccountId, AccountInfo, AccountProtocol, AccountSyncHealth,
-    EmailAddress, FolderInfo, FolderPath, MessageFlagsUpdate, MessageId, SendRequest, SpecialUse,
-    SyncHealthReport, SyncHealthState,
+    EmailAddress, FolderInfo, FolderPath, MessageFlagsUpdate, MessageId, OutboxStatus, SendRequest,
+    SpecialUse, SyncHealthReport, SyncHealthState,
 };
 use plume_store::Store;
 use std::collections::HashMap;
@@ -43,6 +46,8 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         seed_demo_offline_queue_if_empty(store, now).await?;
         seed_demo_security_policies_and_stats_if_empty(store, now).await?;
         seed_demo_retention_policies_if_empty(store, now).await?;
+        seed_demo_recurring_if_empty(store, now).await?;
+        rule_audit::seed_demo_rule_audit_logs_if_empty(store, now).await?;
         return Ok(());
     }
 
@@ -52,7 +57,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             display_name: "Personal Gmail".to_owned(),
             email: EmailAddress::new(Some("Jiabin".to_owned()), "jiabin@gmail.com"),
             color: AccountColor::Blue,
-            protocol: AccountProtocol::ImapSmtp,
+            protocol: AccountProtocol::GmailApi,
             enabled: true,
             proxy: Some("socks5h://127.0.0.1:7890".to_owned()),
             sync_on_start: true,
@@ -68,7 +73,7 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
             display_name: "Work AliMail".to_owned(),
             email: EmailAddress::new(Some("Jiabin Feng".to_owned()), "jiabin@studio.example.com"),
             color: AccountColor::Indigo,
-            protocol: AccountProtocol::ImapSmtp,
+            protocol: AccountProtocol::MicrosoftGraph,
             enabled: true,
             proxy: None,
             sync_on_start: true,
@@ -195,8 +200,95 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
         send_at_ts: Some(now + 28_800),
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
     let _ = store.enqueue_outbox(scheduled, now, 5).await;
+
+    // Seed two failed outbox sends so --demo --view scheduled showcases diagnostics & recovery
+    let failed_auth = SendRequest {
+        account_id: AccountId::new("gmail"),
+        idempotency_key: "demo-failed-auth-001".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("David Chen".to_owned()),
+            "david@partner.dev",
+        )],
+        cc: vec![EmailAddress::new(
+            Some("Lin Zhiyao".to_owned()),
+            "zhiyao.lin@studio.example.com",
+        )],
+        bcc: vec![],
+        subject: "Re: Q2 Integration Milestone & API Keys".to_owned(),
+        text_body: "Hi David,\n\nThanks for sending over the staging checklist. We have completed the webhook signature verification and are ready for the dry run on Thursday.\n\nBest,\nJiabin".to_owned(),
+        html_body: None,
+        in_reply_to: Some("<q2-milestone-001@partner.dev>".to_owned()),
+        references: vec!["<q2-milestone-001@partner.dev>".to_owned()],
+        attachments: vec![],
+        undo_window_secs: Some(0),
+        send_at_ts: None,
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: None,
+    };
+    if let Ok(item) = store.enqueue_outbox(failed_auth, now - 540, 0).await {
+        let _ = store.claim_next_queued_outbox(now - 535).await;
+        let _ = store
+            .update_outbox_status(
+                item.id,
+                OutboxStatus::Failed,
+                Some("535 5.7.8 Authentication credentials invalid — token expired".to_owned()),
+                now - 530,
+            )
+            .await;
+    }
+
+    let failed_timeout = SendRequest {
+        account_id: AccountId::new("work"),
+        idempotency_key: "demo-failed-timeout-002".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("Design Review".to_owned()),
+            "design@studio.example.com",
+        )],
+        cc: vec![],
+        bcc: vec![],
+        subject: "Updated Design System Tokens v2.4".to_owned(),
+        text_body: "Team,\n\nAttached are the revised spacing and contrast tokens after today's dark-mode critique. Let me know if any card states look off before Friday's freeze.\n\nJiabin".to_owned(),
+        html_body: None,
+        in_reply_to: None,
+        references: vec![],
+        attachments: vec![],
+        undo_window_secs: Some(0),
+        send_at_ts: None,
+        follow_up_after_secs: None,
+        draft_uid: None,
+        auto_submitted: None,
+    };
+    if let Ok(item) = store.enqueue_outbox(failed_timeout, now - 180, 0).await {
+        let _ = store.claim_next_queued_outbox(now - 175).await;
+        let _ = store
+            .update_outbox_status(
+                item.id,
+                OutboxStatus::Failed,
+                Some("421 Connection timed out waiting for smtp.example.com:465".to_owned()),
+                now - 170,
+            )
+            .await;
+    }
+
+    // Seed demo Out-of-Office cooldown log entries for realistic Studio UI preview
+    let _ = store
+        .record_ooo_reply(
+            AccountId::new("gmail"),
+            "david@partner.dev".to_owned(),
+            now - 3_600 * 5,
+        )
+        .await;
+    let _ = store
+        .record_ooo_reply(
+            AccountId::new("work"),
+            "zhiyao.lin@studio.example.com".to_owned(),
+            now - 86_400 * 2,
+        )
+        .await;
 
     // Seed a Temp Mail alias with an incoming verification email
     let alias = store
@@ -229,6 +321,135 @@ pub async fn seed_demo_data(store: &Store) -> Result<(), plume_store::StoreError
     seed_demo_offline_queue_if_empty(store, now).await?;
     seed_demo_security_policies_and_stats_if_empty(store, now).await?;
     seed_demo_retention_policies_if_empty(store, now).await?;
+    seed_demo_recurring_if_empty(store, now).await?;
+    rule_audit::seed_demo_rule_audit_logs_if_empty(store, now).await?;
+
+    Ok(())
+}
+
+async fn seed_demo_recurring_if_empty(
+    store: &Store,
+    now: i64,
+) -> Result<(), plume_store::StoreError> {
+    if !store.list_recurring_schedules(None).await?.is_empty() {
+        return Ok(());
+    }
+
+    let mut standup = plume_core::RecurringSchedule {
+        id: "demo-rec-standup".to_owned(),
+        account_id: AccountId::new("work"),
+        title: "每周工程站会同步".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("Engineering".to_owned()),
+            "team@studio.example.com",
+        )],
+        cc: vec![EmailAddress::new(
+            Some("Lin Zhiyao".to_owned()),
+            "zhiyao.lin@studio.example.com",
+        )],
+        bcc: vec![],
+        subject: "[Weekly] Engineering Standup Agenda".to_owned(),
+        text_body: "大家好，请在本周一站会前同步以下三点：\n1. 上周已完成里程碑\n2. 本周核心优先级\n3. 当前阻塞或需要协作的事项".to_owned(),
+        cadence: plume_core::RecurrenceCadence::Weekly,
+        hour: 9,
+        minute: 30,
+        tz_offset_minutes: 480,
+        weekday: Some(1),
+        day_of_month: None,
+        enabled: true,
+        next_run_ts: None,
+        end_at_ts: None,
+        max_runs: None,
+        run_count: 1,
+        last_run_ts: Some(now - 86_400 * 7),
+        last_outbox_id: Some("demo-outbox-rec-1".to_owned()),
+        created_at_ts: now - 86_400 * 14,
+        updated_at_ts: now - 86_400 * 7,
+    };
+    standup.next_run_ts = plume_core::compute_next_run_ts(&standup, now);
+
+    let mut billing = plume_core::RecurringSchedule {
+        id: "demo-rec-billing".to_owned(),
+        account_id: AccountId::new("work"),
+        title: "每月账单催收提醒".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("Partner Finance".to_owned()),
+            "billing@partner.dev",
+        )],
+        cc: vec![],
+        bcc: vec![],
+        subject: "Monthly Invoice Settlement Reminder".to_owned(),
+        text_body: "您好，本月服务结算账单即将到期，烦请协助核对并在月底前完成打款。如需电子发票重发请随时回复。".to_owned(),
+        cadence: plume_core::RecurrenceCadence::Monthly,
+        hour: 10,
+        minute: 0,
+        tz_offset_minutes: 480,
+        weekday: None,
+        day_of_month: Some(25),
+        enabled: true,
+        next_run_ts: None,
+        end_at_ts: None,
+        max_runs: Some(12),
+        run_count: 1,
+        last_run_ts: Some(now - 86_400 * 3),
+        last_outbox_id: Some("demo-outbox-rec-2".to_owned()),
+        created_at_ts: now - 86_400 * 35,
+        updated_at_ts: now - 86_400 * 3,
+    };
+    billing.next_run_ts = plume_core::compute_next_run_ts(&billing, now);
+
+    let qbr = plume_core::RecurringSchedule {
+        id: "demo-rec-qbr".to_owned(),
+        account_id: AccountId::new("gmail"),
+        title: "季度复盘材料征集".to_owned(),
+        to: vec![EmailAddress::new(
+            Some("Product Leads".to_owned()),
+            "leads@studio.example.com",
+        )],
+        cc: vec![],
+        bcc: vec![],
+        subject: "Quarterly Review Materials Request".to_owned(),
+        text_body: "各位负责人，请于月末前上传本季度复盘文档、关键指标回顾与下季度 OKR 草案。"
+            .to_owned(),
+        cadence: plume_core::RecurrenceCadence::LastDayOfMonth,
+        hour: 16,
+        minute: 0,
+        tz_offset_minutes: 480,
+        weekday: None,
+        day_of_month: None,
+        enabled: false,
+        next_run_ts: None,
+        end_at_ts: None,
+        max_runs: None,
+        run_count: 0,
+        last_run_ts: None,
+        last_outbox_id: None,
+        created_at_ts: now - 86_400 * 20,
+        updated_at_ts: now - 86_400 * 2,
+    };
+
+    store.seed_recurring_schedule_exact(standup).await?;
+    store.seed_recurring_schedule_exact(billing).await?;
+    store.seed_recurring_schedule_exact(qbr).await?;
+
+    let _ = store
+        .record_recurring_run(
+            "demo-rec-standup".to_owned(),
+            now - 86_400 * 7,
+            Some("demo-outbox-rec-1".to_owned()),
+            plume_core::RecurringRunStatus::Enqueued,
+            now - 86_400 * 7,
+        )
+        .await;
+    let _ = store
+        .record_recurring_run(
+            "demo-rec-billing".to_owned(),
+            now - 86_400 * 3,
+            Some("demo-outbox-rec-2".to_owned()),
+            plume_core::RecurringRunStatus::Manual,
+            now - 86_400 * 3,
+        )
+        .await;
 
     Ok(())
 }

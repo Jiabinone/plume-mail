@@ -341,9 +341,101 @@ pub(crate) async fn process_maintenance_tick(state: &Arc<DaemonState>) {
         rpc::emit_counts(state).await;
     }
 
+    process_recurring_tick(state).await;
+
     process_offline_queue_tick(state).await;
 
     gc_orphan_uploads(state).await;
+}
+
+pub(crate) async fn process_recurring_tick(state: &Arc<DaemonState>) -> usize {
+    if state.config.demo_mode {
+        return 0;
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let due = match state.store.claim_due_recurring_schedules(now, 25).await {
+        Ok(items) => items,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to claim due recurring schedules");
+            return 0;
+        }
+    };
+    if due.is_empty() {
+        return 0;
+    }
+
+    let mut enqueued = 0usize;
+    for (sched, scheduled_for_ts) in due {
+        let idempotency_key =
+            plume_core::build_occurrence_idempotency_key(&sched.id, scheduled_for_ts);
+        let req = plume_core::SendRequest {
+            account_id: sched.account_id.clone(),
+            idempotency_key,
+            to: sched.to.clone(),
+            cc: sched.cc.clone(),
+            bcc: sched.bcc.clone(),
+            subject: sched.subject.clone(),
+            text_body: sched.text_body.clone(),
+            html_body: None,
+            in_reply_to: None,
+            references: Vec::new(),
+            attachments: Vec::new(),
+            undo_window_secs: Some(0),
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+            auto_submitted: None,
+        };
+        match state.store.enqueue_outbox(req, now, 0).await {
+            Ok(item) => {
+                if let Err(err) = state
+                    .store
+                    .record_recurring_run(
+                        sched.id.clone(),
+                        scheduled_for_ts,
+                        Some(item.id.0.clone()),
+                        plume_core::RecurringRunStatus::Enqueued,
+                        now,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        schedule_id = %sched.id,
+                        outbox_id = %item.id.0,
+                        error = %err,
+                        "failed to record enqueued recurring run"
+                    );
+                }
+                let _ = state.events_tx.send(DaemonEvent::OutboxUpdated { item });
+                enqueued += 1;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    schedule_id = %sched.id,
+                    error = %err,
+                    "failed to enqueue recurring schedule occurrence"
+                );
+                if let Err(run_err) = state
+                    .store
+                    .record_recurring_run(
+                        sched.id.clone(),
+                        scheduled_for_ts,
+                        None,
+                        plume_core::RecurringRunStatus::Skipped,
+                        now,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        schedule_id = %sched.id,
+                        error = %run_err,
+                        "failed to record skipped recurring run"
+                    );
+                }
+            }
+        }
+    }
+    enqueued
 }
 
 const OFFLINE_MUTATION_RETRY_LEASE_SECS: i64 = 300;

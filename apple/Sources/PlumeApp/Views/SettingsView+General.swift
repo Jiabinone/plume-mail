@@ -351,6 +351,12 @@ struct GeneralSettingsTab: View {
                     isDemoMode: store.isDemoMode || store.launchDemoMode
                 )
 
+                // Custom Keyboard Shortcuts Studio & Presets
+                KeyboardShortcutsSettingsCardView(store: store)
+
+                // Reply Templates & Snippets Studio
+                ReplyTemplatesStudioSettingsCardView(store: store)
+
                 // OTP & Notifications
                 SettingsSectionCard(
                     title: store.l("settings.otp.section"),
@@ -503,6 +509,12 @@ struct GeneralSettingsTab: View {
                     testFeedbackTask?.cancel()
                     testFeedbackTask = nil
                 }
+
+                // Notification Rules Matrix & Lock-Screen Privacy
+                NotificationRulesSettingsCard(store: store)
+
+                // Outbound Webhooks & Multi-Channel Push Studio
+                WebhookNotifierSettingsCardView(store: store)
 
                 // Focus & Quiet Hours
                 focusAndQuietHoursSectionCard

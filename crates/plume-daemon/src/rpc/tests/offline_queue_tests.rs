@@ -172,7 +172,7 @@ async fn real_mode_failed_remote_flag_update_enqueues_offline_mutation() {
         .store
         .list_messages(ListMessagesQuery {
             smart_folder: None,
-            account_id: Some(AccountId::new("gmail")),
+            account_id: Some(AccountId::new("icloud")),
             folder: Some(FolderPath::new("INBOX")),
             unread_only: false,
             sender: None,

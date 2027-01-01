@@ -59,7 +59,9 @@ struct SidebarFooterLayoutTests {
         #expect(!source.contains(".safeAreaInset(edge: .bottom, spacing: 0)"))
         #expect(source.contains("VStack(spacing: 0)"))
         #expect(source.contains(".clipped()"))
-        #expect(source.contains(".padding(.bottom, PlumeMetrics.space3)"))
+        #expect(source.contains(".padding(.bottom, PlumeMetrics.space4)"))
+        #expect(source.contains(".mask("))
+        #expect(source.contains("LinearGradient("))
     }
 
     // MARK: - SyncProgressViews Footer Integration & Anti-Truncation

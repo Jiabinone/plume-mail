@@ -538,7 +538,7 @@ extension AppStore {
             async let templates = client.listReplyTemplates()
             async let labelList = client.listLabels()
             async let aliases = client.listTempAliases()
-            async let outbox = client.listOutbox(pendingOnly: selection == .smart(.scheduled))
+            async let outbox = client.listOutbox(pendingOnly: false)
             let offlineQueueGen = offlineQueueGeneration
             async let offlineQ = client.offlineQueueList()
             async let recentUnread = client.listMessages(smartFolder: .unifiedInbox, unreadOnly: true, limit: 5)
@@ -573,7 +573,12 @@ extension AppStore {
                 labels = loadedLabels
             }
             tempAliases = try await aliases
-            outboxItems = try await outbox
+            let loadedOutbox = try await outbox
+            if case .smart(.scheduled) = selection {
+                outboxItems = OutboxQueuePartition.partition(loadedOutbox).allVisible
+            } else {
+                outboxItems = loadedOutbox
+            }
             recentUnreadMessages = (try? await recentUnread) ?? recentUnreadMessages
 
             if composeState.accountId.isEmpty, let first = accounts.first {

@@ -411,6 +411,19 @@ impl MailSender for GraphBackend {
                     serde_json::Value::Array(bcc_recips),
                 );
             }
+            if let Some(auto_val) = req
+                .auto_submitted
+                .as_deref()
+                .and_then(plume_core::sanitize_header_value)
+            {
+                obj.insert(
+                    "internetMessageHeaders".to_owned(),
+                    serde_json::json!([
+                        { "name": "Auto-Submitted", "value": auto_val },
+                        { "name": "X-Auto-Response-Suppress", "value": "All" }
+                    ]),
+                );
+            }
             if !req.attachments.is_empty() {
                 let mut atts = Vec::with_capacity(req.attachments.len());
                 for att in &req.attachments {
@@ -442,15 +455,43 @@ impl MailSender for GraphBackend {
             .send()
             .await
             .map_err(|e| CoreError::Network(format!("graph sendMail: {e}")))?;
-        if !resp.status().is_success() {
+        let status = resp.status();
+        if status == reqwest::StatusCode::BAD_REQUEST
+            && let Some(obj) = message.as_object_mut()
+            && obj.get("internetMessageHeaders").is_some()
+        {
+            // Some Exchange Online tenants reject non-`X-` `Auto-Submitted`; retry with `X-Auto-Response-Suppress: All` only.
+            obj.insert(
+                "internetMessageHeaders".to_owned(),
+                serde_json::json!([{ "name": "X-Auto-Response-Suppress", "value": "All" }]),
+            );
+            let retry = self
+                .http
+                .post(&url)
+                .bearer_auth(self.access_token.expose())
+                .json(&serde_json::json!({ "message": message, "saveToSentItems": true }))
+                .send()
+                .await
+                .map_err(|e| CoreError::Network(format!("graph sendMail retry: {e}")))?;
+            if !retry.status().is_success() {
+                return Err(CoreError::Protocol(format!(
+                    "graph sendMail status {}",
+                    retry.status()
+                )));
+            }
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
             return Err(CoreError::Protocol(format!(
-                "graph sendMail status {}",
-                resp.status()
+                "graph sendMail status {status}"
             )));
         }
         Ok(Vec::new())
     }
 }
+
+#[cfg(test)]
+mod ooo_fallback_tests;
 
 #[cfg(test)]
 mod tests {
@@ -552,6 +593,7 @@ mod tests {
             send_at_ts: None,
             follow_up_after_secs: None,
             draft_uid: None,
+            auto_submitted: Some("auto-replied".to_owned()),
         };
 
         backend.send_message(&req).await.unwrap();
@@ -559,6 +601,13 @@ mod tests {
 
         let payload: serde_json::Value = serde_json::from_str(&captured.lock().await).unwrap();
         let msg = &payload["message"];
+        assert_eq!(
+            msg["internetMessageHeaders"],
+            serde_json::json!([
+                { "name": "Auto-Submitted", "value": "auto-replied" },
+                { "name": "X-Auto-Response-Suppress", "value": "All" }
+            ])
+        );
         assert_eq!(
             msg["toRecipients"][0]["emailAddress"]["address"],
             "bob@example.com"
@@ -665,5 +714,75 @@ mod tests {
         assert_eq!(auth.dkim, plume_core::AuthCheckStatus::Fail);
         assert_eq!(auth.dmarc, plume_core::AuthCheckStatus::Fail);
         assert_eq!(msg.reply_to.as_deref(), Some("billing@reply.example"));
+    }
+
+    #[tokio::test]
+    async fn send_message_omits_rfc3834_headers_when_crlf_injected() {
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_srv = captured.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let body = String::from_utf8_lossy(&req_buf[pos + 4..]).into_owned();
+                    if !body.is_empty() {
+                        *captured_srv.lock().await = body;
+                        break;
+                    }
+                }
+            }
+            let resp = "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+        let acct = AccountConfig {
+            id: AccountId::new("outlook"),
+            display_name: "Outlook".to_owned(),
+            email: EmailAddress::new(None, "me@outlook.com"),
+            color: AccountColor::Blue,
+            protocol: AccountProtocol::MicrosoftGraph,
+            enabled: true,
+            proxy: None,
+            sync_on_start: true,
+            imap: None,
+            smtp: None,
+            jmap_session_url: None,
+            oauth: None,
+            secret: None,
+            signature: None,
+        };
+        let backend =
+            GraphBackend::with_base_url(acct, SecretValue::new("tok"), format!("http://{addr}"))
+                .unwrap();
+        let req = SendRequest {
+            account_id: AccountId::new("outlook"),
+            idempotency_key: "k-graph-crlf".to_owned(),
+            to: vec![EmailAddress::new(None, "bob@example.com")],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Graph Test".to_owned(),
+            text_body: "Hello".to_owned(),
+            html_body: None,
+            in_reply_to: None,
+            references: vec![],
+            attachments: vec![],
+            undo_window_secs: None,
+            send_at_ts: None,
+            follow_up_after_secs: None,
+            draft_uid: None,
+            auto_submitted: Some("auto-replied\r\nBcc: evil@attacker.com".to_owned()),
+        };
+        backend.send_message(&req).await.unwrap();
+        server.await.unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&captured.lock().await).unwrap();
+        assert!(payload["message"].get("internetMessageHeaders").is_none());
     }
 }

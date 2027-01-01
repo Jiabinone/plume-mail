@@ -120,6 +120,13 @@ extension ComposeWindowView {
         let sentRecipients = [store.composeState.to, store.composeState.cc, store.composeState.bcc]
         skipSnapshotForSessionId = sentSessionId
 
+        if autoCleanLinksOnSend {
+            let sanitized = OutboundLinkSanitizerEngine.sanitizeAll(in: store.composeState.body)
+            if sanitized.replacedCount > 0 {
+                store.composeState.body = sanitized.body
+            }
+        }
+
         let trimmedBody = store.composeState.body.trimmingCharacters(in: .whitespacesAndNewlines)
         let htmlBody: String? = (formatMode == .markdown && !trimmedBody.isEmpty)
             ? MarkdownEmailRenderer.renderEmailHTML(markdown: store.composeState.body)

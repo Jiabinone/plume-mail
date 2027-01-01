@@ -1,4 +1,8 @@
 mod format;
+mod rule_audit;
+
+#[cfg(test)]
+mod rule_audit_tests;
 
 pub use format::{
     format_insights_human, format_label_created_human, format_label_deleted_human,
@@ -66,6 +70,40 @@ pub enum RulesAction {
         #[arg(long)]
         account: Option<String>,
     },
+    /// List rule execution audit log entries
+    AuditLog {
+        /// Optional rule ID filter
+        #[arg(long)]
+        rule_id: Option<String>,
+        /// Optional account ID filter
+        #[arg(long)]
+        account: Option<String>,
+        /// Maximum log entries to return (clamped to 1..=200, default 50)
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Show aggregated rule hit statistics from the audit log
+    Stats,
+    /// Clear rule execution audit log entries (requires --yes)
+    ClearLog {
+        /// Optional rule ID filter (clears all rules when omitted)
+        #[arg(long)]
+        rule_id: Option<String>,
+        /// Optional age threshold in days (clears entries older than D days)
+        #[arg(long)]
+        older_than_days: Option<u32>,
+        /// Confirm audit log deletion
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Dry-run preview an existing rule against inbox messages without modifying state
+    Preview {
+        /// Target mail rule ID
+        rule_id: String,
+        /// Maximum sample messages to return (clamped to 1..=50, default 20)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -87,9 +125,9 @@ pub struct RulesBatchRunSummary {
     pub runs: Vec<RuleRunEntry>,
 }
 
-struct Io<'a, W, E> {
-    out: &'a mut W,
-    err: &'a mut E,
+pub(super) struct Io<'a, W, E> {
+    pub(super) out: &'a mut W,
+    pub(super) err: &'a mut E,
 }
 
 pub(crate) async fn run_thread(args: &CliArgs, message_id: &str) -> i32 {
@@ -305,6 +343,12 @@ pub(crate) async fn run_rules_with_io<W: Write, E: Write>(
             }
             run_rules_batch(args, acct_filter, &mut io).await
         }
+        other => {
+            if let Some(code) = rule_audit::run_rule_audit_action(args, other, &mut io).await {
+                return code;
+            }
+            unreachable!("unhandled RulesAction variant")
+        }
     }
 }
 
@@ -468,7 +512,7 @@ pub(crate) fn resolve_set_label_ids(
     Ok(out)
 }
 
-fn require_non_empty<'a, W: Write, E: Write>(
+pub(super) fn require_non_empty<'a, W: Write, E: Write>(
     args: &CliArgs,
     raw: &'a str,
     err_msg: &str,
@@ -486,7 +530,7 @@ fn require_non_empty<'a, W: Write, E: Write>(
     Ok(trimmed)
 }
 
-fn serialize_or_err<T: Serialize, W: Write, E: Write>(
+pub(super) fn serialize_or_err<T: Serialize, W: Write, E: Write>(
     args: &CliArgs,
     method: &str,
     params: T,
@@ -502,7 +546,7 @@ fn serialize_or_err<T: Serialize, W: Write, E: Write>(
     })
 }
 
-async fn rpc_and_render<T, P, W, E, F>(
+pub(super) async fn rpc_and_render<T, P, W, E, F>(
     args: &CliArgs,
     method: &str,
     params: P,
@@ -542,7 +586,7 @@ where
     write_human_line(io, &format_fn(&parsed))
 }
 
-fn write_cli_error<W: Write, E: Write>(
+pub(super) fn write_cli_error<W: Write, E: Write>(
     io: &mut Io<'_, W, E>,
     json_mode: bool,
     code: i32,
@@ -556,14 +600,14 @@ fn write_cli_error<W: Write, E: Write>(
     code
 }
 
-fn write_json_value<W: Write, E: Write>(io: &mut Io<'_, W, E>, val: &Value) -> i32 {
+pub(super) fn write_json_value<W: Write, E: Write>(io: &mut Io<'_, W, E>, val: &Value) -> i32 {
     match crate::format_pretty_json(val) {
         Ok(s) => write_human_line(io, &s),
         Err(e) => write_cli_error(io, true, ExitCode::RemoteError as i32, &e),
     }
 }
 
-fn write_human_line<W: Write, E: Write>(io: &mut Io<'_, W, E>, text: &str) -> i32 {
+pub(super) fn write_human_line<W: Write, E: Write>(io: &mut Io<'_, W, E>, text: &str) -> i32 {
     if let Err(e) = writeln!(io.out, "{text}") {
         let _ = writeln!(io.err, "error: write output: {e}");
         return ExitCode::RemoteError as i32;

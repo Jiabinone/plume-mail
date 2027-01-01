@@ -16,9 +16,12 @@ mod contacts_format;
 pub mod doctor;
 pub(crate) mod event_stream;
 mod export_backup;
+pub mod hygiene_cmd;
+mod hygiene_format;
 pub mod mcp;
 pub mod otp_cmd;
 mod rpc_client;
+pub mod scheduling_cmd;
 pub mod watch;
 pub mod workflow_cmds;
 
@@ -33,7 +36,11 @@ mod batch_and_drafts_tests;
 #[cfg(test)]
 mod contacts_cmd_tests;
 #[cfg(test)]
+mod hygiene_cmd_tests;
+#[cfg(test)]
 mod otp_cmd_tests;
+#[cfg(test)]
+mod scheduling_cmd_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -53,7 +60,12 @@ pub use contacts_cmd::{
     ContactCategoryArg, ContactDisplayModeArg, ContactEngineArg, ContactsAction,
     ContactsCommandArgs,
 };
+pub use hygiene_cmd::{
+    DuplicatesAction, DuplicatesCommandArgs, OutboxAction, OutboxCommandArgs, StorageAction,
+    StorageCommandArgs,
+};
 pub use otp_cmd::OtpCommandArgs;
+pub use scheduling_cmd::{OooAction, OooCommandArgs, RecurringAction, RecurringCommandArgs};
 pub use workflow_cmds::{LabelsAction, RulesAction};
 
 use commands::build_rpc_request;
@@ -228,6 +240,21 @@ pub async fn run_cli(args: CliArgs) -> i32 {
         }
         CliCommand::Otp(opts) => {
             return otp_cmd::run_otp(&args, opts).await;
+        }
+        CliCommand::Recurring(opts) => {
+            return scheduling_cmd::run_recurring(&args, opts).await;
+        }
+        CliCommand::Ooo(opts) => {
+            return scheduling_cmd::run_ooo(&args, opts).await;
+        }
+        CliCommand::Storage(opts) => {
+            return hygiene_cmd::run_storage(&args, opts).await;
+        }
+        CliCommand::Outbox(opts) => {
+            return hygiene_cmd::run_outbox(&args, opts).await;
+        }
+        CliCommand::Muted => {
+            return hygiene_cmd::run_muted(&args).await;
         }
         _ => {}
     }

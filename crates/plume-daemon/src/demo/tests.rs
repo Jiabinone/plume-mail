@@ -91,4 +91,43 @@ async fn demo_seed_referential_integrity_and_structured_entity_coverage() {
         .await
         .expect("travel demo message icloud:INBOX:303 must exist");
     assert!(travel.text_body.contains("NH860") && travel.text_body.contains("PL9K4M"));
+
+    // 4. Demo account protocols match sync_activity badges (and AccountProtocol is Hash)
+    let accts = store.list_account_configs().await.unwrap();
+    let proto_map: std::collections::HashMap<_, _> =
+        accts.iter().map(|a| (a.id.as_str(), a.protocol)).collect();
+    assert_eq!(proto_map.get("gmail"), Some(&AccountProtocol::GmailApi));
+    assert_eq!(
+        proto_map.get("work"),
+        Some(&AccountProtocol::MicrosoftGraph)
+    );
+    assert_eq!(proto_map.get("icloud"), Some(&AccountProtocol::ImapSmtp));
+    let distinct_protocols: std::collections::HashSet<_> =
+        accts.iter().map(|a| a.protocol).collect();
+    assert_eq!(distinct_protocols.len(), 3);
+
+    // 5. Demo drafts contain no developer jargon
+    let drafts = store
+        .list_messages(plume_store::ListMessagesQuery {
+            smart_folder: Some(plume_core::SmartFolder::Drafts),
+            account_id: None,
+            folder: None,
+            unread_only: false,
+            sender: None,
+            category_filter: None,
+            label_id: None,
+            limit: 50,
+            offset: 0,
+        })
+        .await
+        .unwrap();
+    for draft in drafts {
+        let detail = store
+            .get_message_detail(draft.id, false, false)
+            .await
+            .unwrap();
+        assert!(!detail.text_body.contains("TODO:"));
+        assert!(!detail.text_body.contains("Rust Actor"));
+        assert!(!detail.text_body.contains("Rust WAL"));
+    }
 }

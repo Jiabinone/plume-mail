@@ -94,6 +94,10 @@ extension MessageDetailView {
                 .popover(isPresented: $showDraftReplyPopover, arrowEdge: .bottom) {
                     draftReplyIntentPopover(detail)
                 }
+
+                AiCustomPromptsCapsuleMenu(store: store, detail: detail) {
+                    openWindow(id: "compose")
+                }
             }
 
             Rectangle()
@@ -531,6 +535,123 @@ extension MessageDetailView {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct AiCustomPromptsCapsuleMenu: View {
+    @Bindable var store: AppStore
+    let detail: MessageDetail
+    let onOpenCompose: () -> Void
+
+    @Environment(\.plumePalette) private var palette
+    @State private var promptStore = AiCustomPromptStore.shared
+    @State private var showStudioSheet: Bool = false
+
+    private var locale: String { store.effectiveLocaleCode }
+
+    var body: some View {
+        let pinned = promptStore.pinnedTemplates(localeCode: locale)
+        let unpinned = AiCustomPromptEngine.filter(
+            templates: promptStore.templates.filter { !$0.isPinned },
+            localeCode: locale
+        )
+
+        Menu {
+            if !pinned.isEmpty {
+                Section(AiCustomPromptsL10n.string("reader.menu.pinned_section", localeCode: locale)) {
+                    ForEach(pinned) { template in
+                        menuButton(for: template)
+                    }
+                }
+            }
+
+            ForEach(AiPromptCategory.allCases) { category in
+                let items = unpinned.filter { $0.category == category }
+                if !items.isEmpty {
+                    Section(category.localizedTitle(localeCode: locale)) {
+                        ForEach(items) { template in
+                            menuButton(for: template)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                showStudioSheet = true
+            } label: {
+                Label(
+                    AiCustomPromptsL10n.string("reader.menu.manage", localeCode: locale),
+                    systemImage: "slider.horizontal.3"
+                )
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+                Text(AiCustomPromptsL10n.string("reader.menu.title", localeCode: locale))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(palette.inkTertiary)
+            }
+            .foregroundStyle(palette.inkPrimary)
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .fill(palette.surfaceSubtle.opacity(palette.isDark ? 0.68 : 0.92))
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(AiCustomPromptsL10n.string("reader.menu.help", localeCode: locale))
+        .onAppear {
+            promptStore.configureDemoModeIfNeeded(isDemo: store.isDemoMode || store.launchDemoMode)
+        }
+        .sheet(isPresented: $showStudioSheet) {
+            AiCustomPromptsStudioSheetView(store: store)
+        }
+    }
+
+    private func menuButton(for template: AiCustomPromptTemplate) -> some View {
+        Button {
+            executePrompt(template)
+        } label: {
+            Label(template.resolvedName(localeCode: locale), systemImage: template.mode.systemImage)
+        }
+        .disabled(template.mode == .draftReply && store.aiLoading && !store.isStreamingSummary)
+    }
+
+    private func executePrompt(_ template: AiCustomPromptTemplate) {
+        promptStore.recordUsage(id: template.id)
+        let context = AiPromptRenderContext(
+            detail: detail,
+            outputLanguage: store.settings.ai.outputLanguage,
+            localeCode: locale
+        )
+        let rendered = AiCustomPromptEngine.renderInstruction(
+            template: template,
+            context: context,
+            localeCode: locale
+        )
+        switch template.mode {
+        case .draftReply:
+            store.showAiPanel = true
+            onOpenCompose()
+            Task {
+                await store.startAiDraftReplyStream(detail: detail, instruction: rendered)
+            }
+        case .copyPrompt:
+            store.copyWithToast(
+                value: rendered,
+                label: AiCustomPromptsL10n.string("toast.copied_prompt", localeCode: locale)
+            )
         }
     }
 }

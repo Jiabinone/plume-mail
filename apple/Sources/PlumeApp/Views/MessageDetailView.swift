@@ -46,10 +46,13 @@ struct MessageDetailView: View {
     @State var showReaderOutlinePopover: Bool = false
     @State var outlineScrollTarget: (anchorId: String, nonce: Int)? = nil
     @State var showLinkInspectorPopover: Bool = false
+    @State var showTableExtractorSheet: Bool = false
+    @State var showCodeInspectorSheet: Bool = false
     @State var readAloudService = EmailReadAloudService()
     @State var actionTasksStore: EmailActionTaskStore? = nil
     @State var cachedActionTasks: CachedActionTasksState? = nil
     @State var actionTasksCollapsed: Bool = false
+    @State var relatedThreadsCollapsed: Bool = true
     @State var isExportingActionTasks: Bool = false
     @State var actionTaskExportFeedback: RemindersExportResult? = nil
 
@@ -98,7 +101,10 @@ struct MessageDetailView: View {
             showReaderOutlinePopover = false
             outlineScrollTarget = nil
             showLinkInspectorPopover = false
+            showTableExtractorSheet = false
+            showCodeInspectorSheet = false
             readAloudService.stop()
+            relatedThreadsCollapsed = true
             refreshStructuredEntities(for: store.selectedDetail)
             refreshActionTasks(for: store.selectedDetail)
             consumeLaunchOpenDossierIfNeeded()
@@ -284,7 +290,7 @@ struct MessageDetailView: View {
                 ? translation.bilingualHtml
                 : translation.translatedHtml
         }()
-        let baseHtmlBody = effectiveHtmlBody(for: detail)
+        let baseHtmlBody = effectiveHtmlBody(for: detail) ?? demoTableHtmlBody(for: detail)
         let showingHtmlBody: Bool = {
             if let renderedHtml = activeTranslatedHtml, !renderedHtml.isEmpty {
                 return true
@@ -341,17 +347,39 @@ struct MessageDetailView: View {
                 effectiveHtml: effectiveHtmlForPaper
             )
 
+            emailTablesStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+
+            codeInspectorStrip(detail, effectiveHtml: effectiveHtmlForPaper)
+
             if readAloudService.isActive(for: detail.summary.id) {
                 readAloudPlayerBar(detail)
             }
 
-            // 3. Cohesive Atelier Cards Stack (Security, OTP, Triage, Snooze, Follow-up, Calendar, Smart Entities, Privacy, Translation, AI, Attachments)
+            // 3. Cohesive Atelier Cards Stack (Bounce, Security, OTP, Triage, Snooze, Follow-up, Calendar, Smart Entities, Privacy, Translation, AI, Attachments)
+            let bounceDiagnostic: BounceDiagnosticItem? = isDraftDetail(detail)
+                ? nil
+                : BounceRecoveryEngine.parseBounce(
+                    detail: detail,
+                    ownAddresses: Set(store.accounts.map { BounceRecoveryStore.normalizeRecipient($0.email.address) }),
+                    hygieneState: BounceRecoveryStore.shared(isDemoMode: store.isDemoMode || store.launchDemoMode).snapshot()
+                )
             let showSecurityBanner = detail.security.riskLevel != .none
             let showTriageBanner = !isDraftDetail(detail)
                 && (detail.summary.category == .promotions || detail.summary.category == .newsletters)
             let showAiCard = shouldShowAiResultCard
             let showActionTasks = shouldShowActionTasksCard(for: detail)
-            let hasCards = showSecurityBanner
+            let relatedThreads: [RelatedThreadCandidate] = isDraftDetail(detail)
+                ? []
+                : RelatedThreadsEngine.findRelated(
+                    to: detail,
+                    in: RelatedThreadsEngine.mergeCandidates(
+                        primary: store.messages,
+                        secondary: store.recentUnreadMessages
+                    )
+                )
+            let showRelatedThreads = !relatedThreads.isEmpty
+            let hasCards = bounceDiagnostic != nil
+                || showSecurityBanner
                 || detail.summary.otpCode != nil
                 || showTriageBanner
                 || detail.summary.snoozeUntilTs != nil
@@ -359,6 +387,7 @@ struct MessageDetailView: View {
                 || !detail.calendarInvites.isEmpty
                 || showStructuredCards
                 || showActionTasks
+                || showRelatedThreads
                 || (detail.blockedRemoteCount > 0 && !detail.remoteAllowed)
                 || (store.showTranslationBar && store.translationError != nil)
                 || showAiCard
@@ -366,6 +395,12 @@ struct MessageDetailView: View {
 
             if hasCards {
                 VStack(spacing: PlumeMetrics.space2 + 2) {
+                    if let bounceDiagnostic {
+                        BounceDiagnosticCardView(store: store, item: bounceDiagnostic)
+                            .padding(.horizontal, PlumeMetrics.space6)
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
                     if showSecurityBanner {
                         securityWarningBanner(detail)
                             .padding(.horizontal, PlumeMetrics.space6)
@@ -428,6 +463,17 @@ struct MessageDetailView: View {
                         actionTasksCardSection(detail)
                     }
 
+                    if showRelatedThreads {
+                        RelatedThreadsCardView(
+                            store: store,
+                            detail: detail,
+                            candidates: relatedThreads,
+                            isCollapsed: $relatedThreadsCollapsed
+                        )
+                        .padding(.horizontal, PlumeMetrics.space6)
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
                     if detail.blockedRemoteCount > 0 && !detail.remoteAllowed {
                         privacyBanner(detail)
                             .padding(.horizontal, PlumeMetrics.space6)
@@ -456,6 +502,7 @@ struct MessageDetailView: View {
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiCard)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showStructuredCards)
                 .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showActionTasks)
+                .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showRelatedThreads)
             }
 
             // Hairline separator between editorial header/cards and body canvas
@@ -544,6 +591,12 @@ struct MessageDetailView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $showTableExtractorSheet) {
+            tableExtractorSheetContent(detail, effectiveHtml: effectiveHtmlForPaper)
+        }
+        .sheet(isPresented: $showCodeInspectorSheet) {
+            codeInspectorSheetContent(detail, effectiveHtml: effectiveHtmlForPaper)
+        }
         .animation(
             PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion),
             value: readAloudService.isActive(for: detail.summary.id)

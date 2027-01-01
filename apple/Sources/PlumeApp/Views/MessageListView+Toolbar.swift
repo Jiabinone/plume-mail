@@ -111,6 +111,10 @@ extension MessageListView {
 
                 inboxInsightsButton
 
+                actionItemsHubButton
+
+                QuickActionMacrosToolbarButton(store: store)
+
                 Spacer(minLength: PlumeMetrics.space1)
 
                 if showSearchScope {
@@ -342,6 +346,29 @@ extension MessageListView {
             showInsightsSheet = true
         } label: {
             Image(systemName: "chart.bar.xaxis")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 24, height: 22)
+                .background(Capsule().fill(palette.surfaceSubtle))
+                .overlay(
+                    Capsule().strokeBorder(
+                        palette.increasedContrast ? palette.borderStrong : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+                )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(helpText)
+        .accessibilityLabel(helpText)
+    }
+
+    private var actionItemsHubButton: some View {
+        let helpText = ActionItemsHubL10n.string("hub.toolbar.help", localeCode: store.effectiveLocaleCode)
+        return Button {
+            showActionItemsHub = true
+        } label: {
+            Image(systemName: "checklist")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(palette.inkSecondary)
                 .frame(width: 24, height: 22)

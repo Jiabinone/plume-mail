@@ -39,8 +39,9 @@ struct SignatureStudioSettingsCard: View {
                     Text(SignatureStudioL10n.string("sig.settings.card_subtitle", localeCode: locale))
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .layoutPriority(1)
 
                 Spacer(minLength: PlumeMetrics.space2)
 

@@ -708,6 +708,7 @@ async fn dispatch_send_message<B: RpcBackend>(args: &Value, backend: &B) -> Resu
         send_at_ts,
         follow_up_after_secs: None,
         draft_uid: None,
+        auto_submitted: None,
     };
     let req = rpc_request("send.enqueue", send_req)?;
     backend.call(&req).await

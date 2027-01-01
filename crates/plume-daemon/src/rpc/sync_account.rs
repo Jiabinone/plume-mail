@@ -1,9 +1,12 @@
 use super::accounts::{build_backend, resolve_account_secret};
 use super::sync_folder::sync_folder_with_backend;
-use super::{emit_counts, map_store_err, resolve_special_folder};
+use super::{emit_counts, map_store_err, ok_serialized, parse_params, resolve_special_folder};
 use crate::{DaemonState, demo};
 use plume_core::{AccountSyncHealth, FolderPath, SpecialUse, SyncHealthReport, SyncHealthState};
-use plume_protocol::{DaemonEvent, RpcResponse};
+use plume_protocol::{
+    DaemonEvent, ERR_INVALID_PARAMS, RpcResponse, SyncActivityLogParams,
+    SyncClearActivityLogParams, SyncClearActivityLogResult,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -88,6 +91,56 @@ pub(super) async fn handle_sync_health(state: &Arc<DaemonState>, id: String) -> 
         }
     };
     RpcResponse::ok(id, serde_json::to_value(report).unwrap_or(Value::Null))
+}
+
+pub(super) async fn handle_sync_activity_log(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: SyncActivityLogParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let accounts = match state.store.list_account_infos().await {
+        Ok(list) => list,
+        Err(e) => return map_store_err(id, e),
+    };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let report =
+        state.sync_activity_report(&accounts, p.account_id.as_ref(), p.level, p.limit, now);
+    ok_serialized(id, report)
+}
+
+pub(super) async fn handle_sync_clear_activity_log(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: SyncClearActivityLogParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    let (known_demo_ids, demo_cleared) = if state.config.demo_mode {
+        let accounts = match state.store.list_account_infos().await {
+            Ok(list) => list,
+            Err(e) => return map_store_err(id, e),
+        };
+        let telemetry = state.sync_health_snapshot();
+        let demo_count =
+            demo::count_visible_demo_activity_entries(&accounts, &telemetry, p.account_id.as_ref());
+        let ids: Vec<plume_core::AccountId> = accounts.into_iter().map(|a| a.id).collect();
+        (ids, demo_count)
+    } else {
+        (Vec::new(), 0)
+    };
+    let live_cleared = state.clear_sync_activity(p.account_id.as_ref(), &known_demo_ids);
+    ok_serialized(
+        id,
+        SyncClearActivityLogResult {
+            cleared_count: live_cleared.saturating_add(demo_cleared),
+        },
+    )
 }
 
 struct AccountSyncGuard {

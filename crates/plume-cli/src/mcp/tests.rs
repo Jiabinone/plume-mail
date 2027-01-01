@@ -98,7 +98,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(ro_names.len(), 29);
+    assert_eq!(ro_names.len(), 50);
     assert!(ro_names.contains(&"plume_status"));
     assert!(ro_names.contains(&"plume_list_accounts"));
     assert!(ro_names.contains(&"plume_read_message"));
@@ -113,9 +113,20 @@ async fn tools_list_filters_strictly_by_permission_tier() {
     assert!(ro_names.contains(&"plume_list_subscriptions"));
     assert!(ro_names.contains(&"plume_sync_health"));
     assert!(ro_names.contains(&"plume_inbox_insights"));
+    assert!(ro_names.contains(&"plume_list_rule_audit_log"));
+    assert!(ro_names.contains(&"plume_preview_rule"));
+    assert!(ro_names.contains(&"plume_list_screener_decisions"));
+    assert!(ro_names.contains(&"plume_search_index_health"));
+    assert!(ro_names.contains(&"plume_list_trusted_senders"));
+    assert!(ro_names.contains(&"plume_list_sender_prefs"));
+    assert!(ro_names.contains(&"plume_get_sender_pref"));
     assert!(!ro_names.contains(&"plume_flag_message"));
     assert!(!ro_names.contains(&"plume_decide_screener"));
     assert!(!ro_names.contains(&"plume_archive_subscription"));
+    assert!(!ro_names.contains(&"plume_maintain_search_index"));
+    assert!(!ro_names.contains(&"plume_trust_sender"));
+    assert!(!ro_names.contains(&"plume_untrust_sender"));
+    assert!(!ro_names.contains(&"plume_upsert_sender_pref"));
     assert!(!ro_names.contains(&"plume_send_message"));
 
     // Tier 1 (+ triage)
@@ -137,7 +148,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(triage_names.len(), 46);
+    assert_eq!(triage_names.len(), 92);
     assert!(triage_names.contains(&"plume_flag_message"));
     assert!(triage_names.contains(&"plume_move_message"));
     assert!(triage_names.contains(&"plume_snooze_message"));
@@ -147,7 +158,19 @@ async fn tools_list_filters_strictly_by_permission_tier() {
     assert!(triage_names.contains(&"plume_cancel_outbox"));
     assert!(triage_names.contains(&"plume_decide_screener"));
     assert!(triage_names.contains(&"plume_archive_subscription"));
+    assert!(triage_names.contains(&"plume_clear_rule_audit_log"));
+    assert!(triage_names.contains(&"plume_set_message_category"));
+    assert!(triage_names.contains(&"plume_sync_account"));
+    assert!(triage_names.contains(&"plume_upsert_rule"));
+    assert!(triage_names.contains(&"plume_delete_rule"));
+    assert!(triage_names.contains(&"plume_reset_screener"));
+    assert!(triage_names.contains(&"plume_reset_sender_prefs"));
+    assert!(triage_names.contains(&"plume_maintain_search_index"));
+    assert!(triage_names.contains(&"plume_trust_sender"));
+    assert!(triage_names.contains(&"plume_untrust_sender"));
+    assert!(triage_names.contains(&"plume_upsert_sender_pref"));
     assert!(!triage_names.contains(&"plume_send_message"));
+    assert!(!triage_names.contains(&"plume_unsubscribe_sender"));
 
     // Tier 2 (+ send)
     let full_cfg = McpServerConfig {
@@ -168,7 +191,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(full_names.len(), 47);
+    assert_eq!(full_names.len(), 97);
     let unique_full: std::collections::HashSet<&str> = full_names.iter().copied().collect();
     assert_eq!(
         unique_full.len(),
@@ -177,6 +200,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
     );
     assert!(full_names.contains(&"plume_send_message"));
     assert!(full_names.contains(&"plume_cancel_outbox"));
+    assert!(full_names.contains(&"plume_unsubscribe_sender"));
 }
 
 #[tokio::test]
@@ -480,7 +504,18 @@ async fn resources_list_and_read_work_and_reject_unknown_uri() {
             "plume://storage/stats",
             "plume://automation/rules",
             "plume://automation/retention",
-            "plume://sync/offline-queue"
+            "plume://sync/offline-queue",
+            "plume://automation/recurring",
+            "plume://accounts/ooo",
+            "plume://storage/duplicates",
+            "plume://threads/muted",
+            "plume://rules/audit-log",
+            "plume://rules/hit-stats",
+            "plume://templates",
+            "plume://screener/decisions",
+            "plume://search/index-health",
+            "plume://privacy/trusted-senders",
+            "plume://sync/activity"
         ]
     );
 

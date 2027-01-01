@@ -17,9 +17,11 @@ struct ReplyTemplatesPopover: View {
     @State private var draftBody: String = ""
     @State private var isSaving: Bool = false
     @State private var hoveredTemplateId: String? = nil
+    @State private var showStudioSheet: Bool = false
+    @State private var studioStore = ReplyTemplatesStudioStore.shared
 
     private var availableTemplates: [ReplyTemplate] {
-        ComposeSnippetEngine.effectiveTemplates(
+        studioStore.effectiveTemplates(
             base: store.replyTemplates,
             isDemoMode: store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo"),
             localeCode: store.effectiveLocaleCode
@@ -66,6 +68,9 @@ struct ReplyTemplatesPopover: View {
         .padding(PlumeMetrics.space3 + 2)
         .frame(width: 320)
         .background(palette.surfaceCard)
+        .sheet(isPresented: $showStudioSheet) {
+            ReplyTemplatesStudioSheetView(store: store, studioStore: studioStore)
+        }
     }
 
     // MARK: - Header
@@ -83,6 +88,22 @@ struct ReplyTemplatesPopover: View {
             Spacer()
 
             if !isEditing {
+                Button {
+                    showStudioSheet = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 10, weight: .semibold))
+                        Text(ReplyTemplatesStudioL10n.string("popover.manage", localeCode: store.effectiveLocaleCode))
+                            .plumeFont(PlumeTypography.caption).fontWeight(.medium)
+                    }
+                    .foregroundStyle(palette.inkSecondary)
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceSubtle))
+                    .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).strokeBorder(palette.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .focusEffectDisabled()
+
                 Button {
                     startCreatingNew()
                 } label: {

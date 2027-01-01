@@ -177,7 +177,7 @@ extension SidebarView {
                 }
             }
             .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
             .overlay(sidebarRowBorder(isSelected: isSelected))
@@ -197,6 +197,7 @@ extension SidebarView {
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .sidebarDropTarget(.label(id: label.id, name: label.name), store: store)
     }
 
     @ViewBuilder
@@ -237,7 +238,7 @@ extension SidebarView {
                 }
             }
             .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(sidebarRowBackground(isSelected: isSelected, isHovered: isHovered))
             .overlay(sidebarRowBorder(isSelected: isSelected))
@@ -250,9 +251,13 @@ extension SidebarView {
             hoveredSelection = hovering ? selection : (hoveredSelection == selection ? nil : hoveredSelection)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .sidebarDropTarget(.smart(sf), store: store)
 
         if sf == .tempMail {
             TrackersHubSidebarRow(store: store)
+            MeetingsAgendaSidebarRow(store: store)
+            RecurringEmailsSidebarRow(store: store)
+            UnifiedScheduleCalendarSidebarRow(store: store)
         }
     }
 
@@ -422,6 +427,10 @@ extension SidebarView {
             hoveredSelection = hovering ? folderSelection : (hoveredSelection == folderSelection ? nil : hoveredSelection)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .sidebarDropTarget(
+            .folder(accountId: accountId, path: folder.path, displayName: folderLabel),
+            store: store
+        )
     }
 
     // MARK: - Selection Pill Styling
@@ -544,7 +553,7 @@ private struct SavedViewSidebarRow: View {
                 Spacer(minLength: PlumeMetrics.space1)
             }
             .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(rowBackground)
             .overlay(rowBorder)
@@ -648,7 +657,7 @@ private struct TrackersHubSidebarRow: View {
                 Spacer(minLength: PlumeMetrics.space1)
             }
             .padding(.horizontal, PlumeMetrics.space2)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 PlumeMetrics.roundedShape(PlumeMetrics.sidebarRowRadius)

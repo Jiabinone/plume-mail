@@ -502,3 +502,147 @@ pub fn batch_set_message_labels(
     tx.commit()?;
     Ok(affected_messages.len())
 }
+
+pub fn merge_labels(
+    conn: &mut Connection,
+    source_label_ids: &[String],
+    target_label_id: &str,
+    delete_sources: bool,
+    now_ts: i64,
+) -> StoreResult<(usize, usize, MailLabel, Vec<MailLabel>)> {
+    let target_id = target_label_id.trim();
+    if target_id.is_empty() {
+        return Err(StoreError::InvalidState(
+            "target_label_id cannot be empty".to_owned(),
+        ));
+    }
+
+    let mut clean_source_ids = Vec::new();
+    let mut seen_sources = std::collections::HashSet::new();
+    for raw in source_label_ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == target_id {
+            return Err(StoreError::InvalidState(
+                "cannot merge a label into itself".to_owned(),
+            ));
+        }
+        if seen_sources.insert(trimmed.to_owned()) {
+            clean_source_ids.push(trimmed.to_owned());
+        }
+    }
+    if clean_source_ids.is_empty() {
+        return Err(StoreError::InvalidState(
+            "source_label_ids cannot be empty".to_owned(),
+        ));
+    }
+
+    let tx = conn.transaction()?;
+
+    let target_exists: Option<i32> = tx
+        .query_row(
+            "SELECT 1 FROM labels WHERE id = ?1",
+            params![target_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if target_exists.is_none() {
+        return Err(StoreError::NotFound(format!("label '{target_id}'")));
+    }
+
+    for src_id in &clean_source_ids {
+        let src_exists: Option<i32> = tx
+            .query_row("SELECT 1 FROM labels WHERE id = ?1", params![src_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if src_exists.is_none() {
+            return Err(StoreError::NotFound(format!("label '{src_id}'")));
+        }
+    }
+
+    let mut migrated_links = 0usize;
+    for src_id in &clean_source_ids {
+        let migrated = tx.execute(
+            "INSERT OR IGNORE INTO message_labels (message_id, label_id, created_at_ts)
+             SELECT message_id, ?1, ?2 FROM message_labels WHERE label_id = ?3",
+            params![target_id, now_ts, src_id],
+        )?;
+        migrated_links += migrated;
+        if delete_sources {
+            tx.execute("DELETE FROM labels WHERE id = ?1", params![src_id])?;
+        }
+    }
+
+    tx.execute(
+        "UPDATE labels SET updated_at_ts = ?1 WHERE id = ?2",
+        params![now_ts, target_id],
+    )?;
+
+    tx.commit()?;
+
+    let labels = list_labels(conn)?;
+    let target_label = labels
+        .iter()
+        .find(|l| l.id == target_id)
+        .cloned()
+        .ok_or_else(|| StoreError::NotFound(format!("label '{target_id}'")))?;
+
+    Ok((clean_source_ids.len(), migrated_links, target_label, labels))
+}
+
+pub fn reorder_labels(
+    conn: &mut Connection,
+    label_ids: &[String],
+    now_ts: i64,
+) -> StoreResult<Vec<MailLabel>> {
+    let tx = conn.transaction()?;
+
+    let existing_ids: Vec<(String, i64)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, position FROM labels
+             ORDER BY position ASC, unicode_lower(name) ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        items
+    };
+
+    let existing_map: std::collections::HashMap<&str, i64> = existing_ids
+        .iter()
+        .map(|(id, pos)| (id.as_str(), *pos))
+        .collect();
+
+    let mut ordered_ids = Vec::with_capacity(existing_ids.len());
+    let mut seen = std::collections::HashSet::with_capacity(existing_ids.len());
+
+    for raw in label_ids {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && existing_map.contains_key(trimmed) && seen.insert(trimmed) {
+            ordered_ids.push(trimmed.to_owned());
+        }
+    }
+    for (id, _) in &existing_ids {
+        if seen.insert(id.as_str()) {
+            ordered_ids.push(id.clone());
+        }
+    }
+
+    for (idx, id) in ordered_ids.iter().enumerate() {
+        let target_pos = idx as i64;
+        if existing_map.get(id.as_str()).copied() != Some(target_pos) {
+            tx.execute(
+                "UPDATE labels SET position = ?1, updated_at_ts = ?2 WHERE id = ?3",
+                params![target_pos, now_ts, id],
+            )?;
+        }
+    }
+
+    tx.commit()?;
+    list_labels(conn)
+}

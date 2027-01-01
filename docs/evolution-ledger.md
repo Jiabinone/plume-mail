@@ -542,6 +542,19 @@
       "ui_qa_views": [
         "--view drafts"
       ]
+    },
+    {
+      "id": "otp-filter-context-01",
+      "slug": "otp-filter-context",
+      "title": "验证码筛选后只显示当前范围内的邮件",
+      "commit_sha": "afa0eb48be8c50cccd8b6f8f5b92e913d29e8adf",
+      "gate": "swift-targeted(1)",
+      "duration": "1046.6s",
+      "touches_ui": true,
+      "summary": "切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
+      ]
     }
   ],
   "blacklist": [],
@@ -654,7 +667,7 @@
     }
   ],
   "cleanup_batches_done": 0,
-  "ui_since_last_qa": 1,
+  "ui_since_last_qa": 2,
   "pending_round_items": [
     {
       "id": "draft-reader-recipients-01",
@@ -667,6 +680,19 @@
       "summary": "草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。",
       "ui_qa_views": [
         "--view drafts"
+      ]
+    },
+    {
+      "id": "otp-filter-context-01",
+      "slug": "otp-filter-context",
+      "title": "验证码筛选后只显示当前范围内的邮件",
+      "commit_sha": "afa0eb48be8c50cccd8b6f8f5b92e913d29e8adf",
+      "gate": "swift-targeted(1)",
+      "duration": "1046.6s",
+      "touches_ui": true,
+      "summary": "切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
       ]
     }
   ],
@@ -683,6 +709,19 @@
       "ui_qa_views": [
         "--view drafts"
       ]
+    },
+    {
+      "id": "otp-filter-context-01",
+      "slug": "otp-filter-context",
+      "title": "验证码筛选后只显示当前范围内的邮件",
+      "commit_sha": "afa0eb48be8c50cccd8b6f8f5b92e913d29e8adf",
+      "gate": "swift-targeted(1)",
+      "duration": "1046.6s",
+      "touches_ui": true,
+      "summary": "切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。",
+      "ui_qa_views": [
+        "--view otp"
+      ]
     }
   ]
 }
@@ -693,7 +732,7 @@ LEDGER_STATE_END -->
 - **基准分支**：`main`
 - **启动时间**：`2027-01-01T14:15:14+08:00`
 - **最近完成轮次**：`13`
-- **已交付项数**：`40`
+- **已交付项数**：`41`
 - **已剥离黑名单项数**：`0`
 - **延迟视觉验收队列数**：`0`
 - **待收官清零挂账数**：`0`
@@ -741,6 +780,7 @@ LEDGER_STATE_END -->
 | 38 | `reply-queue-selection-01` | 待回复列表打开时看得到正在阅读的邮件 | `8d880738` | swift-targeted(1) | 747.2s | 对待回复与按紧急程度排序的列表，仅在首次加载、主动选中或排序筛选改变后按需滚到当前行。普通刷新不重复定位，四项状态测试均通过。 |
 | 39 | `thread-timeline-reveal-01` | 展开会话时直接看到邮件时间线 | `2133b033` | swift-targeted(1) | 1083.4s | 手动和启动参数展开会话时，等待信头布局稳定后再滚到时间线；收起复原之前偏移，滚动或新邮件不重复定位，正文保持独立。信头、时间线和助手结果 3 套 17 项测试通过。 |
 | 40 | `draft-reader-recipients-01` | 草稿阅读区明确收件人和缺失信息 | `7878f92f` | swift-targeted(1) | 1057.5s | 草稿信头优先展示真实主送及抄送，缺主送时给出准确提示，点击可查完整地址，保留账号、空主题兜底和编辑入口。10 项定向测试通过，含原有设置及工具栏窄宽验收。 |
+| 41 | `otp-filter-context-01` | 验证码筛选后只显示当前范围内的邮件 | `afa0eb48` | swift-targeted(1) | 1046.6s | 切到较早分组立即隐藏近期码并核对选择，保留有效单选与多选，失效和多选缩为单封时清空详情，不加载新邮件；复制前还会再次核对分组和码，7 项测试通过。 |
 
 ## CLOSING_CLEANUP_QUEUE（待整理波/收官清零挂账）
 （暂无）

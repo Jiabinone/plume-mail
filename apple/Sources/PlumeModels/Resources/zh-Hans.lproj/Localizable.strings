@@ -1256,7 +1256,7 @@
 "palette.action.shortcuts" = "键盘快捷键";
 "shortcuts.title" = "键盘快捷键";
 "shortcuts.subtitle" = "双手不离键盘，高效浏览、分拣与处理邮件";
-"shortcuts.footer" = "随时按 ? 打开或关闭此速查表 · 按 Esc 关闭";
+"shortcuts.footer" = "按 %@ 打开或关闭速查表 · 按 Esc 关闭";
 "shortcuts.group.navigation" = "导航与视图";
 "shortcuts.group.actions" = "邮件操作";
 "shortcuts.group.reading" = "阅读与导出";

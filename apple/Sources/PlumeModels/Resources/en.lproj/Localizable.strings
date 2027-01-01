@@ -1256,7 +1256,7 @@
 "palette.action.shortcuts" = "Keyboard Shortcuts";
 "shortcuts.title" = "Keyboard Shortcuts";
 "shortcuts.subtitle" = "Navigate, triage, and act without leaving the keyboard";
-"shortcuts.footer" = "Press ? anytime to toggle this guide · Esc to close";
+"shortcuts.footer" = "Press %@ to toggle this guide · Esc to close";
 "shortcuts.group.navigation" = "Navigation & Views";
 "shortcuts.group.actions" = "Message Actions";
 "shortcuts.group.reading" = "Reading & Export";

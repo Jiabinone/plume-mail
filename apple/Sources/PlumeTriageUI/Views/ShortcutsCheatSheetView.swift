@@ -9,6 +9,7 @@ package struct ShortcutsCheatSheetView: View {
     @FocusState private var isFocused: Bool
     @State private var shortcutStore = KeyboardShortcutStore.shared
     @State private var showStudioSheet: Bool = false
+    @State private var showChordGuide = false
     @State private var gridContentHeight: CGFloat = 0
 
     private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
@@ -18,6 +19,18 @@ package struct ShortcutsCheatSheetView: View {
             localeCode: store.effectiveLocaleCode,
             otpShortcutDisplay: store.otpQuickPasteShortcut.displayString,
             customBindings: shortcutStore.resolvedBindings
+        )
+    }
+
+    private var chordGuide: some View {
+        let locale = store.effectiveLocaleCode
+        return ShortcutChordGuide(
+            title: GoToChordL10n.string("shortcuts.item.goto_chords", localeCode: locale),
+            localeCode: locale,
+            guide: ShortcutsCatalog.goToChordGuide(
+                localeCode: locale, resolvedBindings: shortcutStore.resolvedBindings
+            ),
+            showsAll: $showChordGuide
         )
     }
 
@@ -46,9 +59,15 @@ package struct ShortcutsCheatSheetView: View {
                     .frame(height: 1)
 
                 ScrollView {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: PlumeMetrics.space4) {
-                        ForEach(groups) { group in
-                            groupCard(group)
+                    Group {
+                        if showChordGuide {
+                            chordGuide
+                        } else {
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: PlumeMetrics.space4) {
+                                ForEach(groups) { group in
+                                    groupCard(group)
+                                }
+                            }
                         }
                     }
                     .padding(PlumeMetrics.space4)
@@ -58,18 +77,8 @@ package struct ShortcutsCheatSheetView: View {
                         gridContentHeight = height
                     }
                 }
+                .id(showChordGuide)
                 .frame(maxHeight: min(gridContentHeight > 0 ? gridContentHeight : 540, 560))
-                .mask(
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 12)
-                    }
-                )
 
                 Rectangle()
                     .fill(palette.borderSubtle)
@@ -178,14 +187,7 @@ package struct ShortcutsCheatSheetView: View {
                 ForEach(Array(group.entries.enumerated()), id: \.element.id) { index, entry in
                     Group {
                         if entry.id == "shortcuts.item.goto_chords" {
-                            ShortcutChordGuide(
-                                title: entry.title,
-                                localeCode: store.effectiveLocaleCode,
-                                guide: ShortcutsCatalog.goToChordGuide(
-                                    localeCode: store.effectiveLocaleCode,
-                                    resolvedBindings: shortcutStore.resolvedBindings
-                                )
-                            )
+                            chordGuide
                         } else {
                             HStack(alignment: .center, spacing: PlumeMetrics.space2) {
                                 Text(entry.title)
@@ -196,7 +198,7 @@ package struct ShortcutsCheatSheetView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
                                 HStack(spacing: 4) {
-                                    ForEach(entry.keys, id: \.self) { key in
+                                    ForEach(Array(entry.keys.enumerated()), id: \.offset) { _, key in
                                         PlumeKeycapBadge(text: key)
                                     }
                                 }
@@ -205,7 +207,7 @@ package struct ShortcutsCheatSheetView: View {
                         }
                     }
                     .padding(.horizontal, PlumeMetrics.space3)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 5)
 
                     if index < group.entries.count - 1 {
                         Rectangle()
@@ -230,9 +232,9 @@ package struct ShortcutsCheatSheetView: View {
 
     private var footerBar: some View {
         HStack(spacing: PlumeMetrics.space2) {
-            Text(store.l("shortcuts.footer"))
+            Text(store.lf("shortcuts.footer", shortcutStore.resolvedBindings[.cheatSheet]?.displayString ?? "⌘/"))
                 .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkTertiary)
+                .foregroundStyle(palette.inkSecondary)
             Spacer(minLength: 0)
             Button(KeyboardShortcutL10n.string("shortcuts.cheatsheet.customize", localeCode: store.effectiveLocaleCode)) {
                 showStudioSheet = true

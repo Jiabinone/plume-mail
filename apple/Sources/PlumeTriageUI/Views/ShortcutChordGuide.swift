@@ -7,11 +7,19 @@ struct ShortcutChordGuide: View {
     let title: String
     let localeCode: String
     let guide: ShortcutChordGuideContent
+    @Binding var showsAll: Bool
 
     @Environment(\.plumePalette) private var palette
-    @State private var isPresented = false
 
     var body: some View {
+        if showsAll {
+            destinationList
+        } else {
+            summary
+        }
+    }
+
+    private var summary: some View {
         HStack(spacing: PlumeMetrics.space2) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -35,48 +43,53 @@ struct ShortcutChordGuide: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button(l("shortcuts.goto.all_keys")) {
-                isPresented = true
+                showsAll = true
             }
             .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
             .fixedSize()
-            .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-                destinationList
-            }
         }
     }
 
     private var destinationList: some View {
-        VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-            Text(title)
-                .plumeFont(PlumeTypography.sectionHeader)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+            HStack(spacing: PlumeMetrics.space3) {
+                Button {
+                    showsAll = false
+                } label: {
+                    Label(l("shortcuts.goto.back"), systemImage: "chevron.left")
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                Text(title)
+                    .plumeFont(PlumeTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             Text(instructions)
                 .plumeFont(PlumeTypography.caption)
                 .foregroundStyle(palette.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Divider()
-
-            ScrollView {
-                VStack(spacing: PlumeMetrics.space2) {
-                    ForEach(guide.destinations) { destination in
-                        HStack {
-                            Text(destination.title)
-                                .plumeFont(PlumeTypography.callout)
-                            Spacer(minLength: PlumeMetrics.space2)
-                            sequence(destination)
-                        }
-                        .opacity(guide.blockingActions.isEmpty ? 1 : 0.6)
-                        .accessibilityElement(children: .combine)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 12)], spacing: 8) {
+                ForEach(guide.destinations) { destination in
+                    HStack {
+                        Image(systemName: destination.icon)
+                            .foregroundStyle(palette.accentPrimary)
+                            .frame(width: 18)
+                            .accessibilityHidden(true)
+                        Text(destination.title)
+                            .plumeFont(PlumeTypography.callout)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer(minLength: PlumeMetrics.space2)
+                        sequence(destination)
                     }
+                    .padding(.horizontal, PlumeMetrics.space3)
+                    .padding(.vertical, PlumeMetrics.space2)
+                    .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(palette.surfaceSubtle))
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.trailing, 6)
             }
-            .frame(height: 260)
         }
-        .padding(PlumeMetrics.space4)
-        .frame(width: 270)
     }
 
     private var instructions: String {
@@ -90,9 +103,9 @@ struct ShortcutChordGuide: View {
         return String(format: l(key), actions)
     }
 
-    private func sequence(_ entry: ShortcutEntry) -> some View {
-        let first = entry.keys[0]
-        let second = entry.keys[1]
+    private func sequence(_ entry: ShortcutChordGuideContent.Destination) -> some View {
+        let first = "G"
+        let second = entry.keycap
         return HStack(spacing: 4) {
             PlumeKeycapBadge(text: first)
             Image(systemName: "arrow.right")

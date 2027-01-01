@@ -325,7 +325,7 @@ package struct PlumeKeycapBadge: View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 1)
         Text(text)
             .plumeFont(PlumeTypography.keycap)
-            .foregroundStyle(prominent ? palette.accentPrimary : palette.inkSecondary)
+            .foregroundStyle(prominent ? palette.accentPrimary : palette.inkPrimary)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(

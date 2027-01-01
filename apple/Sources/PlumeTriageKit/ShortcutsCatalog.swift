@@ -28,10 +28,17 @@ public struct ShortcutGroup: Identifiable, Sendable, Equatable {
 }
 
 package struct ShortcutChordGuideContent: Sendable {
-    package let destinations: [ShortcutEntry]
+    package struct Destination: Identifiable, Sendable {
+        package let id: String
+        package let keycap: String
+        package let title: String
+        package let icon: String
+    }
+
+    package let destinations: [Destination]
     package let blockingActions: [KeyboardActionId]
 
-    package var example: ShortcutEntry? {
+    package var example: Destination? {
         guard blockingActions.isEmpty else { return nil }
         return destinations.first { $0.id == "i" }
     }
@@ -56,10 +63,10 @@ public enum ShortcutsCatalog {
         }
 
         let destinations = GoToChordCatalog.allBindings.map { binding in
-            ShortcutEntry(
-                id: binding.id,
+            ShortcutChordGuideContent.Destination(
+                id: binding.id, keycap: binding.keycap,
                 title: GoToChordL10n.string(binding.l10nKey, localeCode: localeCode),
-                keys: ["G", binding.keycap]
+                icon: binding.sfSymbol
             )
         }
         return ShortcutChordGuideContent(destinations: destinations, blockingActions: blockingActions)

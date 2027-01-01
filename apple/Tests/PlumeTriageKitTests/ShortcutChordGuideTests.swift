@@ -8,12 +8,9 @@ struct ShortcutChordGuideTests {
 
         let example = try #require(guide.example)
         #expect(example.title == (localeCode == "en" ? "Inbox" : "收件箱"))
-        #expect(example.keys == ["G", "I"])
-        #expect(guide.destinations.map(\.keys) == [
-            ["G", "I"], ["G", "R"], ["G", "F"], ["G", "Z"], ["G", "O"],
-            ["G", "S"], ["G", "C"], ["G", "D"], ["G", "T"], ["G", "A"],
-            ["G", "U"], ["G", "M"], ["G", ","],
-        ])
+        #expect(example.keycap == "I")
+        #expect(guide.destinations.map(\.keycap) == ["I", "R", "F", "Z", "O", "S", "C", "D", "T", "A", "U", "M", ","])
+        #expect(guide.destinations.map(\.icon) == GoToChordCatalog.allBindings.map(\.sfSymbol))
 
         let settings = try #require(guide.destinations.last)
         #expect(settings.title == (localeCode == "en" ? "Settings" : "设置"))
@@ -30,7 +27,7 @@ struct ShortcutChordGuideTests {
 
         #expect(guide.blockingActions == [.compose, .snooze])
         #expect(guide.example == nil)
-        #expect(guide.destinations.last?.keys == ["G", ","])
+        #expect(guide.destinations.last?.keycap == ",")
     }
 
     @Test func excludedActionsAndModifiedGLeaveTheChordAvailable() {
@@ -43,7 +40,7 @@ struct ShortcutChordGuideTests {
         ])
 
         #expect(guide.blockingActions.isEmpty)
-        #expect(guide.example?.keys == ["G", "I"])
+        #expect(guide.example?.keycap == "I")
     }
 
     @Test func aSingleCustomCommandCanBlockThePrefix() {

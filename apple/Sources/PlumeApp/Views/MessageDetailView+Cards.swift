@@ -140,19 +140,10 @@ extension MessageDetailView {
             accentBarColor: palette.accentAi,
             tint: palette.accentAi
         ) {
-            HStack(spacing: PlumeMetrics.space3 - 2) {
-                Image(systemName: "clock.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accentAi)
-
-                Text(store.lf("snooze.banner_until", formatted))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: PlumeMetrics.space2)
-
+            ReminderBannerContents(
+                icon: "clock.fill", tint: palette.accentAi,
+                text: store.lf("snooze.banner_until", formatted)
+            ) {
                 HStack(spacing: 6) {
                     PlumeSubtlePillButton(title: store.l("action.reschedule")) {
                         showCustomSnoozePicker = true
@@ -182,19 +173,10 @@ extension MessageDetailView {
             accentBarColor: palette.accentWarning,
             tint: palette.accentWarning
         ) {
-            HStack(spacing: PlumeMetrics.space3 - 2) {
-                Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(palette.accentWarning)
-
-                Text(store.lf("followup.banner_until", formatted))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: PlumeMetrics.space2)
-
+            ReminderBannerContents(
+                icon: "bell.badge.fill", tint: palette.accentWarning,
+                text: store.lf("followup.banner_until", formatted)
+            ) {
                 HStack(spacing: 6) {
                     PlumeSubtlePillButton(title: store.l("action.reschedule")) {
                         showCustomFollowUpPicker = true
@@ -516,6 +498,42 @@ extension MessageDetailView {
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 if copiedOtpCode == code {
                     copiedOtpCode = nil
+                }
+            }
+        }
+    }
+}
+
+/// 提醒说明和操作区按实际宽度分行，避免破坏取消跟进等操作的含义。
+struct ReminderBannerContents<Actions: View>: View {
+    @Environment(\.plumePalette) private var palette
+    let icon: String
+    let tint: Color
+    let text: String
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        let summary = HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+            Text(text)
+                .plumeFont(PlumeTypography.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(palette.inkPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                summary.fixedSize()
+                Spacer(minLength: 0)
+                actions.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                summary
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    actions.fixedSize()
                 }
             }
         }

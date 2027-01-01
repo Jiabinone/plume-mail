@@ -3,8 +3,7 @@ import PlumeAppCore
 import PlumeProductivityKit
 import SwiftUI
 
-/// Compact single-row horizontal strip of zero-latency Smart Reply Chips
-/// displayed above the Quick Reply Bar when the draft is empty.
+/// 优先保持一行，紧凑窗口允许完整的建议按钮换行。
 package struct QuickReplySmartChipsView: View {
     package let chips: [SmartReplyChip]
     package let localeCode: String
@@ -24,21 +23,19 @@ package struct QuickReplySmartChipsView: View {
         self.onSelect = onSelect
     }
     package var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: PlumeMetrics.space2) {
-                ForEach(chips) { chip in
-                    SmartReplyChipPill(
-                        chip: chip,
-                        localeCode: localeCode,
-                        palette: palette,
-                        reduceMotion: reduceMotion
-                    ) {
-                        onSelect(chip)
-                    }
+        PlumeFlowLayout(horizontalSpacing: 6, verticalSpacing: 4) {
+            ForEach(chips) { chip in
+                SmartReplyChipPill(
+                    chip: chip,
+                    localeCode: localeCode,
+                    palette: palette,
+                    reduceMotion: reduceMotion
+                ) {
+                    onSelect(chip)
                 }
             }
-            .padding(.vertical, 1)
         }
+        .padding(.vertical, 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             SmartReplyChipsL10n.string(
@@ -72,7 +69,7 @@ private struct SmartReplyChipPill: View {
                     .foregroundStyle(isHovering ? palette.inkPrimary : palette.inkSecondary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
                 shape.fill(isHovering ? palette.accentPrimarySoft : palette.surfaceSubtle)

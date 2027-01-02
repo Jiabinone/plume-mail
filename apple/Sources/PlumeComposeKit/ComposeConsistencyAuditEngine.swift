@@ -29,7 +29,7 @@ public enum ComposeConsistencyAuditEngine: Sendable {
         }
 
         let sigSplit = ComposeSignatureHelper.splitBodyAndSignature(preQuoteText, signature: activeSignature)
-        let sigTail = sigSplit.trailingSignatureBlock ?? ""
+        let sigTail = sigSplit.trailingSignatureBlock
         let combinedSuffix = switch (sigTail.isEmpty, quotedTail.isEmpty) {
         case (true, true): ""
         case (false, true): sigTail

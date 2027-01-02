@@ -192,7 +192,7 @@ public enum ComposeRegionalLocalizerEngine: Sendable {
 
     private static func curatedRules(from source: ComposeRegionalLocale, to target: ComposeRegionalLocale) -> [LexiconRule] {
         switch (source, target) {
-        case (.zhCN, .zhTW), (.zhHK, .zhTW): return zhCNToHantRules(isHK: false)
+        case (.zhCN, .zhTW): return zhCNToHantRules(isHK: false)
         case (.zhCN, .zhHK): return zhCNToHantRules(isHK: true)
         case (.zhTW, .zhCN), (.zhHK, .zhCN): return zhHantToCNRules()
         case (.zhTW, .zhHK): return pairRules(twHkPairs, reverse: false)

@@ -12,6 +12,7 @@ struct ComposeClarityPillButton: View {
     var canUndoAutoBreak: Bool = false
     var onAutoBreakParagraphs: (() -> Void)? = nil
     var onUndoAutoBreak: (() -> Void)? = nil
+    var onOpenAiClarityStudio: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -149,7 +150,15 @@ struct ComposeClarityPillButton: View {
                     localeCode: localeCode,
                     canUndoAutoBreak: canUndoAutoBreak,
                     onAutoBreakParagraphs: onAutoBreakParagraphs,
-                    onUndoAutoBreak: onUndoAutoBreak
+                    onUndoAutoBreak: onUndoAutoBreak,
+                    onOpenAiClarityStudio: onOpenAiClarityStudio.map { openAction in
+                        {
+                            isPopoverPresented = false
+                            DispatchQueue.main.async {
+                                openAction()
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -164,6 +173,7 @@ struct ComposeClarityPopoverView: View {
     var canUndoAutoBreak: Bool = false
     var onAutoBreakParagraphs: (() -> Void)? = nil
     var onUndoAutoBreak: (() -> Void)? = nil
+    var onOpenAiClarityStudio: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -219,6 +229,10 @@ struct ComposeClarityPopoverView: View {
             if (report.hasDenseParagraph && onAutoBreakParagraphs != nil)
                 || (canUndoAutoBreak && onUndoAutoBreak != nil) {
                 actionSection
+            }
+
+            if let onOpenAiClarityStudio {
+                aiRewriterCtaSection(onOpenAiClarityStudio: onOpenAiClarityStudio)
             }
 
             footerSection
@@ -553,6 +567,69 @@ struct ComposeClarityPopoverView: View {
                 .focusEffectDisabled()
             }
         }
+    }
+
+    private func aiRewriterCtaSection(onOpenAiClarityStudio: @escaping () -> Void) -> some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
+        let isHighlighted = report.grade != .crisp && report.grade != .empty
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+                Text(ComposeClarityAiL10n.string("clarity_ai.popover.cta_title", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer(minLength: 0)
+            }
+
+            Text(ComposeClarityAiL10n.string("clarity_ai.popover.cta_subtitle", localeCode: localeCode))
+                .plumeFont(PlumeTypography.timestamp)
+                .foregroundStyle(palette.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                    onOpenAiClarityStudio()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "wand.and.sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(ComposeClarityAiL10n.string("clarity_ai.popover.cta_button", localeCode: localeCode))
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(isHighlighted ? palette.inkOnAccent : palette.accentAi)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(shape.fill(isHighlighted ? palette.accentAi : palette.accentAiSoft))
+                .overlay(
+                    shape.strokeBorder(
+                        isHighlighted ? Color.clear : palette.accentAi.opacity(palette.isDark ? 0.34 : 0.24),
+                        lineWidth: 1
+                    )
+                )
+                .contentShape(shape)
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.98))
+            .focusEffectDisabled()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8.5)
+        .background(shape.fill(isHighlighted ? palette.accentAiSoft : palette.surfaceSubtle))
+        .overlay(
+            shape.strokeBorder(
+                isHighlighted
+                    ? palette.accentAi.opacity(palette.isDark ? 0.34 : 0.24)
+                    : palette.borderSubtle,
+                lineWidth: 1
+            )
+        )
     }
 
     private var footerSection: some View {

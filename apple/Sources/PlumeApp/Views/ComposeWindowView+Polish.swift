@@ -1,6 +1,8 @@
 import AppKit
 import PlumeModels
 import PlumeAppCore
+import PlumeComposeKit
+import PlumeComposeUI
 import SwiftUI
 
 extension ComposeWindowView {
@@ -44,6 +46,47 @@ extension ComposeWindowView {
                     Text(store.l("compose.translate.menu.ai_blocked_local_only"))
                 }
             }
+
+            Divider()
+
+            Button {
+                openPolishAiStudio()
+            } label: {
+                Label(
+                    ComposePolishAiL10n.string(
+                        "compose.polish_studio.menu.open",
+                        localeCode: store.effectiveLocaleCode
+                    ),
+                    systemImage: "slider.horizontal.3"
+                )
+            }
+
+            Button {
+                openHonorificsAiStudio()
+            } label: {
+                Label(
+                    ComposeHonorificsL10n.string(
+                        "compose.honorifics_studio.menu.open",
+                        localeCode: store.effectiveLocaleCode
+                    ),
+                    systemImage: "character.book.closed"
+                )
+            }
+
+            Button {
+                openRegionalLocalizerStudio()
+            } label: {
+                Label(
+                    ComposeRegionalLocalizerL10n.string(
+                        "compose.regional_localizer.menu.open",
+                        localeCode: store.effectiveLocaleCode
+                    ),
+                    systemImage: "globe.badge.chevron.backward"
+                )
+            }
+
+            composeRagGroundingMenuButton()
+            composeSelectionRewriteMenuButton()
         } label: {
             HStack(spacing: compact ? 3.5 : 5) {
                 if store.isPolishingDraft && !reduceMotion {
@@ -92,6 +135,78 @@ extension ComposeWindowView {
         .fixedSize()
         .help(store.l("compose.polish.button_help"))
         .accessibilityLabel(store.l("compose.polish.button"))
+        .composePolishAiStudioSheetHost(
+            store: store,
+            isCloudBlockedByPrivacy: isPolishCloudBlockedByPrivacy,
+            isLocalEndpoint: isLocalEndpoint,
+            endpointHost: endpointHost,
+            onOpenAiSettings: {
+                store.selectedSettingsTab = .ai
+                openSettings()
+            },
+            onApplyVariant: { variant, scope in
+                applyPolishStudioVariant(variant, scope: scope)
+            }
+        )
+        .composeHonorificsAiStudioSheetHost(
+            store: store,
+            isCloudBlockedByPrivacy: isPolishCloudBlockedByPrivacy,
+            isLocalEndpoint: isLocalEndpoint,
+            endpointHost: endpointHost,
+            onOpenAiSettings: {
+                store.selectedSettingsTab = .ai
+                openSettings()
+            },
+            onApplyPackage: { pkg, culture in
+                applyHonorificPackage(pkg, culture: culture)
+            },
+            onApplyFullDraft: { report in
+                applyHonorificFullDraft(report)
+            }
+        )
+        .composeRegionalLocalizerSheetHost(
+            store: store,
+            isCloudBlockedByPrivacy: isPolishCloudBlockedByPrivacy,
+            isLocalEndpoint: isLocalEndpoint,
+            endpointHost: endpointHost,
+            onOpenAiSettings: {
+                store.selectedSettingsTab = .ai
+                openSettings()
+            },
+            onApplyLocalization: { report, includeSubject in
+                applyRegionalLocalization(report, includeSubject: includeSubject)
+            }
+        )
+        .composeRagGroundingSheetHost(
+            store: store,
+            onInsertAtEnd: { text in
+                insertRagGroundingTextAtEnd(text)
+            },
+            onReplaceDraftBody: { text in
+                replaceDraftBodyWithRagGroundingText(text)
+            },
+            onUndoLastInsert: {
+                undoLastRagGroundingInsertion()
+            },
+            onLoadDemoDraft: (store.isDemoMode || CommandLine.arguments.contains("--demo")) ? {
+                loadRagGroundingDemoConflictDraft()
+            } : nil
+        )
+        .composeSelectionRewriteSheetHost(
+            store: store,
+            onRecaptureSelection: {
+                captureLiveComposeEditorSelection()
+            },
+            onApplyReplacement: { span, rewrittenText in
+                applySelectionRewriteReplacement(span: span, rewrittenText: rewrittenText)
+            },
+            onUndoLastReplace: {
+                undoLastSelectionRewriteReplacement()
+            },
+            onLoadDemoScenario: (store.isDemoMode || CommandLine.arguments.contains("--demo")) ? { scenario in
+                loadSelectionRewriteDemoScenario(scenario)
+            } : nil
+        )
     }
 
     var polishPreviewPanel: some View {
@@ -214,20 +329,23 @@ extension ComposeWindowView {
                     }
 
                     if !store.polishPreviewBody.isEmpty {
-                        ScrollView {
-                            Text(store.polishPreviewBody)
-                                .plumeFont(PlumeTypography.callout)
-                                .foregroundStyle(palette.inkPrimary)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 132)
-                        .padding(PlumeMetrics.space2 + 2)
-                        .background(palette.canvasDetail.opacity(palette.isDark ? 0.72 : 0.90))
-                        .clipShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
-                        .overlay(
-                            PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                        let split = ComposeSignatureHelper.splitBodyAndSignature(
+                            store.composeState.body,
+                            signature: store.activeComposeSignature
+                        )
+                        let inlineModeBinding = Binding<ComposePolishInlineDisplayMode>(
+                            get: { ComposePolishAiStudioCoordinator.shared.inlinePreviewDiffMode },
+                            set: { ComposePolishAiStudioCoordinator.shared.inlinePreviewDiffMode = $0 }
+                        )
+                        ComposePolishAiDiffStripView(
+                            originalText: split.editableBody,
+                            polishedText: store.polishPreviewBody,
+                            originalSubject: store.composeState.subject,
+                            polishedSubject: store.polishPreviewSubject,
+                            isStreaming: store.isPolishingDraft,
+                            maxBodyHeight: 136,
+                            mode: inlineModeBinding,
+                            localeCode: store.effectiveLocaleCode
                         )
                     }
 
@@ -302,6 +420,35 @@ extension ComposeWindowView {
                                 .overlay(
                                     PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
                                         .strokeBorder(palette.borderSubtle, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(PlumePressButtonStyle())
+
+                            Button {
+                                openPolishAiStudio()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "rectangle.split.3x1")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(
+                                        ComposePolishAiL10n.string(
+                                            "compose.polish_studio.preview.compare_3",
+                                            localeCode: store.effectiveLocaleCode
+                                        )
+                                    )
+                                }
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.accentAi)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .fill(palette.accentAiSoft)
+                                )
+                                .overlay(
+                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                                        .strokeBorder(palette.accentAi.opacity(0.30), lineWidth: 1)
                                 )
                             }
                             .buttonStyle(PlumePressButtonStyle())

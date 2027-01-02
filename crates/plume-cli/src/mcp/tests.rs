@@ -98,7 +98,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(ro_names.len(), 50);
+    assert_eq!(ro_names.len(), 66);
     assert!(ro_names.contains(&"plume_status"));
     assert!(ro_names.contains(&"plume_list_accounts"));
     assert!(ro_names.contains(&"plume_read_message"));
@@ -148,7 +148,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(triage_names.len(), 92);
+    assert_eq!(triage_names.len(), 114);
     assert!(triage_names.contains(&"plume_flag_message"));
     assert!(triage_names.contains(&"plume_move_message"));
     assert!(triage_names.contains(&"plume_snooze_message"));
@@ -191,7 +191,7 @@ async fn tools_list_filters_strictly_by_permission_tier() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(full_names.len(), 97);
+    assert_eq!(full_names.len(), 119);
     let unique_full: std::collections::HashSet<&str> = full_names.iter().copied().collect();
     assert_eq!(
         unique_full.len(),
@@ -494,6 +494,10 @@ async fn resources_list_and_read_work_and_reject_unknown_uri() {
             "plume://screener/pending",
             "plume://subscriptions",
             "plume://sync/health",
+            "plume://ai/telemetry",
+            "plume://ai/glossary",
+            "plume://ai/translation-memory",
+            "plume://ai/autopilot-status",
             "plume://security/audit",
             "plume://security/policies",
             "plume://tempmail/aliases",

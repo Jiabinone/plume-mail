@@ -10,6 +10,8 @@ import SwiftUI
 package struct PrivacyPolicyDashboardView: View {
     @Bindable package var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     private enum PolicyFilter: String, CaseIterable, Identifiable {
         case all
@@ -29,11 +31,11 @@ package struct PrivacyPolicyDashboardView: View {
         }
     }
 
-    @State private var auditReport: SecurityAuditReport? = nil
+    @State var auditReport: SecurityAuditReport? = nil
     @State private var auditError: String? = nil
     @State private var isAuditing: Bool = false
-    @State private var stats: PrivacyShieldStats = .empty
-    @State private var policies: [DomainTrustPolicy] = []
+    @State var stats: PrivacyShieldStats = .empty
+    @State var policies: [DomainTrustPolicy] = []
     @State private var selectedFilter: PolicyFilter = .all
     @State private var newDomain: String = ""
     @State private var newLevel: DomainTrustLevel = .trusted
@@ -42,10 +44,24 @@ package struct PrivacyPolicyDashboardView: View {
     @State private var loadError: String? = nil
     @State private var isLoading: Bool = false
     @State private var isSubmitting: Bool = false
-    @State private var busyDomains: Set<String> = []
+    @State var busyDomains: Set<String> = []
     @State private var showTrackerRadarSheet: Bool = false
 
-    private var isDemoActive: Bool {
+    // AI Mailbox Security & Domain Trust Posture Strategist
+    @State var isAiPostureExpanded: Bool = true
+    @State var isRunningAiPosture: Bool = false
+    @State var aiPostureReport: SecurityPostureAiReport? = nil
+    @State var aiPostureError: String? = nil
+    @State var aiPostureLanguage: TranslationTargetLanguage = .en
+    @State var hasInitializedAiPostureLang: Bool = false
+    @State var showAiBilingualSecondary: Bool = true
+    @State var isApplyingBatchRemediation: Bool = false
+    @State var showAiComplianceSheet: Bool = false
+    @State var complianceInitialDomain: String? = nil
+    @State var complianceInitialIntent: SecurityComplianceIntent = .vendorAuthFixRequest
+    @State var aiPostureTask: Task<Void, Never>? = nil
+
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
@@ -53,7 +69,7 @@ package struct PrivacyPolicyDashboardView: View {
         isDemoActive && stats.topTrackerHosts.isEmpty
     }
 
-    private var effectiveStats: PrivacyShieldStats {
+    var effectiveStats: PrivacyShieldStats {
         isUsingDemoShowcase ? TrackerRadarEngine.demoShowcaseStats() : stats
     }
 
@@ -91,11 +107,20 @@ package struct PrivacyPolicyDashboardView: View {
                     bringMainMailboxWindowForward()
                 }
             )
+            aiSecurityPostureSection
             privacyShieldOverviewCard
             domainPoliciesCard
         }
         .task {
             await reloadAll()
+            initializeAiPostureIfNeeded()
+        }
+        .onDisappear {
+            aiPostureTask?.cancel()
+            aiPostureTask = nil
+        }
+        .sheet(isPresented: $showAiComplianceSheet) {
+            aiComplianceSheetContent
         }
         .sheet(isPresented: $showTrackerRadarSheet) {
             TrackerRadarSheetView(
@@ -571,7 +596,7 @@ package struct PrivacyPolicyDashboardView: View {
         }
     }
 
-    private func applyAuditRemediation(domain: String, level: DomainTrustLevel) async {
+    func applyAuditRemediation(domain: String, level: DomainTrustLevel) async {
         guard !busyDomains.contains(domain) else { return }
         busyDomains.insert(domain)
         defer { busyDomains.remove(domain) }

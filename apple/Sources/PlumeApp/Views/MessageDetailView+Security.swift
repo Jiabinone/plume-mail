@@ -1,5 +1,7 @@
 import PlumeModels
 import PlumeAppCore
+import PlumePrivacyKit
+import PlumePrivacyUI
 import SwiftUI
 
 extension MessageDetailView {
@@ -32,18 +34,30 @@ extension MessageDetailView {
             tint: accent
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                if let riskTitle = security.riskTitle {
-                    HStack(alignment: .firstTextBaseline, spacing: PlumeMetrics.space2 + 2) {
-                        Image(systemName: isHigh ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .accessibilityHidden(true)
+                if security.riskTitle != nil || report.appliedPolicy != nil {
+                    HStack(alignment: .center, spacing: PlumeMetrics.space2 + 2) {
+                        if let riskTitle = security.riskTitle {
+                            Image(systemName: isHigh ? "exclamationmark.shield.fill" : "shield.lefthalf.filled")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .accessibilityHidden(true)
 
-                        Text(riskTitle)
-                            .plumeFont(PlumeTypography.callout)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(palette.inkPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            Text(riskTitle)
+                                .plumeFont(PlumeTypography.callout)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(palette.inkPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: PlumeMetrics.space2)
+
+                        AiSecurityForensicTriggerView(
+                            store: store,
+                            detail: detail,
+                            style: .bannerPill
+                        ) { domain, level in
+                            await applyDomainPolicy(domain: domain, level: level, detail: detail)
+                        }
                     }
                 }
 
@@ -279,6 +293,14 @@ extension MessageDetailView {
         .popover(isPresented: $showSecurityShieldPopover, arrowEdge: .bottom) {
             securityShieldPopoverContent(detail)
         }
+        .modifier(
+            AiSecurityForensicHostSheetModifier(
+                store: store,
+                host: AiSecurityForensicSheetHost.shared
+            ) { targetDetail, domain, level in
+                await applyDomainPolicy(domain: domain, level: level, detail: targetDetail)
+            }
+        )
     }
 
     func securityShieldPopoverContent(_ detail: MessageDetail) -> some View {
@@ -386,6 +408,21 @@ extension MessageDetailView {
                         .disabled(isUpdatingDomainPolicy)
                     }
                 }
+            }
+
+            AiSecurityForensicTriggerView(
+                store: store,
+                detail: detail,
+                style: .popoverAction,
+                onExternalPresent: {
+                    showSecurityShieldPopover = false
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(120))
+                        AiSecurityForensicSheetHost.shared.present(detail)
+                    }
+                }
+            ) { domain, level in
+                await applyDomainPolicy(domain: domain, level: level, detail: detail)
             }
 
             Text(store.l("security.policy.shield.safety_note"))
@@ -577,5 +614,33 @@ extension MessageDetailView {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+@MainActor
+private struct AiSecurityForensicHostSheetModifier: ViewModifier {
+    @Bindable var store: AppStore
+    @Bindable var host: AiSecurityForensicSheetHost
+    let onApplyDomainPolicy: (MessageDetail, String, DomainTrustLevel) async -> Void
+
+    init(
+        store: AppStore,
+        host: AiSecurityForensicSheetHost,
+        onApplyDomainPolicy: @escaping (MessageDetail, String, DomainTrustLevel) async -> Void
+    ) {
+        self._store = Bindable(wrappedValue: store)
+        self._host = Bindable(wrappedValue: host)
+        self.onApplyDomainPolicy = onApplyDomainPolicy
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $host.activeDetail) { targetDetail in
+            AiSecurityForensicSheetView(
+                store: store,
+                detail: targetDetail
+            ) { domain, level in
+                await onApplyDomainPolicy(targetDetail, domain, level)
+            }
+        }
     }
 }

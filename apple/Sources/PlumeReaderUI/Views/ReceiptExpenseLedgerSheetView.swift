@@ -7,46 +7,56 @@ import UniformTypeIdentifiers
 
 package struct ReceiptExpenseLedgerSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var sourceAttachments: [IndexedAttachmentItem]
-    @State private var overrides: [String: ReceiptLedgerOverride]
-    @State private var selectedPeriod: ExpenseLedgerPeriod = .all
-    @State private var selectedCategory: ExpenseCategory? = nil
+    @State var overrides: [String: ReceiptLedgerOverride]
+    @State var selectedPeriod: ExpenseLedgerPeriod = .all
+    @State var selectedCategory: ExpenseCategory? = nil
     @State private var isLoadingAllReceipts: Bool = false
 
     @State private var exportTask: Task<Void, Never>? = nil
     @State private var exportProgress: (completed: Int, total: Int)? = nil
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
-    @State private var lastExportURL: URL? = nil
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
+    @State var lastExportURL: URL? = nil
     @State private var showRenewalRadar: Bool = false
+
+    @State var showAiAuditDrawer: Bool = false
+    @State var aiTargetLanguage: TranslationTargetLanguage
+    @State var aiAuditReport: ReceiptLedgerAiAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var showAiReimbursementSheet: Bool = false
 
     package init(store: AppStore) {
         self.store = store
         let demo = store.isDemoMode || store.launchDemoMode
         _sourceAttachments = State(initialValue: store.indexedAttachments)
         _overrides = State(initialValue: ReceiptLedgerOverrideStore(isDemoMode: demo).load())
+        _aiTargetLanguage = State(initialValue: TranslationTargetLanguage.from(code: store.effectiveLocaleCode))
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
-    private var overrideStore: ReceiptLedgerOverrideStore { ReceiptLedgerOverrideStore(isDemoMode: isDemoActive) }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var overrideStore: ReceiptLedgerOverrideStore { ReceiptLedgerOverrideStore(isDemoMode: isDemoActive) }
 
     private var allEntries: [ReceiptLedgerEntry] {
         ReceiptExpenseLedgerEngine.buildEntries(from: sourceAttachments, overrides: overrides)
     }
 
-    private var filteredEntries: [ReceiptLedgerEntry] {
+    var filteredEntries: [ReceiptLedgerEntry] {
         ReceiptExpenseLedgerEngine.filterEntries(allEntries, period: selectedPeriod, category: selectedCategory)
     }
 
-    private var summary: ReceiptLedgerSummary { ReceiptExpenseLedgerEngine.summarize(filteredEntries) }
-    private var includedFilteredEntries: [ReceiptLedgerEntry] { filteredEntries.filter(\.isIncluded) }
+    var summary: ReceiptLedgerSummary { ReceiptExpenseLedgerEngine.summarize(filteredEntries) }
+    var includedFilteredEntries: [ReceiptLedgerEntry] { filteredEntries.filter(\.isIncluded) }
     private var allFilteredIncluded: Bool { !filteredEntries.isEmpty && filteredEntries.allSatisfy(\.isIncluded) }
-    private var isExportingBundle: Bool { exportTask != nil }
+    var isExportingBundle: Bool { exportTask != nil }
 
     package var body: some View {
         VStack(spacing: 0) {
@@ -54,6 +64,10 @@ package struct ReceiptExpenseLedgerSheetView: View {
             Divider().overlay(palette.borderSubtle)
             controlsAndSummaryBar
             Divider().overlay(palette.borderSubtle)
+            if showAiAuditDrawer {
+                aiAuditDrawerSlot
+                Divider().overlay(palette.borderSubtle)
+            }
             ledgerContent
             Divider().overlay(palette.borderSubtle)
             footerActionBar
@@ -67,9 +81,14 @@ package struct ReceiptExpenseLedgerSheetView: View {
         .onDisappear {
             exportTask?.cancel()
             exportTask = nil
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
         }
         .sheet(isPresented: $showRenewalRadar) {
             RenewalRadarSheetView(store: store, attachments: sourceAttachments)
+        }
+        .sheet(isPresented: $showAiReimbursementSheet) {
+            aiReimbursementSheetSlot
         }
     }
 
@@ -111,6 +130,8 @@ package struct ReceiptExpenseLedgerSheetView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             if isLoadingAllReceipts { ProgressView().controlSize(.small) }
+
+            aiAuditHeaderButton
 
             Button { showRenewalRadar = true } label: {
                 Label(RenewalRadarL10n.string("radar.entry_button", localeCode: localeCode), systemImage: "calendar.badge.clock")
@@ -547,7 +568,7 @@ package struct ReceiptExpenseLedgerSheetView: View {
         }
     }
 
-    private func setFeedback(_ message: String, isError: Bool) {
+    func setFeedback(_ message: String, isError: Bool) {
         feedbackMessage = message
         feedbackIsError = isError
     }

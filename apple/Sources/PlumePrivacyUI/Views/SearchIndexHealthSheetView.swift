@@ -2,6 +2,7 @@ import AppKit
 import PlumeClient
 import PlumeModels
 import PlumeAppCore
+import PlumePrivacyKit
 import SwiftUI
 
 private func ftsStatusColor(_ status: SearchIndexStatus, palette: PlumePalette) -> Color {
@@ -27,12 +28,16 @@ struct SearchIndexHealthEntryCardView: View {
     let refreshToken: Int
     let onOpenStudio: () -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @State private var report: SearchIndexHealthReport?
+    @Environment(\.plumePalette) var palette
+    @State var report: SearchIndexHealthReport?
     @State private var isLoading = false
     @State private var failedToLoad = false
+    @State var showAiDoctorSheet = false
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
 
     var body: some View {
         SettingsSectionCard(
@@ -67,6 +72,8 @@ struct SearchIndexHealthEntryCardView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Capsule(style: .continuous).fill(softFill))
+
+                            entryRecallBadge(for: report)
                         }
                     }
 
@@ -79,6 +86,8 @@ struct SearchIndexHealthEntryCardView: View {
 
                 Spacer(minLength: PlumeMetrics.space2)
 
+                aiEntryDoctorButton
+
                 Button(SearchIndexHealthL10n.string("fts_health.entry.open_button", localeCode: locale)) {
                     onOpenStudio()
                 }
@@ -88,6 +97,9 @@ struct SearchIndexHealthEntryCardView: View {
         }
         .task(id: "\(store.isConnected)-\(refreshToken)") {
             await loadSummary()
+        }
+        .sheet(isPresented: $showAiDoctorSheet) {
+            aiEntrySheetContent
         }
     }
 
@@ -137,20 +149,27 @@ struct SearchIndexHealthEntryCardView: View {
 struct SearchIndexHealthSheetView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var report: SearchIndexHealthReport?
-    @State private var isLoading = false
-    @State private var loadError: String?
-    @State private var activeAction: SearchIndexAction?
-    @State private var showRebuildConfirm = false
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
-    @State private var copiedReport = false
+    @State var report: SearchIndexHealthReport?
+    @State var isLoading = false
+    @State var loadError: String?
+    @State var activeAction: SearchIndexAction?
+    @State var showRebuildConfirm = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
+    @State var copiedReport = false
 
-    private var locale: String { store.effectiveLocaleCode }
-    private var isBusy: Bool { isLoading || activeAction != nil }
+    @State var aiDiagnosis: SearchIndexAiDiagnosisReport?
+    @State var isRunningAiDiagnosis = false
+    @State var isAiDrawerExpanded = true
+    @State var showAiDoctorStudio = false
+    @State var aiStudioInitialTab: SearchIndexAiStudioTab = .diagnosis
+    @State var aiDiagnosisTask: Task<Void, Never>?
+
+    var locale: String { store.effectiveLocaleCode }
+    var isBusy: Bool { isLoading || activeAction != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -167,6 +186,8 @@ struct SearchIndexHealthSheetView: View {
                             maintenanceFeedbackBanner(message: feedbackMessage, isError: feedbackIsError)
                                 .transition(.opacity)
                         }
+
+                        aiDoctorDrawerSlot(for: report)
 
                         accountCoverageCard(for: report)
                         shadowTablesCard(for: report)
@@ -199,6 +220,12 @@ struct SearchIndexHealthSheetView: View {
         .background(palette.canvasDetail)
         .task {
             await refreshReport(runIntegrityCheck: false)
+        }
+        .onDisappear {
+            aiDiagnosisTask?.cancel()
+        }
+        .sheet(isPresented: $showAiDoctorStudio) {
+            aiDoctorSheetContent
         }
         .confirmationDialog(
             SearchIndexHealthL10n.string("fts_health.confirm.rebuild_title", localeCode: locale),
@@ -246,6 +273,8 @@ struct SearchIndexHealthSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiDoctorHeaderButton
 
             Button {
                 Task { await refreshReport(runIntegrityCheck: false) }
@@ -526,69 +555,7 @@ struct SearchIndexHealthSheetView: View {
         .padding(.vertical, 6)
     }
 
-    // MARK: - Shadow Tables
-
-    private func shadowTablesCard(for report: SearchIndexHealthReport) -> some View {
-        SettingsSectionCard(
-            title: SearchIndexHealthL10n.string("fts_health.shadow.title", localeCode: locale)
-        ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                if report.shadowTables.isEmpty {
-                    Text(SearchIndexHealthL10n.string("fts_health.shadow.empty", localeCode: locale))
-                        .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkTertiary)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(report.shadowTables.enumerated()), id: \.element.id) { index, st in
-                            if index > 0 {
-                                SettingsRowDivider()
-                            }
-                            HStack(spacing: PlumeMetrics.space2) {
-                                Text(st.tableName)
-                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(palette.inkPrimary)
-                                Spacer(minLength: PlumeMetrics.space2)
-                                Text(
-                                    st.sizeAvailable
-                                        ? PlumeByteFormatter.format(st.estimatedBytes, localeCode: locale)
-                                        : "—"
-                                )
-                                .plumeFont(PlumeTypography.caption)
-                                .foregroundStyle(palette.inkSecondary)
-                                .monospacedDigit()
-                            }
-                            .padding(.vertical, 5)
-                        }
-                    }
-                }
-
-                if !report.dbstatAvailable {
-                    Text(SearchIndexHealthL10n.string("fts_health.shadow.dbstat_notice", localeCode: locale))
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkTertiary)
-                        .padding(.top, 2)
-                }
-            }
-        }
-    }
-
-    // MARK: - Error State & Footer Bar
-
-    private var errorStateView: some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(palette.accentDanger)
-            Text(loadError ?? SearchIndexHealthL10n.string("fts_health.entry.error", localeCode: locale))
-                .plumeFont(PlumeTypography.callout)
-                .foregroundStyle(palette.inkSecondary)
-            Button(SearchIndexHealthL10n.string("fts_health.sheet.retry", localeCode: locale)) {
-                Task { await refreshReport(runIntegrityCheck: false) }
-            }
-            .buttonStyle(SettingsActionButtonStyle(variant: .secondary))
-        }
-        .frame(maxWidth: .infinity, minHeight: 260)
-    }
+    // MARK: - Footer Bar
 
     private var footerActionBar: some View {
         HStack(spacing: PlumeMetrics.space2) {
@@ -617,6 +584,8 @@ struct SearchIndexHealthSheetView: View {
             .disabled(isBusy)
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiDoctorHeaderButton
 
             Button {
                 copyMarkdownReport()
@@ -655,24 +624,28 @@ struct SearchIndexHealthSheetView: View {
 
     // MARK: - Actions
 
-    private func refreshReport(runIntegrityCheck: Bool) async {
+    func refreshReport(runIntegrityCheck: Bool) async {
         guard !isLoading else { return }
         isLoading = true
         loadError = nil
         defer { isLoading = false }
 
         do {
-            report = try await store.client.getSearchIndexHealth(runIntegrityCheck: runIntegrityCheck)
+            let fetched = try await store.client.getSearchIndexHealth(runIntegrityCheck: runIntegrityCheck)
+            report = fetched
+            scheduleAiDiagnosis(for: fetched, forceRefresh: false)
         } catch {
             if store.isDemoMode || store.launchDemoMode {
-                report = .demoSample()
+                let demo = SearchIndexHealthReport.demoSample()
+                report = demo
+                scheduleAiDiagnosis(for: demo, forceRefresh: false)
             } else {
                 loadError = error.localizedDescription
             }
         }
     }
 
-    private func runMaintenance(_ action: SearchIndexAction) async {
+    func runMaintenance(_ action: SearchIndexAction) async {
         guard activeAction == nil else { return }
         activeAction = action
         defer { activeAction = nil }
@@ -680,6 +653,7 @@ struct SearchIndexHealthSheetView: View {
         do {
             let result = try await store.client.maintainSearchIndex(action: action)
             report = result.after
+            scheduleAiDiagnosis(for: result.after, forceRefresh: false)
             if result.succeeded {
                 feedbackMessage = SearchIndexHealthL10n.format(
                     "fts_health.result.success",
@@ -707,18 +681,6 @@ struct SearchIndexHealthSheetView: View {
                 error.localizedDescription
             )
             feedbackIsError = true
-        }
-    }
-
-    private func copyMarkdownReport() {
-        guard let report else { return }
-        let markdown = report.exportMarkdownReport(localeCode: locale)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(markdown, forType: .string)
-        copiedReport = true
-        Task {
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
-            copiedReport = false
         }
     }
 }

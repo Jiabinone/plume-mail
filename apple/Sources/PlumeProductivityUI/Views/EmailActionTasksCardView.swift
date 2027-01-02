@@ -20,15 +20,27 @@ package struct EmailActionTasksCardView: View {
     package let onCopyMarkdown: () -> Void
     package let onDismissFeedback: () -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
     @State private var newTaskTitle: String = ""
     @State private var justCopiedMarkdown: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
     @State private var hoveredTaskId: String? = nil
 
-    private var localeCode: String {
+    @State var aiAnalysis: EmailTaskAiAnalysis? = nil
+    @State var isAnalyzingAi: Bool = false
+    @State var showAiDrawer: Bool = false
+    @State var showActionTasksAiStudio: Bool = false
+    @State var aiTitleFormat: EmailTaskAiTitleFormat = .bilingualPair
+    @State var aiStatusMessage: String? = nil
+    @State var aiErrorMessage: String? = nil
+    @State var aiReplyDraft: EmailTaskAiReplyDraft? = nil
+    @State var isGeneratingAiReply: Bool = false
+
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
@@ -156,6 +168,8 @@ package struct EmailActionTasksCardView: View {
 
                 inlineAddRow
 
+                aiActionTasksDrawerSection
+
                 if let exportFeedback {
                     feedbackBanner(exportFeedback)
                         .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
@@ -166,6 +180,15 @@ package struct EmailActionTasksCardView: View {
             copyResetTask?.cancel()
             copyResetTask = nil
             justCopiedMarkdown = false
+        }
+        .sheet(isPresented: $showActionTasksAiStudio) {
+            aiStudioSheetContent
+        }
+        .onChange(of: messageId) { _, _ in
+            resetAiStateForMessageChange()
+        }
+        .onChange(of: tasks) { _, newTasks in
+            syncAiChecklistMembership(with: newTasks)
         }
     }
 
@@ -206,6 +229,8 @@ package struct EmailActionTasksCardView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: 4) {
+                aiHeaderButton
+
                 let exportTitle = EmailActionTaskL10n.string(
                     isExporting ? "action_tasks.action.exporting" : "action_tasks.action.export_reminders",
                     localeCode: localeCode

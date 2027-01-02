@@ -214,12 +214,7 @@ impl MailBackend for ImapBackend {
             .imap
             .as_ref()
             .is_some_and(|i| i.host.contains("gmail.com"));
-        let escaped = query.replace('"', "\\\"");
-        let criteria = if is_gmail {
-            format!(r#"X-GM-RAW "{escaped}""#)
-        } else {
-            format!(r#"TEXT "{escaped}""#)
-        };
+        let criteria = build_imap_search_criteria(query, is_gmail);
         let uids = session
             .uid_search(criteria)
             .await
@@ -546,4 +541,232 @@ async fn find_special_mailbox(
         }
     }
     fallback.to_owned()
+}
+
+fn build_imap_search_criteria(query: &str, is_gmail: bool) -> String {
+    let sanitized = query.replace(['\r', '\n'], " ");
+    let trimmed = sanitized.trim();
+    if is_gmail {
+        let expanded = expand_gmail_raw_or_query(trimmed);
+        return format!(r#"X-GM-RAW "{}""#, escape_imap_quoted(&expanded));
+    }
+
+    let tokens = split_search_tokens(trimmed);
+    let has_structured_syntax = tokens
+        .iter()
+        .any(|t| has_unquoted_pipe(t) || split_imap_field_prefix(t).is_some());
+    if !has_structured_syntax {
+        return format!(r#"TEXT "{}""#, escape_imap_quoted(trimmed));
+    }
+
+    let mut criteria_parts = Vec::with_capacity(tokens.len());
+    for token in &tokens {
+        let (field, value) = match split_imap_field_prefix(token) {
+            Some((f, rest)) => (f, rest),
+            None => ("TEXT", token.as_str()),
+        };
+        if has_unquoted_pipe(value) {
+            let alts = split_or_alternatives(value);
+            if alts.len() >= 2 {
+                criteria_parts.push(build_nested_imap_or(field, &alts));
+            } else if let Some(only) = alts.first() {
+                criteria_parts.push(format!(r#"{field} "{}""#, escape_imap_quoted(only)));
+            }
+        } else {
+            let cleaned = strip_wrapping_quotes(value);
+            if !cleaned.is_empty() {
+                criteria_parts.push(format!(r#"{field} "{}""#, escape_imap_quoted(cleaned)));
+            }
+        }
+    }
+
+    if criteria_parts.is_empty() {
+        format!(r#"TEXT "{}""#, escape_imap_quoted(trimmed))
+    } else {
+        criteria_parts.join(" ")
+    }
+}
+
+fn expand_gmail_raw_or_query(query: &str) -> String {
+    if !query.contains('|') {
+        return query.to_owned();
+    }
+    let tokens = split_search_tokens(query);
+    let mut out = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if has_unquoted_pipe(&token) {
+            let (prefix, body) = split_operator_prefix(&token);
+            let alts = split_or_alternatives(body);
+            if alts.len() >= 2 {
+                let formatted: Vec<String> = alts.into_iter().map(quote_gmail_term_if_needed).collect();
+                let group = format!("({})", formatted.join(" OR "));
+                out.push(match prefix {
+                    Some(p) => format!("{p}{group}"),
+                    None => group,
+                });
+            } else if let Some(only) = alts.into_iter().next() {
+                let term = quote_gmail_term_if_needed(only);
+                out.push(match prefix {
+                    Some(p) => format!("{p}{term}"),
+                    None => term,
+                });
+            }
+        } else {
+            out.push(token);
+        }
+    }
+    out.join(" ")
+}
+
+fn build_nested_imap_or(field: &str, terms: &[String]) -> String {
+    let mut iter = terms.iter().rev();
+    let last = iter.next().expect("non-empty terms");
+    let second_last = iter.next().expect("at least two terms");
+    let mut acc = format!(
+        r#"OR {field} "{}" {field} "{}""#,
+        escape_imap_quoted(second_last),
+        escape_imap_quoted(last)
+    );
+    for term in iter {
+        acc = format!(r#"OR {field} "{}" ({acc})"#, escape_imap_quoted(term));
+    }
+    acc
+}
+
+fn escape_imap_quoted(input: &str) -> String {
+    input.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn split_imap_field_prefix(token: &str) -> Option<(&'static str, &str)> {
+    let (head, rest) = token.split_once(':')?;
+    if rest.is_empty() {
+        return None;
+    }
+    if head.eq_ignore_ascii_case("from") {
+        Some(("FROM", rest))
+    } else if head.eq_ignore_ascii_case("to") {
+        Some(("TO", rest))
+    } else if head.eq_ignore_ascii_case("subject") {
+        Some(("SUBJECT", rest))
+    } else {
+        None
+    }
+}
+
+fn split_operator_prefix(token: &str) -> (Option<&str>, &str) {
+    if let Some(colon_idx) = token.find(':') {
+        let head = &token[..colon_idx];
+        let rest = &token[colon_idx + 1..];
+        if !head.is_empty()
+            && !rest.is_empty()
+            && !head.contains('"')
+            && !head.contains('|')
+            && head
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return (Some(&token[..=colon_idx]), rest);
+        }
+    }
+    (None, token)
+}
+
+fn split_search_tokens(query: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = query.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            '\\' if in_quotes => {
+                current.push(ch);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn has_unquoted_pipe(token: &str) -> bool {
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in token.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            '|' if !in_quotes => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn split_or_alternatives(token: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in token.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            '|' if !in_quotes => {
+                let cleaned = strip_wrapping_quotes(current.trim());
+                if !cleaned.is_empty() {
+                    parts.push(cleaned.to_owned());
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let cleaned = strip_wrapping_quotes(current.trim());
+    if !cleaned.is_empty() {
+        parts.push(cleaned.to_owned());
+    }
+    parts
+}
+
+fn strip_wrapping_quotes(input: &str) -> &str {
+    input
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(input)
+        .trim()
+}
+
+fn quote_gmail_term_if_needed(term: String) -> String {
+    if term.chars().any(char::is_whitespace) {
+        let escaped = term.replace('"', "\\\"");
+        format!(r#""{escaped}""#)
+    } else {
+        term
+    }
 }

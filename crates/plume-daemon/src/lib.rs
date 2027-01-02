@@ -1,3 +1,4 @@
+pub mod ai_autopilot;
 pub mod attachments;
 pub mod demo;
 pub mod rpc;
@@ -12,7 +13,7 @@ use plume_core::{
     scrub_sync_error_message,
 };
 use plume_protocol::{DaemonEvent, OAuthSessionStatus};
-use plume_store::Store;
+use plume_store::{Store, StoredAiTelemetryTrace};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -317,6 +318,42 @@ pub fn default_plume_home() -> PathBuf {
     PathBuf::from(".plume")
 }
 
+fn stored_trace_to_entry(trace: StoredAiTelemetryTrace) -> plume_ai::AiTelemetryEntry {
+    plume_ai::AiTelemetryEntry {
+        id: trace.id,
+        timestamp_ts: trace.timestamp_ts,
+        scenario: trace.scenario,
+        model: trace.model,
+        protocol: trace.protocol,
+        sse_fallback: trace.sse_fallback,
+        reasoning_chunks: trace.reasoning_chunks,
+        latency_ms: trace.latency_ms,
+        input_tokens: trace.input_tokens,
+        output_tokens: trace.output_tokens,
+        reasoning_tokens: trace.reasoning_tokens,
+        ok: trace.ok,
+        error_summary: trace.error_summary,
+    }
+}
+
+fn entry_to_stored_trace(entry: &plume_ai::AiTelemetryEntry) -> StoredAiTelemetryTrace {
+    StoredAiTelemetryTrace {
+        id: entry.id.clone(),
+        timestamp_ts: entry.timestamp_ts,
+        scenario: entry.scenario,
+        model: entry.model.clone(),
+        protocol: entry.protocol.clone(),
+        sse_fallback: entry.sse_fallback,
+        reasoning_chunks: entry.reasoning_chunks,
+        latency_ms: entry.latency_ms,
+        input_tokens: entry.input_tokens,
+        output_tokens: entry.output_tokens,
+        reasoning_tokens: entry.reasoning_tokens,
+        ok: entry.ok,
+        error_summary: entry.error_summary.clone(),
+    }
+}
+
 pub async fn run_daemon(
     config: DaemonConfig,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -335,9 +372,46 @@ pub async fn run_daemon(
     let vault = Vault::open_in_dir(&config.home_dir)?;
 
     if config.demo_mode {
+        plume_ai::set_ai_telemetry_sink(None);
         demo::seed_demo_data(&store).await?;
         demo::seed_demo_attachment_cache(&attachment_cache_dir);
     } else {
+        match store
+            .list_ai_telemetry_traces(plume_ai::MAX_AI_TELEMETRY_ENTRIES)
+            .await
+        {
+            Ok(persisted) if !persisted.is_empty() => {
+                let hydrated = persisted.len();
+                let entries: Vec<plume_ai::AiTelemetryEntry> =
+                    persisted.into_iter().map(stored_trace_to_entry).collect();
+                plume_ai::hydrate_ai_telemetry(entries);
+                tracing::info!(
+                    hydrated,
+                    "hydrated persisted AI telemetry traces on daemon startup"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "failed to hydrate persisted AI telemetry traces on daemon startup"
+                );
+            }
+        }
+
+        let telemetry_store = store.clone();
+        plume_ai::set_ai_telemetry_sink(Some(Arc::new(move |entry| {
+            let trace = entry_to_stored_trace(entry);
+            let store_clone = telemetry_store.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    if let Err(err) = store_clone.insert_ai_telemetry_trace(trace, 200).await {
+                        tracing::debug!(error = %err, "failed to persist AI telemetry trace");
+                    }
+                });
+            }
+        })));
+
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         match store.requeue_stale_retrying_mutations(None, now).await {
             Ok(recovered) if recovered > 0 => {

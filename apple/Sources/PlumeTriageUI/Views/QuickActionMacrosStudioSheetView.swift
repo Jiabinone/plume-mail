@@ -5,19 +5,32 @@ import SwiftUI
 
 struct QuickActionMacrosStudioSheetView: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedMacroId: String? = nil
-    @State private var isCreatingNew: Bool = false
-    @State private var draft: QuickActionMacro = QuickActionMacro(
+    @State var selectedMacroId: String? = nil
+    @State var isCreatingNew: Bool = false
+    @State var draft: QuickActionMacro = QuickActionMacro(
         name: "",
         steps: [QuickActionStep(kind: .markRead)]
     )
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var macros: [QuickActionMacro] { store.quickActionMacros }
+    // AI Macro Architect & Safety Auditor State
+    @State var showAiAuditDrawer: Bool = false
+    @State var showAiArchitectSheet: Bool = false
+    @State var aiAuditLanguage: TranslationTargetLanguage = .en
+    @State var aiAuditReport: QuickMacroAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var showSecondaryAuditSummary: Bool = false
+    @State var copiedPlaybookFeedback: Bool = false
+    @State var playbookCopyTask: Task<Void, Never>? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var macros: [QuickActionMacro] { store.quickActionMacros }
 
     private var validation: QuickActionMacroValidationResult {
         QuickActionMacroEngine.validate(draft, existingCount: macros.count, isNew: isCreatingNew)
@@ -53,9 +66,29 @@ struct QuickActionMacrosStudioSheetView: View {
                 editorPane.frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.canvasDetail)
             }
         }
-        .frame(width: 680, height: 520)
+        .frame(width: 760, height: 580)
         .background(palette.canvasDetail)
-        .onAppear { syncInitialSelection() }
+        .onAppear {
+            initializeAiAuditLanguage()
+            syncInitialSelection()
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+            playbookCopyTask?.cancel()
+        }
+        .onChange(of: draft) { _, _ in
+            if showAiAuditDrawer {
+                scheduleAiAudit(forceRefresh: false)
+            }
+        }
+        .onChange(of: aiAuditLanguage) { _, _ in
+            if showAiAuditDrawer {
+                scheduleAiAudit(forceRefresh: true)
+            }
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            aiArchitectSheetContent
+        }
     }
 
     // MARK: - Header
@@ -85,6 +118,8 @@ struct QuickActionMacrosStudioSheetView: View {
             }
 
             Spacer()
+
+            aiHeaderPills
 
             headerPillButton(title: l("macro.studio.reset"), ink: palette.inkSecondary) {
                 store.resetQuickMacrosToDefaults()
@@ -224,6 +259,10 @@ struct QuickActionMacrosStudioSheetView: View {
 
     private var editorPane: some View {
         VStack(spacing: 0) {
+            if showAiAuditDrawer {
+                aiAuditorDrawerSection
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     identitySection

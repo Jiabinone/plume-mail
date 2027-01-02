@@ -15,25 +15,27 @@ struct WebhookNotifierStudioSheetView: View {
     @Bindable var store: AppStore
     @Bindable var webhookStore: WebhookNotifierStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var activeTab: StudioTab = .rules
-    @State private var selectedRuleId: String? = nil
-    @State private var previewEventKind: WebhookEventKind = .vipMessage
+    @State var selectedRuleId: String? = nil
+    @State var previewEventKind: WebhookEventKind = .vipMessage
     @State private var showPayloadPreview: Bool = true
     @State private var isSendingPing: Bool = false
     @State private var pingFeedback: (message: String, isSuccess: Bool)? = nil
+    @State var showAiArchitectSheet: Bool = false
 
-    private var locale: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var locale: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
     private func l(_ key: String) -> String { WebhookNotifierL10n.string(key, localeCode: locale) }
     private func lf(_ key: String, _ args: CVarArg...) -> String {
         let resolved = WebhookNotifierL10n.resolvedLocaleCode(from: locale)
         return String(format: WebhookNotifierL10n.string(key, localeCode: resolved), locale: Locale(identifier: resolved), arguments: args)
     }
-    private var selectedRule: WebhookRule? {
+    var selectedRule: WebhookRule? {
         guard let selectedRuleId else { return webhookStore.rules.first }
         return webhookStore.rules.first(where: { $0.id == selectedRuleId }) ?? webhookStore.rules.first
     }
@@ -62,6 +64,7 @@ struct WebhookNotifierStudioSheetView: View {
                 selectedRuleId = webhookStore.rules.first?.id
             }
         }
+        .sheet(isPresented: $showAiArchitectSheet) { webhookAiArchitectSheet }
     }
 
     // MARK: - Header & Demo Banner
@@ -91,13 +94,15 @@ struct WebhookNotifierStudioSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiArchitectHeaderButton
+
             Picker("", selection: $activeTab) {
                 Text(l("webhook.studio.tab_rules")).tag(StudioTab.rules)
                 Text("\(l("webhook.studio.tab_logs")) (\(webhookStore.logs.count))").tag(StudioTab.logs)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 220)
+            .frame(width: 196)
 
             Button(l("webhook.studio.done")) {
                 dismiss()
@@ -258,6 +263,7 @@ struct WebhookNotifierStudioSheetView: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                webhookAiAuditorDrawer(rule: current)
                 basicsCard(rule: binding, validation: validation)
                 triggersCard(rule: binding)
                 privacyCard(rule: binding)

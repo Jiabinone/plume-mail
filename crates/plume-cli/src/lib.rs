@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
 pub mod agent_cmds;
+pub mod ai_cmd;
+mod ai_format;
+pub mod ai_ops_cmd;
+mod ai_ops_format;
 pub mod archive;
 pub mod attachments_cmd;
 mod attachments_receipts;
@@ -51,10 +55,13 @@ mod workflow_cmds_tests;
 pub use agent_cmds::{ScreenerAction, ScreenerCliDecision, SubscriptionsAction};
 pub use attachments_cmd::{AttachmentsAction, AttachmentsCommandArgs, ReceiptReportFormat};
 pub use audit::{AuditFormat, DomainPolicyLevelArg, SecurityPolicyAction};
+pub use ai_cmd::AiAction;
+pub use ai_ops_cmd::{
+    AiAutopilotAction, AiGlossaryAction, AiMemoryAction, AiResilienceAction,
+};
 pub use batch_and_drafts::{BatchAction, BatchArgs, BatchCommandArgs, DraftsAction};
 pub use commands::{
-    AiAction, ArchiveAction, CliArgs, CliCommand, ExitCode, ExportFormat, McpClientTarget,
-    TempMailAction,
+    ArchiveAction, CliArgs, CliCommand, ExitCode, ExportFormat, McpClientTarget, TempMailAction,
 };
 pub use contacts_cmd::{
     ContactCategoryArg, ContactDisplayModeArg, ContactEngineArg, ContactsAction,
@@ -255,6 +262,9 @@ pub async fn run_cli(args: CliArgs) -> i32 {
         }
         CliCommand::Muted => {
             return hygiene_cmd::run_muted(&args).await;
+        }
+        CliCommand::Ai { action } => {
+            return ai_cmd::run_ai_command(&args, action).await;
         }
         _ => {}
     }

@@ -11,21 +11,25 @@ package struct CodeInspectorSheetView: View {
     package let blocks: [ExtractedCodeBlock]
     package let subject: String
     package let localeCode: String
+    package let store: AppStore?
+    package let messageDetail: MessageDetail?
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var selectedBlockIndex: Int = 0
     @State private var searchQuery: String = ""
-    @State private var showMatchesOnly: Bool = false
-    @State private var isPrettyJson: Bool = true
+    @State var showMatchesOnly: Bool = false
+    @State var isPrettyJson: Bool = true
     @State private var errorCursor: Int = 0
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
+    @State var aiState: CodeInspectorAiUiState
 
-    private var activeBlock: ExtractedCodeBlock? {
+    var activeBlock: ExtractedCodeBlock? {
         guard !blocks.isEmpty else { return nil }
         let safeIdx = min(max(selectedBlockIndex, 0), blocks.count - 1)
         return blocks[safeIdx]
@@ -35,13 +39,20 @@ package struct CodeInspectorSheetView: View {
     package init(
         blocks: [ExtractedCodeBlock],
         subject: String,
-        localeCode: String
+        localeCode: String,
+        store: AppStore? = nil,
+        messageDetail: MessageDetail? = nil
     ) {
         self.blocks = blocks
         self.subject = subject
         self.localeCode = localeCode
+        self.store = store
+        self.messageDetail = messageDetail
+        self._aiState = State(initialValue: CodeInspectorAiUiState(
+            targetLanguage: TranslationTargetLanguage.from(code: localeCode)
+        ))
     }
-    private func displayedContent(for block: ExtractedCodeBlock) -> String {
+    func displayedContent(for block: ExtractedCodeBlock) -> String {
         guard block.kind == .json, block.isValidJson else {
             return block.rawContent
         }
@@ -80,6 +91,11 @@ package struct CodeInspectorSheetView: View {
                             matchingIndices: matchingIndices
                         )
                     }
+
+                    if aiState.showDrawer {
+                        Divider().overlay(palette.borderSubtle)
+                        aiDebuggerDrawerSlot(block: block)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -89,11 +105,16 @@ package struct CodeInspectorSheetView: View {
                 emptyState
             }
         }
-        .frame(width: 820, height: 560)
+        .frame(width: aiState.showDrawer ? 1040 : 820, height: 560)
         .background(palette.canvasDetail)
+        .onChange(of: selectedBlockIndex) { _, _ in onActiveBlockChanged() }
+        .onChange(of: isPrettyJson) { _, _ in onPrettyJsonModeToggled() }
+        .sheet(isPresented: $aiState.showReplySheet) { aiReplySheetContent }
         .onDisappear {
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
+            aiState.diagnosisTask?.cancel()
+            aiState.diagnosisTask = nil
         }
     }
 
@@ -180,6 +201,8 @@ package struct CodeInspectorSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiHeaderControls
 
             Button(l("code_inspector.sheet.done")) {
                 dismiss()
@@ -399,6 +422,9 @@ package struct CodeInspectorSheetView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .onChange(of: aiState.jumpNonce) { _, _ in
+                scrollToHighlightedLine(proxy: scrollProxy)
+            }
         }
     }
 
@@ -483,7 +509,11 @@ package struct CodeInspectorSheetView: View {
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2.5)
-        .background(rowBackground(for: tone, isSearchMatch: isSearchMatch))
+        .background(rowBackground(
+            for: tone,
+            isSearchMatch: isSearchMatch,
+            isAiHighlighted: aiState.highlightedLineNumber == lineIndex + 1
+        ))
     }
 
     private func styledLineText(
@@ -610,7 +640,7 @@ package struct CodeInspectorSheetView: View {
         }
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message
         feedbackIsError = isError
@@ -652,7 +682,12 @@ package struct CodeInspectorSheetView: View {
         }
     }
 
-    private func rowBackground(for tone: CodeLineSemanticTone, isSearchMatch: Bool) -> Color {
+    private func rowBackground(
+        for tone: CodeLineSemanticTone,
+        isSearchMatch: Bool,
+        isAiHighlighted: Bool = false
+    ) -> Color {
+        if isAiHighlighted { return palette.accentAiSoft }
         if isSearchMatch {
             return palette.accentStarSoft
         }

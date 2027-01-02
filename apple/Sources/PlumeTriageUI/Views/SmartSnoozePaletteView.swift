@@ -7,18 +7,17 @@ package struct SmartSnoozePaletteView: View {
     @Bindable package var store: AppStore
     @Bindable package var controller: SmartSnoozeController
 
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedIndex: Int = 0
     @State private var hoveredPresetId: String? = nil
     @State private var shouldScrollToSelection: Bool = false
     @State private var showPresetHoursEditor: Bool = false
+    @State var aiSmartWakeHint: SnoozedAiSmartWakeHint? = nil
+    @State var isLoadingSmartWakeHint: Bool = false
+    @State var smartWakeHintTask: Task<Void, Never>? = nil
     @FocusState private var inputFocused: Bool
-
-    private var localeCode: String {
-        store.effectiveLocaleCode
-    }
 
 
     package init(
@@ -28,8 +27,12 @@ package struct SmartSnoozePaletteView: View {
         self.store = store
         self.controller = controller
     }
-    private func l(_ key: String) -> String {
+    func l(_ key: String) -> String {
         SmartSnoozeL10n.string(key, localeCode: localeCode)
+    }
+
+    var localeCode: String {
+        store.effectiveLocaleCode
     }
 
     private var trimmedQuery: String {
@@ -54,6 +57,12 @@ package struct SmartSnoozePaletteView: View {
                     .frame(height: 1)
 
                 naturalLanguageInputBar(resolution: resolution, presets: presets)
+
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
+
+                aiSmartWakeChipSection
 
                 if !trimmedQuery.isEmpty {
                     Rectangle()
@@ -92,6 +101,12 @@ package struct SmartSnoozePaletteView: View {
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
             inputFocused = true
+        }
+        .task(id: smartWakeTargetKey) {
+            triggerSmartWakeHint(forceRefresh: false)
+        }
+        .onDisappear {
+            smartWakeHintTask?.cancel()
         }
         .onChange(of: controller.query) { _, _ in
             shouldScrollToSelection = false

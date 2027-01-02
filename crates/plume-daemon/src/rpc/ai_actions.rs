@@ -1,8 +1,9 @@
+use super::ai_resilience::resolve_fallback_api_key;
 use super::ai_stream::{build_ai_cache_key_and_lang, is_cjk_output, resolve_ai_api_key};
 use super::{emit_counts, map_store_err, ok_serialized, parse_params, serialize_rpc_value};
 use crate::DaemonState;
 use plume_ai::{AiClient, detect_local_clis};
-use plume_core::{MailCategory, MessageId};
+use plume_core::{AiScenario, MailCategory, MessageId};
 use plume_protocol::{
     AiClassifyMessageParams, AiClassifyMessageResult, AiConfigDraftParams,
     AiDigestSubscriptionsParams, AiDigestSubscriptionsResult, AiDraftReplyResult,
@@ -30,8 +31,9 @@ pub(super) async fn dispatch(
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
             let api_key = resolve_ai_api_key(state, &p.config, p.api_key_plaintext).await;
+            let fallback_key = resolve_fallback_api_key(state, &p.config);
             let client = match AiClient::new(p.config, api_key) {
-                Ok(c) => c,
+                Ok(c) => c.with_fallback_key(fallback_key),
                 Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
             };
             match client.list_models().await {
@@ -48,8 +50,9 @@ pub(super) async fn dispatch(
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
             let api_key = resolve_ai_api_key(state, &p.config, p.api_key_plaintext).await;
+            let fallback_key = resolve_fallback_api_key(state, &p.config);
             let client = match AiClient::new(p.config, api_key) {
-                Ok(c) => c,
+                Ok(c) => c.with_fallback_key(fallback_key),
                 Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
             };
             let result = client.test_connection().await;
@@ -78,8 +81,14 @@ pub(super) async fn handle_ai_rpc(
         Err(e) => return map_store_err(id, e),
     };
     let settings = state.store.get_settings().await.unwrap_or_default();
+    let scenario = match method {
+        "ai.translate" => AiScenario::Translation,
+        "ai.summarize" | "ai.extract_todos" => AiScenario::Analysis,
+        _ => AiScenario::Compose,
+    };
     let (cache_key, output_lang) = build_ai_cache_key_and_lang(
         method,
+        scenario,
         &p.message_id,
         &settings,
         p.target_language.as_deref(),
@@ -99,8 +108,9 @@ pub(super) async fn handle_ai_rpc(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
-            Ok(c) => c,
+        let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+        let client = match AiClient::for_scenario(&settings.ai, api_key, scenario) {
+            Ok(c) => c.with_fallback_key(fallback_key),
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
         let result_val = match method {
@@ -328,9 +338,8 @@ pub(super) async fn handle_ai_classify_message(
         Err(e) => return map_store_err(id, e),
     };
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.output_language.as_deref());
+    let (effective_ai, _) = settings.ai.resolved_for_scenario(AiScenario::Triage);
+    let output_lang = effective_ai.resolved_output_language(p.output_language.as_deref());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let effective_body = if detail.text_body.trim().is_empty() {
         detail.summary.snippet.as_str()
@@ -344,8 +353,9 @@ pub(super) async fn handle_ai_classify_message(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
-            Ok(c) => c,
+        let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Triage) {
+            Ok(c) => c.with_fallback_key(fallback_key),
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
         match client
@@ -511,9 +521,8 @@ pub(super) async fn handle_ai_digest_subscriptions(
     }
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.output_language.as_deref());
+    let (effective_ai, _) = settings.ai.resolved_for_scenario(AiScenario::Triage);
+    let output_lang = effective_ai.resolved_output_language(p.output_language.as_deref());
 
     if settings.ai.enabled {
         let api_key = settings
@@ -521,8 +530,9 @@ pub(super) async fn handle_ai_digest_subscriptions(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
-            Ok(c) => c,
+        let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Triage) {
+            Ok(c) => c.with_fallback_key(fallback_key),
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
 

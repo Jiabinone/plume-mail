@@ -17,7 +17,6 @@ package struct ComposeMailMergeButton: View {
     @Environment(\.plumePalette) private var palette
     @State private var showSheet: Bool = false
 
-
     package init(
         store: AppStore,
         isMarkdown: Bool,
@@ -33,6 +32,7 @@ package struct ComposeMailMergeButton: View {
         self.onDraftMutated = onDraftMutated
         self.onBatchEnqueued = onBatchEnqueued
     }
+
     package var body: some View {
         let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
         let helpText = MailMergeL10n.string("merge.toolbar.help", localeCode: store.effectiveLocaleCode)
@@ -72,12 +72,12 @@ package struct ComposeMailMergeButton: View {
 }
 
 struct ComposeMailMergeSheetView: View {
-    private enum InsertTarget: String, CaseIterable, Identifiable {
+    enum InsertTarget: String, CaseIterable, Identifiable {
         case body, subject
         var id: String { rawValue }
     }
 
-    private enum DispatchRowStatus: Equatable {
+    enum DispatchRowStatus: Equatable {
         case pending, queued, scheduled, failed(String)
     }
 
@@ -88,46 +88,97 @@ struct ComposeMailMergeSheetView: View {
     let onDraftMutated: () -> Void
     let onBatchEnqueued: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var rawCsvText: String = ""
-    @State private var batchId: String = UUID().uuidString
-    @State private var baseNowTs: Int64 = Int64(Date().timeIntervalSince1970)
-    @State private var showCsvEditor: Bool = false
-    @State private var showContactsPopover: Bool = false
-    @State private var contactSearchQuery: String = ""
-    @State private var selectedContactEmails: Set<String> = []
-    @State private var previewIndex: Int = 0
-    @State private var pacing: MailMergePacing = .stagger5s
-    @State private var insertTarget: InsertTarget = .body
-    @State private var insertedChipFeedback: String? = nil
-    @State private var feedbackTask: Task<Void, Never>? = nil
-    @State private var importError: String? = nil
-    @State private var isEnqueuing: Bool = false
-    @State private var enqueueCompleted: Int = 0
-    @State private var enqueueTotal: Int = 0
-    @State private var dispatchStatuses: [String: DispatchRowStatus] = [:]
-    @State private var showMissingVariablesAlert: Bool = false
-    @State private var previewRenderedHTML: Bool = false
+    @State var rawCsvText: String = ""
+    @State var batchId: String = UUID().uuidString
+    @State var baseNowTs: Int64 = Int64(Date().timeIntervalSince1970)
+    @State var showCsvEditor: Bool = false
+    @State var showContactsPopover: Bool = false
+    @State var contactSearchQuery: String = ""
+    @State var selectedContactEmails: Set<String> = []
+    @State var previewIndex: Int = 0
+    @State var pacing: MailMergePacing = .stagger5s
+    @State var insertTarget: InsertTarget = .body
+    @State var insertedChipFeedback: String? = nil
+    @State var feedbackTask: Task<Void, Never>? = nil
+    @State var importError: String? = nil
+    @State var isEnqueuing: Bool = false
+    @State var enqueueCompleted: Int = 0
+    @State var enqueueTotal: Int = 0
+    @State var dispatchStatuses: [String: DispatchRowStatus] = [:]
+    @State var showMissingVariablesAlert: Bool = false
+    @State var previewRenderedHTML: Bool = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || CommandLine.arguments.contains("--demo") }
+    // AI Multilingual Localization Studio state
+    @State var isMultilingualMergeEnabled: Bool = false
+    @State var selectedAiTone: MailMergeAiTone = .warm
+    @State var localizedVariants: [MailMergeAiLanguage: MailMergeLocalizedVariant] = [:]
+    @State var recipientLanguageOverrides: [String: MailMergeAiLanguage] = [:]
+    @State var generatingAiLanguages: Set<MailMergeAiLanguage> = []
+    @State var aiStudioError: String? = nil
+    @State var showAiLocalizationStudio: Bool = false
 
-    private func l(_ key: String) -> String { MailMergeL10n.string(key, localeCode: localeCode) }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
+    var isAiLive: Bool { store.settings.ai.enabled }
 
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func l(_ key: String) -> String { MailMergeL10n.string(key, localeCode: localeCode) }
+
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         let locale = Locale(identifier: AppLanguage.from(code: localeCode) == .zhHans ? "zh_Hans" : "en")
         return String(format: MailMergeL10n.string(key, localeCode: localeCode), locale: locale, arguments: args)
     }
 
-    private var parseResult: MailMergeParseResult {
+    func ail(_ key: String) -> String { MailMergeAiL10n.string(key, localeCode: localeCode) }
+
+    func ailf(_ key: String, _ args: CVarArg...) -> String {
+        let locale = Locale(identifier: MailMergeAiL10n.resolvedLocaleCode(from: localeCode))
+        return String(format: MailMergeAiL10n.string(key, localeCode: localeCode), locale: locale, arguments: args)
+    }
+
+    var parseResult: MailMergeParseResult {
         MailMergeEngine.parseTable(rawText: rawCsvText)
     }
 
-    private var renderedMessages: [MailMergeRenderedMessage] {
+    var detectedSourceLanguage: MailMergeAiLanguage {
+        MailMergeAiEngine.detectSourceLanguage(
+            subject: store.composeState.subject,
+            body: store.composeState.body,
+            uiLocaleCode: localeCode
+        )
+    }
+
+    var batchPlan: MailMergeAiBatchPlan {
+        MailMergeAiEngine.buildBatchPlan(
+            recipients: parseResult.recipients,
+            overrides: recipientLanguageOverrides,
+            sourceLanguage: detectedSourceLanguage
+        )
+    }
+
+    var activeLocalizedLanguagesCount: Int {
+        batchPlan.targetLanguages.filter { localizedVariants[$0] != nil }.count
+    }
+
+    var renderedMessages: [MailMergeRenderedMessage] {
         guard !parseResult.recipients.isEmpty else { return [] }
+        if isMultilingualMergeEnabled && !localizedVariants.isEmpty {
+            return MailMergeAiEngine.renderMultilingualBatch(
+                batchId: batchId,
+                sourceSubject: store.composeState.subject,
+                sourceBody: store.composeState.body,
+                recipients: parseResult.recipients,
+                recipientLanguages: batchPlan.recipientLanguages,
+                sourceLanguage: batchPlan.sourceLanguage,
+                variants: localizedVariants,
+                isMultilingualEnabled: true,
+                pacing: pacing,
+                now: baseNowTs
+            )
+        }
         return MailMergeEngine.renderBatch(
             batchId: batchId,
             subjectTemplate: store.composeState.subject,
@@ -171,11 +222,11 @@ struct ComposeMailMergeSheetView: View {
             || !MailMergeEngine.extractPlaceholders(from: store.composeState.body).isEmpty
     }
 
-    private var queuedCount: Int {
+    var queuedCount: Int {
         dispatchStatuses.values.filter { $0 == .queued || $0 == .scheduled }.count
     }
 
-    private var failedCount: Int {
+    var failedCount: Int {
         dispatchStatuses.values.filter { if case .failed = $0 { return true }; return false }.count
     }
 
@@ -209,6 +260,27 @@ struct ComposeMailMergeSheetView: View {
         } message: {
             Text(lf("merge.alert.missing_vars.message_fmt", Int64(recipientsMissingVariablesCount)))
         }
+        .sheet(isPresented: $showAiLocalizationStudio) {
+            ComposeMailMergeAiStudioSheetView(
+                store: store,
+                recipients: parseResult.recipients,
+                sourceSubject: store.composeState.subject,
+                sourceBody: store.composeState.body,
+                batchPlan: batchPlan,
+                isMultilingualMergeEnabled: $isMultilingualMergeEnabled,
+                selectedTone: $selectedAiTone,
+                localizedVariants: $localizedVariants,
+                recipientLanguageOverrides: $recipientLanguageOverrides,
+                generatingLanguages: $generatingAiLanguages,
+                errorMessage: $aiStudioError,
+                onLocalizeAll: { await localizeAllTargetLanguages() },
+                onLocalizeLanguage: { lang, force in await localizeSingleLanguage(lang, forceRefresh: force) },
+                onRefreshBackTranslation: { lang in await refreshBackTranslation(for: lang) },
+                onLoadMultilingualDemo: { await loadMultilingualDemo() },
+                onAuditVariant: { lang in recomputePlaceholderAudit(for: lang) }
+            )
+            .plumeThemeScope()
+        }
         .onDisappear { feedbackTask?.cancel() }
     }
 
@@ -230,6 +302,56 @@ struct ComposeMailMergeSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            if !localizedVariants.isEmpty {
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        isMultilingualMergeEnabled.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isMultilingualMergeEnabled ? "checkmark.circle.fill" : "pause.circle")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(ail(isMultilingualMergeEnabled ? "merge_ai.toggle.active" : "merge_ai.toggle.paused"))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundStyle(isMultilingualMergeEnabled ? palette.accentSuccess : palette.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(isMultilingualMergeEnabled ? palette.accentSuccessSoft : palette.surfaceSubtle))
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .help(ail("merge_ai.toggle.help"))
+            }
+
+            Button {
+                showAiLocalizationStudio = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                    Text(
+                        activeLocalizedLanguagesCount > 0
+                            ? ailf("merge_ai.toolbar.button_count_fmt", Int64(activeLocalizedLanguagesCount))
+                            : ail("merge_ai.toolbar.button")
+                    )
+                    .plumeFont(PlumeTypography.timestamp)
+                    .fontWeight(.semibold)
+                }
+                .foregroundStyle(isMultilingualMergeEnabled ? palette.accentAi : palette.inkPrimary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(isMultilingualMergeEnabled ? palette.accentAiSoft : palette.surfaceSubtle))
+                .overlay(
+                    Capsule().strokeBorder(
+                        isMultilingualMergeEnabled ? palette.accentAi.opacity(0.38) : palette.borderSubtle,
+                        lineWidth: 1
+                    )
+                )
+            }
+            .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+            .help(ail("merge_ai.toolbar.help"))
+            .disabled(isEnqueuing)
 
             Button(l("merge.sheet.close")) { dismiss() }
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
@@ -276,10 +398,17 @@ struct ComposeMailMergeSheetView: View {
                     .foregroundStyle(palette.inkSecondary)
             }
 
+            Button { Task { await loadMultilingualDemo() } } label: {
+                Label(ail("merge_ai.source.load_multilingual_demo"), systemImage: "globe")
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: isDemoActive ? .primary : .secondary, compact: true))
+            .disabled(isEnqueuing)
+            .help(ail("merge_ai.source.load_multilingual_demo_help"))
+
             Button { loadDemoSample() } label: {
                 Label(l("merge.source.load_demo"), systemImage: "sparkles")
             }
-            .buttonStyle(SettingsActionButtonStyle(variant: isDemoActive ? .primary : .secondary, compact: true))
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
             .disabled(isEnqueuing)
         }
         .padding(.horizontal, PlumeMetrics.space4)
@@ -304,75 +433,6 @@ struct ComposeMailMergeSheetView: View {
         }
         .frame(height: 112)
         .background(palette.surfaceCard)
-    }
-
-    private var contactsPickerPopover: some View {
-        let contacts = filteredContacts
-        return VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-            Text(l("merge.contacts.title")).plumeFont(PlumeTypography.cardTitle).foregroundStyle(palette.inkPrimary)
-            TextField(l("merge.contacts.search_placeholder"), text: $contactSearchQuery)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-
-            if contacts.isEmpty {
-                Text(l("merge.contacts.empty"))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
-                    .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
-            } else {
-                ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(contacts) { contact in
-                            let selected = selectedContactEmails.contains(contact.email)
-                            Button {
-                                if selected { selectedContactEmails.remove(contact.email) } else { selectedContactEmails.insert(contact.email) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(selected ? palette.accentPrimary : palette.inkTertiary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        if !contact.displayName.isEmpty,
-                                           contact.displayName.caseInsensitiveCompare(contact.email) != .orderedSame {
-                                            Text(contact.displayName).plumeFont(PlumeTypography.caption).fontWeight(.medium).foregroundStyle(palette.inkPrimary)
-                                        }
-                                        Text(contact.email).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkSecondary)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 6).padding(.vertical, 4)
-                                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusXs).fill(selected ? palette.accentPrimarySoft : Color.clear))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(height: 170)
-            }
-
-            HStack {
-                Spacer()
-                Button(lf("merge.contacts.add_selected_fmt", Int64(selectedContactEmails.count))) {
-                    let chosen = contactStore.allContacts().filter { selectedContactEmails.contains($0.email) }
-                    applyNewRawCsv(MailMergeEngine.mergeContacts(chosen, intoRawCsv: rawCsvText))
-                    showContactsPopover = false
-                }
-                .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
-                .disabled(selectedContactEmails.isEmpty)
-            }
-        }
-        .padding(PlumeMetrics.space3)
-        .frame(width: 290)
-        .background(palette.surfaceCard)
-    }
-
-    private var filteredContacts: [ContactSuggestion] {
-        let all = contactStore.allContacts().sorted {
-            if $0.isPinned != $1.isPinned { return $0.isPinned && !$1.isPinned }
-            if $0.lastUsedTs != $1.lastUsedTs { return $0.lastUsedTs > $1.lastUsedTs }
-            return $0.email < $1.email
-        }
-        let q = contactSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return q.isEmpty ? all : all.filter { $0.email.lowercased().contains(q) || $0.displayName.lowercased().contains(q) }
     }
 
     private var summaryAndVariablesBar: some View {
@@ -499,11 +559,33 @@ struct ComposeMailMergeSheetView: View {
 
     private func previewCard(current: MailMergeRenderedMessage) -> some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        let recipientLang = batchPlan.recipientLanguages[current.recipient.id] ?? batchPlan.sourceLanguage
+        let isLocalizedActive = isMultilingualMergeEnabled
+            && recipientLang != batchPlan.sourceLanguage
+            && localizedVariants[recipientLang] != nil
+
         return VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
             VStack(alignment: .leading, spacing: 5) {
                 previewHeaderLine(l("merge.preview.from_label"), value: activeAccountEmail)
-                previewHeaderLine(l("merge.preview.to_label"), value: current.recipient.displayName.map { "\($0) <\(current.recipient.email)>" } ?? current.recipient.email)
-                previewHeaderLine(l("merge.preview.subject_label"), value: current.subject.isEmpty ? l("merge.preview.empty_subject") : current.subject, isPlaceholder: current.subject.isEmpty, bold: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    previewHeaderLine(
+                        l("merge.preview.to_label"),
+                        value: current.recipient.displayName.map { "\($0) <\(current.recipient.email)>" } ?? current.recipient.email
+                    )
+                    if isMultilingualMergeEnabled || !batchPlan.targetLanguages.isEmpty {
+                        statusBadge(
+                            ailf("merge_ai.preview.lang_badge_fmt", recipientLang.shortCode, recipientLang.nativeLabel),
+                            fg: isLocalizedActive ? palette.accentAi : palette.inkSecondary,
+                            bg: isLocalizedActive ? palette.accentAiSoft : palette.surfaceSubtle
+                        )
+                    }
+                }
+                previewHeaderLine(
+                    l("merge.preview.subject_label"),
+                    value: current.subject.isEmpty ? l("merge.preview.empty_subject") : current.subject,
+                    isPlaceholder: current.subject.isEmpty,
+                    bold: true
+                )
             }
 
             if !current.missingVariables.isEmpty {
@@ -541,41 +623,6 @@ struct ComposeMailMergeSheetView: View {
         }
     }
 
-    private var dispatchProgressSection: some View {
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(l("merge.results.title")).plumeFont(PlumeTypography.caption).fontWeight(.semibold).foregroundStyle(palette.inkSecondary)
-                Spacer()
-                Text(isEnqueuing ? lf("merge.action.enqueuing_fmt", Int64(enqueueCompleted), Int64(enqueueTotal)) : lf("merge.results.summary_fmt", Int64(queuedCount), Int64(failedCount)))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(isEnqueuing ? palette.accentPrimary : (failedCount > 0 ? palette.accentWarning : palette.accentSuccess))
-            }
-
-            if isEnqueuing && enqueueTotal > 0 {
-                ProgressView(value: Double(enqueueCompleted), total: Double(enqueueTotal)).progressViewStyle(.linear)
-            }
-
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 4) {
-                    ForEach(renderedMessages) { msg in
-                        let status = dispatchStatuses[msg.id] ?? .pending
-                        HStack(spacing: 8) {
-                            statusIndicator(for: status)
-                            Text(msg.recipient.email).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkPrimary).lineLimit(1)
-                            Spacer()
-                            statusLabel(for: status)
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                    }
-                }
-            }
-            .frame(maxHeight: 92)
-            .background(shape.fill(palette.surfaceSubtle.opacity(0.65)))
-            .overlay(shape.strokeBorder(palette.borderSubtle, lineWidth: 1))
-        }
-    }
-
     private var emptyStateView: some View {
         VStack(spacing: PlumeMetrics.space3) {
             ZStack {
@@ -588,8 +635,10 @@ struct ComposeMailMergeSheetView: View {
                 .plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkSecondary)
                 .multilineTextAlignment(.center).frame(maxWidth: 420)
             HStack(spacing: PlumeMetrics.space2) {
-                Button(l("merge.source.load_demo")) { loadDemoSample() }
+                Button(ail("merge_ai.source.load_multilingual_demo")) { Task { await loadMultilingualDemo() } }
                     .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
+                Button(l("merge.source.load_demo")) { loadDemoSample() }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
                 Button(l("merge.source.paste_toggle")) {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showCsvEditor = true }
                 }
@@ -644,157 +693,5 @@ struct ComposeMailMergeSheetView: View {
         .padding(.horizontal, PlumeMetrics.space4)
         .padding(.vertical, PlumeMetrics.space3)
         .background(palette.canvasList.opacity(0.75))
-    }
-
-    private func statusBadge(_ text: String, fg: Color, bg: Color) -> some View {
-        Text(text).plumeFont(PlumeTypography.timestamp).foregroundStyle(fg)
-            .padding(.horizontal, 7).padding(.vertical, 2.5).background(Capsule().fill(bg))
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(palette.accentDanger)
-            Text(message).plumeFont(PlumeTypography.caption).foregroundStyle(palette.accentDanger)
-            Spacer()
-        }
-        .padding(.horizontal, PlumeMetrics.space4).padding(.vertical, PlumeMetrics.space2).background(palette.accentDangerSoft)
-    }
-
-    @ViewBuilder
-    private func statusIndicator(for status: DispatchRowStatus) -> some View {
-        switch status {
-        case .pending: Image(systemName: "clock").font(.system(size: 10.5)).foregroundStyle(palette.inkTertiary)
-        case .queued, .scheduled: Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(palette.accentSuccess)
-        case .failed: Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(palette.accentDanger)
-        }
-    }
-
-    @ViewBuilder
-    private func statusLabel(for status: DispatchRowStatus) -> some View {
-        switch status {
-        case .pending: Text(l("merge.results.status.pending")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary)
-        case .queued: Text(l("merge.results.status.queued")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.accentSuccess)
-        case .scheduled: Text(l("merge.results.status.scheduled")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.accentPrimary)
-        case .failed(let msg): Text("\(l("merge.results.status.failed")): \(msg)").plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.accentDanger).lineLimit(1).truncationMode(.tail)
-        }
-    }
-
-    private func applyNewRawCsv(_ next: String) {
-        rawCsvText = next
-        batchId = UUID().uuidString
-        baseNowTs = Int64(Date().timeIntervalSince1970)
-        previewIndex = 0
-        importError = nil
-        dispatchStatuses = [:]
-    }
-
-    private func importCsvFromDisk() {
-        let panel = NSOpenPanel()
-        var allowed: [UTType] = [.commaSeparatedText, .tabSeparatedText, .plainText]
-        if let tsvType = UTType(filenameExtension: "tsv") { allowed.append(tsvType) }
-        panel.allowedContentTypes = allowed
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            let decoded = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .unicode) ?? String(decoding: data, as: UTF8.self)
-            applyNewRawCsv(decoded)
-        } catch {
-            importError = lf("merge.results.error_import_fmt", error.localizedDescription)
-        }
-    }
-
-    private func loadDemoSample() {
-        applyNewRawCsv(MailMergeEngine.demoSampleCsv(localeCode: localeCode))
-        let split = ComposeSignatureHelper.splitBodyAndSignature(store.composeState.body, signature: store.activeComposeSignature)
-        let subjectEmpty = store.composeState.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let bodyEmpty = split.editableBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if subjectEmpty && bodyEmpty { applyDemoTemplate() }
-    }
-
-    private func applyDemoTemplate() {
-        let tpl = MailMergeEngine.demoSampleTemplate(localeCode: localeCode)
-        let split = ComposeSignatureHelper.splitBodyAndSignature(store.composeState.body, signature: store.activeComposeSignature)
-        store.composeState.subject = tpl.subject
-        store.composeState.body = ComposeSignatureHelper.rejoin(editableBody: tpl.body, trailingSignatureBlock: split.trailingSignatureBlock)
-        onDraftMutated()
-    }
-
-    private func insertPlaceholder(_ column: String) {
-        let token = "{{\(column)}}"
-        switch insertTarget {
-        case .subject:
-            let cur = store.composeState.subject
-            store.composeState.subject = cur.isEmpty ? token : (cur.hasSuffix(" ") ? cur + token : cur + " " + token)
-        case .body:
-            let split = ComposeSignatureHelper.splitBodyAndSignature(store.composeState.body, signature: store.activeComposeSignature)
-            let editable = split.editableBody
-            let updated = editable.isEmpty ? token : ((editable.hasSuffix(" ") || editable.hasSuffix("\n")) ? editable + token : editable + " " + token)
-            store.composeState.body = ComposeSignatureHelper.rejoin(editableBody: updated, trailingSignatureBlock: split.trailingSignatureBlock)
-        }
-        onDraftMutated()
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { insertedChipFeedback = column }
-        feedbackTask?.cancel()
-        feedbackTask = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { insertedChipFeedback = nil }
-        }
-    }
-
-    private func enqueueBatch(onlyFailed: Bool) async {
-        guard !isEnqueuing else { return }
-        if !onlyFailed { baseNowTs = Int64(Date().timeIntervalSince1970) }
-        let targets: [MailMergeRenderedMessage] = onlyFailed
-            ? renderedMessages.filter { if case .failed = dispatchStatuses[$0.id] { return true }; return false }
-            : renderedMessages
-        guard !targets.isEmpty else { return }
-
-        let accountId = store.composeState.accountId.isEmpty ? (store.accounts.first?.id ?? "work") : store.composeState.accountId
-        let attachmentRefs = store.composeState.attachments.compactMap(\.outboxRef)
-        let followUpSecs = followUpDays.map { UInt64($0 * 86400) }
-
-        isEnqueuing = true
-        enqueueTotal = targets.count
-        enqueueCompleted = 0
-        for msg in targets { dispatchStatuses[msg.id] = .pending }
-
-        var queuedEmails: [String] = []
-        for msg in targets {
-            let trimmedBody = msg.textBody.trimmingCharacters(in: .whitespacesAndNewlines)
-            let htmlBody: String? = (isMarkdown && !trimmedBody.isEmpty) ? MarkdownEmailRenderer.renderEmailHTML(markdown: msg.textBody) : nil
-            let params = RichSendParams(
-                accountId: accountId,
-                idempotencyKey: msg.idempotencyKey,
-                to: [msg.recipient.emailAddress],
-                cc: [],
-                bcc: [],
-                subject: msg.subject,
-                textBody: msg.textBody,
-                htmlBody: htmlBody,
-                inReplyTo: nil,
-                references: [],
-                attachments: attachmentRefs,
-                undoWindowSecs: msg.scheduledSendAtTs == nil ? store.settings.defaultUndoWindowSecs : nil,
-                sendAtTs: msg.scheduledSendAtTs,
-                followUpAfterSecs: followUpSecs
-            )
-            do {
-                let item: OutboxItem = try await store.client.call(method: "send.enqueue", params: params)
-                dispatchStatuses[msg.id] = item.status == .scheduled ? .scheduled : .queued
-                queuedEmails.append(msg.recipient.email)
-            } catch {
-                dispatchStatuses[msg.id] = .failed(error.localizedDescription)
-            }
-            enqueueCompleted += 1
-        }
-
-        if !queuedEmails.isEmpty {
-            contactStore.recordSentRecipients(queuedEmails)
-            await store.refreshCounts()
-            onBatchEnqueued()
-        }
-        isEnqueuing = false
     }
 }

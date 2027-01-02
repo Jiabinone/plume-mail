@@ -76,18 +76,19 @@ package struct ContactsDirectorySettingsCard: View {
 
 package struct ContactsDirectorySheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var contactStore: ContactAutocompleteStore
-    @State private var contactsRevision: Int = 0
-    @State private var groupStore: ContactGroupsStore
-    @State private var groupsRevision: Int = 0
-    @State private var activeMode: ContactsSheetMode = .directory
-    @State private var searchQuery: String = ""
-    @State private var selectedFilter: ContactsDirectoryFilter = .all
+    @State var contactStore: ContactAutocompleteStore
+    @State var contactsRevision: Int = 0
+    @State var groupStore: ContactGroupsStore
+    @State var groupsRevision: Int = 0
+    @State var activeMode: ContactsSheetMode = .directory
+    @State var searchQuery: String = ""
+    @State var selectedFilter: ContactsDirectoryFilter = .all
     @State private var selectedSort: ContactsDirectorySort = .frequency
 
     @State private var showComposerBar: Bool = false
@@ -97,12 +98,22 @@ package struct ContactsDirectorySheetView: View {
     @State private var draftIsVip: Bool = true
     @State private var draftIsPinned: Bool = false
     @State private var formError: String? = nil
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
     @State private var showSignatureHarvester: Bool = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiDrawer: Bool = false
+    @State var aiDrawerTab: ContactsAiDrawerTab = .network
+    @State var aiOutputLanguage: TranslationTargetLanguage = .en
+    @State var aiOutputLanguageInitialized: Bool = false
+    @State var aiNetworkReport: ContactsAiNetworkReport? = nil
+    @State var aiIsAnalyzing: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiTask: Task<Void, Never>? = nil
+    @State var aiOutreachTarget: ContactsAiOutreachTarget? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     package init(store: AppStore) {
         self.store = store
@@ -115,11 +126,11 @@ package struct ContactsDirectorySheetView: View {
         _groupStore = State(initialValue: initialGroups)
     }
 
-    private var vipEmailSet: Set<String> {
+    var vipEmailSet: Set<String> {
         Set(store.senderPreferences.filter { $0.isVip == true }.map(\.senderAddr))
     }
 
-    private var allRecords: [DirectoryContactRecord] {
+    var allRecords: [DirectoryContactRecord] {
         _ = contactsRevision
         return ContactsDirectoryBuilder.merge(contacts: contactStore.allContacts(), vipEmails: vipEmailSet)
     }
@@ -128,7 +139,7 @@ package struct ContactsDirectorySheetView: View {
         ContactsDirectoryBuilder.filterAndSort(allRecords, filter: selectedFilter, sort: selectedSort, query: searchQuery)
     }
 
-    private var discoverCandidates: [FrequentSenderCandidate] {
+    var discoverCandidates: [FrequentSenderCandidate] {
         _ = contactsRevision
         let existing = Set(contactStore.allContacts().map { ContactsDirectoryBuilder.normalizeEmail($0.email) })
         return ContactsDiscoveryEngine.discoverCandidates(
@@ -139,62 +150,71 @@ package struct ContactsDirectorySheetView: View {
         )
     }
 
-    private var domainGroups: [ContactDomainGroup] {
+    var domainGroups: [ContactDomainGroup] {
         ContactsDiscoveryEngine.groupByDomain(entries: allRecords)
     }
 
     package var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider().overlay(palette.borderSubtle)
-            ContactsModeSegmentedBar(
-                activeMode: $activeMode,
-                discoverCount: discoverCandidates.count,
-                localeCode: localeCode
-            )
-            Divider().overlay(palette.borderSubtle)
-            if activeMode == .directory {
-                controlsBar
-                if showComposerBar {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                headerBar
+                Divider().overlay(palette.borderSubtle)
+                ContactsModeSegmentedBar(
+                    activeMode: $activeMode,
+                    discoverCount: discoverCandidates.count,
+                    localeCode: localeCode
+                )
+                Divider().overlay(palette.borderSubtle)
+                if activeMode == .directory {
+                    controlsBar
+                    if showComposerBar {
+                        Divider().overlay(palette.borderSubtle)
+                        inlineEditorBar
+                    }
                     Divider().overlay(palette.borderSubtle)
-                    inlineEditorBar
+                    listBody
+                } else if activeMode == .groups {
+                    ContactsGroupsSectionView(
+                        store: store,
+                        groupStore: groupStore,
+                        contactStore: contactStore,
+                        groupsRevision: $groupsRevision,
+                        onComposeToGroup: { group in
+                            composeToGroup(group)
+                        },
+                        onFeedback: { msg, isErr in
+                            feedbackMessage = msg
+                            feedbackIsError = isErr
+                        }
+                    )
+                } else {
+                    ContactsDiscoverySectionView(
+                        mode: activeMode,
+                        store: store,
+                        contactStore: contactStore,
+                        candidates: discoverCandidates,
+                        domainGroups: domainGroups,
+                        onContactsChanged: { contactsRevision += 1 },
+                        onFeedback: { msg, isErr in
+                            feedbackMessage = msg
+                            feedbackIsError = isErr
+                        }
+                    )
                 }
-                Divider().overlay(palette.borderSubtle)
-                listBody
-            } else if activeMode == .groups {
-                ContactsGroupsSectionView(
-                    store: store,
-                    groupStore: groupStore,
-                    contactStore: contactStore,
-                    groupsRevision: $groupsRevision,
-                    onComposeToGroup: { group in
-                        composeToGroup(group)
-                    },
-                    onFeedback: { msg, isErr in
-                        feedbackMessage = msg
-                        feedbackIsError = isErr
-                    }
-                )
-            } else {
-                ContactsDiscoverySectionView(
-                    mode: activeMode,
-                    store: store,
-                    contactStore: contactStore,
-                    candidates: discoverCandidates,
-                    domainGroups: domainGroups,
-                    onContactsChanged: { contactsRevision += 1 },
-                    onFeedback: { msg, isErr in
-                        feedbackMessage = msg
-                        feedbackIsError = isErr
-                    }
-                )
+                if let feedbackMessage {
+                    Divider().overlay(palette.borderSubtle)
+                    feedbackBar(message: feedbackMessage, isError: feedbackIsError)
+                }
             }
-            if let feedbackMessage {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if showAiDrawer {
                 Divider().overlay(palette.borderSubtle)
-                feedbackBar(message: feedbackMessage, isError: feedbackIsError)
+                aiStrategistDrawerPane
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .frame(width: 740, height: 560)
+        .frame(width: showAiDrawer ? 1060 : 740, height: 580)
         .background(palette.canvasDetail)
         .sheet(isPresented: $showSignatureHarvester) {
             SignatureHarvesterSheetView(
@@ -203,6 +223,17 @@ package struct ContactsDirectorySheetView: View {
                 onContactsChanged: { contactsRevision += 1 },
                 onDismissParent: { dismiss() }
             )
+        }
+        .sheet(item: $aiOutreachTarget) { target in
+            aiOutreachSheetContent(target)
+        }
+        .onChange(of: aiOutputLanguage) { _, _ in
+            if showAiDrawer {
+                triggerAiNetworkAnalysis(forceRefresh: false)
+            }
+        }
+        .onDisappear {
+            aiTask?.cancel()
         }
         .onChange(of: isDemoActive) { _, demo in
             let nextStore = ContactAutocompleteStore(storageURL: ContactAutocompleteStore.defaultStorageURL(isDemoMode: demo))
@@ -235,6 +266,24 @@ package struct ContactsDirectorySheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiStrategistToggleButton
+
+            ContactsEntityResolutionButtonView(
+                store: store,
+                contactStore: contactStore,
+                records: allRecords,
+                isDemoMode: isDemoActive,
+                onContactsChanged: { contactsRevision += 1 },
+                onFeedback: { msg, isErr in
+                    feedbackMessage = msg
+                    feedbackIsError = isErr
+                },
+                onOpenCompose: {
+                    openWindow(id: "compose")
+                    dismiss()
+                }
+            )
 
             Button { showSignatureHarvester = true } label: {
                 Label(SignatureHarvesterL10n.string("harvester.entry.button", localeCode: localeCode), systemImage: "person.text.rectangle.fill")

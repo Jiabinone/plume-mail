@@ -5,16 +5,17 @@ import PlumeComposeKit
 import SwiftUI
 
 package struct ComposeTableStudioSheetView: View {
+    package let store: AppStore?
     package let localeCode: String
     package let isDemoMode: Bool
     package let onInsertMarkdown: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var activeTemplate: ComposeTableTemplate = .budgetPricing
-    @State private var document: ComposeTableDocument
+    @State var document: ComposeTableDocument
     @State private var showPasteBox: Bool = false
     @State private var pasteText: String = ""
     @State private var inputFormat: ComposeTableInputFormat = .auto
@@ -25,16 +26,55 @@ package struct ComposeTableStudioSheetView: View {
     @State private var copiedKind: CopyKind? = nil
     @State private var copyFeedbackTask: Task<Void, Never>? = nil
 
+    // AI Table Architect & Multilingual Localizer state
+    @State var showAiArchitectDrawer: Bool = false
+    @State var showAiLocalizerSheet: Bool = false
+    @State var aiArchitectMode: ComposeTableAiMode = .synthesize
+    @State var aiPromptText: String = ""
+    @State var aiTargetLanguage: TranslationTargetLanguage
+    @State var aiIncludeBilingualTakeaway: Bool = true
+    @State var aiSelectedPreset: ComposeTableAiPreset? = nil
+    @State var aiSynthesisResult: ComposeTableAiSynthesisResult? = nil
+    @State var isRunningAiSynthesis: Bool = false
+    @State var aiSynthesisError: String? = nil
+    @State var aiLocalizerTargetLanguage: TranslationTargetLanguage
+    @State var aiLocalizerLayout: ComposeTableLocalizationLayout = .bilingualDualHeader
+    @State var aiLocalizationResult: ComposeTableAiLocalizationResult? = nil
+    @State var isRunningAiLocalization: Bool = false
+    @State var aiLocalizationError: String? = nil
+    @State var aiActiveTakeaway: String = ""
+    @State var aiActiveBilingualTakeaway: String? = nil
+    @State var aiUndoSnapshot: ComposeTableUndoSnapshot? = nil
+    @State var aiSynthesisTask: Task<Void, Never>? = nil
+    @State var aiLocalizationTask: Task<Void, Never>? = nil
+
+    struct ComposeTableUndoSnapshot {
+        let document: ComposeTableDocument
+        let takeaway: String
+        let bilingualTakeaway: String?
+    }
+
     private enum CopyKind: Equatable { case markdown, html }
     private let rowIndexWidth: CGFloat = 28
     private let columnWidth: CGFloat = 148
     private let deleteActionWidth: CGFloat = 28
 
-    package init(localeCode: String, isDemoMode: Bool, onInsertMarkdown: @escaping (String) -> Void) {
+    package init(
+        store: AppStore? = nil,
+        localeCode: String,
+        isDemoMode: Bool,
+        onInsertMarkdown: @escaping (String) -> Void
+    ) {
+        self.store = store
         self.localeCode = localeCode
         self.isDemoMode = isDemoMode
         self.onInsertMarkdown = onInsertMarkdown
         _document = State(initialValue: ComposeTableStudioEngine.template(.budgetPricing, localeCode: localeCode))
+        let isZh = AppLanguage.from(code: localeCode) == .zhHans
+        let defaultArch: TranslationTargetLanguage = isZh ? .zhHans : .en
+        let defaultLoc = store?.composeState.suggestedTranslateLanguage ?? (isZh ? .en : .zhHans)
+        _aiTargetLanguage = State(initialValue: defaultArch)
+        _aiLocalizerTargetLanguage = State(initialValue: defaultLoc)
     }
 
     private func l(_ key: String) -> String { ComposeTableStudioL10n.string(key, localeCode: localeCode) }
@@ -44,34 +84,61 @@ package struct ComposeTableStudioSheetView: View {
     }
 
     private var detectedFormat: ComposeTableInputFormat { ComposeTableStudioEngine.detectFormat(pasteText) }
-    private var totalsLabel: String { l("table_studio.grid.totals_label") }
+    var totalsLabel: String { l("table_studio.grid.totals_label") }
     private var totalsSummary: ComposeTableTotalsSummary { ComposeTableStudioEngine.totalsSummary(document) }
-    private var renderedMarkdown: String { ComposeTableStudioEngine.renderMarkdown(document, totalsLabel: totalsLabel) }
+    private var renderedMarkdown: String {
+        ComposeTableAiEngine.composeMarkdownWithTakeaway(
+            document: document,
+            totalsLabel: totalsLabel,
+            takeaway: aiActiveTakeaway,
+            bilingualTakeaway: aiActiveBilingualTakeaway,
+            calloutPrefix: ComposeTableAiL10n.string("table_ai.takeaway.callout_prefix", localeCode: localeCode)
+        )
+    }
     private var renderedHtml: String {
         ComposeTableStudioEngine.renderInlineHtml(document, isDarkPreview: previewDark, totalsLabel: totalsLabel)
     }
     private var totalGridRowsCount: Int { document.includeHeaderRow ? document.rowCount + 1 : document.rowCount }
 
     package var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            hairlineDivider
-            if showPasteBox {
-                pasteInputPanel
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                headerBar
                 hairlineDivider
+                if showPasteBox {
+                    pasteInputPanel
+                    hairlineDivider
+                }
+                gridControlBar
+                hairlineDivider
+                editableGridSection.frame(minHeight: 165, maxHeight: .infinity)
+                aiTakeawayActiveBanner
+                hairlineDivider
+                livePreviewSection.frame(height: 184)
+                hairlineDivider
+                footerBar
             }
-            gridControlBar
-            hairlineDivider
-            editableGridSection.frame(minHeight: 165, maxHeight: .infinity)
-            hairlineDivider
-            livePreviewSection.frame(height: 184)
-            hairlineDivider
-            footerBar
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if showAiArchitectDrawer {
+                Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                aiArchitectDrawerPane
+                    .frame(width: 332)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
-        .frame(width: 780, height: 560)
+        .frame(width: showAiArchitectDrawer ? 1112 : 780, height: 560)
         .background(palette.canvasDetail)
         .onAppear { previewDark = palette.isDark }
-        .onDisappear { copyFeedbackTask?.cancel() }
+        .onDisappear {
+            copyFeedbackTask?.cancel()
+            aiSynthesisTask?.cancel()
+            aiLocalizationTask?.cancel()
+        }
+        .sheet(isPresented: $showAiLocalizerSheet) {
+            aiLocalizerSheetContent
+                .plumeThemeScope()
+        }
     }
 
     private var hairlineDivider: some View {
@@ -103,6 +170,8 @@ package struct ComposeTableStudioSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiHeaderControls
 
             Menu {
                 ForEach(ComposeTableTemplate.allCases) { kind in

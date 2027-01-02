@@ -411,6 +411,41 @@ CREATE INDEX IF NOT EXISTS idx_rule_exec_logs_ts
     ON rule_execution_logs(executed_at_ts DESC);
 CREATE INDEX IF NOT EXISTS idx_rule_exec_logs_rule
     ON rule_execution_logs(rule_id, executed_at_ts DESC);
+
+CREATE TABLE IF NOT EXISTS ai_telemetry_traces (
+    id TEXT PRIMARY KEY,
+    timestamp_ts INTEGER NOT NULL,
+    scenario TEXT NOT NULL,
+    model TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    sse_fallback INTEGER NOT NULL DEFAULT 0,
+    reasoning_chunks INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    ok INTEGER NOT NULL DEFAULT 1,
+    error_summary TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_telemetry_traces_ts
+    ON ai_telemetry_traces(timestamp_ts DESC);
+
+CREATE TABLE IF NOT EXISTS translation_glossary (
+    id TEXT PRIMARY KEY,
+    source_term TEXT NOT NULL,
+    source_norm TEXT NOT NULL UNIQUE,
+    target_term TEXT NOT NULL DEFAULT '',
+    preserve_original INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    domain TEXT NOT NULL DEFAULT 'general',
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at_ts INTEGER NOT NULL,
+    updated_at_ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_translation_glossary_enabled
+    ON translation_glossary(is_enabled, updated_at_ts DESC);
 "#;
 
 fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -595,6 +630,14 @@ pub fn initialize_schema(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO schema_version(version) VALUES (14)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (15)",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_version(version) VALUES (16)",
         [],
     )?;
 

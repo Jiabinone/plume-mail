@@ -11,15 +11,27 @@ package struct BounceDiagnosticCardView: View {
     package let item: BounceDiagnosticItem
 
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var hygieneSnapshot: BounceHygieneSnapshot = .empty
     @State private var justCopiedAddress: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiForensicsDrawer: Bool = false
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiAudience: BounceAiAudience = .plainLanguageUser
+    @State var aiReport: BounceAiForensicReport? = nil
+    @State var aiIsRunning: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiOutreachIntent: BounceAiOutreachIntent? = nil
+    @State var showAiOutreachSheet: Bool = false
+    @State var aiTask: Task<Void, Never>? = nil
+    @State var hasInitializedAiPrefs: Bool = false
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
     private var bounceStore: BounceRecoveryStore { BounceRecoveryStore.shared(isDemoMode: isDemoActive) }
 
     private var effectiveResolutionState: BounceResolutionState {
@@ -88,17 +100,24 @@ package struct BounceDiagnosticCardView: View {
                     .foregroundStyle(palette.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 actionRow
+                aiForensicDrawerSlot
             }
         }
         .onAppear {
             hygieneSnapshot = bounceStore.snapshot()
+            initializeAiForensicsIfNeeded()
         }
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
+            aiTask?.cancel()
+            aiTask = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: BounceRecoveryStore.didChangeNotification)) { _ in
             hygieneSnapshot = bounceStore.snapshot()
+        }
+        .sheet(isPresented: $showAiOutreachSheet) {
+            aiOutreachSheetContent
         }
     }
 
@@ -244,6 +263,8 @@ package struct BounceDiagnosticCardView: View {
             .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiForensicActionButtons
 
             PlumeSubtlePillButton(
                 title: BounceRecoveryL10n.string("bounce.card.action.fix_resend", localeCode: localeCode),

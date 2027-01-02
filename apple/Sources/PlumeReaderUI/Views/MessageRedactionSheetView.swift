@@ -10,18 +10,26 @@ package struct MessageRedactionSheetView: View {
     package let detail: MessageDetail
     package let openComposeWindow: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var report: MessageRedactionReport
-    @State private var selectedStyle: RedactionStyle = .labeledTag
-    @State private var showOriginalHighlighted: Bool = false
-    @State private var disabledCategories: Set<RedactionCategory> = []
-    @State private var excludedFindingIds: Set<String> = []
-    @State private var isFindingsExpanded: Bool = true
-    @State private var inlineFeedback: String? = nil
-    @State private var feedbackResetTask: Task<Void, Never>? = nil
+    @State var report: MessageRedactionReport
+    @State var selectedStyle: RedactionStyle = .labeledTag
+    @State var showOriginalHighlighted: Bool = false
+    @State var disabledCategories: Set<RedactionCategory> = []
+    @State var excludedFindingIds: Set<String> = []
+    @State var isFindingsExpanded: Bool = true
+    @State var inlineFeedback: String? = nil
+    @State var feedbackResetTask: Task<Void, Never>? = nil
+    @State var semanticReport: SemanticRedactionReport? = nil
+    @State var enabledSemanticFindingIds: Set<String> = []
+    @State var isSemanticAdvisorExpanded: Bool = false
+    @State var isSemanticScanLoading: Bool = false
+    @State var semanticScanError: String? = nil
+    @State var semanticScanTask: Task<Void, Never>? = nil
+    @State var showSafeForwardSheet: Bool = false
 
     package init(
         store: AppStore,
@@ -34,7 +42,10 @@ package struct MessageRedactionSheetView: View {
         self._report = State(initialValue: MessageRedactionEngine.scan(detail: detail))
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
 
     private var activeCount: Int {
         report.activeFindings(
@@ -67,8 +78,12 @@ package struct MessageRedactionSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                    if report.totalCount == 0 {
+                    if report.totalCount == 0 && activeSemanticFindings.isEmpty {
                         cleanStateBanner
+                    }
+
+                    if isSemanticAdvisorExpanded || semanticReport != nil || isSemanticScanLoading || semanticScanError != nil {
+                        aiAdvisorCardSlot
                     }
 
                     previewCard
@@ -88,9 +103,14 @@ package struct MessageRedactionSheetView: View {
         }
         .frame(width: 720, height: 600)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $showSafeForwardSheet) {
+            safeForwardStudioSheetContent
+        }
         .onDisappear {
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
+            semanticScanTask?.cancel()
+            semanticScanTask = nil
         }
     }
 
@@ -124,6 +144,8 @@ package struct MessageRedactionSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiSemanticAuditTriggerButton
+
             summaryBadge
 
             Button {
@@ -153,10 +175,11 @@ package struct MessageRedactionSheetView: View {
     }
 
     private var summaryBadge: some View {
-        let isClean = report.totalCount == 0
+        let semanticCount = activeSemanticFindings.count
+        let isClean = report.totalCount == 0 && semanticCount == 0
         let tint = isClean ? palette.accentSuccess : palette.accentPrimary
         let softBg = isClean ? palette.accentSuccessSoft : palette.accentPrimarySoft
-        let label = isClean
+        let baseLabel = isClean
             ? MessageRedactionL10n.string("redaction.summary.clean_title", localeCode: localeCode)
             : MessageRedactionL10n.format(
                 "redaction.summary.detected_and_active",
@@ -164,6 +187,9 @@ package struct MessageRedactionSheetView: View {
                 Int64(report.totalCount),
                 Int64(activeCount)
             )
+        let label = semanticCount > 0
+            ? baseLabel + MessageRedactionAiL10n.format("redact_ai.summary.ai_suffix", localeCode: localeCode, Int64(semanticCount))
+            : baseLabel
 
         return HStack(spacing: 5) {
             Image(systemName: isClean ? "checkmark.circle.fill" : "eye.slash.fill")
@@ -334,9 +360,10 @@ package struct MessageRedactionSheetView: View {
                         .foregroundStyle(palette.inkTertiary)
 
                     Text(
-                        attributedPreview(
+                        combinedAttributedPreview(
                             text: report.subject.isEmpty ? store.l("common.no_subject") : report.subject,
-                            findings: report.subject.isEmpty ? [] : report.subjectFindings,
+                            target: .subject,
+                            regexFindings: report.subject.isEmpty ? [] : report.subjectFindings,
                             baseFont: .system(size: 14, weight: .semibold)
                         )
                     )
@@ -352,9 +379,10 @@ package struct MessageRedactionSheetView: View {
                         .foregroundStyle(palette.inkTertiary)
 
                     Text(
-                        attributedPreview(
+                        combinedAttributedPreview(
                             text: report.body,
-                            findings: report.bodyFindings,
+                            target: .body,
+                            regexFindings: report.bodyFindings,
                             baseFont: .system(size: 12.5, design: .monospaced)
                         )
                     )
@@ -364,47 +392,6 @@ package struct MessageRedactionSheetView: View {
                 }
             }
         }
-    }
-
-    private func attributedPreview(
-        text: String,
-        findings: [RedactionFinding],
-        baseFont: Font
-    ) -> AttributedString {
-        let segments = MessageRedactionEngine.buildPreviewSegments(
-            text: text,
-            findings: findings,
-            disabledCategories: disabledCategories,
-            excludedFindingIds: excludedFindingIds,
-            style: selectedStyle,
-            showOriginalHighlighted: showOriginalHighlighted
-        )
-        var result = AttributedString()
-        for segment in segments {
-            var attr = AttributedString(segment.text)
-            attr.font = baseFont
-            if let _ = segment.finding {
-                if showOriginalHighlighted {
-                    if segment.isRedacted {
-                        attr.foregroundColor = palette.accentWarning
-                        attr.backgroundColor = palette.accentWarningSoft
-                    } else {
-                        attr.foregroundColor = palette.inkSecondary
-                        attr.backgroundColor = palette.surfaceHover
-                    }
-                } else if segment.isRedacted {
-                    attr.font = .system(size: 12, weight: .semibold, design: .monospaced)
-                    attr.foregroundColor = palette.accentPrimary
-                    attr.backgroundColor = palette.accentPrimarySoft
-                } else {
-                    attr.foregroundColor = palette.inkPrimary
-                }
-            } else {
-                attr.foregroundColor = palette.inkPrimary
-            }
-            result.append(attr)
-        }
-        return result
     }
 
     // MARK: - Findings Checklist
@@ -588,13 +575,15 @@ package struct MessageRedactionSheetView: View {
                 Task { await exportRedactedMarkdown() }
             }
 
+            aiBilingualForwardButton
+
             PlumeSubtlePillButton(
                 title: MessageRedactionL10n.string("redaction.action.safe_forward", localeCode: localeCode),
                 systemImage: "arrowshape.turn.up.right.fill",
                 prominentTint: palette.accentPrimary,
                 horizontalPadding: 12
             ) {
-                performSafeForward()
+                performCombinedSafeForward()
             }
         }
         .padding(.horizontal, PlumeMetrics.space4)
@@ -610,20 +599,8 @@ package struct MessageRedactionSheetView: View {
 
     // MARK: - Actions
 
-    private func buildRedactedMarkdown() -> String {
-        MessageRedactionEngine.renderRedactedMarkdown(
-            detail: detail,
-            report: report,
-            disabledCategories: disabledCategories,
-            excludedFindingIds: excludedFindingIds,
-            style: selectedStyle,
-            labels: detail.summary.labels.map(\.name),
-            localeCode: localeCode
-        )
-    }
-
     private func copyRedactedMarkdown() {
-        let markdown = buildRedactedMarkdown()
+        let markdown = buildCombinedRedactedMarkdown()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(markdown, forType: .string)
         let message = MessageRedactionL10n.string("redaction.toast.copied_markdown", localeCode: localeCode)
@@ -632,14 +609,8 @@ package struct MessageRedactionSheetView: View {
     }
 
     private func exportRedactedMarkdown() async {
-        let markdown = buildRedactedMarkdown()
-        let redactedSubject = MessageRedactionEngine.applyRedaction(
-            to: report.subject,
-            findings: report.subjectFindings,
-            disabledCategories: disabledCategories,
-            excludedFindingIds: excludedFindingIds,
-            style: selectedStyle
-        )
+        let markdown = buildCombinedRedactedMarkdown()
+        let redactedSubject = combinedRedactedSubject()
         let baseName = redactedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "message-redacted"
             : "\(redactedSubject)-redacted"
@@ -680,28 +651,6 @@ package struct MessageRedactionSheetView: View {
             showInlineFeedback(errMessage)
             store.showActionToast(errMessage)
         }
-    }
-
-    private func performSafeForward() {
-        let forward = MessageRedactionEngine.renderSafeForward(
-            detail: detail,
-            report: report,
-            disabledCategories: disabledCategories,
-            excludedFindingIds: excludedFindingIds,
-            style: selectedStyle,
-            localeCode: localeCode
-        )
-        store.prepareForward(detail: detail)
-        store.composeState.subject = forward.subject
-        store.composeState.body = ComposeSignatureHelper.applyInitialSignature(
-            body: forward.body,
-            signature: store.signatureForAccount(id: detail.summary.accountId)
-        )
-        dismiss()
-        openComposeWindow()
-        store.showActionToast(
-            MessageRedactionL10n.string("redaction.toast.safe_forward_ready", localeCode: localeCode)
-        )
     }
 
     private func showInlineFeedback(_ text: String) {

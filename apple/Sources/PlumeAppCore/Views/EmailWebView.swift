@@ -1,5 +1,6 @@
 import AppKit
 import PlumeModels
+import PlumeReaderKit
 import SwiftUI
 import WebKit
 
@@ -12,7 +13,12 @@ package struct EmailWebView: NSViewRepresentable {
     package var maxContentWidth: CGFloat? = nil
     package var mismatchedLinks: [MismatchedLink] = []
     package var scrollToOutlineAnchor: (anchorId: String, nonce: Int)? = nil
+    package var highlightPassageQuote: (quote: String, nonce: Int)? = nil
     package var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
+    package var onSelectionChange: ((ReaderTextSelection?) -> Void)? = nil
+    package var glossaryHighlights: [InlineGlossaryDescriptor] = []
+    package var focusGlossaryTarget: InlineGlossaryFocusTarget? = nil
+    package var onSelectGlossaryHit: ((InlineGlossaryClickEvent) -> Void)? = nil
 
     package init(
         html: String,
@@ -22,7 +28,12 @@ package struct EmailWebView: NSViewRepresentable {
         maxContentWidth: CGFloat? = nil,
         mismatchedLinks: [MismatchedLink] = [],
         scrollToOutlineAnchor: (anchorId: String, nonce: Int)? = nil,
-        onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
+        highlightPassageQuote: (quote: String, nonce: Int)? = nil,
+        onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil,
+        onSelectionChange: ((ReaderTextSelection?) -> Void)? = nil,
+        glossaryHighlights: [InlineGlossaryDescriptor] = [],
+        focusGlossaryTarget: InlineGlossaryFocusTarget? = nil,
+        onSelectGlossaryHit: ((InlineGlossaryClickEvent) -> Void)? = nil
     ) {
         self.html = html
         self.allowRemote = allowRemote
@@ -31,8 +42,116 @@ package struct EmailWebView: NSViewRepresentable {
         self.maxContentWidth = maxContentWidth
         self.mismatchedLinks = mismatchedLinks
         self.scrollToOutlineAnchor = scrollToOutlineAnchor
+        self.highlightPassageQuote = highlightPassageQuote
         self.onInterceptSuspiciousLink = onInterceptSuspiciousLink
+        self.onSelectionChange = onSelectionChange
+        self.glossaryHighlights = glossaryHighlights
+        self.focusGlossaryTarget = focusGlossaryTarget
+        self.onSelectGlossaryHit = onSelectGlossaryHit
     }
+
+    private static let selectionMessageHandlerName = "plumeSelection"
+
+    /// Read-only selection observer injected strictly in `WKContentWorld.defaultClient`
+    /// while email content JavaScript remains disabled (`allowsContentJavaScript = false`).
+    private static let selectionBridgeScript = """
+    (function() {
+      if (window.__plumeSelectionBridgeInstalled) { return; }
+      window.__plumeSelectionBridgeInstalled = true;
+      var debounceTimer = null;
+      var lastWasCleared = true;
+      var lastSignature = "";
+
+      function clamp01(v) {
+        if (!isFinite(v)) { return 0.5; }
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function findBlockAncestor(node) {
+        var cur = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        var blocks = { P:1, DIV:1, LI:1, BLOCKQUOTE:1, TD:1, TH:1, SECTION:1, ARTICLE:1, H1:1, H2:1, H3:1, H4:1, PRE:1 };
+        while (cur && cur !== document.body) {
+          if (blocks[cur.tagName]) { return cur; }
+          cur = cur.parentElement;
+        }
+        return document.body;
+      }
+
+      function extractContext(range, selectedText) {
+        try {
+          var block = findBlockAncestor(range.commonAncestorContainer);
+          var raw = (block && (block.innerText || block.textContent)) ? (block.innerText || block.textContent) : "";
+          var normalized = raw.replace(/\\s+/g, " ").trim();
+          if (normalized.length <= 400) { return normalized; }
+          var idx = normalized.indexOf(selectedText.slice(0, 48));
+          if (idx < 0) { return normalized.slice(0, 400); }
+          var start = Math.max(0, idx - 120);
+          return normalized.slice(start, start + 400);
+        } catch (e) {
+          return "";
+        }
+      }
+
+      function postCleared() {
+        if (lastWasCleared) { return; }
+        lastWasCleared = true;
+        lastSignature = "";
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.plumeSelection) {
+          window.webkit.messageHandlers.plumeSelection.postMessage({ cleared: true });
+        }
+      }
+
+      function emitSelection() {
+        var sel = window.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+          postCleared();
+          return;
+        }
+        var text = (sel.toString() || "").replace(/\\u00A0/g, " ").trim();
+        if (text.length < 2 || text.length > 1600) {
+          postCleared();
+          return;
+        }
+        var range = sel.getRangeAt(0);
+        var rect = range.getBoundingClientRect();
+        if ((!rect || (rect.width === 0 && rect.height === 0)) && range.getClientRects) {
+          var rects = range.getClientRects();
+          if (rects && rects.length > 0) { rect = rects[0]; }
+        }
+        var vw = Math.max(window.innerWidth || 1, 1);
+        var vh = Math.max(window.innerHeight || 1, 1);
+        var anchorX = rect ? clamp01((rect.left + rect.width * 0.5) / vw) : 0.5;
+        var anchorY = rect ? clamp01(rect.top / vh) : 0.2;
+        var context = extractContext(range, text);
+        var sig = text + "|" + Math.round(anchorX * 40) + "|" + Math.round(anchorY * 40);
+        if (!lastWasCleared && sig === lastSignature) { return; }
+        lastWasCleared = false;
+        lastSignature = sig;
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.plumeSelection) {
+          window.webkit.messageHandlers.plumeSelection.postMessage({
+            cleared: false,
+            text: text,
+            surroundingContext: context,
+            anchorX: anchorX,
+            anchorY: anchorY
+          });
+        }
+      }
+
+      function scheduleEmit() {
+        if (debounceTimer) { clearTimeout(debounceTimer); }
+        debounceTimer = setTimeout(emitSelection, 120);
+      }
+
+      document.addEventListener("mouseup", scheduleEmit, true);
+      document.addEventListener("keyup", scheduleEmit, true);
+      document.addEventListener("selectionchange", scheduleEmit, true);
+      window.addEventListener("scroll", function() {
+        if (debounceTimer) { clearTimeout(debounceTimer); }
+        postCleared();
+      }, { passive: true, capture: true });
+    })();
+    """
 
     private static let blockRemoteRuleJSON = """
     [{
@@ -52,6 +171,23 @@ package struct EmailWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
+        let selectionScript = WKUserScript(
+            source: Self.selectionBridgeScript,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true,
+            in: .defaultClient
+        )
+        config.userContentController.addUserScript(selectionScript)
+        config.userContentController.add(
+            WeakScriptMessageHandler(target: context.coordinator),
+            contentWorld: .defaultClient,
+            name: Self.selectionMessageHandlerName
+        )
+        config.userContentController.add(
+            WeakScriptMessageHandler(target: context.coordinator),
+            contentWorld: .defaultClient,
+            name: Self.glossaryHitMessageHandlerName
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -68,6 +204,9 @@ package struct EmailWebView: NSViewRepresentable {
         context.coordinator.lastMaxContentWidth = maxContentWidth
         context.coordinator.mismatchedLinks = mismatchedLinks
         context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
+        context.coordinator.onSelectionChange = onSelectionChange
+        context.coordinator.glossaryHighlights = glossaryHighlights
+        context.coordinator.onSelectGlossaryHit = onSelectGlossaryHit
         webView.appearance = (isDark && forceLightPaper) ? NSAppearance(named: .aqua) : nil
         webView.pageZoom = zoomLevel
         loadContentAfterApplyingRules(into: webView, coordinator: context.coordinator, isDark: isDark)
@@ -79,6 +218,7 @@ package struct EmailWebView: NSViewRepresentable {
         updateLoadingAccessibility(in: container, context: context)
         context.coordinator.mismatchedLinks = mismatchedLinks
         context.coordinator.onInterceptSuspiciousLink = onInterceptSuspiciousLink
+        context.coordinator.onSelectionChange = onSelectionChange
         if abs(webView.pageZoom - zoomLevel) > 0.001 {
             webView.pageZoom = zoomLevel
         }
@@ -93,6 +233,7 @@ package struct EmailWebView: NSViewRepresentable {
             let refreshRules = context.coordinator.lastAllowRemote != allowRemote
                 || (!allowRemote && Self.cachedBlockRemoteRuleList == nil)
             context.coordinator.outlineHighlightTask?.cancel()
+            context.coordinator.semanticHighlightTask?.cancel()
             context.coordinator.lastHTML = html
             context.coordinator.lastAllowRemote = allowRemote
             context.coordinator.lastForceLightPaper = forceLightPaper
@@ -114,11 +255,37 @@ package struct EmailWebView: NSViewRepresentable {
                 reduceMotion: context.environment.accessibilityReduceMotion
             )
         }
+
+        if let target = highlightPassageQuote,
+           context.coordinator.lastHighlightPassageNonce != target.nonce {
+            context.coordinator.lastHighlightPassageNonce = target.nonce
+            highlightPassageQuoteIfNeeded(
+                quote: target.quote,
+                in: webView,
+                coordinator: context.coordinator,
+                reduceMotion: context.environment.accessibilityReduceMotion
+            )
+        }
+        syncGlossaryStateInUpdate(
+            webView: webView,
+            coordinator: context.coordinator,
+            reloadingPage: contentChanged || appearanceChanged,
+            reduceMotion: context.environment.accessibilityReduceMotion
+        )
     }
 
     package static func dismantleNSView(_ container: EmailWebViewContainer, coordinator: Coordinator) {
         coordinator.cancelLoading()
         coordinator.outlineHighlightTask?.cancel()
+        coordinator.semanticHighlightTask?.cancel()
+        coordinator.glossaryFocusTask?.cancel()
+        coordinator.pendingFocusGlossaryTarget = nil
+        coordinator.onSelectionChange = nil
+        coordinator.onSelectGlossaryHit = nil
+        let controller = container.webView.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: Self.selectionMessageHandlerName, contentWorld: .defaultClient)
+        controller.removeScriptMessageHandler(forName: Self.glossaryHitMessageHandlerName, contentWorld: .defaultClient)
+        controller.removeAllUserScripts()
         container.webView.navigationDelegate = nil
         container.webView.stopLoading()
     }
@@ -240,6 +407,8 @@ package struct EmailWebView: NSViewRepresentable {
         let biBg = renderDark ? "rgba(107, 138, 255, 0.11)" : "rgba(59, 91, 219, 0.065)"
         let outlineFocusBg = renderDark ? "rgba(107, 138, 255, 0.16)" : "rgba(59, 91, 219, 0.10)"
         let outlineFocusBorder = renderDark ? "rgba(107, 138, 255, 0.85)" : "rgba(59, 91, 219, 0.72)"
+        let semanticFocusBg = renderDark ? "rgba(251, 191, 36, 0.16)" : "rgba(217, 119, 6, 0.12)"
+        let semanticFocusRing = renderDark ? "rgba(167, 139, 250, 0.78)" : "rgba(108, 76, 230, 0.62)"
 
         let outerBodyPadding = useLightPaperFrame ? "16px 24px 28px 24px" : "18px 26px 34px 26px"
         let anchoredHTML = ReaderOutlineExtractor.injectOutlineAnchors(into: html)
@@ -394,11 +563,19 @@ package struct EmailWebView: NSViewRepresentable {
             background-color: \(outlineFocusBg);
             box-shadow: 0 0 0 5px \(outlineFocusBg), inset 3px 0 0 \(outlineFocusBorder);
           }
+          .plume-semantic-find-focus {
+            background-color: \(semanticFocusBg) !important;
+            border-radius: 6px;
+            box-shadow: 0 0 0 4px \(semanticFocusBg), inset 3px 0 0 \(semanticFocusRing);
+            transition: background-color 0.28s ease, box-shadow 0.28s ease;
+          }
           @media (prefers-reduced-motion: reduce) {
-            [data-plume-outline] {
+            [data-plume-outline],
+            .plume-semantic-find-focus {
               transition: none;
             }
           }
+          \(Self.glossaryHighlightCSS(renderDark: renderDark))
         </style>
         </head>
         <body>\(bodyContent)</body>
@@ -407,8 +584,23 @@ package struct EmailWebView: NSViewRepresentable {
         return wrapped
     }
 
+    private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+        weak var target: (any WKScriptMessageHandler)?
+
+        init(target: any WKScriptMessageHandler) {
+            self.target = target
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            target?.userContentController(userContentController, didReceive: message)
+        }
+    }
+
     @MainActor
-    package final class Coordinator: NSObject, WKNavigationDelegate {
+    package final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var lastHTML: String = ""
         var lastAllowRemote: Bool = false
         var lastForceLightPaper: Bool = false
@@ -417,8 +609,48 @@ package struct EmailWebView: NSViewRepresentable {
         var loadGeneration: Int { loading.generation }
         var lastScrollOutlineNonce: Int? = nil
         var outlineHighlightTask: Task<Void, Never>? = nil
+        var lastHighlightPassageNonce: Int? = nil
+        var semanticHighlightTask: Task<Void, Never>? = nil
         var mismatchedLinks: [MismatchedLink] = []
         var onInterceptSuspiciousLink: ((SuspiciousLinkWarning) -> Void)? = nil
+        var onSelectionChange: ((ReaderTextSelection?) -> Void)? = nil
+        var glossaryHighlights: [InlineGlossaryDescriptor] = []
+        var lastGlossarySignature: String = ""
+        var lastFocusGlossaryNonce: Int? = nil
+        var pendingFocusGlossaryTarget: InlineGlossaryFocusTarget? = nil
+        var pendingFocusReduceMotion: Bool = false
+        var glossaryFocusTask: Task<Void, Never>? = nil
+        var onSelectGlossaryHit: ((InlineGlossaryClickEvent) -> Void)? = nil
+
+        package func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            if EmailWebView.handleGlossaryScriptMessage(message, coordinator: self) { return }
+            guard message.name == EmailWebView.selectionMessageHandlerName,
+                  let body = message.body as? [String: Any] else {
+                return
+            }
+            if (body["cleared"] as? Bool) == true {
+                onSelectionChange?(nil)
+                return
+            }
+            guard let rawText = body["text"] as? String,
+                  let normalizedText = SelectionTranslateEngine.normalizeSelectionText(rawText) else {
+                onSelectionChange?(nil)
+                return
+            }
+            let rawContext = (body["surroundingContext"] as? String) ?? ""
+            let anchorX = (body["anchorX"] as? Double) ?? 0.5
+            let anchorY = (body["anchorY"] as? Double) ?? 0.2
+            let selection = ReaderTextSelection(
+                text: normalizedText,
+                surroundingContext: SelectionTranslateEngine.normalizeContext(rawContext),
+                normalizedAnchorX: anchorX,
+                normalizedAnchorY: anchorY
+            )
+            onSelectionChange?(selection)
+        }
 
         weak var container: EmailWebViewContainer?
         var loading = EmailWebViewLoading<WKNavigation>()
@@ -461,6 +693,18 @@ package struct EmailWebView: NSViewRepresentable {
 
         package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             finishLoading(navigation)
+            lastGlossarySignature = EmailWebView.descriptorsSignature(glossaryHighlights)
+            EmailWebView.applyGlossaryHighlightsIfNeeded(descriptors: glossaryHighlights, in: webView)
+            if let pending = pendingFocusGlossaryTarget {
+                pendingFocusGlossaryTarget = nil
+                lastFocusGlossaryNonce = pending.nonce
+                EmailWebView.focusGlossaryHighlight(
+                    target: pending,
+                    in: webView,
+                    coordinator: self,
+                    reduceMotion: pendingFocusReduceMotion
+                )
+            }
         }
 
         package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

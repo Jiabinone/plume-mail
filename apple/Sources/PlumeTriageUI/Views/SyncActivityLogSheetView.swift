@@ -2,17 +2,19 @@ import AppKit
 import PlumeClient
 import PlumeModels
 import PlumeAppCore
+import PlumeTriageKit
 import SwiftUI
 
 struct SyncActivityLogSheetView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) var openWindow
     @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var report: SyncActivityReport?
-    @State private var selectedAccountId: String = ""
-    @State private var selectedLevel: SyncActivityLevel? = nil
+    @State var report: SyncActivityReport?
+    @State var selectedAccountId: String = ""
+    @State var selectedLevel: SyncActivityLevel? = nil
     @State private var isLoading = false
     @State private var isClearing = false
     @State private var loadError: String?
@@ -20,9 +22,24 @@ struct SyncActivityLogSheetView: View {
     @State private var feedbackIsError = false
     @State private var showClearConfirm = false
     @State private var copiedMarkdown = false
-    @State private var knownAccounts: [(id: String, name: String)] = []
+    @State var knownAccounts: [(id: String, name: String)] = []
 
-    private var locale: String { store.effectiveLocaleCode }
+    @State var isAiForensicsExpanded = false
+    @State var showAiForensicsStudio = false
+    @State var aiForensicsReport: SyncActivityAiReport?
+    @State var isRunningAiForensics = false
+    @State var aiForensicsError: String?
+    @State var aiTargetLanguage: SyncActivityAiLanguage = .zhHans
+    @State var showAiBilingualSecondary = true
+    @State var aiTicketDraft: SyncActivityAiTicketDraft?
+    @State var selectedTicketAudience: SyncActivityTicketAudience = .providerSupport
+    @State var isGeneratingAiTicket = false
+    @State var aiTicketError: String?
+    @State var copiedAiMarkdown = false
+    @State var aiForensicsTask: Task<Void, Never>?
+    @State var aiTicketTask: Task<Void, Never>?
+
+    var locale: String { store.effectiveLocaleCode }
     private var isBusy: Bool { isLoading || isClearing }
 
     var body: some View {
@@ -33,6 +50,8 @@ struct SyncActivityLogSheetView: View {
             VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
                 kpiStrip
                 filterToolbar
+                aiToolbarStrip
+                aiForensicsDrawerSlot
 
                 if let feedbackMessage {
                     feedbackBanner(message: feedbackMessage, isError: feedbackIsError)
@@ -55,8 +74,26 @@ struct SyncActivityLogSheetView: View {
         .frame(width: 780, height: 560)
         .background(palette.canvasDetail)
         .task {
+            aiTargetLanguage = SyncActivityAiLanguage.from(code: locale)
             seedKnownAccounts()
             await refreshLog()
+        }
+        .onChange(of: aiTargetLanguage) { _, _ in
+            if isAiForensicsExpanded || showAiForensicsStudio {
+                scheduleAiForensics(forceRefresh: false)
+            }
+        }
+        .onChange(of: selectedTicketAudience) { _, _ in
+            if showAiForensicsStudio {
+                scheduleAiTicketGeneration(forceRefresh: false)
+            }
+        }
+        .onDisappear {
+            aiForensicsTask?.cancel()
+            aiTicketTask?.cancel()
+        }
+        .sheet(isPresented: $showAiForensicsStudio) {
+            aiForensicsStudioSheet
         }
         .confirmationDialog(
             SyncActivityL10n.string("sync_activity.confirm.clear_title", localeCode: locale),
@@ -501,6 +538,10 @@ struct SyncActivityLogSheetView: View {
         knownAccounts = list
     }
 
+    func mergeAccountsFromEntries(_ entries: [SyncActivityEntry]) {
+        mergeAccounts(from: entries)
+    }
+
     private func mergeAccounts(from entries: [SyncActivityEntry]) {
         var seen = Set(knownAccounts.map(\.id))
         var updated = knownAccounts
@@ -525,6 +566,9 @@ struct SyncActivityLogSheetView: View {
             )
             report = fetched
             mergeAccounts(from: fetched.entries)
+            if isAiForensicsExpanded {
+                scheduleAiForensics(forceRefresh: false)
+            }
         } catch {
             if store.isDemoMode || store.launchDemoMode {
                 let sample = SyncActivityReport.demoSample()
@@ -539,6 +583,9 @@ struct SyncActivityLogSheetView: View {
                 )
                 report = fallback
                 mergeAccounts(from: sample.entries)
+                if isAiForensicsExpanded {
+                    scheduleAiForensics(forceRefresh: false)
+                }
             } else {
                 loadError = error.localizedDescription
             }

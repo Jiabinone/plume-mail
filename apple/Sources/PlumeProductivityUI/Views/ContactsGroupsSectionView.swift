@@ -25,8 +25,8 @@ struct ContactsGroupsSectionView: View {
     let onComposeToGroup: (ContactGroupRecord) -> Void
     let onFeedback: (String, Bool) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var searchQuery: String = ""
     @State private var showEditor: Bool = false
@@ -40,9 +40,14 @@ struct ContactsGroupsSectionView: View {
     @State private var memberQuery: String = ""
     @State private var formError: String? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudioSheet: Bool = false
+    @State var aiStudioInitialTab: ContactGroupAiStudioTab = .architect
+    @State var aiStudioInitialGroupId: UUID? = nil
 
-    private var displayedGroups: [ContactGroupRecord] {
+    var localeCode: String { store.effectiveLocaleCode }
+
+    var displayedGroups: [ContactGroupRecord] {
         _ = groupsRevision
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -80,12 +85,19 @@ struct ContactsGroupsSectionView: View {
             bannerHeader
             Divider().overlay(palette.borderSubtle)
             controlsBar
+            if showAiDrawer {
+                Divider().overlay(palette.borderSubtle)
+                aiDrawerSection
+            }
             if showEditor {
                 Divider().overlay(palette.borderSubtle)
                 editorCard
             }
             Divider().overlay(palette.borderSubtle)
             listBody
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiStudioSheetContent
         }
     }
 
@@ -105,6 +117,7 @@ struct ContactsGroupsSectionView: View {
                     .lineLimit(1)
             }
             Spacer()
+            aiHeaderTriggerButton
         }
         .padding(.horizontal, PlumeMetrics.space4)
         .padding(.vertical, PlumeMetrics.space2 + 2)
@@ -420,6 +433,7 @@ struct ContactsGroupsSectionView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: 4) {
+                aiRowBroadcastButton(for: group)
                 PlumeIconButton(
                     systemImage: "doc.on.doc",
                     size: 26,
@@ -635,7 +649,7 @@ struct ContactsGroupsSectionView: View {
         }
     }
 
-    private func l(_ key: String) -> String {
+    func l(_ key: String) -> String {
         ContactGroupsL10n.string(key, localeCode: localeCode)
     }
 

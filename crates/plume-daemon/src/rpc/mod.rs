@@ -1,9 +1,22 @@
 mod accounts;
 mod ai_actions;
+mod ai_ask_stream;
+mod ai_autopilot;
+mod ai_batch;
+mod ai_batch_stream;
+mod ai_benchmark;
 mod ai_briefing;
+mod ai_briefing_rag;
+mod ai_complete_stream;
+mod ai_glossary;
+mod ai_observability;
 mod ai_parse_search;
 mod ai_polish_translate;
+mod ai_resilience;
 mod ai_stream;
+mod ai_translate_batch;
+mod ai_translate_stream;
+mod ai_translation_memory;
 mod attachments;
 mod calendar;
 mod compose;
@@ -333,6 +346,19 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "ai.detect_clis" | "ai.list_models" | "ai.test" => {
             ai_actions::dispatch(state, id, req.method.as_str(), req.params).await
         }
+        "ai.resilience_status" | "ai.test_fallback" | "ai.reset_circuit" => {
+            ai_resilience::dispatch(state, id, req.method.as_str(), req.params).await
+        }
+        "ai.autopilot_status"
+        | "ai.autopilot_dry_run"
+        | "ai.autopilot_run_now"
+        | "ai.autopilot_reset_log" => {
+            ai_autopilot::dispatch(state, id, req.method.as_str(), req.params).await
+        }
+        "ai.telemetry_summary" => {
+            ai_observability::handle_ai_telemetry_summary(state, &id, req.params).await
+        }
+        "ai.telemetry_clear" => ai_observability::handle_ai_telemetry_clear(state, id).await,
         "ai.summarize" | "ai.translate" | "ai.extract_todos" | "ai.draft_reply" => {
             ai_actions::handle_ai_rpc(state, &id, &req.method, req.params).await
         }
@@ -346,6 +372,16 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         "ai.parse_search" => ai_parse_search::handle_ai_parse_search(state, &id, req.params).await,
         "ai.daily_briefing" => ai_briefing::handle_ai_daily_briefing(state, &id, req.params).await,
         "ai.ask_inbox" => ai_briefing::handle_ai_ask_inbox(state, &id, req.params).await,
+        "ai.ask_inbox_stream" => {
+            ai_ask_stream::handle_ai_ask_inbox_stream(state, &id, req.params).await
+        }
+        "ai.batch_analyze" => ai_batch::handle_ai_batch_analyze(state, &id, req.params).await,
+        "ai.batch_analyze_stream" => {
+            ai_batch_stream::handle_ai_batch_analyze_stream(state, &id, req.params).await
+        }
+        "ai.benchmark_probe" => {
+            ai_benchmark::handle_ai_benchmark_probe(state, &id, req.params).await
+        }
         "ai.summarize_stream" => {
             ai_stream::handle_ai_summarize_stream(state, &id, req.params).await
         }
@@ -360,6 +396,31 @@ pub async fn dispatch_rpc(state: &Arc<DaemonState>, req: RpcRequest) -> RpcRespo
         }
         "ai.translate_text" => {
             ai_polish_translate::handle_ai_translate_text(state, &id, req.params).await
+        }
+        "ai.complete_text" => {
+            ai_polish_translate::handle_ai_complete_text(state, &id, req.params).await
+        }
+        "ai.complete_text_stream" => {
+            ai_complete_stream::handle_ai_complete_text_stream(state, &id, req.params).await
+        }
+        "ai.translate_stream" => {
+            ai_translate_stream::handle_ai_translate_stream(state, &id, req.params).await
+        }
+        "ai.translate_batch_stream" => {
+            ai_translate_batch::handle_ai_translate_batch_stream(state, &id, req.params).await
+        }
+        "ai.translation_memory_summary"
+        | "ai.translation_memory_list"
+        | "ai.translation_memory_delete"
+        | "ai.translation_memory_purge" => {
+            ai_translation_memory::dispatch(state, id, req.method.as_str(), req.params).await
+        }
+        "ai.glossary_list"
+        | "ai.glossary_upsert"
+        | "ai.glossary_delete"
+        | "ai.glossary_sync_replace"
+        | "ai.glossary_match_preview" => {
+            ai_glossary::dispatch(state, id, req.method.as_str(), req.params).await
         }
         "translation.cache_get" | "translation.cache_set" => {
             ai_polish_translate::dispatch(state, id, req.method.as_str(), req.params).await

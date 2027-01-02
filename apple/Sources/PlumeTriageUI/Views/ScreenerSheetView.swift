@@ -6,6 +6,7 @@ import SwiftUI
 package struct ScreenerSheetView: View {
     @Bindable package var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) var openSettings
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -16,13 +17,25 @@ package struct ScreenerSheetView: View {
     @State private var collapsedGroupIds: Set<String> = []
     @FocusState private var isSearchFocused: Bool
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var aiVerdictsBySender: [String: ScreenerAiSenderVerdict] = [:]
+    @State var aiVerdictFilter: ScreenerAiVerdictFilter = .all
+    @State var isAiDecoding: Bool = false
+    @State var aiDecodeError: String? = nil
+    @State var aiShowEnableHint: Bool = false
+    @State var activeDeclineCandidate: ScreenerCandidate? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
 
     private var filteredPendingCandidates: [ScreenerCandidate] {
-        ScreenerBatchEngine.filter(
+        let base = ScreenerBatchEngine.filter(
             candidates: store.screenerCandidates,
             filter: activeFilter,
             searchQuery: pendingSearchQuery
+        )
+        return ScreenerAiGatekeeperEngine.filterCandidates(
+            base,
+            verdicts: aiVerdictsBySender,
+            aiFilter: aiVerdictFilter
         )
     }
 
@@ -94,6 +107,18 @@ package struct ScreenerSheetView: View {
         .task {
             await store.loadScreenerPending()
             await store.loadScreenerDecisions()
+            await hydrateAiVerdictsFromCache()
+        }
+        .onChange(of: store.screenerCandidates) { _, _ in
+            Task { await hydrateAiVerdictsFromCache() }
+        }
+        .sheet(item: $activeDeclineCandidate) { candidate in
+            let key = candidate.senderAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            ScreenerAiPoliteDeclineSheetView(
+                store: store,
+                candidate: candidate,
+                verdict: aiVerdictsBySender[key]
+            )
         }
     }
 
@@ -272,9 +297,12 @@ package struct ScreenerSheetView: View {
                     }
                 )
 
+                aiGatekeeperStrip
+
                 if filteredPendingCandidates.isEmpty {
                     filteredEmptyState {
                         activeFilter = .all
+                        aiVerdictFilter = .all
                         pendingSearchQuery = ""
                     }
                 } else {
@@ -317,11 +345,16 @@ package struct ScreenerSheetView: View {
                                                     decision: decision
                                                 )
                                             }
+                                        },
+                                        aiVerdicts: aiVerdictsBySender,
+                                        onAiDecline: { candidate in
+                                            activeDeclineCandidate = candidate
                                         }
                                     )
                                 }
                             case .flat:
                                 ForEach(filteredPendingCandidates) { candidate in
+                                    let verdictKey = candidate.senderAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                                     ScreenerCandidateCardView(
                                         candidate: candidate,
                                         isTopCandidate: candidate.id == topVisibleCandidate?.id,
@@ -336,6 +369,10 @@ package struct ScreenerSheetView: View {
                                                     decision: decision
                                                 )
                                             }
+                                        },
+                                        aiVerdict: aiVerdictsBySender[verdictKey],
+                                        onAiDecline: {
+                                            activeDeclineCandidate = candidate
                                         }
                                     )
                                 }

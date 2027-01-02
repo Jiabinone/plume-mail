@@ -8,15 +8,25 @@ import SwiftUI
 package struct RulesAuditorAndSimulatorView: View {
     @Bindable package var store: AppStore
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var isAuditExpanded: Bool = true
-    @State private var isSimulatorExpanded: Bool = true
-    @State private var sample: MailRuleSimulationSample = MailRuleAuditor.demoPresets(localeCode: "en")[0].sample
-    @State private var hasEditedSample: Bool = false
+    @State var isSimulatorExpanded: Bool = true
+    @State var sample: MailRuleSimulationSample = MailRuleAuditor.demoPresets(localeCode: "en")[0].sample
+    @State var hasEditedSample: Bool = false
+    @State var showAiCopilotDrawer: Bool = false
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var hasInitializedAiLanguage: Bool = false
+    @State var aiAnalysis: MailRuleAiAuditAnalysis? = nil
+    @State var isRunningAiCopilot: Bool = false
+    @State var aiCopilotError: String? = nil
+    @State var aiCopilotTask: Task<Void, Never>? = nil
+    @State var appliedFixFeedback: String? = nil
+    @State var lastUndoRuleSnapshot: MailRule? = nil
+    @State var showAiArchitectSheet: Bool = false
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
 
 
     package init(
@@ -24,11 +34,11 @@ package struct RulesAuditorAndSimulatorView: View {
     ) {
         self.store = store
     }
-    private func t(_ key: String) -> String {
+    func t(_ key: String) -> String {
         MailRuleAuditorL10n.string(key, localeCode: locale)
     }
 
-    private func tf(_ key: String, _ arguments: CVarArg...) -> String {
+    func tf(_ key: String, _ arguments: CVarArg...) -> String {
         let template = t(key)
         return String(format: template, locale: Locale(identifier: locale), arguments: arguments)
     }
@@ -39,17 +49,40 @@ package struct RulesAuditorAndSimulatorView: View {
 
         VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
             auditHealthCard(report: report)
+            if showAiCopilotDrawer {
+                aiCopilotDrawerSection
+            }
             simulatorCard(outcome: outcome)
         }
         .onAppear {
+            if !hasInitializedAiLanguage {
+                hasInitializedAiLanguage = true
+                aiTargetLanguage = TranslationTargetLanguage.from(code: locale)
+            }
             if !hasEditedSample, let firstPreset = MailRuleAuditor.demoPresets(localeCode: locale).first {
                 sample = firstPreset.sample
             }
+        }
+        .onDisappear {
+            aiCopilotTask?.cancel()
+            aiCopilotTask = nil
         }
         .onChange(of: store.effectiveLocaleCode) { _, newLocale in
             if !hasEditedSample, let firstPreset = MailRuleAuditor.demoPresets(localeCode: newLocale).first {
                 sample = firstPreset.sample
             }
+        }
+        .onChange(of: store.mailRules) { _, _ in
+            if showAiCopilotDrawer {
+                scheduleAiCopilot(forceRefresh: false)
+            }
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            MailRuleAiArchitectSheetView(
+                store: store,
+                initialTargetLanguage: aiTargetLanguage,
+                simulationSample: sample
+            )
         }
     }
 
@@ -70,24 +103,50 @@ package struct RulesAuditorAndSimulatorView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text(t(isAuditExpanded ? "rules.auditor.toggle_collapse" : "rules.auditor.toggle_expand"))
+                                    .lineLimit(1)
                                 Image(systemName: isAuditExpanded ? "chevron.up" : "chevron.down")
                                     .font(.system(size: 10, weight: .semibold))
                             }
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkSecondary)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(.plain)
                         .focusEffectDisabled()
                     }
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
         ) {
-            Text(tf("rules.auditor.summary", Int64(report.auditedRuleCount), Int64(report.disabledRuleCount)))
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                Text(tf("rules.auditor.summary", Int64(report.auditedRuleCount), Int64(report.disabledRuleCount)))
+                    .plumeFont(PlumeTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                PlumeFlowLayout(horizontalSpacing: PlumeMetrics.space2, verticalSpacing: PlumeMetrics.space2) {
+                    Button {
+                        toggleAiCopilotDrawer()
+                    } label: {
+                        Label(aiL("rules.copilot.entry.button"), systemImage: "sparkles")
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: showAiCopilotDrawer ? .primary : .secondary, compact: true))
+                    .focusEffectDisabled()
+                    .help(aiL("rules.copilot.entry.button_help"))
+
+                    Button {
+                        showAiArchitectSheet = true
+                    } label: {
+                        Label(aiL("rules.copilot.entry.architect"), systemImage: "wand.and.stars")
+                    }
+                    .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                    .focusEffectDisabled()
+                    .help(aiL("rules.copilot.entry.architect_help"))
+                }
+            }
 
             if !report.isHealthy && isAuditExpanded {
+                SettingsRowDivider()
                 ForEach(Array(report.findings.enumerated()), id: \.element.id) { index, finding in
                     if index > 0 {
                         SettingsRowDivider()
@@ -130,11 +189,13 @@ package struct RulesAuditorAndSimulatorView: View {
             Text(text)
                 .plumeFont(PlumeTypography.caption)
                 .fontWeight(.medium)
+                .lineLimit(1)
         }
         .foregroundStyle(fg)
         .padding(.horizontal, 8.5)
         .padding(.vertical, 3.5)
         .background(Capsule().fill(bg))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func auditFindingRow(_ finding: MailRuleAuditFinding) -> some View {

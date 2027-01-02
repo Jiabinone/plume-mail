@@ -10,10 +10,12 @@ struct MenuBarTriageRow: View {
     let time: String
     let localeCode: String
     let isBusy: Bool
+    var translation: MenuBarAiRowTranslation? = nil
     let onOpen: () -> Void
     let onToggleRead: () -> Void
     let onArchive: () -> Void
     let onToggleStar: () -> Void
+    var onQuickReply: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -60,6 +62,23 @@ struct MenuBarTriageRow: View {
                         .foregroundStyle(message.isRead ? palette.inkTertiary : palette.inkSecondary)
                         .lineLimit(1)
                         .padding(.leading, 11)
+
+                    if let translation {
+                        HStack(spacing: 4) {
+                            Text(translation.badgeText)
+                                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                                .foregroundStyle(palette.accentAi)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(palette.accentAiSoft))
+
+                            Text(translation.translatedSubject)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.accentAi)
+                                .lineLimit(1)
+                        }
+                        .padding(.leading, 11)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -68,6 +87,16 @@ struct MenuBarTriageRow: View {
 
             if isHovered {
                 HStack(spacing: 2) {
+                    if let onQuickReply {
+                        MenuBarRowIconButton(
+                            systemImage: "sparkles",
+                            isActive: true,
+                            activeTint: palette.accentAi,
+                            helpText: MenuBarAiL10n.string("menubar.ai.row.quick_reply_help", localeCode: localeCode),
+                            isDisabled: isBusy,
+                            action: onQuickReply
+                        )
+                    }
                     MenuBarRowIconButton(
                         systemImage: message.isRead ? "envelope.badge" : "envelope.open",
                         helpText: MenuBarNotificationL10n.string(

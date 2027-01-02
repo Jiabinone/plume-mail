@@ -10,6 +10,7 @@ private final class SlashKeyHandlerBox {
 }
 
 package struct ComposeSlashSnippetBarView: View {
+    package let store: AppStore?
     @Binding package var bodyText: String
     package let sessionId: UUID
     package let templates: [ReplyTemplate]
@@ -20,23 +21,26 @@ package struct ComposeSlashSnippetBarView: View {
     package let onRecordTemplateUse: (String) -> Void
     package let onBodyCommitted: () -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var dismissedSlashBody: String? = nil
-    @State private var isVariableStudioExpanded: Bool = false
-    @State private var variableValues: [String: String] = [:]
+    @State var isVariableStudioExpanded: Bool = false
+    @State var variableValues: [String: String] = [:]
     @State private var hoveredTemplateId: String? = nil
-    @State private var selectedIndex: Int = 0
+    @State var selectedIndex: Int = 0
     @State private var keyMonitor: Any? = nil
     @State private var keyHandlerBox = SlashKeyHandlerBox()
+    @State var showAiExpanderSheet: Bool = false
+    @State var aiExpanderInitialPrompt: String = ""
+    @State var aiExpanderInitialTemplate: ReplyTemplate? = nil
+    @State var aiVariableSuggestions: [String: ComposeSlashVariableSuggestion] = [:]
+    @State var isAiAutofilling: Bool = false
+    @State var dismissedAiSlashBody: String? = nil
 
-    private var activeSlashQuery: SlashSnippetQuery? {
-        guard dismissedSlashBody != bodyText else { return nil }
-        return ComposeSnippetEngine.detectTrailingSlashQuery(
-            in: bodyText,
-            signatureBlock: signatureBlock
-        )
+    var activeSlashQuery: SlashSnippetQuery? {
+        guard activeAiSlashQuery == nil, dismissedSlashBody != bodyText else { return nil }
+        return ComposeSnippetEngine.detectTrailingSlashQuery(in: bodyText, signatureBlock: signatureBlock)
     }
 
     private var slashMatches: [ReplyTemplate] {
@@ -56,11 +60,11 @@ package struct ComposeSlashSnippetBarView: View {
         ComposeSnippetEngine.extractCustomPlaceholders(from: bodyText)
     }
 
-    private var unresolvedPlaceholders: [String] {
+    var unresolvedPlaceholders: [String] {
         ComposeSnippetEngine.unresolvedPlaceholders(in: bodyText)
     }
 
-    private var studioFields: [String] {
+    var studioFields: [String] {
         customPlaceholders.isEmpty ? unresolvedPlaceholders : customPlaceholders
     }
 
@@ -71,13 +75,14 @@ package struct ComposeSlashSnippetBarView: View {
     }
 
     private var hasVisibleStrip: Bool {
-        activeSlashQuery != nil
+        activeAiSlashQuery != nil || activeSlashQuery != nil
             || (isVariableStudioExpanded && !studioFields.isEmpty)
             || !unresolvedPlaceholders.isEmpty
     }
 
 
     package init(
+        store: AppStore? = nil,
         bodyText: Binding<String>,
         sessionId: UUID,
         templates: [ReplyTemplate],
@@ -88,6 +93,7 @@ package struct ComposeSlashSnippetBarView: View {
         onRecordTemplateUse: @escaping (String) -> Void,
         onBodyCommitted: @escaping () -> Void
     ) {
+        self.store = store
         self._bodyText = bodyText
         self.sessionId = sessionId
         self.templates = templates
@@ -102,7 +108,10 @@ package struct ComposeSlashSnippetBarView: View {
         VStack(alignment: .leading, spacing: 0) {
             if hasVisibleStrip {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                    if let query = activeSlashQuery {
+                    if let aiQuery = activeAiSlashQuery {
+                        aiSlashInlineDrawer(query: aiQuery)
+                            .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                    } else if let query = activeSlashQuery {
                         slashSuggestionsPanel(query: query)
                             .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
                     }
@@ -119,16 +128,15 @@ package struct ComposeSlashSnippetBarView: View {
                 .padding(.bottom, PlumeMetrics.space2)
             }
         }
-        .onAppear {
-            installSlashKeyMonitor()
-        }
-        .onDisappear {
-            removeSlashKeyMonitor()
-        }
+        .onAppear { installSlashKeyMonitor() }
+        .onDisappear { removeSlashKeyMonitor() }
         .onChange(of: sessionId) { _, _ in
             dismissedSlashBody = nil
+            dismissedAiSlashBody = nil
             isVariableStudioExpanded = false
             variableValues = [:]
+            aiVariableSuggestions = [:]
+            isAiAutofilling = false
             hoveredTemplateId = nil
             selectedIndex = 0
             syncSlashKeyHandler()
@@ -152,11 +160,16 @@ package struct ComposeSlashSnippetBarView: View {
             if let dismissed = dismissedSlashBody, dismissed != newBody {
                 dismissedSlashBody = nil
             }
+            if let dismissedAi = dismissedAiSlashBody, dismissedAi != newBody {
+                dismissedAiSlashBody = nil
+            }
             if ComposeSnippetEngine.unresolvedPlaceholders(in: newBody).isEmpty {
                 isVariableStudioExpanded = false
                 variableValues = [:]
+                aiVariableSuggestions = [:]
             }
         }
+        .sheet(isPresented: $showAiExpanderSheet) { aiExpanderSheet }
         .onChange(of: externalExpandVariablesToken) { _, _ in
             if !studioFields.isEmpty {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -201,6 +214,8 @@ package struct ComposeSlashSnippetBarView: View {
                     .foregroundStyle(palette.inkTertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+
+                aiBilingualExpandToolbarButton
 
                 Button {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -382,6 +397,9 @@ package struct ComposeSlashSnippetBarView: View {
 
                 Spacer(minLength: PlumeMetrics.space2)
 
+                aiAutoFillVariablesButton
+                aiBilingualExpandToolbarButton
+
                 Button {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                         isVariableStudioExpanded = false
@@ -508,6 +526,8 @@ package struct ComposeSlashSnippetBarView: View {
                 .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
                 .focusEffectDisabled()
                 .help(ComposeSnippetL10n.string("compose.vars.fill_now_help", localeCode: localeCode))
+
+                aiAutoFillVariablesButton
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

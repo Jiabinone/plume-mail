@@ -15,14 +15,15 @@ struct ThreadCaseFileSheetView: View {
     @Bindable var store: AppStore
     let currentMessageId: String
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var options = ThreadCaseFileOptions()
+    @State var options = ThreadCaseFileOptions()
     @State private var selectedMessageIds: Set<String> = []
     @State private var hasInitialized: Bool = false
-    @State private var isViewingDemoSample: Bool = false
+    @State var isViewingDemoSample: Bool = false
 
     @State private var detailsById: [String: MessageDetail] = [:]
     @State private var isHydrating: Bool = false
@@ -36,8 +37,23 @@ struct ThreadCaseFileSheetView: View {
     @State private var copyResetTask: Task<Void, Never>? = nil
     @State private var feedbackResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool {
+    @State var showAiBriefDrawer: Bool = false
+    @State var aiAudience: ThreadCaseFileAiAudience = .executiveHandoff
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var includeAiBriefInExport: Bool = true
+    @State var includeBilingualCover: Bool = false
+    @State var includeAiTurnsInExport: Bool = false
+    @State var aiBrief: ThreadCaseFileAiBrief? = nil
+    @State var aiSecondaryBrief: ThreadCaseFileAiSecondaryBrief? = nil
+    @State var aiTranslatedTurns: [String: ThreadCaseFileTurnTranslation] = [:]
+    @State var isRunningAiBrief: Bool = false
+    @State var isTranslatingTurns: Bool = false
+    @State var aiBriefError: String? = nil
+    @State var aiTask: Task<Void, Never>? = nil
+    @State var showAiHandoffSheet: Bool = false
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
@@ -57,11 +73,11 @@ struct ThreadCaseFileSheetView: View {
         return merged
     }
 
-    private var selectedMessages: [MessageSummary] {
+    var selectedMessages: [MessageSummary] {
         sourceMessages.filter { selectedMessageIds.contains($0.id) }
     }
 
-    private var document: ThreadCaseFileDocument {
+    var document: ThreadCaseFileDocument {
         ThreadCaseFileEngine.buildDocument(
             messages: selectedMessages, detailsById: activeDetailsById,
             options: options, localeCode: localeCode
@@ -76,6 +92,11 @@ struct ThreadCaseFileSheetView: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+
+            if showAiBriefDrawer {
+                aiBriefDrawerSlot
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            }
 
             HStack(spacing: 0) {
                 configurationSidebar.frame(width: 304)
@@ -93,7 +114,10 @@ struct ThreadCaseFileSheetView: View {
         .onDisappear {
             copyResetTask?.cancel(); copyResetTask = nil
             feedbackResetTask?.cancel(); feedbackResetTask = nil
+            aiTask?.cancel(); aiTask = nil
         }
+        .onChange(of: options.redactPII) { invalidateAiArtifacts() }
+        .sheet(isPresented: $showAiHandoffSheet) { aiHandoffSheetSlot }
         .task(id: CaseFileHydrationKey(messageIds: sourceMessages.map(\.id), viewingDemo: isViewingDemoSample)) {
             await hydrateThreadBodies()
         }
@@ -127,6 +151,8 @@ struct ThreadCaseFileSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiBriefHeaderButton
 
             if isDemoActive || store.threadMessages.isEmpty {
                 Button {
@@ -358,7 +384,7 @@ struct ThreadCaseFileSheetView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(palette.canvasDetail)
             } else {
-                ThreadCaseFileWebPreview(html: document.html)
+                ThreadCaseFileWebPreview(html: effectiveExportHTML)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white)
             }
         }
@@ -436,12 +462,14 @@ struct ThreadCaseFileSheetView: View {
     private func initializeIfNeeded() {
         guard !hasInitialized else { return }
         hasInitialized = true
+        aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
         if store.threadMessages.isEmpty && isDemoActive { isViewingDemoSample = true }
         resetSelectionFromSource()
     }
 
     private func toggleDemoSource() {
         isViewingDemoSample.toggle()
+        invalidateAiArtifacts()
         resetSelectionFromSource()
     }
 
@@ -470,7 +498,7 @@ struct ThreadCaseFileSheetView: View {
     }
 
     private func copySummary() {
-        let summary = ThreadCaseFileEngine.renderMarkdownSummary(document: document, localeCode: localeCode)
+        let summary = effectiveExportMarkdown
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(summary, forType: .string)
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { didCopySummary = true }
@@ -490,7 +518,7 @@ struct ThreadCaseFileSheetView: View {
         isExportingPDF = true; defer { isExportingPDF = false }
         let filename = ThreadCaseFileEngine.sanitizeFilename(title: document.title)
         do {
-            if let savedURL = try await ThreadCaseFileExportRunner.exportPDF(html: document.html, suggestedFilename: filename) {
+            if let savedURL = try await ThreadCaseFileExportRunner.exportPDF(html: effectiveExportHTML, suggestedFilename: filename) {
                 let msg = lf("case_file.toast.exported_pdf", savedURL.lastPathComponent)
                 showFeedback(msg, isError: false)
                 store.showActionToast(msg)
@@ -507,7 +535,7 @@ struct ThreadCaseFileSheetView: View {
         isExportingPDF = true; defer { isExportingPDF = false }
         let jobTitle = ThreadCaseFileEngine.sanitizeFilename(title: document.title)
         do {
-            try await ThreadCaseFileExportRunner.printDocument(html: document.html, jobTitle: jobTitle)
+            try await ThreadCaseFileExportRunner.printDocument(html: effectiveExportHTML, jobTitle: jobTitle)
         } catch {
             let msg = lf("case_file.toast.print_failed", error.localizedDescription)
             showFeedback(msg, isError: true)
@@ -515,7 +543,7 @@ struct ThreadCaseFileSheetView: View {
         }
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message; feedbackIsError = isError
         feedbackResetTask = Task { @MainActor in

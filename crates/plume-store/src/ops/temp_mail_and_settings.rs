@@ -176,6 +176,28 @@ pub fn set_ai_cache(
     Ok(())
 }
 
+/// Deletes expired entries from `ai_cache`, applying `short_ttl_secs` to short-lived
+/// digest/briefing/batch entries and `default_ttl_secs` to general cached AI outputs.
+pub fn purge_expired_ai_cache(
+    conn: &mut Connection,
+    now_ts: i64,
+    short_ttl_secs: i64,
+    default_ttl_secs: i64,
+) -> StoreResult<usize> {
+    let short_cutoff = now_ts.saturating_sub(short_ttl_secs.max(0));
+    let default_cutoff = now_ts.saturating_sub(default_ttl_secs.max(0));
+    let n = conn.execute(
+        "DELETE FROM ai_cache
+         WHERE (
+             (cache_key LIKE 'tr:nl_digest:%' OR kind IN ('ai.daily_briefing', 'ai.batch_analyze'))
+             AND created_at_ts <= ?1
+         )
+         OR created_at_ts <= ?2",
+        params![short_cutoff, default_cutoff],
+    )?;
+    Ok(n)
+}
+
 pub fn get_settings(conn: &mut Connection) -> StoreResult<AppSettings> {
     let json: Option<String> = conn
         .query_row(

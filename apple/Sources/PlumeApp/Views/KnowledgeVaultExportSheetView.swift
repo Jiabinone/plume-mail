@@ -2,6 +2,7 @@ import AppKit
 import PlumeModels
 import PlumeAppCore
 import PlumeReaderKit
+import PlumeReaderUI
 import SwiftUI
 
 /// Native 820×580 dual-pane Atelier studio for compiling emails into an
@@ -10,32 +11,47 @@ struct KnowledgeVaultExportSheetView: View {
     @Bindable var store: AppStore
     let initialMessages: [MessageSummary]?
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var options: KnowledgeVaultOptions
+    @State var options: KnowledgeVaultOptions
     @State private var detailsById: [String: MessageDetail] = [:]
     @State private var demoDetails: [MessageDetail] = []
-    @State private var usingDemoDataset: Bool = false
-    @State private var plan: KnowledgeVaultPlan = .empty
-    @State private var selectedFilePath: String? = nil
+    @State var usingDemoDataset: Bool = false
+    @State var plan: KnowledgeVaultPlan = .empty
+    @State var selectedFilePath: String? = nil
 
     @State private var hydratingTotal: Int = 0
     @State private var hydratingCompleted: Int = 0
     @State private var copiedPreview: Bool = false
     @State private var copiedResetTask: Task<Void, Never>? = nil
-    @State private var lastWriteResult: KnowledgeVaultWriteResult? = nil
-    @State private var exportErrorMessage: String? = nil
+    @State var lastWriteResult: KnowledgeVaultWriteResult? = nil
+    @State var exportErrorMessage: String? = nil
+
+    @State var showAiDrawer: Bool = false
+    @State var aiStyle: KnowledgeVaultAiStyle = .executiveBilingual
+    @State var aiTargetLanguage: TranslationTargetLanguage
+    @State var aiIncludeFrontmatterTags: Bool = true
+    @State var aiPreviewMode: KnowledgeVaultAiPreviewMode = .aiEnriched
+    @State var enrichmentsByPath: [String: KnowledgeVaultAiEnrichment] = [:]
+    @State var aiBatchProgress: KnowledgeVaultAiBatchProgress = .idle
+    @State var aiIsRunningSingle: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var showAiPreviewSheet: Bool = false
+    @State var aiSingleTask: Task<Void, Never>? = nil
+    @State var aiBatchTask: Task<Void, Never>? = nil
 
     init(store: AppStore, initialMessages: [MessageSummary]? = nil) {
         self.store = store
         self.initialMessages = initialMessages
         let initialScope: VaultExportScope = initialMessages != nil ? .providedSelection : .currentList
         _options = State(initialValue: KnowledgeVaultOptions(scope: initialScope))
+        _aiTargetLanguage = State(initialValue: TranslationTargetLanguage.from(code: store.effectiveLocaleCode))
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
 
     private func l(_ key: String) -> String {
         KnowledgeVaultL10n.string(key, localeCode: localeCode)
@@ -60,12 +76,13 @@ struct KnowledgeVaultExportSheetView: View {
     }
 
     private var selectedPreviewFile: KnowledgeVaultNote? {
+        let activePlan = displayedPreviewPlan
         if let selectedFilePath,
-           let matched = plan.allFiles.first(where: { $0.relativePath == selectedFilePath })
+           let matched = activePlan.allFiles.first(where: { $0.relativePath == selectedFilePath })
         {
             return matched
         }
-        return plan.allFiles.first
+        return activePlan.allFiles.first
     }
 
     var body: some View {
@@ -95,9 +112,12 @@ struct KnowledgeVaultExportSheetView: View {
         .task {
             await prepareSourceAndHydrate()
         }
-        .onChange(of: options) { _, _ in
+        .onChange(of: options) { oldValue, newValue in
             lastWriteResult = nil
             exportErrorMessage = nil
+            if oldValue.redactSensitiveData != newValue.redactSensitiveData {
+                enrichmentsByPath.removeAll()
+            }
             recomputePlan()
         }
         .onChange(of: localeCode) { _, _ in
@@ -106,9 +126,13 @@ struct KnowledgeVaultExportSheetView: View {
             }
             recomputePlan()
         }
+        .sheet(isPresented: $showAiPreviewSheet) {
+            aiPreviewSheetSlot
+        }
         .onDisappear {
             copiedResetTask?.cancel()
             copiedResetTask = nil
+            cancelAiTasks()
         }
     }
 
@@ -153,6 +177,8 @@ struct KnowledgeVaultExportSheetView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: PlumeMetrics.space2) {
+                aiHeaderToggleButton
+
                 if !usingDemoDataset {
                     Button {
                         loadDemoDataset()
@@ -357,10 +383,10 @@ struct KnowledgeVaultExportSheetView: View {
     }
 
     private var summaryCapsules: some View {
-        let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(plan.totalBytes), countStyle: .file)
+        let formattedSize = ByteCountFormatter.string(fromByteCount: Int64(effectiveVaultPlan.totalBytes), countStyle: .file)
         return PlumeFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-            statCapsule(icon: "doc.plaintext", text: lf("vault.stats.notes", Int64(plan.notes.count)))
-            statCapsule(icon: "envelope", text: lf("vault.stats.messages", Int64(plan.totalMessages)))
+            statCapsule(icon: "doc.plaintext", text: lf("vault.stats.notes", Int64(effectiveVaultPlan.notes.count)))
+            statCapsule(icon: "envelope", text: lf("vault.stats.messages", Int64(effectiveVaultPlan.totalMessages)))
             statCapsule(icon: "internaldrive", text: lf("vault.stats.bytes", formattedSize))
         }
     }
@@ -389,6 +415,12 @@ struct KnowledgeVaultExportSheetView: View {
         VStack(spacing: 0) {
             previewToolbar
             Divider().overlay(palette.borderSubtle)
+
+            if showAiDrawer {
+                aiDrawerSlot
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                Divider().overlay(palette.borderSubtle)
+            }
 
             if let file = selectedPreviewFile {
                 ScrollView([.vertical, .horizontal]) {
@@ -434,6 +466,8 @@ struct KnowledgeVaultExportSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiPreviewTogglePill
 
             Button {
                 copySelectedPreview()
@@ -665,7 +699,8 @@ struct KnowledgeVaultExportSheetView: View {
     }
 
     private func chooseFolderAndExport() {
-        guard !plan.isEmpty else { return }
+        let exportPlan = effectiveVaultPlan
+        guard !exportPlan.isEmpty else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -674,7 +709,7 @@ struct KnowledgeVaultExportSheetView: View {
         panel.prompt = l("vault.action.export")
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            let planSnapshot = plan
+            let planSnapshot = exportPlan
             Task {
                 let result = await Task.detached(priority: .userInitiated) { () -> Result<KnowledgeVaultWriteResult, Error> in
                     let accessing = url.startAccessingSecurityScopedResource()

@@ -374,7 +374,6 @@
 "compose.translate.menu.ai_blocked_local_only" = "Cloud AI (Blocked by Privacy Settings)";
 "compose.translate.menu.include_subject" = "Also Translate Subject";
 "compose.translate.menu.translate_now" = "Translate Draft";
-"compose.translate.badge.offline" = "On-Device Offline";
 "compose.translate.badge.local_ai" = "Local AI · %@";
 "compose.translate.badge.cloud_ai" = "Cloud · %@";
 "compose.translate.cloud_alert.title" = "Send Draft to Cloud AI?";
@@ -382,7 +381,6 @@
 "compose.translate.cloud_alert.confirm_once" = "Translate Once";
 "compose.translate.cloud_alert.confirm_remember" = "Translate & Don't Ask Again";
 "compose.translate.cloud_alert.cancel" = "Cancel";
-"compose.translate.preview.title" = "Translation Preview · %@";
 "compose.translate.preview.subject_prefix" = "Subject: %@";
 
 /* Compose AI Polish */
@@ -408,16 +406,12 @@
 "compose.polish.cloud_alert.confirm_once" = "Polish Once";
 "compose.polish.cloud_alert.confirm_remember" = "Polish & Don't Ask Again";
 "compose.polish.undo.applied" = "Applied %@ polish.";
-"compose.translate.preview.replace" = "Replace Body";
-"compose.translate.preview.insert_bilingual" = "Insert Bilingual";
 "compose.translate.preview.copy" = "Copy";
 "compose.translate.preview.copied" = "Copied";
 "compose.translate.preview.close" = "Close";
 "compose.translate.undo.applied_replace" = "Draft replaced with %@ translation.";
 "compose.translate.undo.applied_bilingual" = "Inserted %@ bilingual translation.";
 "compose.translate.undo.restore" = "Restore Original";
-"compose.translate.loading_offline" = "Translating offline on-device...";
-"compose.translate.loading_ai" = "Translating with AI (%@)...";
 "compose.translate.error.empty" = "Enter a subject or body before translating.";
 "compose.translate.error.local_only_blocked" = "Cloud AI translation is disabled in Privacy Settings.";
 "compose.translate.error.ai_not_enabled" = "Enable AI Assistant in Settings to use AI translation.";
@@ -1141,11 +1135,8 @@
 "briefing.open_email" = "View Email";
 "briefing.ask.placeholder" = "Ask anything about your emails...";
 "briefing.ask.submit" = "Ask";
-"briefing.ask.loading" = "Searching your inbox and verifying citations...";
 "briefing.ask.answer_title" = "Grounded Answer";
 "briefing.ask.retrieved_count" = "%lld emails referenced";
-"briefing.ask.citations_title" = "Source Emails";
-"briefing.ask.no_citations" = "No matching source emails were cited for this answer.";
 "briefing.ask.empty.title" = "Ask Across All Your Accounts";
 "briefing.ask.empty.subtitle" = "Local SQLite search finds the most relevant emails and every answer links directly to verified source messages.";
 "briefing.ask.starter.1" = "Which emails need my reply?";

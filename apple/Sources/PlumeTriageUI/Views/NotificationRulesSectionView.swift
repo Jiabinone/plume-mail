@@ -8,11 +8,21 @@ import SwiftUI
 package struct NotificationRulesSettingsCard: View {
     @Bindable package var store: AppStore
 
-    @Environment(\.plumePalette) private var palette
-    @State private var rulesStore = NotificationRulesStore.shared
-    @State private var showStudioSheet: Bool = false
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State var rulesStore = NotificationRulesStore.shared
+    @State var showStudioSheet: Bool = false
+    @State var showAiDrawer: Bool = false
+    @State var showAiArchitectSheet: Bool = false
+    @State var aiSheetInitialTab: NotificationRulesAiArchitectSheetView.StudioTab = .compiler
+    @State var aiAuditReport: NotificationAiAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiPatchFeedback: String? = nil
+    @State var lastUndoConfigSnapshot: NotificationRulesConfig? = nil
+    @State var aiAuditTask: Task<Void, Never>? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
 
 
     package init(
@@ -83,7 +93,10 @@ package struct NotificationRulesSettingsCard: View {
     package var body: some View {
         SettingsSectionCard(
             title: l("notif_rules.card.section"),
-            footer: l("notif_rules.card.footer")
+            footer: l("notif_rules.card.footer"),
+            headerAccessory: {
+                aiCardHeaderAccessory
+            }
         ) {
             HStack(spacing: PlumeMetrics.space3) {
                 ZStack {
@@ -135,6 +148,10 @@ package struct NotificationRulesSettingsCard: View {
                 }
             }
 
+            if showAiDrawer {
+                aiCardDrawerSection
+            }
+
             if !store.settings.notificationsEnabled {
                 HStack(spacing: PlumeMetrics.space2) {
                     Image(systemName: "bell.slash")
@@ -159,9 +176,19 @@ package struct NotificationRulesSettingsCard: View {
                 isDemo: store.isDemoMode || store.launchDemoMode,
                 accountIds: store.accounts.map(\.id)
             )
+            refreshCardLocalAudit()
+        }
+        .onChange(of: rulesStore.config) { _, _ in
+            refreshCardLocalAudit()
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
         }
         .sheet(isPresented: $showStudioSheet) {
             NotificationRulesStudioSheetView(store: store, rulesStore: rulesStore)
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            aiCardArchitectSheetContent
         }
     }
 }
@@ -172,23 +199,30 @@ struct NotificationRulesStudioSheetView: View {
     @Bindable var store: AppStore
     @Bindable var rulesStore: NotificationRulesStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var newPatternInput: String = ""
     @State private var newPatternAction: SenderNotificationAction = .always
     @State private var patternValidationError: String? = nil
 
-    @State private var simAccountId: String = ""
-    @State private var simCategory: MailCategory = .primary
-    @State private var simSenderAddress: String = "ceo@acme.io"
-    @State private var simIsVip: Bool = false
-    @State private var simIsOtp: Bool = false
+    @State var simAccountId: String = ""
+    @State var simCategory: MailCategory = .primary
+    @State var simSenderAddress: String = "ceo@acme.io"
+    @State var simIsVip: Bool = false
+    @State var simIsOtp: Bool = false
 
-    private var locale: String { store.effectiveLocaleCode }
+    @State var showStudioAiDrawer: Bool = false
+    @State var showStudioAiArchitectSheet: Bool = false
+    @State var studioAiInitialTab: NotificationRulesAiArchitectSheetView.StudioTab = .compiler
+    @State var studioAiAuditReport: NotificationAiAuditReport? = nil
+    @State var studioAiPatchFeedback: String? = nil
+    @State var studioUndoConfigSnapshot: NotificationRulesConfig? = nil
 
-    private func l(_ key: String) -> String {
+    var locale: String { store.effectiveLocaleCode }
+
+    func l(_ key: String) -> String {
         NotificationRulesL10n.string(key, localeCode: locale)
     }
 
@@ -199,6 +233,9 @@ struct NotificationRulesStudioSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+                    if showStudioAiDrawer {
+                        studioAiDrawerSection
+                    }
                     categoryMatrixCard
                     privacyAndPreviewCard
                     accountOverridesCard
@@ -211,6 +248,12 @@ struct NotificationRulesStudioSheetView: View {
         }
         .frame(width: 680, height: 560)
         .background(palette.canvasDetail)
+        .onChange(of: rulesStore.config) { _, _ in
+            refreshStudioLocalAudit()
+        }
+        .sheet(isPresented: $showStudioAiArchitectSheet) {
+            studioAiArchitectSheetContent
+        }
     }
 
     private var headerBar: some View {
@@ -237,6 +280,8 @@ struct NotificationRulesStudioSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            studioAiHeaderControls
 
             Button(l("notif_rules.studio.reset")) {
                 withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
@@ -557,123 +602,6 @@ struct NotificationRulesStudioSheetView: View {
         )
     }
 
-    // MARK: 5. Live Rule Simulator
-
-    private var liveRuleSimulatorCard: some View {
-        let simInput = NotificationEvalInput(
-            accountId: simAccountId.isEmpty ? nil : simAccountId,
-            senderAddress: simSenderAddress,
-            senderName: simSenderAddress,
-            subject: l("notif_rules.studio.preview_sample_subject"),
-            snippet: l("notif_rules.studio.preview_sample_snippet"),
-            category: simCategory,
-            isVip: simIsVip,
-            isOtp: simIsOtp,
-            otpCode: simIsOtp ? "482910" : nil,
-            localeCode: locale
-        )
-        let eval = NotificationRulesEngine.evaluate(
-            config: rulesStore.config,
-            input: simInput,
-            focusDecision: .deliver
-        )
-
-        let statusStyle: (label: String, icon: String, fg: Color, bg: Color) = if !eval.shouldNotify {
-            (l("notif_rules.studio.sim_result_suppressed"), "bell.slash.fill", palette.accentDanger, palette.accentDangerSoft)
-        } else if eval.shouldPlaySound {
-            (l("notif_rules.studio.sim_result_banner_sound"), "bell.badge.fill", palette.accentSuccess, palette.accentSuccessSoft)
-        } else {
-            (l("notif_rules.studio.sim_result_silent"), "bell.fill", palette.accentWarning, palette.accentWarningSoft)
-        }
-
-        return SettingsSectionCard(title: l("notif_rules.studio.simulator_header")) {
-            HStack(spacing: PlumeMetrics.space2) {
-                Text(l("notif_rules.studio.sim_account"))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                Picker("", selection: $simAccountId) {
-                    Text(l("notif_rules.studio.sim_any_account")).tag("")
-                    ForEach(store.accounts) { account in
-                        Text(account.displayName).tag(account.id)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-
-                Text(l("notif_rules.studio.sim_category"))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                Picker("", selection: $simCategory) {
-                    ForEach(MailCategory.allCases) { cat in
-                        Text(cat.localizedTitle(localeCode: locale)).tag(cat)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140)
-            }
-
-            HStack(spacing: PlumeMetrics.space2) {
-                Text(l("notif_rules.studio.sim_sender"))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                TextField("sender@domain.com", text: $simSenderAddress)
-                    .textFieldStyle(.roundedBorder)
-                    .plumeFont(PlumeTypography.callout)
-
-                Toggle(l("notif_rules.studio.sim_vip"), isOn: $simIsVip)
-                    .toggleStyle(.checkbox)
-                    .plumeFont(PlumeTypography.caption)
-
-                Toggle(l("notif_rules.studio.sim_otp"), isOn: $simIsOtp)
-                    .toggleStyle(.checkbox)
-                    .plumeFont(PlumeTypography.caption)
-            }
-
-            HStack(spacing: PlumeMetrics.space2) {
-                ForEach(["ceo@acme.io", "deals@promo.example", "ci@github.com"], id: \.self) { sample in
-                    Button(sample) {
-                        simSenderAddress = sample
-                    }
-                    .buttonStyle(PlumePressButtonStyle())
-                    .plumeFont(PlumeTypography.keycap)
-                    .foregroundStyle(palette.inkSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule(style: .continuous).fill(palette.surfaceSubtle))
-                    .overlay(Capsule(style: .continuous).strokeBorder(palette.borderSubtle, lineWidth: 1))
-                }
-                Spacer()
-            }
-
-            HStack(spacing: PlumeMetrics.space2 + 2) {
-                HStack(spacing: 5) {
-                    Image(systemName: statusStyle.icon)
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(statusStyle.label)
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                }
-                .foregroundStyle(statusStyle.fg)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule(style: .continuous).fill(statusStyle.bg))
-
-                Text(eval.localizedReasonSummary(localeCode: locale))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
-            }
-            .padding(PlumeMetrics.space2 + 2)
-            .background(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                    .fill(palette.surfaceSubtle)
-            )
-        }
-    }
-
     private func addSenderRule() {
         if rulesStore.upsertSenderRule(pattern: newPatternInput, action: newPatternAction) != nil {
             newPatternInput = ""
@@ -691,55 +619,6 @@ struct NotificationRulesStudioSheetView: View {
         case .newsletters: return palette.accentAi
         case .promotions: return palette.inkSecondary
         case .otp: return palette.accentOtp
-        }
-    }
-}
-
-// MARK: - Wrapping Pill Layout
-
-private struct NotificationPillFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 6
-    var verticalSpacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var rowWidth: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var totalHeight: CGFloat = 0
-        var maxUsedWidth: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if rowWidth > 0 && rowWidth + horizontalSpacing + size.width > maxWidth {
-                totalHeight += rowHeight + verticalSpacing
-                maxUsedWidth = max(maxUsedWidth, rowWidth)
-                rowWidth = size.width
-                rowHeight = size.height
-            } else {
-                rowWidth = rowWidth == 0 ? size.width : rowWidth + horizontalSpacing + size.width
-                rowHeight = max(rowHeight, size.height)
-            }
-        }
-        totalHeight += rowHeight
-        maxUsedWidth = max(maxUsedWidth, rowWidth)
-        return CGSize(width: maxWidth.isFinite ? maxWidth : maxUsedWidth, height: totalHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + verticalSpacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + horizontalSpacing
-            rowHeight = max(rowHeight, size.height)
         }
     }
 }

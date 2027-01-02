@@ -1,7 +1,7 @@
 use plume_core::{
-    AccountConfig, AccountId, AiConfig, AliasId, AppSettings, DomainTrustLevel, FolderPath,
-    MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId, OutboxId, ReplyTemplate,
-    SavedSearch, ScreenerDecision, SenderPreference, SmartFolder,
+    AccountConfig, AccountId, AiConfig, AiScenario, AliasId, AppSettings, DomainTrustLevel,
+    FolderPath, MailCategory, MailLabel, MailRule, MessageFlagsUpdate, MessageId, OutboxId,
+    ReplyTemplate, SavedSearch, ScreenerDecision, SenderPreference, SmartFolder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -371,6 +371,15 @@ pub struct AiDailyBriefingParams {
     pub force_refresh: bool,
 }
 
+/// Single prior Q&A turn attached to `ai.ask_inbox` for multi-turn conversational context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAskHistoryTurn {
+    pub question: String,
+    pub answer: String,
+    #[serde(default)]
+    pub cited_message_ids: Vec<String>,
+}
+
 /// Parameters for the `ai.ask_inbox` RPC method.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiAskInboxParams {
@@ -394,6 +403,47 @@ pub struct AiAskInboxParams {
     /// When true, restrict retrieval to messages that have non-inline/flagged attachments.
     #[serde(default)]
     pub has_attachment: Option<bool>,
+    /// Optional prior conversation turns (oldest-to-newest) for multi-turn follow-ups.
+    #[serde(default)]
+    pub conversation_history: Vec<AiAskHistoryTurn>,
+}
+
+/// Parameters for the `ai.ask_inbox_stream` streaming RPC method.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAskInboxStreamParams {
+    /// Natural-language question in Chinese or English to answer from local mailbox context.
+    pub question: String,
+    /// Optional account scope filter restricting local FTS5 retrieval to a single account.
+    #[serde(default)]
+    pub account_id: Option<AccountId>,
+    /// Optional BCP-47 locale hint (e.g. `"zh-Hans"`, `"en"`) for the synthesized answer.
+    #[serde(default)]
+    pub locale: Option<String>,
+    /// Optional lookback window in hours (clamped to `1..=8760` by the daemon).
+    #[serde(default)]
+    pub window_hours: Option<u32>,
+    /// Optional sender name or email address filter (case-insensitive substring).
+    #[serde(default)]
+    pub sender: Option<String>,
+    /// When true, restrict retrieval to VIP senders (`sender_preferences.is_vip = 1`).
+    #[serde(default)]
+    pub vip_only: Option<bool>,
+    /// When true, restrict retrieval to messages that have non-inline/flagged attachments.
+    #[serde(default)]
+    pub has_attachment: Option<bool>,
+    /// Optional prior conversation turns (oldest-to-newest) for multi-turn follow-ups.
+    #[serde(default)]
+    pub conversation_history: Vec<AiAskHistoryTurn>,
+    /// Optional client-assigned stream identifier used to correlate SSE events and cancellation.
+    #[serde(default)]
+    pub stream_id: Option<String>,
+}
+
+/// Immediate acknowledgment payload returned by `ai.ask_inbox_stream`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiAskInboxStreamResult {
+    pub stream_id: String,
+    pub retrieved_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -438,6 +488,36 @@ pub struct AiCancelStreamParams {
     pub stream_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslationGlossaryParam {
+    pub source: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub preserve_original: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTranslateStreamParams {
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub target_language: Option<String>,
+    #[serde(default)]
+    pub tone: Option<String>,
+    #[serde(default)]
+    pub glossary: Vec<TranslationGlossaryParam>,
+    #[serde(default)]
+    pub stream_id: Option<String>,
+    #[serde(default)]
+    pub force_refresh: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiConfigDraftParams {
     pub config: AiConfig,
@@ -467,6 +547,8 @@ pub struct UpdateSettingsParams {
     pub settings: AppSettings,
     #[serde(default)]
     pub ai_api_key_plaintext: Option<String>,
+    #[serde(default)]
+    pub ai_fallback_api_key_plaintext: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +633,23 @@ pub struct StorageScanDuplicatesParams {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageCleanupDuplicatesParams {
     pub message_ids: Vec<MessageId>,
+}
+
+/// Parameters for the `ai.complete_text` non-translation completion / structured-JSON RPC method.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiCompleteTextParams {
+    #[serde(default)]
+    pub system: Option<String>,
+    pub prompt: String,
+    #[serde(default)]
+    pub scenario: Option<AiScenario>,
+    #[serde(default)]
+    pub output_language: Option<String>,
+    #[serde(default)]
+    pub response_format: Option<String>,
+    #[serde(default)]
+    pub glossary: Vec<TranslationGlossaryParam>,
 }
 
 fn default_limit() -> usize {

@@ -20,24 +20,35 @@ package struct SavedViewEditorSheet: View {
     package let originalSavedSearch: SavedSearch
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var draft: SavedViewFormDraft
+    @State var draft: SavedViewFormDraft
     @State private var isSaving: Bool = false
     @State private var showValidationHint: Bool = false
+
+    @State var showAiArchitect: Bool
+    @State var aiPromptText: String = ""
+    @State var aiIncludeCrossLanguage: Bool = true
+    @State var aiProposal: SavedViewAiProposal? = nil
+    @State var isRunningAiArchitect: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var undoDraftSnapshot: SavedViewFormDraft? = nil
+    @State var aiArchitectTask: Task<Void, Never>? = nil
 
     package init(store: AppStore, savedSearch: SavedSearch) {
         self.store = store
         self.originalSavedSearch = savedSearch
         self._draft = State(initialValue: SavedViewFormDraft(from: savedSearch))
+        self._showAiArchitect = State(initialValue: savedSearch.id.isEmpty)
     }
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
-    private var selectedTint: Color {
+    var selectedTint: Color {
         plumeSavedViewTintColor(for: draft.color, palette: palette)
     }
 
@@ -45,7 +56,7 @@ package struct SavedViewEditorSheet: View {
         !originalSavedSearch.id.isEmpty
     }
 
-    private var matchPreview: SavedViewMatchPreview {
+    var matchPreview: SavedViewMatchPreview {
         SavedViewQueryBuilderEngine.evaluateLocalMatches(
             query: draft.parsedQuery,
             messages: store.messages,
@@ -63,6 +74,9 @@ package struct SavedViewEditorSheet: View {
 
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    if showAiArchitect {
+                        aiArchitectSection
+                    }
                     nameSection
                     SavedViewQueryBuilderView(
                         draft: $draft,
@@ -76,6 +90,7 @@ package struct SavedViewEditorSheet: View {
                         localeCode: localeCode,
                         selectedTint: selectedTint
                     )
+                    queryExplainerSection
                     iconPickerSection
                     colorPickerSection
 
@@ -95,8 +110,12 @@ package struct SavedViewEditorSheet: View {
 
             sheetFooter
         }
-        .frame(width: 468)
+        .frame(width: 512)
         .background(palette.canvasDetail)
+        .onDisappear {
+            aiArchitectTask?.cancel()
+            aiArchitectTask = nil
+        }
     }
 
     private var sheetHeader: some View {
@@ -120,6 +139,8 @@ package struct SavedViewEditorSheet: View {
             .foregroundStyle(palette.inkPrimary)
 
             Spacer()
+
+            aiArchitectHeaderControls
 
             PlumeIconButton(systemImage: "xmark", size: 24, iconSize: 10.5) {
                 dismiss()

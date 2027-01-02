@@ -18,9 +18,11 @@ struct TrackerRadarSheetView: View {
     let onDeleteDomainPolicy: ((String) async -> Void)?
     let onRefresh: () async -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var viewMode: TrackerRadarViewMode = .hosts
     @State private var selectedCategory: TrackerVendorCategory? = nil
@@ -30,13 +32,23 @@ struct TrackerRadarSheetView: View {
     @State private var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiAuditorDrawer: Bool = false
+    @State var aiAuditReport: TrackerAiAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var showBilingualSummary: Bool = true
+    @State var hasInitializedAiAuditor: Bool = false
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var activeOptOutTarget: TrackerRadarOptOutTarget? = nil
 
-    private var report: TrackerRadarReport {
+    var localeCode: String { store.effectiveLocaleCode }
+
+    var report: TrackerRadarReport {
         TrackerRadarEngine.buildReport(stats: stats, policies: policies, isDemoSample: isDemoSample)
     }
 
-    private var filteredHosts: [AttributedTrackerHost] {
+    var filteredHosts: [AttributedTrackerHost] {
         TrackerRadarEngine.filterHosts(report.hosts, category: selectedCategory, query: searchQuery)
     }
 
@@ -71,15 +83,22 @@ struct TrackerRadarSheetView: View {
             .padding(.vertical, 12)
 
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            aiAuditorDrawerSlot
             contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
             footerBar
         }
         .frame(width: 780, height: 580)
         .background(palette.canvasDetail)
+        .task { initializeAiAuditor() }
+        .sheet(item: $activeOptOutTarget) { target in
+            optOutSheetContent(for: target)
+        }
         .onDisappear {
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
         }
     }
 
@@ -122,6 +141,8 @@ struct TrackerRadarSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiHeaderButtons
 
             PlumeIconButton(
                 systemImage: "arrow.clockwise",
@@ -195,7 +216,10 @@ struct TrackerRadarSheetView: View {
                                 onApplyDomainPolicy: onApplyDomainPolicy,
                                 onDeleteDomainPolicy: onDeleteDomainPolicy,
                                 onCopyHost: copyHost,
-                                onShowFeedback: showFeedback
+                                onShowFeedback: showFeedback,
+                                onQuickOptOut: { hostItem in
+                                    openOptOutStudio(for: TrackerRadarOptOutTarget(hostItem: hostItem))
+                                }
                             )
                         }
                     } else {
@@ -204,7 +228,10 @@ struct TrackerRadarSheetView: View {
                             TrackerRadarVendorRowView(
                                 vendor: vendor,
                                 maxCount: maxHits,
-                                localeCode: localeCode
+                                localeCode: localeCode,
+                                onQuickOptOut: { selectedVendor in
+                                    openOptOutStudio(for: optOutTarget(for: selectedVendor))
+                                }
                             ) {
                                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                                     selectedCategory = vendor.category
@@ -339,6 +366,28 @@ struct TrackerRadarSheetView: View {
         #endif
     }
 
+    private func optOutTarget(for vendor: TrackerVendorRollup) -> TrackerRadarOptOutTarget {
+        let primaryHost = report.hosts
+            .filter {
+                $0.category == vendor.category
+                    && $0.vendorName.caseInsensitiveCompare(vendor.vendorName) == .orderedSame
+            }
+            .max(by: { $0.blockedCount < $1.blockedCount })
+        let resolvedHost = primaryHost?.host
+            ?? vendor.vendorName
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .replacingOccurrences(of: " ", with: "")
+        return TrackerRadarOptOutTarget(
+            host: resolvedHost,
+            vendorName: vendor.vendorName,
+            category: vendor.category,
+            risk: vendor.risk,
+            blockedCount: vendor.blockedCount,
+            messageCount: vendor.messageCount
+        )
+    }
+
     private func filteredExportReport() -> TrackerRadarReport {
         if selectedCategory == nil && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return report
@@ -355,7 +404,7 @@ struct TrackerRadarSheetView: View {
         return TrackerRadarEngine.buildReport(stats: matchingStats, policies: policies, isDemoSample: report.isDemoSample)
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackMessage = message
         feedbackIsError = isError
         feedbackResetTask?.cancel()

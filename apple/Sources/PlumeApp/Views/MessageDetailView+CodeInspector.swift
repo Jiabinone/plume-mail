@@ -115,7 +115,9 @@ extension MessageDetailView {
         CodeInspectorSheetView(
             blocks: blocks,
             subject: detail.summary.subject,
-            localeCode: store.effectiveLocaleCode
+            localeCode: store.effectiveLocaleCode,
+            store: store,
+            messageDetail: detail
         )
     }
 }

@@ -45,6 +45,7 @@ struct MessageListView: View {
     @State var draftsFilter: DraftsTriageFilter = .all
     @State var draftsSort: DraftsTriageSort = .newestEdited
     @State var isCleaningStaleDrafts: Bool = false
+    @State var showStarredAiStudio: Bool = false
 
     var isBulkSelecting: Bool {
         if case .smart(.scheduled) = store.selection {
@@ -247,6 +248,11 @@ struct MessageListView: View {
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
+            if isStarredView && !store.messages.isEmpty {
+                starredPinboardAiBar
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
             ZStack(alignment: .bottom) {
                 contentBody(rows: rows, sections: sections, revealSnapshot: revealSnapshot)
 
@@ -305,6 +311,9 @@ struct MessageListView: View {
         }
         .sheet(isPresented: $showActionItemsHub) {
             ActionItemsHubSheetView(store: store)
+        }
+        .sheet(isPresented: $showStarredAiStudio) {
+            starredPinboardAiStudioSheet
         }
         .task(id: store.isConnected) {
             if store.isConnected {

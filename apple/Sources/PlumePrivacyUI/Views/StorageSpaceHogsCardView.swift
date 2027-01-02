@@ -1,29 +1,41 @@
 import PlumeModels
 import PlumeAppCore
+import PlumePrivacyKit
 import SwiftUI
 
 struct StorageSpaceHogsCardView: View {
     @Bindable var store: AppStore
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var selectedTab: StorageSpaceHogsTab = .largestEmails
-    @State private var report: StorageSpaceHogsReport?
-    @State private var isLoading = false
+    @State var report: StorageSpaceHogsReport?
+    @State var isLoading = false
     @State private var loadError: String?
-    @State private var evictingIds: Set<String> = []
-    @State private var isBulkEvicting = false
+    @State var evictingIds: Set<String> = []
+    @State var isBulkEvicting = false
     @State private var showBulkConfirm = false
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiDrawer = false
+    @State var showAiStudio = false
+    @State var aiReport: StorageSpaceHogsAiReport?
+    @State var isRunningAiEvaluation = false
+    @State var aiEvaluationError: String?
+    @State var showSafeEvictConfirm = false
+    @State var aiEvaluationTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
 
     var body: some View {
         SettingsSectionCard(
             title: StorageSpaceHogsL10n.string("storage_hogs.title", localeCode: localeCode),
             headerAccessory: {
                 HStack(spacing: PlumeMetrics.space2) {
+                    aiStrategistHeaderButton
+
                     if let report, !report.topMessages.isEmpty {
                         Button {
                             showBulkConfirm = true
@@ -62,6 +74,9 @@ struct StorageSpaceHogsCardView: View {
             }
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                aiSummaryStrip
+                aiStrategistDrawerSlot
+
                 Picker("", selection: $selectedTab) {
                     ForEach(StorageSpaceHogsTab.allCases) { tab in
                         Text(tab.label(localeCode: localeCode)).tag(tab)
@@ -106,6 +121,45 @@ struct StorageSpaceHogsCardView: View {
         .onChange(of: store.isConnected) { _, connected in
             if connected, report == nil {
                 Task { await loadReport() }
+            }
+        }
+        .onDisappear {
+            aiEvaluationTask?.cancel()
+            aiEvaluationTask = nil
+        }
+        .sheet(isPresented: $showAiStudio) {
+            aiStudioSheetContent
+        }
+        .confirmationDialog(
+            StorageSpaceHogsAiL10n.string("hog_ai.confirm.safe_title", localeCode: localeCode),
+            isPresented: $showSafeEvictConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(
+                StorageSpaceHogsAiL10n.string("hog_ai.confirm.safe_action", localeCode: localeCode),
+                role: .destructive
+            ) {
+                Task { await evictAiSafeOnly() }
+            }
+            Button(
+                StorageSpaceHogsL10n.string("storage_hogs.cancel", localeCode: localeCode),
+                role: .cancel
+            ) {}
+        } message: {
+            if let aiReport {
+                let count = Int64(aiReport.safeToEvictMessageIds.count)
+                let sizeStr = StorageSpaceHogsReport.formattedBytes(
+                    aiReport.safeReclaimableBytes,
+                    localeCode: localeCode
+                )
+                Text(
+                    StorageSpaceHogsAiL10n.format(
+                        "hog_ai.confirm.safe_message",
+                        localeCode: localeCode,
+                        count,
+                        sizeStr
+                    )
+                )
             }
         }
         .confirmationDialog(
@@ -359,16 +413,21 @@ struct StorageSpaceHogsCardView: View {
 
     // MARK: - Actions
 
-    private func loadReport() async {
+    func loadReport() async {
         guard !isLoading else { return }
         isLoading = true
         loadError = nil
         defer { isLoading = false }
 
         do {
-            report = try await store.client.storageSpaceHogs(limit: 10)
+            let fetched = try await store.client.storageSpaceHogs(limit: 10)
+            report = StorageSpaceHogsAiEngine.effectiveDemoReport(from: fetched, isDemo: isDemoActive)
         } catch {
-            loadError = StorageSpaceHogsL10n.string("storage_hogs.error.load_failed", localeCode: localeCode)
+            if isDemoActive {
+                report = StorageSpaceHogsAiEngine.effectiveDemoReport(from: nil, isDemo: true)
+            } else {
+                loadError = StorageSpaceHogsL10n.string("storage_hogs.error.load_failed", localeCode: localeCode)
+            }
         }
     }
 
@@ -385,7 +444,10 @@ struct StorageSpaceHogsCardView: View {
         await performEviction(messageIds: ids)
     }
 
-    private func performEviction(messageIds: [String]) async {
+    func performEviction(messageIds: [String]) async {
+        if applyDemoEvictionIfNeeded(messageIds: messageIds) {
+            return
+        }
         do {
             let res = try await store.client.evictMessageCache(messageIds: messageIds)
             if res.evictedMessages > 0 {

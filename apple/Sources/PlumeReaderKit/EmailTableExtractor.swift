@@ -62,6 +62,19 @@ public enum EmailTableSortOrder: Equatable, Hashable, Sendable {
     case descending(column: Int)
 }
 
+/// Stable indexed row projection preserving the exact 0-based `sourceIndex`
+/// in `ExtractedEmailTable.rows`, even when filtering, sorting, or rendering duplicate rows.
+public struct EmailTableIndexedRow: Identifiable, Equatable, Hashable, Sendable {
+    public var id: Int { sourceIndex }
+    public let sourceIndex: Int
+    public let cells: [String]
+
+    public init(sourceIndex: Int, cells: [String]) {
+        self.sourceIndex = sourceIndex
+        self.cells = cells
+    }
+}
+
 /// Normalized, rectangular table extracted from an HTML or Markdown email body.
 public struct ExtractedEmailTable: Identifiable, Equatable, Hashable, Sendable {
     public let id: String
@@ -74,6 +87,17 @@ public struct ExtractedEmailTable: Identifiable, Equatable, Hashable, Sendable {
 
     public var rowCount: Int { rows.count }
     public var columnCount: Int { headers.count }
+
+    public var indexedRows: [EmailTableIndexedRow] {
+        rows.enumerated().map { EmailTableIndexedRow(sourceIndex: $0.offset, cells: $0.element) }
+    }
+
+    public func filteredAndSortedIndexedRows(
+        searchQuery: String,
+        sortOrder: EmailTableSortOrder
+    ) -> [EmailTableIndexedRow] {
+        EmailTableExtractor.filterAndSortIndexedRows(in: self, query: searchQuery, order: sortOrder)
+    }
 
     public init(
         id: String, index: Int, title: String? = nil, sourceKind: EmailTableSourceKind,
@@ -161,9 +185,54 @@ public enum EmailTableExtractor: Sendable {
 
     /// Filters table rows case-insensitively across all cells.
     public static func filterRows(in table: ExtractedEmailTable, query: String) -> [[String]] {
+        filterIndexedRows(in: table, query: query).map(\.cells)
+    }
+
+    /// Filters table rows while preserving each row's exact 0-based `sourceIndex`.
+    public static func filterIndexedRows(in table: ExtractedEmailTable, query: String) -> [EmailTableIndexedRow] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return table.rows }
-        return table.rows.filter { row in row.contains { $0.lowercased().contains(trimmed) } }
+        guard !trimmed.isEmpty else { return table.indexedRows }
+        return table.indexedRows.filter { row in row.cells.contains { $0.lowercased().contains(trimmed) } }
+    }
+
+    /// Sorts indexed rows using numeric-aware comparison with deterministic `sourceIndex` tie-breaking.
+    public static func sortIndexedRows(
+        _ rows: [EmailTableIndexedRow], in table: ExtractedEmailTable, order: EmailTableSortOrder
+    ) -> [EmailTableIndexedRow] {
+        let columnIndex: Int
+        let ascending: Bool
+        switch order {
+        case .none: return rows
+        case .ascending(let col): columnIndex = col; ascending = true
+        case .descending(let col): columnIndex = col; ascending = false
+        }
+        guard columnIndex >= 0 && columnIndex < table.columnCount else { return rows }
+
+        return rows.sorted { lhs, rhs in
+            let leftRaw = columnIndex < lhs.cells.count ? lhs.cells[columnIndex] : ""
+            let rightRaw = columnIndex < rhs.cells.count ? rhs.cells[columnIndex] : ""
+            let leftEmpty = isBlankOrPlaceholder(leftRaw)
+            let rightEmpty = isBlankOrPlaceholder(rightRaw)
+            if leftEmpty != rightEmpty { return !leftEmpty }
+            if leftEmpty && rightEmpty { return lhs.sourceIndex < rhs.sourceIndex }
+
+            if let lNum = parseNumericValue(leftRaw)?.value,
+               let rNum = parseNumericValue(rightRaw)?.value,
+               lNum != rNum {
+                return ascending ? (lNum < rNum) : (lNum > rNum)
+            }
+            let cmp = leftRaw.localizedStandardCompare(rightRaw)
+            if cmp == .orderedSame { return lhs.sourceIndex < rhs.sourceIndex }
+            return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+        }
+    }
+
+    /// Filters and sorts table rows while retaining exact 0-based `sourceIndex` identities.
+    public static func filterAndSortIndexedRows(
+        in table: ExtractedEmailTable, query: String, order: EmailTableSortOrder
+    ) -> [EmailTableIndexedRow] {
+        let filtered = filterIndexedRows(in: table, query: query)
+        return sortIndexedRows(filtered, in: table, order: order)
     }
 
     /// Sorts rows using numeric-aware comparison when both cells parse as numbers,

@@ -5,7 +5,7 @@ import PlumeComposeKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct PendingTemplatesImport: Identifiable {
+struct PendingTemplatesImport: Identifiable {
     let id = UUID()
     let bundle: ReplyTemplateStudioBundle
 }
@@ -17,7 +17,7 @@ struct ReplyTemplatesStudioSheetView: View {
     @Bindable var studioStore: ReplyTemplatesStudioStore
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchQuery: String = ""
@@ -25,36 +25,37 @@ struct ReplyTemplatesStudioSheetView: View {
     @State private var favoritesOnly: Bool = false
     @State private var sortOrder: ReplyTemplateSortOrder = .usage
 
-    @State private var selectedId: String? = nil
-    @State private var isCreatingNew: Bool = false
-    @State private var pendingDeleteId: String? = nil
+    @State var selectedId: String? = nil
+    @State var isCreatingNew: Bool = false
+    @State var pendingDeleteId: String? = nil
     @State private var isSaving: Bool = false
 
-    @State private var draftTitle: String = ""
-    @State private var draftShortcut: String = ""
-    @State private var draftCategory: ReplyTemplateCategory = .general
-    @State private var draftFavorite: Bool = false
-    @State private var draftTagsText: String = ""
-    @State private var draftBody: String = ""
+    @State var draftTitle: String = ""
+    @State var draftShortcut: String = ""
+    @State var draftCategory: ReplyTemplateCategory = .general
+    @State var draftFavorite: Bool = false
+    @State var draftTagsText: String = ""
+    @State var draftBody: String = ""
 
     @State private var showContextEditor: Bool = false
     @State private var sampleContext: ReplyTemplatePreviewContext = ReplyTemplatePreviewContext.sample(localeCode: "en")
-    @State private var pendingImport: PendingTemplatesImport? = nil
-    @State private var statusBanner: (message: String, isError: Bool)? = nil
+    @State var pendingImport: PendingTemplatesImport? = nil
+    @State var statusBanner: (message: String, isError: Bool)? = nil
+    @State var activeAiLabMode: ReplyTemplateAiMode? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
     private var resolvedLocale: String { ReplyTemplatesStudioL10n.resolvedLocaleCode(from: locale) }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
-    private func l(_ key: String) -> String {
+    func l(_ key: String) -> String {
         ReplyTemplatesStudioL10n.string(key, localeCode: locale)
     }
 
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         String(format: l(key), locale: Locale(identifier: resolvedLocale), arguments: args)
     }
 
-    private var allTemplates: [ReplyTemplate] {
+    var allTemplates: [ReplyTemplate] {
         studioStore.effectiveTemplates(
             base: store.replyTemplates,
             isDemoMode: isDemoActive,
@@ -62,7 +63,7 @@ struct ReplyTemplatesStudioSheetView: View {
         )
     }
 
-    private var filteredTemplates: [ReplyTemplate] {
+    var filteredTemplates: [ReplyTemplate] {
         ReplyTemplatesStudioEngine.filterAndSort(
             templates: allTemplates,
             metadataById: studioStore.metadataById,
@@ -154,6 +155,25 @@ struct ReplyTemplatesStudioSheetView: View {
                 onCancel: { pendingImport = nil }
             )
         }
+        .sheet(item: $activeAiLabMode) { mode in
+            ReplyTemplateAiLabSheetView(
+                store: store,
+                initialMode: mode,
+                sourceTitle: draftTitle,
+                sourceShortcut: draftShortcut,
+                sourceBody: draftBody,
+                existingTemplates: allTemplates,
+                onApplyGenerated: { result, loadOnly in
+                    await applyAiGeneratedTemplate(result, loadOnly: loadOnly)
+                },
+                onApplyVariant: { result, saveAsNew in
+                    await applyAiVariantTemplate(result, saveAsNew: saveAsNew)
+                },
+                onApplyRewrite: { result in
+                    applyAiRewrittenBody(result)
+                }
+            )
+        }
     }
 
     // MARK: - Header & Demo Banner
@@ -203,6 +223,26 @@ struct ReplyTemplatesStudioSheetView: View {
                 }
             }
             .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .focusEffectDisabled()
+
+            Button {
+                activeAiLabMode = draftBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? .generate
+                    : .translateVariant
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accentAi)
+                    Text(ReplyTemplateAiL10n.string("studio.ai_lab_button", localeCode: locale))
+                        .foregroundStyle(palette.accentAi)
+                }
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .overlay(
+                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+                    .strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.36 : 0.24), lineWidth: 1)
+            )
             .focusEffectDisabled()
 
             Button(l("studio.import_json")) { openImportPanel() }
@@ -452,6 +492,7 @@ struct ReplyTemplatesStudioSheetView: View {
                                 studioStore.setFavorite(newFav, for: id)
                             }
                         }
+                        aiQuickActionsStrip
                         ReplyTemplatesStudioVariableChips(localeCode: locale) { token in
                             insertVariableToken(token)
                         }
@@ -529,7 +570,7 @@ struct ReplyTemplatesStudioSheetView: View {
         }
     }
 
-    private func selectTemplate(_ tpl: ReplyTemplate) {
+    func selectTemplate(_ tpl: ReplyTemplate) {
         isCreatingNew = false
         pendingDeleteId = nil
         selectedId = tpl.id
@@ -581,7 +622,7 @@ struct ReplyTemplatesStudioSheetView: View {
         }
     }
 
-    private func parsedTags() -> [String] {
+    func parsedTags() -> [String] {
         draftTagsText
             .split(whereSeparator: { $0 == "," || $0 == "，" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -678,7 +719,7 @@ struct ReplyTemplatesStudioSheetView: View {
             : (lf("studio.starter.installed", Int64(installed), Int64(skipped)), false)
     }
 
-    private func persistTemplate(id: String, title: String, shortcut: String, body: String) async -> (template: ReplyTemplate?, usedDemoFallback: Bool) {
+    func persistTemplate(id: String, title: String, shortcut: String, body: String) async -> (template: ReplyTemplate?, usedDemoFallback: Bool) {
         if let saved = await store.saveReplyTemplate(id: id, title: title, shortcut: shortcut, body: body) {
             return (saved, false)
         }
@@ -689,78 +730,5 @@ struct ReplyTemplatesStudioSheetView: View {
             return (fallback, true)
         }
         return (nil, false)
-    }
-
-    // MARK: - JSON Import / Export
-
-    private func openExportPanel() {
-        let panel = NSSavePanel()
-        panel.title = l("studio.export.panel_title")
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = l("studio.export.default_name")
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let snapshot = allTemplates
-            let data = try ReplyTemplatesStudioEngine.exportBundle(templates: snapshot, metadataById: studioStore.metadataById)
-            try data.write(to: url, options: .atomic)
-            statusBanner = (lf("studio.export.ok", Int64(snapshot.count), url.lastPathComponent), false)
-        } catch {
-            statusBanner = (lf("studio.export.err", error.localizedDescription), true)
-        }
-    }
-
-    private func openImportPanel() {
-        let panel = NSOpenPanel()
-        panel.title = l("studio.import.panel_title")
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            let bundle = try ReplyTemplatesStudioEngine.decodeBundle(from: data)
-            pendingImport = PendingTemplatesImport(bundle: bundle)
-        } catch let err as ReplyTemplateStudioImportError {
-            statusBanner = (lf("studio.import.err", err.localizedMessage(localeCode: locale)), true)
-        } catch {
-            statusBanner = (lf("studio.import.err", error.localizedDescription), true)
-        }
-    }
-
-    private func applyImport(bundle: ReplyTemplateStudioBundle, policy: ReplyTemplateImportConflictPolicy) async {
-        let plan = ReplyTemplatesStudioEngine.buildImportPlan(bundle: bundle, existing: allTemplates, policy: policy)
-        var inserted = 0
-        var updated = 0
-
-        for item in plan.newItems {
-            if let saved = (await persistTemplate(id: "", title: item.title, shortcut: item.shortcut, body: item.body)).template {
-                inserted += 1
-                studioStore.upsertMetadata(
-                    ReplyTemplateMetadata(templateId: saved.id, category: item.category, isFavorite: item.isFavorite, customTags: item.customTags)
-                )
-            }
-        }
-        if policy == .overwriteExisting {
-            for conflict in plan.conflicts {
-                if let saved = (await persistTemplate(id: conflict.existing.id, title: conflict.incoming.title, shortcut: conflict.incoming.shortcut, body: conflict.incoming.body)).template {
-                    updated += 1
-                    studioStore.upsertMetadata(
-                        ReplyTemplateMetadata(templateId: saved.id, category: conflict.incoming.category, isFavorite: conflict.incoming.isFavorite, customTags: conflict.incoming.customTags)
-                    )
-                }
-            }
-        }
-        if inserted == 0 && updated == 0 {
-            statusBanner = (l("studio.import.nothing_to_apply"), false)
-        } else {
-            statusBanner = (lf("studio.import.ok", Int64(inserted), Int64(updated)), false)
-            if let current = selectedId, let refreshed = allTemplates.first(where: { $0.id == current }) {
-                selectTemplate(refreshed)
-            } else if let first = filteredTemplates.first {
-                selectTemplate(first)
-            }
-        }
     }
 }

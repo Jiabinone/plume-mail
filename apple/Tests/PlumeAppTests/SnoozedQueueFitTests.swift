@@ -56,7 +56,10 @@ struct SnoozedQueueFitTests {
             needsReply: false,
             snoozeUntilTs: Int64(Date().timeIntervalSince1970) + 900_000 * 86_400
         ) : nil
+        let store = AppStore()
         let bar = SnoozedQueueBarView(
+            store: store,
+            snoozedMessages: selectedMessage.map { [$0] } ?? [],
             counts: counts,
             filter: .constant(.all),
             sort: .constant(.soonestWake),
@@ -64,7 +67,8 @@ struct SnoozedQueueFitTests {
             localeCode: locale,
             onWakeNow: { _ in },
             onPushDays: { _, _ in },
-            onReschedule: { _ in }
+            onReschedule: { _ in },
+            onOpenComposeDraft: { _, _, _, _, _ in }
         )
         .environment(\.plumePalette, .light)
         .frame(width: width, alignment: .topLeading)

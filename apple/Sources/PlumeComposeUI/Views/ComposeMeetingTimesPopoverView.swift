@@ -78,17 +78,19 @@ struct ComposeMeetingTimesPopoverView: View {
     let isMarkdown: Bool
     let onInsert: (String) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var calendarService = CalendarAvailabilityService()
-    @State private var prefsStore: ComposeMeetingTimesPreferencesStore
-    @State private var config: MeetingAvailabilityConfig
-    @State private var anchorDate: Date = Date()
-    @State private var openSlots: [MeetingCandidateSlot] = []
-    @State private var selectedSlotIds: Set<String> = []
-    @State private var copiedFeedback: Bool = false
-    @State private var copyFeedbackTask: Task<Void, Never>? = nil
+    @State var calendarService = CalendarAvailabilityService()
+    @State var prefsStore: ComposeMeetingTimesPreferencesStore
+    @State var timezoneStore: RecipientTimezoneStore
+    @State var config: MeetingAvailabilityConfig
+    @State var anchorDate: Date = Date()
+    @State var openSlots: [MeetingCandidateSlot] = []
+    @State var selectedSlotIds: Set<String> = []
+    @State var copiedFeedback: Bool = false
+    @State var copyFeedbackTask: Task<Void, Never>? = nil
+    @State var showAiProposalStudio: Bool = false
 
     init(
         store: AppStore,
@@ -100,11 +102,13 @@ struct ComposeMeetingTimesPopoverView: View {
         self.onInsert = onInsert
         let demoActive = store.isDemoMode || CommandLine.arguments.contains("--demo")
         let prefStore = ComposeMeetingTimesPreferencesStore(isDemoMode: demoActive)
+        let tzStore = RecipientTimezoneStore(isDemoMode: demoActive)
         _prefsStore = State(initialValue: prefStore)
+        _timezoneStore = State(initialValue: tzStore)
         _config = State(initialValue: prefStore.loadConfig())
     }
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
@@ -112,23 +116,23 @@ struct ComposeMeetingTimesPopoverView: View {
         AppLanguage.from(code: localeCode) == .zhHans
     }
 
-    private var isDemoActive: Bool {
+    var isDemoActive: Bool {
         store.isDemoMode || CommandLine.arguments.contains("--demo")
     }
 
-    private var primaryTimeZone: TimeZone {
+    var primaryTimeZone: TimeZone {
         .current
     }
 
-    private var secondaryTimeZone: TimeZone? {
+    var secondaryTimeZone: TimeZone? {
         MeetingTimezonePreset.resolveTimeZone(id: config.secondaryTimeZoneId)
     }
 
-    private var selectedSlots: [MeetingCandidateSlot] {
+    var selectedSlots: [MeetingCandidateSlot] {
         openSlots.filter { selectedSlotIds.contains($0.id) }
     }
 
-    private var formattedPreview: String {
+    var formattedPreview: String {
         ComposeMeetingTimesEngine.formatProposalBlock(
             slots: selectedSlots,
             primaryTimeZone: primaryTimeZone,
@@ -166,6 +170,7 @@ struct ComposeMeetingTimesPopoverView: View {
             calendarStatusStrip
             controlsSection
             slotPickerSection
+            aiStrategistDrawerStrip
             previewSection
             footerActions
         }
@@ -182,6 +187,9 @@ struct ComposeMeetingTimesPopoverView: View {
         .onDisappear {
             copyFeedbackTask?.cancel()
             copyFeedbackTask = nil
+        }
+        .sheet(isPresented: $showAiProposalStudio) {
+            aiStrategistSheetContent
         }
     }
 
@@ -677,108 +685,4 @@ struct ComposeMeetingTimesPopoverView: View {
         }
     }
 
-    // MARK: - Footer
-
-    private var footerActions: some View {
-        let count = selectedSlots.count
-        let pillShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-
-        return HStack(spacing: PlumeMetrics.space2) {
-            Text(
-                count > 0
-                    ? ComposeMeetingTimesL10n.format(
-                        "meeting.slots.selected_count_fmt",
-                        localeCode: localeCode,
-                        Int64(count),
-                        Int64(MeetingAvailabilityConfig.maxSelectedSlots)
-                    )
-                    : ComposeMeetingTimesL10n.format(
-                        "meeting.slots.limit_hint_fmt",
-                        localeCode: localeCode,
-                        Int64(MeetingAvailabilityConfig.maxSelectedSlots)
-                    )
-            )
-            .plumeFont(PlumeTypography.timestamp)
-            .foregroundStyle(palette.inkTertiary)
-
-            Spacer()
-
-            Button {
-                guard !formattedPreview.isEmpty else { return }
-                onInsert(formattedPreview)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "text.insert")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(
-                        count > 0
-                            ? ComposeMeetingTimesL10n.format(
-                                "meeting.action.insert_count_fmt",
-                                localeCode: localeCode,
-                                Int64(count)
-                            )
-                            : ComposeMeetingTimesL10n.string("meeting.action.insert", localeCode: localeCode)
-                    )
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                }
-                .foregroundStyle(palette.inkOnAccent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    pillShape.fill(
-                        count > 0
-                            ? palette.accentPrimary
-                            : palette.accentPrimary.opacity(palette.isDark ? 0.35 : 0.45)
-                    )
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-            .focusEffectDisabled()
-            .disabled(count == 0)
-        }
-    }
-
-    // MARK: - Actions
-
-    private func reloadCalendarAndSlots() async {
-        anchorDate = Date()
-        await calendarService.loadAvailability(
-            anchorDate: anchorDate,
-            daysAhead: config.daysAhead,
-            isDemoMode: isDemoActive
-        )
-        recomputeOpenSlots()
-    }
-
-    private func recomputeOpenSlots() {
-        let computed = ComposeMeetingTimesEngine.generateOpenSlots(
-            from: anchorDate,
-            busyIntervals: calendarService.busyIntervals,
-            config: config,
-            timeZone: primaryTimeZone
-        )
-        openSlots = computed
-        let validIds = Set(computed.map(\.id))
-        selectedSlotIds = selectedSlotIds.intersection(validIds)
-    }
-
-    private func copyPreviewToPasteboard() {
-        guard !formattedPreview.isEmpty else { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(formattedPreview, forType: .string)
-
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-            copiedFeedback = true
-        }
-        copyFeedbackTask?.cancel()
-        copyFeedbackTask = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                copiedFeedback = false
-            }
-        }
-    }
 }

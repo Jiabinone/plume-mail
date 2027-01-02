@@ -64,22 +64,35 @@ struct ComposeCalendarInviteSheetView: View {
     let isMarkdown: Bool
     let onDraftMutated: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var prefsStore: ComposeCalendarInvitePreferencesStore
-    @State private var draft: CalendarInviteDraft
+    @State var draft: CalendarInviteDraft
     @State private var previewMode: PreviewMode = .summary
     @State private var appendSummaryToBody: Bool = true
     @State private var newAttendeeInput: String = ""
     @State private var attendeeError: String? = nil
-    @State private var actionFeedback: String? = nil
-    @State private var actionError: String? = nil
+    @State var actionFeedback: String? = nil
+    @State var actionError: String? = nil
     @State private var copiedIcs: Bool = false
     @State private var feedbackTask: Task<Void, Never>? = nil
     @State private var previewUid: String = UUID().uuidString
     @State private var previewTimestamp: Date = Date()
+
+    @State var showAiArchitectDrawer: Bool = false
+    @State var aiPromptText: String = ""
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiSecondaryLanguage: TranslationTargetLanguage = .zhHans
+    @State var aiLayout: CalendarInviteAiLanguageLayout = .bilingualDual
+    @State var aiTone: CalendarInviteAiTone = .executive
+    @State var aiPlan: CalendarInviteAiPlan? = nil
+    @State var isRunningAiArchitect: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var undoDraftSnapshot: CalendarInviteDraft? = nil
+    @State var showBilingualVerifySheet: Bool = false
+    @State var aiArchitectTask: Task<Void, Never>? = nil
 
     init(store: AppStore, isMarkdown: Bool, onDraftMutated: @escaping () -> Void) {
         self.store = store
@@ -103,8 +116,8 @@ struct ComposeCalendarInviteSheetView: View {
         _draft = State(initialValue: initialDraft)
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
     private var activeSender: AccountInfo? { store.accounts.first(where: { $0.id == store.composeState.accountId }) ?? store.accounts.first }
     private var hasValidTitle: Bool { !draft.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var hasUnsafeMeetingUrl: Bool {
@@ -132,17 +145,29 @@ struct ComposeCalendarInviteSheetView: View {
                 formColumn.frame(width: 452)
                 Rectangle().fill(palette.borderSubtle).frame(width: 1)
                 previewColumn.frame(maxWidth: .infinity)
+                if showAiArchitectDrawer {
+                    Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                    aiArchitectDrawerPane
+                        .frame(width: 332)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
             .frame(maxHeight: .infinity)
             hairlineDivider
             footerBar
         }
-        .frame(width: 820, height: 590)
+        .frame(width: showAiArchitectDrawer ? 1152 : 820, height: 600)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $showBilingualVerifySheet) {
+            bilingualVerifySheetContent
+        }
         .onChange(of: draft.duration) { _, _ in persistPreferences() }
         .onChange(of: draft.reminder) { _, _ in persistPreferences() }
         .onChange(of: draft.timeZoneId) { _, _ in persistPreferences() }
-        .onDisappear { feedbackTask?.cancel() }
+        .onDisappear {
+            feedbackTask?.cancel()
+            aiArchitectTask?.cancel()
+        }
     }
 
     private var hairlineDivider: some View { Rectangle().fill(palette.borderSubtle).frame(height: 1) }
@@ -173,6 +198,8 @@ struct ComposeCalendarInviteSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiArchitectHeaderControls
 
             if isDemoActive {
                 Button { loadDemoSample() } label: { Label(l("cal_invite.action.load_demo"), systemImage: "sparkles") }
@@ -595,7 +622,7 @@ struct ComposeCalendarInviteSheetView: View {
         } catch { actionError = error.localizedDescription; return nil }
     }
 
-    private func showTemporaryFeedback(_ message: String) {
+    func showTemporaryFeedback(_ message: String) {
         actionError = nil; actionFeedback = message
         scheduleFeedbackReset { actionFeedback = nil }
     }

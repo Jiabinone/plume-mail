@@ -1,3 +1,5 @@
+pub mod ai_ops_bridge;
+pub mod ai_translate_ops;
 pub mod automation_ops;
 pub mod config;
 pub mod governance;

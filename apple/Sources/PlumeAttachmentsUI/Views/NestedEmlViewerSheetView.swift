@@ -9,29 +9,49 @@ package struct NestedEmlViewerSheetView: View {
     package let item: IndexedAttachmentItem
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
 
-    private struct InspectionFrame: Identifiable {
+    struct InspectionFrame: Identifiable {
         let id = UUID()
         let rawData: Data
         let inspection: NestedEmlInspection
     }
 
-    @State private var stack: [InspectionFrame] = []
+    @State var stack: [InspectionFrame] = []
     @State private var activeTab: NestedEmlViewTab = .preview
     @State private var headerSearchQuery = ""
     @State private var securityHeadersOnly = false
     @State private var rawSearchQuery = ""
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    // AI Bilingual Decoder & Escalation Studio state
+    @State var showAiDrawer = false
+    @State var aiDrawerTab: NestedEmlAiDrawerTab = .brief
+    @State var aiBilingualMode: NestedEmlBilingualDisplayMode = .interleaved
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiLanguageInitialized = false
+    @State var aiBrief: NestedEmlAiForensicBrief?
+    @State var aiBriefFromCache = false
+    @State var aiTranslation: NestedEmlBilingualTranslation?
+    @State var aiTranslationFromCache = false
+    @State var isRunningAiBrief = false
+    @State var isRunningAiTranslation = false
+    @State var aiErrorMessage: String?
+    @State var selectedFactIds: Set<String> = []
+    @State var showAiEscalationSheet = false
+    @State var aiBriefTask: Task<Void, Never>?
+    @State var aiTranslationTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
     private var currentFrame: InspectionFrame? { stack.last }
-    private var currentInspection: NestedEmlInspection? { currentFrame?.inspection }
+    var currentInspection: NestedEmlInspection? { currentFrame?.inspection }
 
     private var filteredHeaders: [NestedEmlHeaderEntry] {
         guard let headers = currentInspection?.headers else { return [] }
@@ -52,10 +72,7 @@ package struct NestedEmlViewerSheetView: View {
     }
 
 
-    package init(
-        item: IndexedAttachmentItem,
-        store: AppStore
-    ) {
+    package init(item: IndexedAttachmentItem, store: AppStore) {
         self.item = item
         self.store = store
     }
@@ -69,23 +86,35 @@ package struct NestedEmlViewerSheetView: View {
             } else if let errorMessage {
                 errorState(errorMessage)
             } else if let inspection = currentInspection {
-                if inspection.isDemoSample {
-                    demoBanner
-                    Divider().overlay(palette.borderSubtle)
-                }
-                messageMetadataCard(inspection)
-                Divider().overlay(palette.borderSubtle)
-                securityTelemetryStrip(inspection.security)
-                Divider().overlay(palette.borderSubtle)
-                tabSwitcherBar(inspection)
-                Divider().overlay(palette.borderSubtle)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        if inspection.isDemoSample {
+                            demoBanner
+                            Divider().overlay(palette.borderSubtle)
+                        }
+                        messageMetadataCard(inspection)
+                        Divider().overlay(palette.borderSubtle)
+                        securityTelemetryStrip(inspection.security)
+                        Divider().overlay(palette.borderSubtle)
+                        tabSwitcherBar(inspection)
+                        Divider().overlay(palette.borderSubtle)
 
-                Group {
-                    switch activeTab {
-                    case .preview: previewTab(inspection)
-                    case .headers: headersTab
-                    case .attachments: attachmentsTab(inspection)
-                    case .rawSource: rawSourceTab
+                        Group {
+                            switch activeTab {
+                            case .preview: previewTab(inspection)
+                            case .headers: headersTab
+                            case .attachments: attachmentsTab(inspection)
+                            case .rawSource: rawSourceTab
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showAiDrawer {
+                        Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                        aiDecoderDrawerPane(inspection)
+                            .frame(width: 348)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -98,10 +127,14 @@ package struct NestedEmlViewerSheetView: View {
             Divider().overlay(palette.borderSubtle)
             footerBar
         }
-        .frame(width: 820, height: 580)
+        .frame(width: showAiDrawer ? 1140 : 820, height: 600)
         .background(palette.canvasDetail)
         .onExitCommand { dismiss() }
         .task(id: item.id) { await loadInitial() }
+        .onChange(of: aiTargetLanguage) { _, _ in handleAiTargetLanguageChange() }
+        .onChange(of: aiDrawerTab) { _, newTab in handleAiDrawerTabChange(newTab) }
+        .onDisappear { cancelAiTasks() }
+        .sheet(isPresented: $showAiEscalationSheet) { aiEscalationSheetContent }
     }
 
     // MARK: - Top Header & Metadata
@@ -149,6 +182,8 @@ package struct NestedEmlViewerSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiDecoderToggleButton
 
             PlumeIconButton(
                 systemImage: "xmark", size: 26, iconSize: 11,
@@ -545,6 +580,11 @@ package struct NestedEmlViewerSheetView: View {
     // MARK: - Actions
 
     private func loadInitial() async {
+        if !aiLanguageInitialized {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+            aiLanguageInitialized = true
+        }
+        resetAiStateForFrameChange()
         isLoading = true; errorMessage = nil; feedbackMessage = nil; stack = []
         var resolvedData: Data?; var resolvedDemo = false
 
@@ -580,6 +620,7 @@ package struct NestedEmlViewerSheetView: View {
             let next = try NestedEmlViewerEngine.inspectNestedAttachment(attachment, parentDepth: parentDepth, localeCode: localeCode)
             stack.append(InspectionFrame(rawData: attachment.data, inspection: next))
             activeTab = .preview; headerSearchQuery = ""; rawSearchQuery = ""; feedbackMessage = nil
+            resetAiStateForFrameChange(rerunIfDrawerOpen: true)
         } catch let error as NestedEmlError {
             feedbackMessage = error.localizedMessage(localeCode: localeCode); feedbackIsError = true
         } catch {
@@ -590,6 +631,7 @@ package struct NestedEmlViewerSheetView: View {
     private func popNestedFrame() {
         guard stack.count > 1 else { return }
         stack.removeLast(); activeTab = .preview; headerSearchQuery = ""; rawSearchQuery = ""; feedbackMessage = nil
+        resetAiStateForFrameChange(rerunIfDrawerOpen: true)
     }
 
     private func copyMarkdownSummary() {

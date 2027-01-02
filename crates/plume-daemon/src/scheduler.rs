@@ -341,11 +341,58 @@ pub(crate) async fn process_maintenance_tick(state: &Arc<DaemonState>) {
         rpc::emit_counts(state).await;
     }
 
+    maybe_purge_expired_ai_cache(state, now).await;
+
     process_recurring_tick(state).await;
 
     process_offline_queue_tick(state).await;
 
     gc_orphan_uploads(state).await;
+
+    crate::ai_autopilot::process_autopilot_tick(state).await;
+}
+
+const AI_CACHE_SWEEP_INTERVAL_SECS: i64 = 3600;
+const AI_CACHE_SHORT_TTL_SECS: i64 = 24 * 3600;
+const AI_CACHE_DEFAULT_TTL_SECS: i64 = 14 * 24 * 3600;
+static LAST_AI_CACHE_SWEEP_TS: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(0);
+
+pub(crate) async fn maybe_purge_expired_ai_cache(state: &Arc<DaemonState>, now: i64) -> usize {
+    if state.config.demo_mode {
+        return 0;
+    }
+    let last = LAST_AI_CACHE_SWEEP_TS.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < AI_CACHE_SWEEP_INTERVAL_SECS {
+        return 0;
+    }
+    if LAST_AI_CACHE_SWEEP_TS
+        .compare_exchange(
+            last,
+            now,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::Relaxed,
+        )
+        .is_err()
+    {
+        return 0;
+    }
+    match state
+        .store
+        .purge_expired_ai_cache(now, AI_CACHE_SHORT_TTL_SECS, AI_CACHE_DEFAULT_TTL_SECS)
+        .await
+    {
+        Ok(purged) => {
+            if purged > 0 {
+                tracing::debug!(purged, "purged expired ai_cache entries");
+            }
+            purged
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "failed to purge expired ai_cache entries");
+            0
+        }
+    }
 }
 
 pub(crate) async fn process_recurring_tick(state: &Arc<DaemonState>) -> usize {

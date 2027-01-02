@@ -1,5 +1,7 @@
 import PlumeModels
 import PlumeAppCore
+import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 // MARK: - Editorial Message Row
@@ -65,6 +67,24 @@ struct MessageRowView: View {
     var body: some View {
         let rowShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         let readingContext = MessageRowReadingContext(message: message, localeCode: localeCode)
+        let translationController = InboxListTranslationController.shared
+        let rowTranslation = translationController.displayTranslation(for: message)
+        let translationDisplayMode = translationController.displayMode
+        let translatedSubject = rowTranslation?.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let translatedSnippet = rowTranslation?.translatedSnippet.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasActiveTranslation = rowTranslation != nil && (!translatedSubject.isEmpty || !translatedSnippet.isEmpty)
+        let displaySubject = (hasActiveTranslation && !translatedSubject.isEmpty) ? translatedSubject : readingContext.subject
+        let displaySnippet = (hasActiveTranslation && !translatedSnippet.isEmpty) ? translatedSnippet : message.snippet
+        let hasDistinctOriginalSubject = hasActiveTranslation
+            && !translatedSubject.isEmpty
+            && translatedSubject.caseInsensitiveCompare(readingContext.subject) != .orderedSame
+        let subjectTooltip = hasDistinctOriginalSubject
+            ? readingContext.absoluteTime + "\n" + displaySubject + "\n"
+                + ListTranslationL10n.format("list_translation.row.original_label", localeCode: localeCode, readingContext.subject)
+            : readingContext.tooltip
+        let subjectAccessibilityText = hasDistinctOriginalSubject
+            ? displaySubject + " · " + readingContext.subject + " · " + readingContext.absoluteTime
+            : readingContext.accessibilityText
         let metadataPresentation = MessageRowMetadataPresentation.make(labels: message.labels)
         let correspondent = MessageRowCorrespondent.presentation(
             for: message,
@@ -139,27 +159,50 @@ struct MessageRowView: View {
                     }
                 }
 
-                Text(verbatim: readingContext.subject)
-                    .plumeFont(message.isRead ? PlumeTypography.rowSubjectRead : PlumeTypography.rowSubjectUnread)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // 主题左侧始终可悬停，动作栏替换相对时间时仍能核对日期。
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    // macOS 的合并元素会丢失单独设置的值，用原生文本同时读出完整主题和时间。
-                    .accessibilityRepresentation {
-                        Text(verbatim: readingContext.accessibilityText)
+                HStack(alignment: .center, spacing: 5) {
+                    Text(verbatim: displaySubject)
+                        .plumeFont(message.isRead ? PlumeTypography.rowSubjectRead : PlumeTypography.rowSubjectUnread)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if hasActiveTranslation {
+                        Text(ListTranslationL10n.string("list_translation.badge.short", localeCode: localeCode))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accentPrimary)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(palette.accentPrimarySoft))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityHidden(true)
                     }
-                    .help(Text(verbatim: readingContext.tooltip))
-                    .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
+                }
+                // 主题左侧始终可悬停，动作栏替换相对时间时仍能核对日期。
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                // macOS 的合并元素会丢失单独设置的值，用原生文本同时读出完整主题和时间。
+                .accessibilityRepresentation {
+                    Text(verbatim: subjectAccessibilityText)
+                }
+                .help(Text(verbatim: subjectTooltip))
+                .padding(.trailing, showHoverRail ? hoverRailReservedWidth : 0)
+
+                if translationDisplayMode == .bilingual && hasDistinctOriginalSubject {
+                    Text(verbatim: readingContext.subject)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, showHoverRail && density == .compact ? hoverRailReservedWidth : 0)
+                }
 
                 if OtpListPreview.shouldShow(
                     snippet: message.snippet,
                     otpCode: message.otpCode,
                     isOtpView: isOtpView
                 ) {
-                    Text(message.snippet)
+                    Text(displaySnippet)
                         .plumeFont(PlumeTypography.rowSnippet)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(snippetLineLimit)

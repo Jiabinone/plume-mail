@@ -1,15 +1,25 @@
 import PlumeModels
 import PlumeAppCore
+import PlumeTriageKit
 import SwiftUI
 
 package struct RetentionPoliciesView: View {
     @Bindable package var store: AppStore
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var controller = RetentionController()
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @State var controller = RetentionController()
     @State private var pendingDeletePolicy: RetentionPolicy? = nil
+    @State var showAiAuditorDrawer: Bool = false
+    @State var showAiArchitectSheet: Bool = false
+    @State var aiSheetInitialTab: RetentionAiArchitectSheetView.StudioTab = .compiler
+    @State var aiAuditReport: RetentionAiAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var patchingFindingId: String? = nil
+    @State var aiAuditTask: Task<Void, Never>? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
 
 
     package init(
@@ -17,7 +27,7 @@ package struct RetentionPoliciesView: View {
     ) {
         self.store = store
     }
-    private func t(_ key: String) -> String {
+    func t(_ key: String) -> String {
         RetentionL10n.string(key, localeCode: locale)
     }
 
@@ -49,14 +59,16 @@ package struct RetentionPoliciesView: View {
                 footer: t("retention.section.footer")
             ) {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                    // Header row: subtitle + "+ New Policy"
-                    HStack(alignment: .center, spacing: PlumeMetrics.space3) {
+                    // Header row: subtitle + AI triggers + "+ New Policy"
+                    HStack(alignment: .center, spacing: PlumeMetrics.space2) {
                         Text(t("retention.section.subtitle"))
                             .plumeFont(PlumeTypography.caption)
                             .foregroundStyle(palette.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Spacer(minLength: PlumeMetrics.space2)
+
+                        retentionAiHeaderButtons
 
                         Button {
                             controller.openNewEditor(localeCode: locale)
@@ -65,6 +77,10 @@ package struct RetentionPoliciesView: View {
                         }
                         .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
                         .focusEffectDisabled()
+                    }
+
+                    if showAiAuditorDrawer {
+                        retentionAiAuditorDrawerSection
                     }
 
                     // Quick Presets strip
@@ -116,6 +132,20 @@ package struct RetentionPoliciesView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controller.policies.count)
         .task {
             await controller.refresh(store: store)
+            if controller.policies.isEmpty && isDemoActive && !store.isConnected {
+                controller.policies = RetentionAiArchitectEngine.demoSamplePolicies(localeCode: locale)
+            }
+        }
+        .onChange(of: controller.policies) { _, _ in
+            if showAiAuditorDrawer {
+                scheduleAiAudit(forceRefresh: false)
+            }
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            retentionAiArchitectSheetContent
         }
         .sheet(item: $controller.editorSession) { session in
             RetentionPolicyEditorSheet(
@@ -182,24 +212,6 @@ package struct RetentionPoliciesView: View {
         }
         .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
         .focusEffectDisabled()
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: PlumeMetrics.space2) {
-            Image(systemName: "clock.arrow.trianglehead.counterclockwise.rotate.90")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(palette.accentPrimary)
-            Text(t("retention.empty.title"))
-                .plumeFont(PlumeTypography.cardTitle)
-                .foregroundStyle(palette.inkPrimary)
-            Text(t("retention.empty.desc"))
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, PlumeMetrics.space3)
     }
 
     private func policyRow(_ policy: RetentionPolicy) -> some View {
@@ -359,38 +371,6 @@ package struct RetentionPoliciesView: View {
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2)
             .background(Capsule().fill(background))
-    }
-
-    private func feedbackStrip(
-        text: String,
-        icon: String,
-        tint: Color,
-        background: Color,
-        onDismiss: @escaping () -> Void
-    ) -> some View {
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        return HStack(spacing: PlumeMetrics.space2) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(tint)
-            Text(text)
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(palette.inkPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: PlumeMetrics.space2)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.inkSecondary)
-                    .frame(width: 20, height: 20)
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-        }
-        .padding(.horizontal, PlumeMetrics.space3)
-        .padding(.vertical, PlumeMetrics.space2)
-        .background(shape.fill(background))
-        .overlay(shape.strokeBorder(tint.opacity(0.28), lineWidth: 1))
     }
 }
 

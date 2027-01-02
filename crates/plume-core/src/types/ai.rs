@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::default_true;
+use super::{AiAutopilotConfig, AiFallbackConfig, default_true};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,6 +100,80 @@ pub struct AiTestResult {
     pub latency_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiScenario {
+    Translation,
+    Analysis,
+    Compose,
+    Triage,
+    #[default]
+    General,
+}
+
+impl AiScenario {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Translation => "translation",
+            Self::Analysis => "analysis",
+            Self::Compose => "compose",
+            Self::Triage => "triage",
+            Self::General => "general",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiScenarioRoute {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default)]
+    pub temperature_x100: Option<u16>,
+    #[serde(default)]
+    pub output_language: Option<String>,
+}
+
+impl AiScenarioRoute {
+    pub fn temperature_f32(&self) -> Option<f32> {
+        self.temperature_x100.map(|v| f32::from(v.min(150)) / 100.0)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiScenarioRoutes {
+    #[serde(default)]
+    pub translation: AiScenarioRoute,
+    #[serde(default)]
+    pub analysis: AiScenarioRoute,
+    #[serde(default)]
+    pub compose: AiScenarioRoute,
+    #[serde(default)]
+    pub triage: AiScenarioRoute,
+}
+
+impl AiScenarioRoutes {
+    pub fn route_for(&self, scenario: AiScenario) -> Option<&AiScenarioRoute> {
+        match scenario {
+            AiScenario::Translation => Some(&self.translation),
+            AiScenario::Analysis => Some(&self.analysis),
+            AiScenario::Compose => Some(&self.compose),
+            AiScenario::Triage => Some(&self.triage),
+            AiScenario::General => None,
+        }
+    }
+
+    pub fn active_override_count(&self) -> usize {
+        [&self.translation, &self.analysis, &self.compose, &self.triage]
+            .into_iter()
+            .filter(|r| r.enabled)
+            .count()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiConfig {
     pub enabled: bool,
@@ -131,6 +205,12 @@ pub struct AiConfig {
     pub auto_summarize: bool,
     #[serde(default)]
     pub proxy: Option<String>,
+    #[serde(default)]
+    pub scenario_routes: AiScenarioRoutes,
+    #[serde(default)]
+    pub fallback: AiFallbackConfig,
+    #[serde(default)]
+    pub autopilot: AiAutopilotConfig,
 }
 
 impl AiConfig {
@@ -166,6 +246,42 @@ impl AiConfig {
             Some(raw.to_owned())
         }
     }
+
+    /// Resolves an effective `AiConfig` and optional temperature override for a given scenario.
+    /// When the scenario route is disabled (or `General`), inherits global `AiConfig` verbatim.
+    pub fn resolved_for_scenario(&self, scenario: AiScenario) -> (AiConfig, Option<f32>) {
+        let Some(route) = self.scenario_routes.route_for(scenario) else {
+            return (self.clone(), None);
+        };
+        if !route.enabled {
+            return (self.clone(), None);
+        }
+
+        let mut effective = self.clone();
+        if let Some(model) = route
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match effective.backend {
+                AiBackend::Api => effective.model = model.to_owned(),
+                AiBackend::Cli => effective.cli_model = model.to_owned(),
+            }
+        }
+        if let Some(effort) = route.reasoning_effort {
+            effective.reasoning_effort = effort;
+        }
+        if let Some(lang) = route
+            .output_language
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            effective.output_language = lang.to_owned();
+        }
+        (effective, route.temperature_f32())
+    }
 }
 
 impl Default for AiConfig {
@@ -187,6 +303,9 @@ impl Default for AiConfig {
             output_language: default_ai_output_lang(),
             auto_summarize: false,
             proxy: None,
+            scenario_routes: AiScenarioRoutes::default(),
+            fallback: AiFallbackConfig::default(),
+            autopilot: AiAutopilotConfig::default(),
         }
     }
 }

@@ -25,11 +25,12 @@ struct CredentialLeakRadarSheetView: View {
     @Bindable var store: AppStore
     var onOpenMessage: ((String) -> Void)? = nil
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var statusOverrides: [String: CredentialLeakStatus] = [:]
+    @State var statusOverrides: [String: CredentialLeakStatus] = [:]
     @State private var bodiesByMessageId: [String: String] = [:]
     @State private var lastScanAtTs: Int64? = nil
     @State private var selectedStatusTab: StatusTab = .active
@@ -43,14 +44,23 @@ struct CredentialLeakRadarSheetView: View {
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
+    @State var showAiAuditDrawer: Bool = false
+    @State var aiAuditReport: CredentialLeakAiAuditReport? = nil
+    @State var aiAuditFilter: CredentialLeakAuditFilter = .all
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var hasInitializedAiLanguage: Bool = false
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var activeNoticeFinding: CredentialLeakFinding? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
 
-    private var isDemoActive: Bool {
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
-    private var leakStore: CredentialLeakStore { CredentialLeakStore.shared(isDemoMode: isDemoActive) }
+    var leakStore: CredentialLeakStore { CredentialLeakStore.shared(isDemoMode: isDemoActive) }
 
     private var liveFindings: [CredentialLeakFinding] {
         CredentialLeakEngine.scanMessages(store.messages, bodiesByMessageId: bodiesByMessageId, states: statusOverrides)
@@ -58,7 +68,7 @@ struct CredentialLeakRadarSheetView: View {
 
     private var isUsingDemoShowcase: Bool { isDemoActive && liveFindings.isEmpty }
 
-    private var effectiveFindings: [CredentialLeakFinding] {
+    var effectiveFindings: [CredentialLeakFinding] {
         isUsingDemoShowcase
             ? CredentialLeakEngine.demoShowcaseFindings(localeCode: localeCode, states: statusOverrides)
             : liveFindings
@@ -66,12 +76,14 @@ struct CredentialLeakRadarSheetView: View {
 
     private var summary: CredentialLeakSummary { CredentialLeakSummary.summarize(effectiveFindings) }
 
-    private var filteredFindings: [CredentialLeakFinding] {
-        CredentialLeakEngine.filterFindings(
-            effectiveFindings,
-            status: selectedStatusTab.statusFilter,
-            category: selectedCategory,
-            query: searchQuery
+    var filteredFindings: [CredentialLeakFinding] {
+        applyAiAuditFilter(
+            CredentialLeakEngine.filterFindings(
+                effectiveFindings,
+                status: selectedStatusTab.statusFilter,
+                category: selectedCategory,
+                query: searchQuery
+            )
         )
     }
 
@@ -87,19 +99,26 @@ struct CredentialLeakRadarSheetView: View {
             .padding(.horizontal, PlumeMetrics.space4)
             .padding(.vertical, 12)
             hairlineDivider
+            aiAuditDrawerSlot
             contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
             hairlineDivider
             footerBar
         }
         .frame(width: 780, height: 560)
         .background(palette.canvasDetail)
-        .task { syncFromStore() }
+        .task {
+            syncFromStore()
+            initializeAiAuditIfNeeded()
+        }
         .onDisappear {
             deepScanTask?.cancel()
             deepScanTask = nil
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
         }
+        .sheet(item: $activeNoticeFinding) { aiNoticeSheet(for: $0) }
     }
 
     // MARK: - Header
@@ -133,6 +152,8 @@ struct CredentialLeakRadarSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiAuditHeaderButton
 
             if isDeepScanning {
                 HStack(spacing: 6) {
@@ -363,6 +384,7 @@ struct CredentialLeakRadarSheetView: View {
                     let (stFg, stBg) = statusTone(finding.status)
                     badgePill(text: finding.status.localizedTitle(localeCode: localeCode), fg: stFg, bg: stBg)
                 }
+                aiAssessmentPills(for: finding)
                 Spacer(minLength: 6)
                 Text(relativeTimeString(for: Date(timeIntervalSince1970: TimeInterval(finding.receivedAtTs)), localeCode: localeCode))
                     .plumeFont(PlumeTypography.timestamp)
@@ -383,6 +405,8 @@ struct CredentialLeakRadarSheetView: View {
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkTertiary)
             }
+
+            aiBlastRadiusRow(for: finding)
 
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -426,6 +450,8 @@ struct CredentialLeakRadarSheetView: View {
                 )
             }
             .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+
+            aiRotationNoticeButton(for: finding)
 
             if let onOpenMessage, !finding.messageId.isEmpty {
                 Button {
@@ -495,7 +521,7 @@ struct CredentialLeakRadarSheetView: View {
         lastScanAtTs = leakStore.lastScanAtTs()
     }
 
-    private func updateFindingStatus(_ newStatus: CredentialLeakStatus, for fingerprint: String) {
+    func updateFindingStatus(_ newStatus: CredentialLeakStatus, for fingerprint: String) {
         leakStore.setStatus(newStatus, for: fingerprint)
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { statusOverrides = leakStore.allStatuses() }
     }
@@ -590,7 +616,7 @@ struct CredentialLeakRadarSheetView: View {
         #endif
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackMessage = message
         feedbackIsError = isError
         feedbackResetTask?.cancel()
@@ -606,7 +632,7 @@ struct CredentialLeakRadarSheetView: View {
 
     private var hairlineDivider: some View { Rectangle().fill(palette.borderSubtle).frame(height: 1) }
 
-    private func badgePill(text: String, fg: Color, bg: Color) -> some View {
+    func badgePill(text: String, fg: Color, bg: Color) -> some View {
         Text(text)
             .font(.system(size: 10, weight: .semibold))
             .lineLimit(1)

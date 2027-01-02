@@ -529,16 +529,24 @@ async fn demo_mode_ai_streaming_emits_deltas_and_respects_custom_instruction() {
     .await;
     assert!(draft_resp.error.is_none());
     let mut streamed = String::new();
+    let mut reasoning_streamed = String::new();
     let mut delta_count = 0usize;
     let mut completed_body = None;
     while let Ok(Ok(ev)) = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await
     {
         match ev {
             DaemonEvent::AiStreamDelta {
-                stream_id, delta, ..
+                stream_id,
+                kind,
+                delta,
+                ..
             } if stream_id == "demo-draft-1" => {
-                delta_count += 1;
-                streamed.push_str(&delta);
+                if kind.contains("reasoning") {
+                    reasoning_streamed.push_str(&delta);
+                } else {
+                    delta_count += 1;
+                    streamed.push_str(&delta);
+                }
             }
             DaemonEvent::AiStreamCompleted {
                 stream_id, result, ..
@@ -550,6 +558,7 @@ async fn demo_mode_ai_streaming_emits_deltas_and_respects_custom_instruction() {
         }
     }
     assert!(delta_count >= 2, "expected multiple streamed chunks");
+    assert!(!reasoning_streamed.is_empty(), "expected demo reasoning deltas");
     let body = completed_body.expect("expected demo draft completion");
     assert_eq!(streamed, body);
     assert!(body.contains("Propose Friday at 10am"));

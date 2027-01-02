@@ -140,6 +140,18 @@ pub struct AiPolishTextStreamResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiTranslateStreamResult {
+    pub stream_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached: Option<AiTranslateResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiCompleteTextResult {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiCancelStreamResult {
     pub canceled: bool,
 }

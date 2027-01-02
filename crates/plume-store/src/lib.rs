@@ -1,5 +1,7 @@
+mod ai_telemetry;
 pub mod ops;
 pub mod schema;
+mod store_ai_cache_batch;
 mod store_duplicates;
 mod store_insights;
 mod store_ooo;
@@ -7,8 +9,15 @@ mod store_productivity;
 mod store_recurring;
 mod store_rule_audit;
 mod store_storage_hogs;
+mod store_translation_glossary;
+mod store_translation_memory;
 
-pub use ops::RagRetrievalFilter;
+pub use ops::{
+    RagRetrievalFilter, StoredAiTelemetryTrace, StoredSenderTranslationOverride,
+    StoredTranslationGlossaryEntry, StoredTranslationKindBreakdown, StoredTranslationLangBreakdown,
+    StoredTranslationMemoryEntry, StoredTranslationMemoryList, StoredTranslationMemorySummary,
+    UpsertTranslationGlossaryInput,
+};
 
 use plume_core::{
     AccountConfig, AccountId, AccountInfo, AccountSyncState, AttachmentCategory, AttachmentMeta,
@@ -362,6 +371,17 @@ impl Store {
             ops::retrieve_inbox_rag_context_filtered(conn, &question, &filter, limit)
         })
         .await
+    }
+
+    /// Fetches deduplicated, visible RAG candidates for explicit `message_ids`
+    /// under `filter`, preserving caller priority order.
+    pub async fn fetch_rag_candidates_by_ids(
+        &self,
+        message_ids: Vec<MessageId>,
+        filter: RagRetrievalFilter,
+    ) -> StoreResult<Vec<RagEmailCandidate>> {
+        self.exec(move |conn| ops::fetch_rag_candidates_by_ids(conn, &message_ids, &filter))
+            .await
     }
 
     /// Retrieves and ranks local email candidates for Ask My Inbox using FTS5 trigram,

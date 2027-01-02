@@ -71,22 +71,39 @@ struct ContactsDiscoverySectionView: View {
     let onContactsChanged: () -> Void
     let onFeedback: (String, Bool) -> Void
 
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var collapsedGroupIds: Set<String> = []
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudio: Bool = false
+    @State var aiStudioInitialTab: DiscoveryAiStudioTab = .candidates
+    @State var aiStudioInitialRecipientEmail: String? = nil
+    @State var aiStudioInitialDomain: String? = nil
+    @State var aiReport: ContactsDiscoveryAiReport? = nil
+    @State var aiIsQualifying: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiQualifyTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
 
     var body: some View {
-        switch mode {
-        case .discover:
-            discoverContent
-        case .domains:
-            domainsContent
-        case .directory, .groups:
-            EmptyView()
+        Group {
+            switch mode {
+            case .discover:
+                discoverContent
+            case .domains:
+                domainsContent
+            case .directory, .groups:
+                EmptyView()
+            }
+        }
+        .sheet(isPresented: $showAiStudio) {
+            aiQualifierStudioSheet
+        }
+        .onDisappear {
+            aiQualifyTask?.cancel()
         }
     }
 
@@ -100,6 +117,11 @@ struct ContactsDiscoverySectionView: View {
                 subtitle: l("contacts.discover.subtitle")
             )
             Divider().overlay(palette.borderSubtle)
+
+            if showAiDrawer {
+                aiQualifierDrawerSlot
+                Divider().overlay(palette.borderSubtle)
+            }
 
             if candidates.isEmpty {
                 emptyState(
@@ -220,6 +242,11 @@ struct ContactsDiscoverySectionView: View {
                 subtitle: l("contacts.domains.subtitle")
             )
             Divider().overlay(palette.borderSubtle)
+
+            if showAiDrawer {
+                aiQualifierDrawerSlot
+                Divider().overlay(palette.borderSubtle)
+            }
 
             if domainGroups.isEmpty {
                 emptyState(
@@ -420,7 +447,7 @@ struct ContactsDiscoverySectionView: View {
 
     // MARK: - Actions
 
-    private func saveCandidate(_ candidate: FrequentSenderCandidate, promoteToVip: Bool) {
+    func saveCandidate(_ candidate: FrequentSenderCandidate, promoteToVip: Bool) {
         let now = max(candidate.lastSeenTs, Int64(Date().timeIntervalSince1970))
         _ = contactStore.upsertManualContact(
             email: candidate.email,
@@ -444,7 +471,7 @@ struct ContactsDiscoverySectionView: View {
         }
     }
 
-    private func promoteDomainGroupToVip(_ group: ContactDomainGroup) {
+    func promoteDomainGroupToVip(_ group: ContactDomainGroup) {
         let targets = group.nonVipMembers
         guard !targets.isEmpty else { return }
 
@@ -475,6 +502,7 @@ struct ContactsDiscoverySectionView: View {
                     .lineLimit(1)
             }
             Spacer()
+            aiQualifierToggleButton
         }
         .padding(.horizontal, PlumeMetrics.space4)
         .padding(.vertical, PlumeMetrics.space2 + 2)

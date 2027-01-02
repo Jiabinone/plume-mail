@@ -12,6 +12,8 @@ struct SubscriptionFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @State private var showCrossIssueDigest: Bool = false
+
     private var localeCode: String { store.effectiveLocaleCode }
 
     var body: some View {
@@ -25,6 +27,9 @@ struct SubscriptionFeedView: View {
         .task { await controller.loadFeed(store: store) }
         .onChange(of: store.subscriptions) { _, updated in
             controller.syncSubscriptions(updated)
+        }
+        .sheet(isPresented: $showCrossIssueDigest) {
+            NewsletterCrossIssueDigestSheetView(store: store, controller: controller)
         }
     }
 
@@ -80,6 +85,7 @@ struct SubscriptionFeedView: View {
                     senderFilterMenu(selectedSenderLabel: bulkRead.scope)
                     sortMenu
                     Spacer(minLength: PlumeMetrics.space2)
+                    crossIssueDigestButton
                     refreshButton
                     markAllReadButton(bulkRead)
                 }
@@ -91,6 +97,7 @@ struct SubscriptionFeedView: View {
                         Spacer(minLength: 0)
                     }
                     HStack(spacing: PlumeMetrics.space2) {
+                        crossIssueDigestButton
                         refreshButton
                         markAllReadButton(bulkRead)
                         Spacer(minLength: 0)
@@ -228,6 +235,34 @@ struct SubscriptionFeedView: View {
         .menuIndicator(.hidden)
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var crossIssueDigestButton: some View {
+        let isDisabled = controller.items.isEmpty
+        return Button {
+            showCrossIssueDigest = true
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                Text(NewsletterAiL10n.string("nl_ai.action.cross_digest", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+            }
+            .foregroundStyle(isDisabled ? palette.inkTertiary : palette.accentAi)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(isDisabled ? palette.surfaceSubtle : palette.accentAiSoft))
+            .overlay(
+                Capsule().strokeBorder(
+                    isDisabled ? palette.borderSubtle : palette.accentAi.opacity(palette.isDark ? 0.34 : 0.22),
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(isDisabled)
     }
 
     private var refreshButton: some View {
@@ -401,6 +436,56 @@ private struct SubscriptionFeedIssueCard: View {
     private var localeCode: String { store.effectiveLocaleCode }
     private var issueContext: FeedActionContext.Issue { .init(item: item, localeCode: localeCode) }
     private var isExpanded: Bool { controller.expandedItemIds.contains(item.id) }
+    private var showAiBrief: Bool { controller.aiShowBriefIds.contains(item.id) }
+    private var showBilingualRead: Bool { controller.aiShowBilingualIds.contains(item.id) }
+
+    private var defaultAiTargetLanguage: TranslationTargetLanguage {
+        NewsletterAiEngine.suggestedTargetLanguage(
+            for: "\(item.subject)\n\(controller.expandedBodyById[item.id] ?? item.excerpt)",
+            preferredTargetCode: store.settings.ai.targetLanguage,
+            uiLocaleCode: localeCode
+        )
+    }
+
+    private var showAiBriefBinding: Binding<Bool> {
+        Binding(
+            get: { controller.aiShowBriefIds.contains(item.id) },
+            set: { isOn in
+                if isOn {
+                    controller.aiShowBriefIds.insert(item.id)
+                } else {
+                    controller.aiShowBriefIds.remove(item.id)
+                }
+            }
+        )
+    }
+
+    private var showBilingualBinding: Binding<Bool> {
+        Binding(
+            get: { controller.aiShowBilingualIds.contains(item.id) },
+            set: { isOn in
+                if isOn {
+                    controller.aiShowBilingualIds.insert(item.id)
+                } else {
+                    controller.aiShowBilingualIds.remove(item.id)
+                }
+            }
+        )
+    }
+
+    private var aiTargetLanguageBinding: Binding<TranslationTargetLanguage> {
+        Binding(
+            get: { controller.aiTargetLanguage(for: item.id, defaultLanguage: defaultAiTargetLanguage) },
+            set: { controller.aiTargetLanguageById[item.id] = $0 }
+        )
+    }
+
+    private var bilingualDisplayModeBinding: Binding<NewsletterBilingualDisplayMode> {
+        Binding(
+            get: { controller.aiDisplayMode(for: item.id) },
+            set: { controller.aiDisplayModeById[item.id] = $0 }
+        )
+    }
     private var isUnsubscribingThis: Bool {
         store.isUnsubscribingSender?.lowercased() == item.senderAddr.lowercased()
     }
@@ -479,11 +564,25 @@ private struct SubscriptionFeedIssueCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                if showAiBrief || showBilingualRead {
+                    NewsletterAiCardOverlayView(
+                        item: item,
+                        store: store,
+                        controller: controller,
+                        showBrief: showAiBriefBinding,
+                        showBilingual: showBilingualBinding,
+                        targetLanguage: aiTargetLanguageBinding,
+                        displayMode: bilingualDisplayModeBinding
+                    )
+                }
+
                 Rectangle().fill(palette.borderSubtle).frame(height: 1).padding(.top, 2)
 
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: PlumeMetrics.space2) {
                         expandToggleButton
+                        aiBriefButton
+                        bilingualReadButton
                         markReadToggleButton
                         starToggleButton
                         openReaderButton
@@ -493,11 +592,13 @@ private struct SubscriptionFeedIssueCard: View {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                         HStack(spacing: PlumeMetrics.space2) {
                             expandToggleButton
+                            aiBriefButton
+                            bilingualReadButton
                             markReadToggleButton
-                            starToggleButton
                             Spacer(minLength: 0)
                         }
                         HStack(spacing: PlumeMetrics.space2) {
+                            starToggleButton
                             openReaderButton
                             Spacer(minLength: 0)
                             unsubscribeButton
@@ -506,6 +607,35 @@ private struct SubscriptionFeedIssueCard: View {
                 }
             }
         }
+    }
+
+    private var aiBriefButton: some View {
+        actionChip(
+            icon: "sparkles",
+            label: NewsletterAiL10n.string("nl_ai.action.ai_brief", localeCode: localeCode),
+            tint: showAiBrief ? palette.accentAi : palette.inkPrimary,
+            bg: showAiBrief ? palette.accentAiSoft : palette.surfaceSubtle
+        ) {
+            ensureInitialTargetLanguage()
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showAiBriefBinding.wrappedValue.toggle() }
+        }
+    }
+
+    private var bilingualReadButton: some View {
+        actionChip(
+            icon: "character.book.closed",
+            label: NewsletterAiL10n.string("nl_ai.action.bilingual_read", localeCode: localeCode),
+            tint: showBilingualRead ? palette.accentPrimary : palette.inkPrimary,
+            bg: showBilingualRead ? palette.accentPrimarySoft : palette.surfaceSubtle
+        ) {
+            ensureInitialTargetLanguage()
+            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { showBilingualBinding.wrappedValue.toggle() }
+        }
+    }
+
+    private func ensureInitialTargetLanguage() {
+        guard controller.aiTargetLanguageById[item.id] == nil else { return }
+        controller.aiTargetLanguageById[item.id] = defaultAiTargetLanguage
     }
 
     private var expandToggleButton: some View {

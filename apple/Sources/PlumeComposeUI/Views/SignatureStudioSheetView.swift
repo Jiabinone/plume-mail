@@ -154,19 +154,20 @@ package struct SignatureStudioSettingsCard: View {
 
 package struct SignatureStudioSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedProfileId: String? = nil
+    @State var selectedProfileId: String? = nil
     @State private var previewAccountId: String = ""
+    @State var aiState = SignatureAiDrawerState()
 
     private static let inheritTag = "__inherit__"
-    private var studioStore: SignatureStudioStore { .shared }
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var studioStore: SignatureStudioStore { .shared }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
-    private var selectedProfile: SignatureProfile? {
+    var selectedProfile: SignatureProfile? {
         if let selectedProfileId,
            let found = studioStore.state.profiles.first(where: { $0.id == selectedProfileId }) {
             return found
@@ -174,7 +175,7 @@ package struct SignatureStudioSheetView: View {
         return studioStore.state.profiles.first
     }
 
-    private var previewAccount: AccountInfo? {
+    var previewAccount: AccountInfo? {
         store.accounts.first(where: { $0.id == previewAccountId }) ?? store.accounts.first
     }
 
@@ -201,10 +202,18 @@ package struct SignatureStudioSheetView: View {
                 workspaceColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(palette.canvasDetail)
+
+                if aiState.showDrawer {
+                    Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                    aiLocalizerDrawerPane.frame(width: 310)
+                }
             }
         }
-        .frame(width: 760, height: 520)
+        .frame(width: aiState.showDrawer ? 1060 : 760, height: 540)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $aiState.showDisclaimerSheet) { aiDisclaimerSheetContent }
+        .onChange(of: selectedProfileId) { _, _ in handleProfileSwitchForAi() }
+        .onDisappear { cancelAiLocalizerTasks() }
         .task(id: "\(isDemoActive):\(store.accounts.count)") {
             studioStore.syncDemoSession(
                 isDemo: isDemoActive,
@@ -244,6 +253,8 @@ package struct SignatureStudioSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiLocalizerHeaderControls
 
             Button(l("sig.sheet.done")) {
                 dismiss()

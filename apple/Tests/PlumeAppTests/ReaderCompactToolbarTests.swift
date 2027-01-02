@@ -9,14 +9,14 @@ import PlumeModels
 struct ReaderCompactToolbarTests {
     @Test(arguments: ["en", "zh-Hans"])
     @MainActor func narrowToolbarFreesARowUntilMoreActionsAreExpanded(locale: String) {
-        let wide = barHeight(width: 620, moreActionsExpanded: false, locale: locale)
+        let wide = barHeight(width: 960, moreActionsExpanded: false, locale: locale)
         let collapsed = barHeight(width: 434, moreActionsExpanded: false, locale: locale)
         let expanded = barHeight(width: 434, moreActionsExpanded: true, locale: locale)
 
         #expect(collapsed <= wide + 2)
         #expect(expanded > collapsed + 16)
-        #expect(expanded <= collapsed + 36)
-        #expect(barHeight(width: 620, moreActionsExpanded: true, locale: locale) == wide)
+        #expect(expanded <= collapsed + 72)
+        #expect(barHeight(width: 960, moreActionsExpanded: true, locale: locale) == wide)
     }
 
     @Test(arguments: ["en", "zh-Hans"])

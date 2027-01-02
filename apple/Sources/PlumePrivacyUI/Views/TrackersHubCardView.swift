@@ -8,9 +8,11 @@ package struct TrackersHubCardView: View {
     package let localeCode: String
     package let formattedTimestamp: String
     package let copiedTokenId: String?
+    package let aiAnnotation: TrackersAiCardAnnotation?
     package let onCopy: (_ value: String, _ tokenId: String) -> Void
     package let onOpenEmail: () -> Void
     package let onToggleDismissal: () -> Void
+    package let onOpenAiSupport: (() -> Void)?
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,17 +22,21 @@ package struct TrackersHubCardView: View {
         localeCode: String,
         formattedTimestamp: String,
         copiedTokenId: String?,
+        aiAnnotation: TrackersAiCardAnnotation? = nil,
         onCopy: @escaping (_ value: String, _ tokenId: String) -> Void,
         onOpenEmail: @escaping () -> Void,
-        onToggleDismissal: @escaping () -> Void
+        onToggleDismissal: @escaping () -> Void,
+        onOpenAiSupport: (() -> Void)? = nil
     ) {
         self.item = item
         self.localeCode = localeCode
         self.formattedTimestamp = formattedTimestamp
         self.copiedTokenId = copiedTokenId
+        self.aiAnnotation = aiAnnotation
         self.onCopy = onCopy
         self.onOpenEmail = onOpenEmail
         self.onToggleDismissal = onToggleDismissal
+        self.onOpenAiSupport = onOpenAiSupport
     }
 
     private var presentation: TrackersHubCardPresentation {
@@ -61,6 +67,9 @@ package struct TrackersHubCardView: View {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                 headerRow
                 mainDetails
+                if let aiAnnotation {
+                    aiAnnotationStrip(aiAnnotation)
+                }
                 footerRow
             }
             .opacity(item.isDismissed ? 0.68 : 1.0)
@@ -332,6 +341,33 @@ package struct TrackersHubCardView: View {
                 copyButton(action)
             }
 
+            if let onOpenAiSupport {
+                Button(action: onOpenAiSupport) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(TrackersAiConciergeL10n.string("trackers_ai.card.ai_support", localeCode: localeCode))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(palette.accentAi)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 4)
+                    .background(
+                        trackersHubRoundedPill(
+                            fill: palette.accentAiSoft,
+                            border: palette.accentAi.opacity(palette.isDark ? 0.36 : 0.24)
+                        )
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+                .focusEffectDisabled()
+                .help(TrackersAiConciergeL10n.string("trackers_ai.card.ai_support_help", localeCode: localeCode))
+            }
+
             Button(action: onOpenEmail) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.right.square")
@@ -361,6 +397,62 @@ package struct TrackersHubCardView: View {
             )
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder
+    private func aiAnnotationStrip(_ annotation: TrackersAiCardAnnotation) -> some View {
+        let tint: Color = switch annotation.severity {
+        case .urgent: palette.accentDanger
+        case .attention: palette.accentWarning
+        case .ok: palette.accentAi
+        }
+        let softBg: Color = switch annotation.severity {
+        case .urgent: palette.accentDangerSoft
+        case .attention: palette.accentWarningSoft
+        case .ok: palette.accentAiSoft
+        }
+
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(tint)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if !annotation.sourceLanguageLabel.isEmpty {
+                        Text(annotation.sourceLanguageLabel)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(palette.surfaceCard))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(annotation.translatedSummary)
+                        .plumeFont(PlumeTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let hint = annotation.actionHint, !hint.isEmpty {
+                    Text(hint)
+                        .plumeFont(PlumeTypography.timestamp)
+                        .foregroundStyle(palette.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(
+            trackersHubRoundedPill(
+                radius: PlumeMetrics.radiusSm,
+                fill: softBg.opacity(palette.isDark ? 0.85 : 0.72),
+                border: tint.opacity(palette.isDark ? 0.28 : 0.18)
+            )
+        )
     }
 
     private func copyButton(_ action: TrackersHubCopyActionDescriptor) -> some View {

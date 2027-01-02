@@ -1,6 +1,9 @@
 import AppKit
-import PlumeModels
 import PlumeAppCore
+import PlumeClient
+import PlumeComposeKit
+import PlumeComposeUI
+import PlumeModels
 import SwiftUI
 import Translation
 
@@ -44,6 +47,20 @@ extension ComposeWindowView {
                 }
             }
 
+            Section(ComposeCrossLangL10n.string("compose.crosslang.register.section", localeCode: store.effectiveLocaleCode)) {
+                ForEach(ComposeCulturalRegister.allCases) { register in
+                    Button {
+                        selectCulturalRegister(register, openIfIdle: true)
+                    } label: {
+                        if selectedCulturalRegister == register {
+                            Label(register.localizedTitle(localeCode: store.effectiveLocaleCode), systemImage: "checkmark")
+                        } else {
+                            Label(register.localizedTitle(localeCode: store.effectiveLocaleCode), systemImage: register.sfSymbol)
+                        }
+                    }
+                }
+            }
+
             Section(store.l("compose.translate.menu.engine_section")) {
                 Button {
                     switchEngine(to: .system)
@@ -61,6 +78,8 @@ extension ComposeWindowView {
                     let aiLabel: String = {
                         if !isAiConfigured {
                             return store.l("compose.translate.menu.ai_disabled")
+                        } else if isDemoOnlyAi {
+                            return store.lf("compose.translate.menu.ai_local", "Demo")
                         } else if isLocalEndpoint {
                             return store.lf("compose.translate.menu.ai_local", endpointHost)
                         } else if isCloudBlockedByPrivacy {
@@ -124,209 +143,95 @@ extension ComposeWindowView {
         .accessibilityLabel(store.l("compose.translate.button"))
     }
 
-    // MARK: - Translation Preview Panel
+    // MARK: - Cross-Language Verify Studio Panel
 
     var translationPreviewPanel: some View {
-        PlumeGlassCard(
-            cornerRadius: PlumeMetrics.radiusMd,
-            padding: EdgeInsets(
-                top: PlumeMetrics.space3,
-                leading: PlumeMetrics.space3,
-                bottom: PlumeMetrics.space3,
-                trailing: PlumeMetrics.space3
-            ),
-            elevation: .card,
-            accentBarColor: privacyAccentColor
-        ) {
-            VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                HStack(spacing: PlumeMetrics.space2) {
-                    Image(systemName: "translate")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimary)
-                    Text(store.lf(
-                        "compose.translate.preview.title",
-                        (previewResult?.targetLanguage ?? targetLanguage).nativeName
-                    ))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.inkPrimary)
+        let resolvedBackTarget = ComposeCrossLangEngine.resolveBackTranslationTarget(
+            from: previewResult?.originalBody ?? store.composeState.body,
+            originalSubject: previewResult?.originalSubject ?? store.composeState.subject,
+            excluding: previewResult?.targetLanguage ?? targetLanguage,
+            fallbackLocale: store.effectiveLocaleCode
+        )
 
-                    privacyBadge
-
-                    Spacer()
-
-                    PlumeIconButton(
-                        systemImage: "xmark",
-                        size: 22,
-                        iconSize: 10,
-                        helpText: store.l("compose.translate.preview.close")
-                    ) {
-                        dismissTranslationPreview()
-                    }
+        return ComposeCrossLangVerifyCardView(
+            targetLanguage: targetLanguage,
+            selectedEngine: selectedEngine,
+            isLocalEndpoint: isDemoOnlyAi ? true : isLocalEndpoint,
+            endpointHost: isDemoOnlyAi ? "Demo" : endpointHost,
+            selectedRegister: selectedCulturalRegister,
+            isTranslating: isTranslating,
+            translationError: translationError,
+            preview: previewResult,
+            backTranslation: backTranslation,
+            isBackTranslating: isBackTranslating,
+            backTranslationError: backTranslationError,
+            copiedPreview: copiedPreview,
+            canUseAiRegisterCalibration: canUseAiEngine,
+            backTargetLanguage: resolvedBackTarget,
+            localeCode: store.effectiveLocaleCode,
+            streamSnapshot: activeTranslationStreamSnapshot,
+            onSelectRegister: { register in
+                selectCulturalRegister(register, openIfIdle: false)
+            },
+            onVerifyMeaning: {
+                if let preview = previewResult {
+                    runBackTranslationVerification(for: preview)
                 }
-
-                if isTranslating {
-                    HStack(spacing: PlumeMetrics.space2) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(
-                            selectedEngine == .system
-                                ? store.l("compose.translate.loading_offline")
-                                : store.lf("compose.translate.loading_ai", endpointHost)
-                        )
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                    }
-                    .padding(.vertical, PlumeMetrics.space1)
-                } else if let err = translationError {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.accentWarning)
-                        Text(err)
-                            .plumeFont(PlumeTypography.caption)
-                            .foregroundStyle(palette.inkSecondary)
-                            .lineLimit(3)
-                    }
-                    .padding(.vertical, PlumeMetrics.space1)
-                } else if let preview = previewResult {
-                    if let translatedSubject = preview.translatedSubject,
-                       !translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(store.lf("compose.translate.preview.subject_prefix", translatedSubject))
-                            .plumeFont(PlumeTypography.rowSubjectUnread)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                            .lineLimit(2)
-                    }
-
-                    ScrollView {
-                        Text(preview.translatedBody)
-                            .plumeFont(PlumeTypography.callout)
-                            .foregroundStyle(palette.inkPrimary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 132)
-                    .padding(PlumeMetrics.space2 + 2)
-                    .background(palette.canvasDetail.opacity(palette.isDark ? 0.72 : 0.90))
-                    .clipShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm))
-                    .overlay(
-                        PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                            .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                    )
-
-                    HStack(spacing: PlumeMetrics.space2) {
-                        Button {
-                            applyReplacement(preview)
-                        } label: {
-                            Text(store.l("compose.translate.preview.replace"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(palette.inkOnAccent)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                        .fill(palette.accentPrimary)
-                                )
-                        }
-                        .buttonStyle(PlumePressButtonStyle())
-
-                        Button {
-                            applyBilingual(preview)
-                        } label: {
-                            Text(store.l("compose.translate.preview.insert_bilingual"))
-                                .plumeFont(PlumeTypography.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(palette.inkPrimary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                        .fill(palette.surfaceSubtle)
-                                )
-                                .overlay(
-                                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                        .strokeBorder(palette.borderSubtle, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(PlumePressButtonStyle())
-
-                        Button {
-                            copyPreviewToPasteboard(preview)
-                        } label: {
-                            HStack(spacing: 4) {
-                                if copiedPreview {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                }
-                                Text(
-                                    copiedPreview
-                                        ? store.l("compose.translate.preview.copied")
-                                        : store.l("compose.translate.preview.copy")
-                                )
-                            }
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.medium)
-                            .foregroundStyle(copiedPreview ? palette.accentSuccess : palette.inkSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .fill(copiedPreview ? palette.accentSuccessSoft : palette.surfaceSubtle)
-                            )
-                            .overlay(
-                                PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                                    .strokeBorder(
-                                        copiedPreview ? palette.accentSuccess.opacity(0.32) : palette.borderSubtle,
-                                        lineWidth: 1
-                                    )
-                            )
-                        }
-                        .buttonStyle(PlumePressButtonStyle())
-
-                        Spacer()
-                    }
-                    .padding(.top, 2)
-                }
+            },
+            onClearBackTranslation: {
+                cancelBackTranslation()
+                backTranslation = nil
+                backTranslationError = nil
+            },
+            onStopStream: {
+                stopActiveTranslationStream()
+            },
+            onReenforceGlossary: {
+                reenforceGlossaryTranslation()
+            },
+            onSaveGlossaryTerm: { source, target in
+                saveTranslationGlossaryTerm(source: source, target: target)
+            },
+            onReplace: { preview in
+                applyReplacement(preview)
+            },
+            onInsertBilingual: { preview in
+                applyBilingual(preview)
+            },
+            onCopy: { preview in
+                copyPreviewToPasteboard(preview)
+            },
+            onClose: {
+                dismissTranslationPreview()
             }
-        }
+        )
     }
 
-    @ViewBuilder
-    private var privacyBadge: some View {
-        let activeEngine = previewResult?.engine ?? selectedEngine
-        let activeIsLocal = previewResult?.isLocalAI ?? isLocalEndpoint
-        let activeHost = previewResult?.endpointHost ?? endpointHost
+    // MARK: - Translation & Cross-Language Verify Actions
 
-        if activeEngine == .system {
-            Label(store.l("compose.translate.badge.offline"), systemImage: "lock.shield.fill")
-                .plumeFont(PlumeTypography.sectionHeader)
-                .foregroundStyle(palette.accentOtp)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(palette.accentOtpSoft)
-                .clipShape(Capsule())
-        } else if activeIsLocal {
-            Label(store.lf("compose.translate.badge.local_ai", activeHost), systemImage: "desktopcomputer")
-                .plumeFont(PlumeTypography.sectionHeader)
-                .foregroundStyle(palette.accentSuccess)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(palette.accentSuccessSoft)
-                .clipShape(Capsule())
-        } else {
-            Label(store.lf("compose.translate.badge.cloud_ai", activeHost), systemImage: "cloud")
-                .plumeFont(PlumeTypography.sectionHeader)
-                .foregroundStyle(palette.accentWarning)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(palette.accentWarningSoft)
-                .clipShape(Capsule())
-        }
+    func convertReplyMismatchAndVerify(_ mismatch: ComposeReplyLanguageMismatch) {
+        targetLanguage = mismatch.recipientLanguage
+        let engineToUse: TranslationEngine = canUseAiEngine ? .ai : .system
+        selectedEngine = engineToUse
+        pendingAutoVerifyAfterTranslation = canUseAiEngine
+        triggerTranslation(target: mismatch.recipientLanguage, engine: engineToUse)
     }
 
-    // MARK: - Translation Actions
+    private func selectCulturalRegister(_ register: ComposeCulturalRegister, openIfIdle: Bool) {
+        selectedCulturalRegister = register
+        cancelBackTranslation()
+        backTranslation = nil
+        backTranslationError = nil
+
+        if canUseAiEngine {
+            if isTranslating || previewResult != nil || openIfIdle {
+                selectedEngine = .ai
+                triggerTranslation(target: targetLanguage, engine: .ai)
+            }
+        } else if openIfIdle {
+            triggerTranslation(target: targetLanguage, engine: selectedEngine)
+        }
+    }
 
     func handleSystemTranslation(_ session: TranslationSession) async {
         nonisolated(unsafe) let nonIsolatedSession = session
@@ -351,6 +256,7 @@ extension ComposeWindowView {
         guard !requests.isEmpty else {
             guard requestId == translationRequestId else { return }
             isTranslating = false
+            pendingAutoVerifyAfterTranslation = false
             translationError = store.l("compose.translate.error.empty")
             return
         }
@@ -372,25 +278,37 @@ extension ComposeWindowView {
             }
 
             let joinedBody = translatedLines.joined(separator: "\n")
+            let builtPreview = ComposeCrossLangEngine.buildPreview(
+                engine: .system,
+                isLocalAI: false,
+                endpointHost: "",
+                targetLanguage: pending.target,
+                culturalRegister: selectedCulturalRegister,
+                originalSubject: pending.originalSubject,
+                originalBody: pending.body,
+                translatedSubject: shouldTranslateSubject ? translatedSubject : nil,
+                translatedBody: joinedBody,
+                isDemoTranslation: false
+            )
+            let shouldAutoVerify = pendingAutoVerifyAfterTranslation
+            pendingAutoVerifyAfterTranslation = false
+
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 isTranslating = false
                 translationError = nil
                 copiedPreview = false
-                previewResult = ComposeTranslationPreview(
-                    engine: .system,
-                    isLocalAI: false,
-                    endpointHost: "",
-                    targetLanguage: pending.target,
-                    originalSubject: pending.originalSubject,
-                    originalBody: pending.body,
-                    translatedSubject: shouldTranslateSubject ? translatedSubject : nil,
-                    translatedBody: joinedBody
-                )
+                backTranslation = nil
+                backTranslationError = nil
+                previewResult = builtPreview
+            }
+            if shouldAutoVerify && canUseAiEngine {
+                runBackTranslationVerification(for: builtPreview)
             }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled, requestId == translationRequestId else { return }
+            pendingAutoVerifyAfterTranslation = false
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 isTranslating = false
                 translationError = store.lf("compose.translate.error.failed", error.localizedDescription)
@@ -398,10 +316,29 @@ extension ComposeWindowView {
         }
     }
 
+    func cancelBackTranslation() {
+        backTranslationTask?.cancel()
+        backTranslationTask = nil
+        if activeTranslationStreamSnapshot.phase == .streamingBackTranslation {
+            ComposeStreamingTranslationController.shared.cancel(
+                sessionId: store.composeState.sessionId,
+                using: store.client
+            )
+        }
+        isBackTranslating = false
+    }
+
     func cancelInFlightTranslation() {
         translationRequestId += 1
         aiTranslationTask?.cancel()
         aiTranslationTask = nil
+        cancelBackTranslation()
+        if activeTranslationStreamSnapshot.isActive {
+            ComposeStreamingTranslationController.shared.cancel(
+                sessionId: store.composeState.sessionId,
+                using: store.client
+            )
+        }
         pendingSystemRequest = nil
         translationConfiguration = nil
         isTranslating = false
@@ -409,10 +346,16 @@ extension ComposeWindowView {
 
     func resetTranslationStateForNewSession() {
         cancelInFlightTranslation()
+        resetStreamingTranslationSession()
         pendingCloudTarget = nil
+        pendingCloudBackVerify = false
+        pendingAutoVerifyAfterTranslation = false
         showCloudConfirmAlert = false
         previewResult = nil
         translationError = nil
+        backTranslation = nil
+        backTranslationError = nil
+        dismissedReplyLanguageBanner = nil
         undoSnapshot = nil
         copiedPreview = false
         targetLanguage = defaultTargetLanguage
@@ -440,9 +383,12 @@ extension ComposeWindowView {
 
         guard hasBody || hasSubject else {
             cancelInFlightTranslation()
+            pendingAutoVerifyAfterTranslation = false
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 isTranslating = false
                 previewResult = nil
+                backTranslation = nil
+                backTranslationError = nil
                 translationError = store.l("compose.translate.error.empty")
             }
             return
@@ -454,9 +400,12 @@ extension ComposeWindowView {
             let requestId = translationRequestId
             aiTranslationTask?.cancel()
             aiTranslationTask = nil
+            cancelBackTranslation()
             PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                 isTranslating = true
                 translationError = nil
+                backTranslation = nil
+                backTranslationError = nil
                 copiedPreview = false
             }
             pendingSystemRequest = PendingSystemComposeTranslation(
@@ -476,6 +425,7 @@ extension ComposeWindowView {
         case .ai:
             if isCloudBlockedByPrivacy {
                 cancelInFlightTranslation()
+                pendingAutoVerifyAfterTranslation = false
                 selectedEngine = .system
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                     isTranslating = false
@@ -486,6 +436,7 @@ extension ComposeWindowView {
             }
             if !isAiConfigured {
                 cancelInFlightTranslation()
+                pendingAutoVerifyAfterTranslation = false
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                     isTranslating = false
                     previewResult = nil
@@ -493,7 +444,7 @@ extension ComposeWindowView {
                 }
                 return
             }
-            if isCloudAi && !store.composeCloudTranslateConfirmed {
+            if isRealCloudAi && !store.composeCloudTranslateConfirmed {
                 cancelInFlightTranslation()
                 pendingCloudTarget = target
                 showCloudConfirmAlert = true
@@ -504,75 +455,18 @@ extension ComposeWindowView {
     }
 
     func runAiTranslation(target: TranslationTargetLanguage) {
-        if isCloudBlockedByPrivacy {
-            cancelInFlightTranslation()
-            selectedEngine = .system
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                isTranslating = false
-                previewResult = nil
-                translationError = store.l("compose.translate.error.local_only_blocked")
-            }
-            return
-        }
-
-        translationRequestId += 1
-        let requestId = translationRequestId
-        aiTranslationTask?.cancel()
-        pendingSystemRequest = nil
-        translationConfiguration = nil
-
-        let originalSubject = store.composeState.subject
-        let originalBody = store.composeState.body
-        let shouldTranslateSubject = includeSubject && !originalSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let subjectToSend = shouldTranslateSubject ? originalSubject : ""
-        let localAI = isLocalEndpoint
-        let host = endpointHost
-
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-            isTranslating = true
-            translationError = nil
-            copiedPreview = false
-        }
-
-        aiTranslationTask = Task {
-            do {
-                let res = try await store.client.aiTranslateText(
-                    subject: subjectToSend,
-                    body: originalBody,
-                    targetLanguage: target.aiLanguageCode
-                )
-                guard !Task.isCancelled, requestId == translationRequestId else { return }
-                let translatedSubj = shouldTranslateSubject && !res.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? res.translatedSubject
-                    : nil
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                    isTranslating = false
-                    translationError = nil
-                    copiedPreview = false
-                    previewResult = ComposeTranslationPreview(
-                        engine: .ai,
-                        isLocalAI: localAI,
-                        endpointHost: host,
-                        targetLanguage: target,
-                        originalSubject: originalSubject,
-                        originalBody: originalBody,
-                        translatedSubject: translatedSubj,
-                        translatedBody: res.translatedBody
-                    )
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, requestId == translationRequestId else { return }
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                    isTranslating = false
-                    translationError = store.lf("compose.translate.error.failed", error.localizedDescription)
-                }
-            }
-        }
+        runStreamingAiTranslation(
+            target: target,
+            register: selectedCulturalRegister,
+            enforceGlossary: false
+        )
     }
 
-    private func applyReplacement(_ preview: ComposeTranslationPreview) {
+    func runBackTranslationVerification(for preview: ComposeCrossLangPreviewData) {
+        runStreamingBackTranslationVerification(for: preview)
+    }
+
+    private func applyReplacement(_ preview: ComposeCrossLangPreviewData) {
         let snapshot = ComposeUndoSnapshot(
             subject: store.composeState.subject,
             body: store.composeState.body,
@@ -583,14 +477,18 @@ extension ComposeWindowView {
             store.composeState.subject = translatedSubject
         }
         store.composeState.body = preview.translatedBody
+        cancelBackTranslation()
+        resetStreamingTranslationSession()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             undoSnapshot = snapshot
             previewResult = nil
             translationError = nil
+            backTranslation = nil
+            backTranslationError = nil
         }
     }
 
-    private func applyBilingual(_ preview: ComposeTranslationPreview) {
+    private func applyBilingual(_ preview: ComposeCrossLangPreviewData) {
         let snapshot = ComposeUndoSnapshot(
             subject: store.composeState.subject,
             body: store.composeState.body,
@@ -612,14 +510,18 @@ extension ComposeWindowView {
         } else {
             store.composeState.body = "\(trimmedOrig)\n\n---\n\n\(trimmedTrans)"
         }
+        cancelBackTranslation()
+        resetStreamingTranslationSession()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             undoSnapshot = snapshot
             previewResult = nil
             translationError = nil
+            backTranslation = nil
+            backTranslationError = nil
         }
     }
 
-    private func copyPreviewToPasteboard(_ preview: ComposeTranslationPreview) {
+    private func copyPreviewToPasteboard(_ preview: ComposeCrossLangPreviewData) {
         var pieces: [String] = []
         if let subj = preview.translatedSubject,
            !subj.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -644,10 +546,14 @@ extension ComposeWindowView {
 
     func dismissTranslationPreview() {
         cancelInFlightTranslation()
+        resetStreamingTranslationSession()
+        pendingAutoVerifyAfterTranslation = false
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             isTranslating = false
             translationError = nil
             previewResult = nil
+            backTranslation = nil
+            backTranslationError = nil
             copiedPreview = false
         }
     }

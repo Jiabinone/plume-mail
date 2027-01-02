@@ -16,19 +16,25 @@ package struct ComposeLinkSanitizerBarView: View {
     @Binding package var undoBeforeBody: String?
     package let onBodyCommitted: () -> Void
     package var onSwitchToMarkdownMode: (() -> Void)? = nil
+    package var store: AppStore? = nil
+    package var draftSubject: String = ""
+    package var recipientAddresses: [String] = []
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var isInspectorPresented: Bool = false
-    @State private var undoExpectedAfterBody: String? = nil
-    @State private var undoCleanedLinks: Int = 0
-    @State private var undoRemovedParams: Int = 0
+    @State var undoExpectedAfterBody: String? = nil
+    @State var undoCleanedLinks: Int = 0
+    @State var undoRemovedParams: Int = 0
     @State private var copiedItemId: String? = nil
     @State private var copiedResetTask: Task<Void, Never>? = nil
     @State private var hasAppliedLaunchDemoSeed: Bool = false
+    @State var showAiLinkDrawer: Bool = false
+    @State var showAiLinkStudio: Bool = false
+    @State var aiAuditorState = ComposeLinkAiAuditorViewState()
 
-    private var report: OutboundLinkAuditReport {
+    var report: OutboundLinkAuditReport {
         OutboundLinkSanitizerEngine.analyze(in: bodyText)
     }
 
@@ -75,7 +81,10 @@ package struct ComposeLinkSanitizerBarView: View {
         autoCleanOnSend: Binding<Bool>,
         undoBeforeBody: Binding<String?>,
         onBodyCommitted: @escaping () -> Void,
-        onSwitchToMarkdownMode: (() -> Void)? = nil
+        onSwitchToMarkdownMode: (() -> Void)? = nil,
+        store: AppStore? = nil,
+        draftSubject: String = "",
+        recipientAddresses: [String] = []
     ) {
         self._bodyText = bodyText
         self.signatureBlock = signatureBlock
@@ -85,20 +94,33 @@ package struct ComposeLinkSanitizerBarView: View {
         self._undoBeforeBody = undoBeforeBody
         self.onBodyCommitted = onBodyCommitted
         self.onSwitchToMarkdownMode = onSwitchToMarkdownMode
+        self.store = store
+        self.draftSubject = draftSubject
+        self.recipientAddresses = recipientAddresses
     }
     package var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if report.shouldDisplay {
-                activeAuditStrip
+        let aiBaseline = computeDeterministicAiReport()
+        return VStack(alignment: .leading, spacing: 0) {
+            if report.shouldDisplay || aiBaseline.shouldDisplayAuditStrip {
+                activeAuditStrip(baseline: aiBaseline)
                     .padding(.horizontal, PlumeMetrics.space4)
                     .padding(.bottom, PlumeMetrics.space2)
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                if showAiLinkDrawer {
+                    aiLinkDrawerSection(baseline: aiBaseline)
+                        .padding(.horizontal, PlumeMetrics.space4)
+                        .padding(.bottom, PlumeMetrics.space2)
+                        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+                }
             } else if canUndo {
                 undoFeedbackStrip
                     .padding(.horizontal, PlumeMetrics.space4)
                     .padding(.bottom, PlumeMetrics.space2)
                     .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
             }
+        }
+        .sheet(isPresented: $showAiLinkStudio) {
+            aiLinkStudioSheet(baseline: aiBaseline)
         }
         .onAppear {
             applyLaunchDemoSeedIfNeeded()
@@ -107,6 +129,7 @@ package struct ComposeLinkSanitizerBarView: View {
             applyLaunchDemoSeedIfNeeded()
         }
         .onChange(of: bodyText) { _, newValue in
+            aiAuditorState.report = nil
             if undoBeforeBody != nil, undoExpectedAfterBody != newValue {
                 undoBeforeBody = nil
                 undoExpectedAfterBody = nil
@@ -114,19 +137,21 @@ package struct ComposeLinkSanitizerBarView: View {
         }
         .onDisappear {
             copiedResetTask?.cancel()
+            aiAuditorState.cancelTasks()
         }
     }
 
     // MARK: - Conditional Strips
 
-    private var activeAuditStrip: some View {
+    private func activeAuditStrip(baseline: ComposeLinkAiAuditReport) -> some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
+        let accent = effectiveStripAccent(baseline: baseline)
         return HStack(spacing: PlumeMetrics.space2) {
-            Image(systemName: barIconName)
+            Image(systemName: effectiveStripIcon(baseline: baseline))
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(barAccent)
+                .foregroundStyle(accent)
 
-            Text(OutboundLinkSanitizerL10n.pillSummary(for: report, localeCode: localeCode))
+            Text(effectiveStripSummary(baseline: baseline))
                 .plumeFont(PlumeTypography.caption)
                 .fontWeight(.medium)
                 .foregroundStyle(palette.inkPrimary)
@@ -143,14 +168,18 @@ package struct ComposeLinkSanitizerBarView: View {
                 cleanAllButton
             }
 
-            inspectButton
+            aiAuditorPillButton(baseline: baseline)
+
+            if report.shouldDisplay {
+                inspectButton
+            }
         }
         .padding(.horizontal, PlumeMetrics.space3)
         .padding(.vertical, 6)
         .background(shape.fill(palette.surfaceCard))
         .overlay(
             shape.strokeBorder(
-                barAccent.opacity(palette.isDark ? 0.34 : 0.24),
+                accent.opacity(palette.isDark ? 0.34 : 0.24),
                 lineWidth: 1
             )
         )
@@ -641,7 +670,7 @@ package struct ComposeLinkSanitizerBarView: View {
 
     // MARK: - Actions
 
-    private func cleanAllLinks() {
+    func cleanAllLinks() {
         let before = bodyText
         let result = OutboundLinkSanitizerEngine.sanitizeAll(in: before)
         guard result.replacedCount > 0 else { return }
@@ -726,16 +755,16 @@ package struct ComposeLinkSanitizerBarView: View {
     }
 
     private func applyLaunchDemoSeedIfNeeded() {
-        guard isDemoMode,
-              !hasAppliedLaunchDemoSeed,
-              ProcessInfo.processInfo.environment["PLUME_DEMO_LINK_SANITIZER"] == "1" else {
-            return
+        let env = ProcessInfo.processInfo.environment
+        guard isDemoMode, !hasAppliedLaunchDemoSeed else { return }
+        if env["PLUME_DEMO_LINK_AI"] == "1" {
+            hasAppliedLaunchDemoSeed = true
+            let sample = ComposeLinkAiEngine.demoSampleDraftBody(localeCode: localeCode)
+            bodyText = ComposeSignatureHelper.rejoin(editableBody: sample, trailingSignatureBlock: signatureBlock)
+        } else if env["PLUME_DEMO_LINK_SANITIZER"] == "1" {
+            hasAppliedLaunchDemoSeed = true
+            let sample = OutboundLinkSanitizerEngine.demoSample(localeCode: localeCode)
+            bodyText = ComposeSignatureHelper.rejoin(editableBody: sample, trailingSignatureBlock: signatureBlock)
         }
-        hasAppliedLaunchDemoSeed = true
-        let sample = OutboundLinkSanitizerEngine.demoSample(localeCode: localeCode)
-        bodyText = ComposeSignatureHelper.rejoin(
-            editableBody: sample,
-            trailingSignatureBlock: signatureBlock
-        )
     }
 }

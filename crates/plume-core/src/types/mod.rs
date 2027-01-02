@@ -1,10 +1,14 @@
 mod account;
 mod ai;
+mod ai_autopilot;
+mod ai_fallback;
 mod message;
 mod storage_hogs;
 
 pub use account::*;
 pub use ai::*;
+pub use ai_autopilot::*;
+pub use ai_fallback::*;
 pub use message::*;
 pub use storage_hogs::*;
 

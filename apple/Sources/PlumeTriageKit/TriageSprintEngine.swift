@@ -40,7 +40,7 @@ public enum TriageSprintAction: String, CaseIterable, Sendable, Hashable {
 }
 
 /// Quick snooze presets offered inline (`H`) during a triage sprint.
-public enum TriageSprintSnoozePreset: String, CaseIterable, Identifiable, Sendable, Hashable {
+public enum TriageSprintSnoozePreset: String, Codable, CaseIterable, Identifiable, Sendable, Hashable {
     case oneHour = "1h"
     case tomorrowNineAm = "tomorrow_9am"
     case nextMondayNineAm = "next_monday_9am"
@@ -282,6 +282,34 @@ public struct TriageSprintSession: Sendable, Equatable {
             starredMessageIds.remove(updated.id)
         }
         return updated
+    }
+
+    /// Updates the current card in-place (for example after toggling labels or needs-reply)
+    /// without advancing the deck.
+    @discardableResult
+    public mutating func updateCurrentMessage(_ transform: (inout MessageSummary) -> Void) -> MessageSummary? {
+        guard !isFinishedEarly, queue.indices.contains(currentIndex) else { return nil }
+        transform(&queue[currentIndex])
+        return queue[currentIndex]
+    }
+
+    /// Re-orders only the remaining unprocessed cards (`currentIndex...`) by descending score
+    /// (tie-breaking by `dateTs` descending, then `id`), leaving earlier cards untouched.
+    public mutating func reorderRemaining(by scores: [String: Int]) {
+        guard !isFinishedEarly, currentIndex < queue.count else { return }
+        let prefix = Array(queue[..<currentIndex])
+        let remaining = queue[currentIndex...].sorted { lhs, rhs in
+            let lhsScore = scores[lhs.id] ?? 0
+            let rhsScore = scores[rhs.id] ?? 0
+            if lhsScore != rhsScore {
+                return lhsScore > rhsScore
+            }
+            if lhs.dateTs != rhs.dateTs {
+                return lhs.dateTs > rhs.dateTs
+            }
+            return lhs.id < rhs.id
+        }
+        queue = prefix + remaining
     }
 
     /// Restores the most recently triaged or skipped card to the front of the deck.

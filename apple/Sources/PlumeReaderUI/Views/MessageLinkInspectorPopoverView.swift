@@ -15,16 +15,23 @@ package struct MessageLinkInspectorPopoverView: View {
     package let summary: MessageLinkAuditSummary
     package let subject: String
     package let localeCode: String
+    package let store: AppStore?
+    package let messageId: String
+    package let senderAddress: String
+    package let bodyExcerpt: String
     package let onRequestOpenLink: (InspectedOutboundLink) -> Void
+    package let onOpenVerificationCompose: ((String, String) -> Void)?
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var selectedFilter: FilterMode = .all
     @State private var copiedLinkId: String? = nil
     @State private var copiedLinkResetTask: Task<Void, Never>? = nil
     @State private var copiedAllMarkdown: Bool = false
     @State private var copiedAllResetTask: Task<Void, Never>? = nil
+    @State var showAiAuditorDrawer: Bool = true
+    @State var showAiAuditorSheet: Bool = false
 
     private var riskyCount: Int {
         summary.highRiskCount + summary.cautionCount
@@ -46,16 +53,28 @@ package struct MessageLinkInspectorPopoverView: View {
         summary: MessageLinkAuditSummary,
         subject: String,
         localeCode: String,
-        onRequestOpenLink: @escaping (InspectedOutboundLink) -> Void
+        store: AppStore? = nil,
+        messageId: String = "",
+        senderAddress: String = "",
+        bodyExcerpt: String = "",
+        onRequestOpenLink: @escaping (InspectedOutboundLink) -> Void,
+        onOpenVerificationCompose: ((String, String) -> Void)? = nil
     ) {
         self.summary = summary
         self.subject = subject
         self.localeCode = localeCode
+        self.store = store
+        self.messageId = messageId
+        self.senderAddress = senderAddress
+        self.bodyExcerpt = bodyExcerpt
         self.onRequestOpenLink = onRequestOpenLink
+        self.onOpenVerificationCompose = onOpenVerificationCompose
     }
     package var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
             headerSection
+
+            aiAuditorInlineDrawer
 
             if riskyCount > 0 || summary.trackedCount > 0 {
                 filterBar
@@ -73,6 +92,9 @@ package struct MessageLinkInspectorPopoverView: View {
         .frame(width: 420)
         .background(palette.surfaceCard)
         .presentationBackground(palette.surfaceCard)
+        .sheet(isPresented: $showAiAuditorSheet) {
+            aiAuditorSheetContent
+        }
         .onDisappear {
             copiedLinkResetTask?.cancel()
             copiedAllResetTask?.cancel()
@@ -99,6 +121,8 @@ package struct MessageLinkInspectorPopoverView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiAuditorTriggerPill
 
             copyAllMarkdownButton
         }

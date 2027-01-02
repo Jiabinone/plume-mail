@@ -22,6 +22,7 @@ package struct SenderDossierPopover: View {
     @State private var persistedNote: String = ""
     @State private var knownContacts: [ContactSuggestion] = []
     @State private var notesStore: SenderNotesStore? = nil
+    @State private var strategyAdoptionVersion: Int = 0
 
     private var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode
@@ -63,6 +64,27 @@ package struct SenderDossierPopover: View {
             knownContacts: knownContacts,
             loadedMessages: combinedMessages
         )
+    }
+
+    private var aggregatedSenderMessages: [MessageSummary] {
+        SenderAiRelationshipEngine.collectSenderMessages(
+            senderAddr: senderAddr,
+            profile: profile,
+            loadedMessages: store.messages
+        )
+    }
+
+    private var anchorMessageId: String? {
+        if let selected = store.selectedDetail {
+            let fromNorm = SenderRelationshipEngine.normalizeEmail(selected.summary.from.address)
+            let toMatch = selected.summary.to.contains {
+                SenderRelationshipEngine.normalizeEmail($0.address) == normalizedAddr
+            }
+            if fromNorm == normalizedAddr || toMatch {
+                return selected.summary.id
+            }
+        }
+        return aggregatedSenderMessages.first?.id
     }
 
 
@@ -127,6 +149,26 @@ package struct SenderDossierPopover: View {
                 onSaveNote: { newNote in
                     savePrivateNote(newNote)
                 }
+            )
+
+            SenderAiBriefCardView(
+                store: store,
+                senderAddr: senderAddr,
+                displayName: displayName,
+                isVip: isVip,
+                senderMessages: aggregatedSenderMessages,
+                anchorMessageId: anchorMessageId,
+                privateNote: persistedNote,
+                onDismissPopover: onDismiss,
+                onStrategyAdopted: {
+                    strategyAdoptionVersion += 1
+                }
+            )
+
+            SenderLanguageStrategyCardView(
+                store: store,
+                senderAddr: senderAddr,
+                adoptionVersion: strategyAdoptionVersion
             )
 
             SenderSignatureCardView(
@@ -457,6 +499,10 @@ package struct SenderDossierPopover: View {
         )
         notesStore = activeNotesStore
         persistedNote = activeNotesStore.note(for: senderAddr)
+        SenderLanguageProfileStore.shared.configureDemoModeIfNeeded(
+            isDemo: demo,
+            localeCode: store.effectiveLocaleCode
+        )
     }
 
     private func savePrivateNote(_ text: String) {
@@ -467,6 +513,10 @@ package struct SenderDossierPopover: View {
         activeNotesStore.saveNote(text, for: senderAddr)
         notesStore = activeNotesStore
         persistedNote = activeNotesStore.note(for: senderAddr)
+        SenderLanguageProfileStore.shared.configureDemoModeIfNeeded(
+            isDemo: demo,
+            localeCode: store.effectiveLocaleCode
+        )
     }
 
     private func loadProfile() async {

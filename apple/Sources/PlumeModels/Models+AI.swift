@@ -189,6 +189,112 @@ public struct AiTestResult: Codable, Sendable, Equatable {
     }
 }
 
+public enum AiScenario: String, Codable, Sendable, CaseIterable, Identifiable {
+    case translation = "translation"
+    case analysis = "analysis"
+    case compose = "compose"
+    case triage = "triage"
+    case general = "general"
+
+    public var id: String { rawValue }
+
+    public static let configurableCases: [AiScenario] = [.translation, .analysis, .compose, .triage]
+}
+
+public struct AiScenarioRoute: Codable, Sendable, Equatable {
+    public var enabled: Bool
+    public var model: String?
+    public var reasoningEffort: ReasoningEffort?
+    public var temperatureX100: UInt16?
+    public var outputLanguage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, model
+        case reasoningEffort = "reasoning_effort"
+        case temperatureX100 = "temperature_x100"
+        case outputLanguage = "output_language"
+    }
+
+    public init(
+        enabled: Bool = false,
+        model: String? = nil,
+        reasoningEffort: ReasoningEffort? = nil,
+        temperatureX100: UInt16? = nil,
+        outputLanguage: String? = nil
+    ) {
+        self.enabled = enabled
+        self.model = model
+        self.reasoningEffort = reasoningEffort
+        self.temperatureX100 = temperatureX100.map { min($0, 150) }
+        self.outputLanguage = outputLanguage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.model = try c.decodeIfPresent(String.self, forKey: .model)
+        self.reasoningEffort = try c.decodeIfPresent(ReasoningEffort.self, forKey: .reasoningEffort)
+        self.temperatureX100 = try c.decodeIfPresent(UInt16.self, forKey: .temperatureX100).map { min($0, 150) }
+        self.outputLanguage = try c.decodeIfPresent(String.self, forKey: .outputLanguage)
+    }
+
+    public var temperatureDouble: Double? {
+        temperatureX100.map { Double(min($0, 150)) / 100.0 }
+    }
+}
+
+public struct AiScenarioRoutes: Codable, Sendable, Equatable {
+    public var translation: AiScenarioRoute
+    public var analysis: AiScenarioRoute
+    public var compose: AiScenarioRoute
+    public var triage: AiScenarioRoute
+
+    public init(
+        translation: AiScenarioRoute = AiScenarioRoute(),
+        analysis: AiScenarioRoute = AiScenarioRoute(),
+        compose: AiScenarioRoute = AiScenarioRoute(),
+        triage: AiScenarioRoute = AiScenarioRoute()
+    ) {
+        self.translation = translation
+        self.analysis = analysis
+        self.compose = compose
+        self.triage = triage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.translation = try c.decodeIfPresent(AiScenarioRoute.self, forKey: .translation) ?? AiScenarioRoute()
+        self.analysis = try c.decodeIfPresent(AiScenarioRoute.self, forKey: .analysis) ?? AiScenarioRoute()
+        self.compose = try c.decodeIfPresent(AiScenarioRoute.self, forKey: .compose) ?? AiScenarioRoute()
+        self.triage = try c.decodeIfPresent(AiScenarioRoute.self, forKey: .triage) ?? AiScenarioRoute()
+    }
+
+    public subscript(scenario: AiScenario) -> AiScenarioRoute {
+        get {
+            switch scenario {
+            case .translation: translation
+            case .analysis: analysis
+            case .compose: compose
+            case .triage: triage
+            case .general: AiScenarioRoute()
+            }
+        }
+        set {
+            switch scenario {
+            case .translation: translation = newValue
+            case .analysis: analysis = newValue
+            case .compose: compose = newValue
+            case .triage: triage = newValue
+            case .general: break
+            }
+        }
+    }
+
+    public var activeOverrideCount: Int {
+        [translation, analysis, compose, triage].filter(\.enabled).count
+    }
+}
+
 public struct AiConfig: Codable, Sendable, Equatable {
     public var enabled: Bool
     public var backend: AiBackend
@@ -206,9 +312,12 @@ public struct AiConfig: Codable, Sendable, Equatable {
     public var outputLanguage: String
     public var autoSummarize: Bool
     public var proxy: String?
+    public var scenarioRoutes: AiScenarioRoutes
+    public var fallback: AiFallbackConfig
+    public var autopilot: AiAutopilotConfig
 
     enum CodingKeys: String, CodingKey {
-        case enabled, backend, model, proxy
+        case enabled, backend, model, proxy, fallback, autopilot
         case apiProtocol = "api_protocol"
         case reasoningEffort = "reasoning_effort"
         case baseUrl = "base_url"
@@ -221,6 +330,7 @@ public struct AiConfig: Codable, Sendable, Equatable {
         case targetLanguage = "target_language"
         case outputLanguage = "output_language"
         case autoSummarize = "auto_summarize"
+        case scenarioRoutes = "scenario_routes"
     }
 
     public init(
@@ -239,7 +349,10 @@ public struct AiConfig: Codable, Sendable, Equatable {
         targetLanguage: String = "zh-CN",
         outputLanguage: String = "follow_target",
         autoSummarize: Bool = false,
-        proxy: String? = nil
+        proxy: String? = nil,
+        scenarioRoutes: AiScenarioRoutes = AiScenarioRoutes(),
+        fallback: AiFallbackConfig = AiFallbackConfig(),
+        autopilot: AiAutopilotConfig = AiAutopilotConfig()
     ) {
         self.enabled = enabled
         self.backend = backend
@@ -257,6 +370,9 @@ public struct AiConfig: Codable, Sendable, Equatable {
         self.outputLanguage = outputLanguage
         self.autoSummarize = autoSummarize
         self.proxy = proxy
+        self.scenarioRoutes = scenarioRoutes
+        self.fallback = fallback
+        self.autopilot = autopilot
     }
 
     public init(from decoder: Decoder) throws {
@@ -277,6 +393,9 @@ public struct AiConfig: Codable, Sendable, Equatable {
         self.outputLanguage = try c.decodeIfPresent(String.self, forKey: .outputLanguage) ?? "follow_target"
         self.autoSummarize = try c.decodeIfPresent(Bool.self, forKey: .autoSummarize) ?? false
         self.proxy = try c.decodeIfPresent(String.self, forKey: .proxy)
+        self.scenarioRoutes = try c.decodeIfPresent(AiScenarioRoutes.self, forKey: .scenarioRoutes) ?? AiScenarioRoutes()
+        self.fallback = try c.decodeIfPresent(AiFallbackConfig.self, forKey: .fallback) ?? AiFallbackConfig()
+        self.autopilot = try c.decodeIfPresent(AiAutopilotConfig.self, forKey: .autopilot) ?? AiAutopilotConfig()
     }
 }
 
@@ -525,6 +644,14 @@ public struct AiTranslateResult: Codable, Sendable {
         self.targetLanguage = targetLanguage
         self.translatedSubject = translatedSubject
         self.translatedBody = translatedBody
+    }
+}
+
+public struct AiCompleteTextResult: Codable, Sendable, Equatable {
+    public var text: String
+
+    public init(text: String) {
+        self.text = text
     }
 }
 

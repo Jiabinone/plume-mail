@@ -1,6 +1,7 @@
 import PlumeModels
 import PlumeAppCore
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 struct CommandPaletteView: View {
@@ -17,6 +18,14 @@ struct CommandPaletteView: View {
     @State var liveSearchTask: Task<Void, Never>? = nil
     @State var recentCommandIds: [String] = []
     @State var smartActionContacts: [ContactCandidate] = []
+    @State var aiTranslatorTargetOverride: TranslationTargetLanguage? = nil
+    @State var aiTranslatorTone: CommandPaletteAiTone = .natural
+    @State var aiTranslatorResult: CommandPaletteAiTranslationResult? = nil
+    @State var aiTranslatorLoading: Bool = false
+    @State var aiBackTranslating: Bool = false
+    @State var aiTranslatorError: String? = nil
+    @State var aiTranslatorTask: Task<Void, Never>? = nil
+    @State var aiBackTranslateTask: Task<Void, Never>? = nil
     @State private var selectedIndex: Int = 0
     @State private var hoveredId: String? = nil
     @State private var shouldScrollToSelection: Bool = false
@@ -105,7 +114,11 @@ struct CommandPaletteView: View {
                         .foregroundStyle(palette.inkPrimary)
                         .focused($searchFocused)
                         .onSubmit {
-                            executeSelected(from: items)
+                            if parsedQuery.scope == .aiTranslate {
+                                triggerImmediateAiTranslation()
+                            } else {
+                                executeSelected(from: items)
+                            }
                         }
 
                     if !query.isEmpty {
@@ -141,8 +154,10 @@ struct CommandPaletteView: View {
                     .fill(palette.borderSubtle)
                     .frame(height: 1)
 
-                // Results List (0ms filtering & navigation)
-                if items.isEmpty {
+                // Results List or Inline AI Translator Studio
+                if parsed.scope == .aiTranslate {
+                    commandPaletteAiTranslatorPanel(term: parsed.term, localeCode: localeCode)
+                } else if items.isEmpty {
                     VStack(spacing: PlumeMetrics.space2) {
                         Image(systemName: parsed.scope == .messages ? "envelope" : "magnifyingglass")
                             .font(.system(size: 18, weight: .regular))
@@ -193,7 +208,11 @@ struct CommandPaletteView: View {
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkTertiary)
                     Spacer()
-                    Text("\(items.count)")
+                    Text(
+                        parsed.scope == .aiTranslate
+                            ? activeTranslatorTargetLanguage(for: parsed.term).nativeName
+                            : "\(items.count)"
+                    )
                         .plumeFont(PlumeTypography.timestamp)
                         .foregroundStyle(palette.inkTertiary)
                 }
@@ -212,6 +231,7 @@ struct CommandPaletteView: View {
         }
         .onDisappear {
             cancelLiveMessageSearch()
+            cancelAiTranslatorTasks()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(30))
@@ -222,6 +242,7 @@ struct CommandPaletteView: View {
             shouldScrollToSelection = false
             selectedIndex = 0
             scheduleLiveMessageSearch(for: newValue)
+            handleAiTranslatorQueryChange(newValue)
         }
         .onChange(of: items.count) { _, newCount in
             if newCount == 0 {
@@ -231,18 +252,22 @@ struct CommandPaletteView: View {
             }
         }
         .onKeyPress(.downArrow) {
-            guard !items.isEmpty else { return .ignored }
+            guard parsedQuery.scope != .aiTranslate, !items.isEmpty else { return .ignored }
             shouldScrollToSelection = true
             selectedIndex = (selectedIndex + 1) % items.count
             return .handled
         }
         .onKeyPress(.upArrow) {
-            guard !items.isEmpty else { return .ignored }
+            guard parsedQuery.scope != .aiTranslate, !items.isEmpty else { return .ignored }
             shouldScrollToSelection = true
             selectedIndex = (selectedIndex - 1 + items.count) % items.count
             return .handled
         }
         .onKeyPress(.return) {
+            if parsedQuery.scope == .aiTranslate {
+                triggerImmediateAiTranslation()
+                return .handled
+            }
             executeSelected(from: items)
             return .handled
         }
@@ -286,6 +311,7 @@ struct CommandPaletteView: View {
             (.commands, "palette.scope.commands"),
             (.labelsAndViews, "palette.scope.labels"),
             (.messages, "palette.scope.messages"),
+            (.aiTranslate, "palette.scope.ai_translate"),
         ]
         HStack(spacing: 6) {
             ForEach(chips, id: \.scope) { chip in
@@ -441,7 +467,7 @@ struct CommandPaletteView: View {
         }
     }
 
-    private func closePalette() {
+    func closePalette() {
         // Strictly 0ms open/close (PlumeMotion.keyboard == nil)
         PlumeMotion.perform(PlumeMotion.keyboard) {
             store.showCommandPalette = false

@@ -12,29 +12,49 @@ package struct AiCustomPromptsStudioSheetView: View {
     package let initialSelectedId: String?
     package let startInNewDraft: Bool
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var promptStore = AiCustomPromptStore.shared
+    @State var promptStore = AiCustomPromptStore.shared
     @State private var searchQuery: String = ""
     @State private var selectedCategory: AiPromptCategory? = nil
     @State private var pinnedOnly: Bool = false
 
-    @State private var selectedId: String? = nil
-    @State private var isCreatingNew: Bool = false
-    @State private var pendingDeleteId: String? = nil
+    @State var selectedId: String? = nil
+    @State var isCreatingNew: Bool = false
+    @State var pendingDeleteId: String? = nil
 
-    @State private var draftName: String = ""
-    @State private var draftIcon: String = "sparkles"
-    @State private var draftCategory: AiPromptCategory = .custom
-    @State private var draftMode: AiPromptActionMode = .draftReply
-    @State private var draftInstruction: String = ""
-    @State private var draftPinned: Bool = false
+    @State var draftName: String = ""
+    @State var draftIcon: String = "sparkles"
+    @State var draftCategory: AiPromptCategory = .custom
+    @State var draftMode: AiPromptActionMode = .draftReply
+    @State var draftInstruction: String = ""
+    @State var draftPinned: Bool = false
 
-    @State private var statusMessage: String? = nil
-    @State private var errorMessage: String? = nil
+    @State var statusMessage: String? = nil
+    @State var errorMessage: String? = nil
+
+    @State var showAiArchitectDrawer: Bool = false
+    @State var showAiSandboxSheet: Bool = false
+    @State var architectTab: AiPromptArchitectTab = .architect
+    @State var architectGoal: String = ""
+    @State var architectTargetLang: TranslationTargetLanguage = .en
+    @State var architectLangInitialized: Bool = false
+    @State var architectCategory: AiPromptCategory = .custom
+    @State var architectMode: AiPromptActionMode = .draftReply
+    @State var architectProposal: AiPromptArchitectProposal? = nil
+    @State var isRunningArchitect: Bool = false
+    @State var architectError: String? = nil
+    @State var architectTask: Task<Void, Never>? = nil
+    @State var localizeTargetLang: TranslationTargetLanguage = .en
+    @State var localizeBackTranslation: Bool = true
+    @State var localizationResult: AiPromptLocalizationResult? = nil
+    @State var isRunningLocalize: Bool = false
+    @State var localizeError: String? = nil
+    @State var localizeTask: Task<Void, Never>? = nil
 
     package init(
         store: AppStore,
@@ -46,17 +66,17 @@ package struct AiCustomPromptsStudioSheetView: View {
         self.startInNewDraft = startInNewDraft
     }
 
-    private var locale: String { store.effectiveLocaleCode }
-    private func t(_ key: String) -> String { AiCustomPromptsL10n.string(key, localeCode: locale) }
-    private func tf(_ key: String, _ args: CVarArg...) -> String {
+    var locale: String { store.effectiveLocaleCode }
+    func t(_ key: String) -> String { AiCustomPromptsL10n.string(key, localeCode: locale) }
+    func tf(_ key: String, _ args: CVarArg...) -> String {
         String(format: t(key), locale: Locale(identifier: locale), arguments: args)
     }
 
-    private var isDemoActive: Bool {
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode
     }
 
-    private var filteredTemplates: [AiCustomPromptTemplate] {
+    var filteredTemplates: [AiCustomPromptTemplate] {
         AiCustomPromptEngine.filter(
             templates: promptStore.templates,
             category: selectedCategory,
@@ -66,7 +86,7 @@ package struct AiCustomPromptsStudioSheetView: View {
         )
     }
 
-    private var selectedTemplate: AiCustomPromptTemplate? {
+    var selectedTemplate: AiCustomPromptTemplate? {
         guard !isCreatingNew, let selectedId else { return nil }
         return promptStore.templates.first(where: { $0.id == selectedId })
     }
@@ -85,7 +105,7 @@ package struct AiCustomPromptsStudioSheetView: View {
             || draftPinned != current.isPinned
     }
 
-    private var previewContext: AiPromptRenderContext {
+    var previewContext: AiPromptRenderContext {
         if let detail = store.selectedDetail {
             return AiPromptRenderContext(
                 detail: detail,
@@ -99,7 +119,7 @@ package struct AiCustomPromptsStudioSheetView: View {
         )
     }
 
-    private var liveRenderedPreview: String {
+    var liveRenderedPreview: String {
         let previewTemplate = AiCustomPromptTemplate(
             id: selectedTemplate?.id ?? "draft-preview",
             name: draftName,
@@ -150,6 +170,13 @@ package struct AiCustomPromptsStudioSheetView: View {
                 loadDraft(from: current)
             }
         }
+        .onDisappear {
+            architectTask?.cancel()
+            localizeTask?.cancel()
+        }
+        .sheet(isPresented: $showAiSandboxSheet) {
+            aiSandboxSheetSlot
+        }
     }
 
     // MARK: - Header Bar
@@ -178,6 +205,28 @@ package struct AiCustomPromptsStudioSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            Button {
+                toggleAiArchitectDrawer()
+            } label: {
+                Label(
+                    AiPromptArchitectL10n.string("studio.btn.architect", localeCode: locale),
+                    systemImage: "sparkles"
+                )
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: showAiArchitectDrawer ? .primary : .secondary, compact: true))
+            .focusEffectDisabled()
+
+            Button {
+                showAiSandboxSheet = true
+            } label: {
+                Label(
+                    AiPromptArchitectL10n.string("studio.btn.sandbox", localeCode: locale),
+                    systemImage: "play.rectangle"
+                )
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .focusEffectDisabled()
 
             Button(t("studio.done")) {
                 dismiss()
@@ -323,6 +372,10 @@ package struct AiCustomPromptsStudioSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    if showAiArchitectDrawer {
+                        aiArchitectDrawerSlot
+                    }
+
                     if let current = selectedTemplate, current.isBuiltIn {
                         builtInNoticeBanner
                     }
@@ -627,7 +680,7 @@ package struct AiCustomPromptsStudioSheetView: View {
         }
     }
 
-    private func selectTemplate(_ item: AiCustomPromptTemplate) {
+    func selectTemplate(_ item: AiCustomPromptTemplate) {
         isCreatingNew = false
         selectedId = item.id
         pendingDeleteId = nil
@@ -636,7 +689,7 @@ package struct AiCustomPromptsStudioSheetView: View {
         loadDraft(from: item)
     }
 
-    private func loadDraft(from item: AiCustomPromptTemplate) {
+    func loadDraft(from item: AiCustomPromptTemplate) {
         draftName = item.resolvedName(localeCode: locale)
         draftIcon = item.icon
         draftCategory = item.category
@@ -645,7 +698,7 @@ package struct AiCustomPromptsStudioSheetView: View {
         draftPinned = item.isPinned
     }
 
-    private func beginNewTemplateDraft() {
+    func beginNewTemplateDraft() {
         isCreatingNew = true
         selectedId = nil
         pendingDeleteId = nil
@@ -666,113 +719,6 @@ package struct AiCustomPromptsStudioSheetView: View {
             draftInstruction.append(placeholder.token)
         } else {
             draftInstruction.append(" \(placeholder.token)")
-        }
-    }
-
-    private func saveDraft() {
-        errorMessage = nil
-        statusMessage = nil
-        do {
-            if isCreatingNew {
-                let created = try promptStore.addCustomTemplate(
-                    name: draftName,
-                    category: draftCategory,
-                    mode: draftMode,
-                    icon: draftIcon,
-                    instructionTemplate: draftInstruction,
-                    isPinned: draftPinned
-                )
-                isCreatingNew = false
-                selectedId = created.id
-                loadDraft(from: created)
-                statusMessage = t("toast.created")
-            } else if let selectedId {
-                if let updated = try promptStore.updateTemplate(
-                    id: selectedId,
-                    name: draftName,
-                    category: draftCategory,
-                    mode: draftMode,
-                    icon: draftIcon,
-                    instructionTemplate: draftInstruction,
-                    isPinned: draftPinned,
-                    localeCode: locale
-                ) {
-                    loadDraft(from: updated)
-                    statusMessage = t("toast.saved")
-                }
-            }
-        } catch let err as AiPromptLibraryError {
-            errorMessage = err.localizedMessage(localeCode: locale)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    private func duplicateCurrentTemplate(_ item: AiCustomPromptTemplate) {
-        errorMessage = nil
-        if let copy = promptStore.duplicateTemplate(id: item.id, localeCode: locale) {
-            selectTemplate(copy)
-            statusMessage = t("toast.duplicated")
-        }
-    }
-
-    private func confirmDeleteTemplate(_ id: String) {
-        pendingDeleteId = nil
-        if promptStore.deleteCustomTemplate(id: id) {
-            if let next = filteredTemplates.first ?? promptStore.templates.first {
-                selectTemplate(next)
-            } else {
-                beginNewTemplateDraft()
-            }
-            statusMessage = t("toast.deleted")
-        }
-    }
-
-    private func runOnEmail(_ detail: MessageDetail) {
-        if let current = selectedTemplate {
-            promptStore.recordUsage(id: current.id)
-        }
-        let rendered = liveRenderedPreview
-        switch draftMode {
-        case .draftReply:
-            store.showAiPanel = true
-            dismiss()
-            openWindow(id: "compose")
-            Task {
-                await store.startAiDraftReplyStream(detail: detail, instruction: rendered)
-            }
-        case .copyPrompt:
-            store.copyWithToast(value: rendered, label: t("toast.copied_prompt"))
-            statusMessage = t("toast.copied_prompt")
-        }
-    }
-
-    private func exportPromptsToPanel() {
-        errorMessage = nil
-        guard let result = AiCustomPromptsJsonPanelHelper.exportPrompts(promptStore: promptStore, locale: locale) else { return }
-        switch result {
-        case .success(let count):
-            statusMessage = tf("toast.exported", Int64(count))
-        case .failure(let err as AiPromptLibraryError):
-            errorMessage = err.localizedMessage(localeCode: locale)
-        case .failure(let err):
-            errorMessage = err.localizedDescription
-        }
-    }
-
-    private func importPromptsFromPanel() {
-        errorMessage = nil
-        guard let result = AiCustomPromptsJsonPanelHelper.importPrompts(promptStore: promptStore) else { return }
-        switch result {
-        case .success(let parsed):
-            if let firstImported = parsed.templates.first { selectTemplate(firstImported) }
-            statusMessage = parsed.skippedCount > 0
-                ? tf("toast.imported_with_skipped", Int64(parsed.templates.count), Int64(parsed.skippedCount))
-                : tf("toast.imported", Int64(parsed.templates.count))
-        case .failure(let err as AiPromptLibraryError):
-            errorMessage = err.localizedMessage(localeCode: locale)
-        case .failure(let err):
-            errorMessage = err.localizedDescription
         }
     }
 }

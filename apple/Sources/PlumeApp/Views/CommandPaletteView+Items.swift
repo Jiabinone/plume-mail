@@ -708,6 +708,9 @@ extension CommandPaletteView {
         case .messages:
             return buildLiveMessageItems(term: term, localeCode: localeCode)
 
+        case .aiTranslate:
+            return []
+
         case .all:
             let messageItems = buildLiveMessageItems(term: term, localeCode: localeCode)
             if term.isEmpty {

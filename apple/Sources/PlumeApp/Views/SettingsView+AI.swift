@@ -544,9 +544,38 @@ struct AiSettingsTab: View {
                     )
                 }
 
+                TranslationMemorySettingsCardView(store: store)
+
+                AiObservabilitySettingsCardView(
+                    store: store,
+                    fetchedModels: fetchedModels,
+                    onMutateRouting: { markDirty() }
+                )
+
+                AiBenchmarkSettingsCardView(
+                    store: store,
+                    fetchedModels: fetchedModels,
+                    draftApiKey: draftApiKey,
+                    onApplyWinner: { markDirty() }
+                )
+
+                AiResilienceSettingsCardView(
+                    store: store,
+                    onMutate: { markDirty() }
+                )
+
+                AiAutopilotSettingsCardView(
+                    store: store,
+                    onMutate: { markDirty() }
+                )
+
+                AiStreamingWorkbenchSettingsCardView(store: store)
+
                 McpAgentSetupCardView(store: store)
 
                 AiCustomPromptsSettingsCardView(store: store)
+
+                WritingVoiceSettingsCardView(store: store)
             }
 
             SettingsFooterBar {

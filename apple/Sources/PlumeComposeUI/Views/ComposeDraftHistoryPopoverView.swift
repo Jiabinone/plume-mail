@@ -157,17 +157,18 @@ struct ComposeDraftHistoryPopoverView: View {
     let isDemoActive: Bool
     let onRestored: () -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedSnapshotId: UUID? = nil
+    @State var selectedSnapshotId: UUID? = nil
+    @State var showAiEvolutionSheet: Bool = false
     @State private var inspectorMode: InspectorMode = .inlineDiff
     @State private var checkpointNote: String = ""
     @State private var showSavedFeedback: Bool = false
     @State private var showRestoredFeedback: Bool = false
     @State private var feedbackTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
     private func l(_ key: String) -> String { DraftVersionHistoryL10n.string(key, localeCode: localeCode) }
 
     private func lf(_ key: String, _ args: CVarArg...) -> String {
@@ -178,7 +179,7 @@ struct ComposeDraftHistoryPopoverView: View {
 
     private var snapshots: [DraftSnapshot] { historyStore.snapshots(for: draftKey) }
 
-    private var selectedSnapshot: DraftSnapshot? {
+    var selectedSnapshot: DraftSnapshot? {
         if let selectedSnapshotId, let matched = snapshots.first(where: { $0.id == selectedSnapshotId }) {
             return matched
         }
@@ -224,6 +225,20 @@ struct ComposeDraftHistoryPopoverView: View {
             feedbackTask?.cancel()
             feedbackTask = nil
         }
+        .sheet(isPresented: $showAiEvolutionSheet) {
+            if let snapshot = selectedSnapshot {
+                ComposeDraftAiEvolutionSheetView(
+                    store: store,
+                    historyStore: historyStore,
+                    draftKey: draftKey,
+                    snapshot: snapshot,
+                    isDemoActive: isDemoActive,
+                    onApplySynthesis: { subject, body in
+                        applyEvolutionSynthesis(subject: subject, body: body)
+                    }
+                )
+            }
+        }
     }
 
     private var headerSection: some View {
@@ -250,6 +265,7 @@ struct ComposeDraftHistoryPopoverView: View {
                         .foregroundStyle(palette.accentSuccess)
                         .transition(.opacity)
                 }
+                aiEvolutionHeaderButton
             }
 
             HStack(spacing: PlumeMetrics.space2) {
@@ -640,7 +656,7 @@ struct ComposeDraftHistoryPopoverView: View {
         triggerTemporaryFeedback(saved: false)
     }
 
-    private func triggerTemporaryFeedback(saved: Bool) {
+    func triggerTemporaryFeedback(saved: Bool) {
         feedbackTask?.cancel()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             showSavedFeedback = saved

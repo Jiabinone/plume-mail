@@ -49,9 +49,20 @@ extension MessageDetailView {
         if !isDraftDetail(detail) {
             let outlineSummary = readerOutlineSummary(for: detail, effectiveHtml: effectiveHtml)
             let linkSummary = linkAuditSummary(for: detail, effectiveHtml: effectiveHtml)
+            let hasReadableContent = !detail.textBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !(effectiveHtml?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
-            if outlineSummary.shouldDisplay || linkSummary.shouldDisplay {
+            if outlineSummary.shouldDisplay || linkSummary.shouldDisplay || hasReadableContent {
                 let localeCode = store.effectiveLocaleCode
+                if hasReadableContent {
+                    readerSemanticFindCapsule(
+                        detail,
+                        showingHtmlBody: showingHtmlBody,
+                        effectiveHtml: effectiveHtml
+                    )
+                    .frame(minHeight: 26)
+                }
+
                 if outlineSummary.shouldDisplay {
                     readerOutlineCapsule(
                         summary: outlineSummary,
@@ -215,11 +226,28 @@ extension MessageDetailView {
             MessageLinkInspectorPopoverView(
                 summary: summary,
                 subject: detail.summary.subject,
-                localeCode: localeCode
-            ) { link in
-                handleInspectOpenLink(link, detail: detail)
-            }
+                localeCode: localeCode,
+                store: store,
+                messageId: detail.summary.id,
+                senderAddress: detail.summary.from.address,
+                bodyExcerpt: String(detail.textBody.prefix(2000)),
+                onRequestOpenLink: { link in
+                    handleInspectOpenLink(link, detail: detail)
+                },
+                onOpenVerificationCompose: { verifySubject, verifyBody in
+                    openLinkVerificationCompose(detail: detail, subject: verifySubject, body: verifyBody)
+                }
+            )
         }
+    }
+
+    private func openLinkVerificationCompose(detail: MessageDetail, subject: String, body: String) {
+        showLinkInspectorPopover = false
+        store.prepareReply(detail: detail, replyAll: false)
+        let sig = store.signatureForAccount(id: detail.summary.accountId, context: .reply)
+        store.composeState.subject = subject
+        store.composeState.body = ComposeSignatureHelper.applyInitialSignature(body: body, signature: sig)
+        openWindow(id: "compose")
     }
 
     private func handleInspectOpenLink(_ link: InspectedOutboundLink, detail: MessageDetail) {

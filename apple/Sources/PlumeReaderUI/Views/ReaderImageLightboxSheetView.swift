@@ -12,14 +12,16 @@ package struct ReaderImageLightboxSheetView: View {
     package let initialIndex: Int
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @FocusState private var isStageFocused: Bool
 
     @State private var currentIndex: Int
     @State private var zoomPreset: ReaderImageZoomPreset = .fit
-    @State private var rotationDegrees: Int = 0
+    @State var rotationDegrees: Int = 0
     @State private var panOffset: CGSize = .zero
     @GestureState private var dragTranslation: CGSize = .zero
 
@@ -28,8 +30,9 @@ package struct ReaderImageLightboxSheetView: View {
     @State private var errorMessages: [String: String] = [:]
     @State private var confirmedRiskIds: Set<String> = []
     @State private var isSavingAll = false
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
+    @State var aiDecoderState = ReaderImageAiDecoderState()
 
     package init(
         detail: MessageDetail,
@@ -45,11 +48,11 @@ package struct ReaderImageLightboxSheetView: View {
         _currentIndex = State(initialValue: clamped)
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var currentItem: ReaderImageItem? {
+    var localeCode: String { store.effectiveLocaleCode }
+    var currentItem: ReaderImageItem? {
         items.indices.contains(currentIndex) ? items[currentIndex] : nil
     }
-    private var currentPayload: ReaderLoadedImagePayload? {
+    var currentPayload: ReaderLoadedImagePayload? {
         currentItem.flatMap { payloads[$0.id] }
     }
 
@@ -63,8 +66,15 @@ package struct ReaderImageLightboxSheetView: View {
                 Divider().overlay(palette.borderSubtle)
             }
 
-            stageCanvas
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                stageCanvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if aiDecoderState.isDrawerOpen {
+                    Divider().overlay(palette.borderSubtle)
+                    aiDecodeDrawerView
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if let feedbackMessage {
                 Divider().overlay(palette.borderSubtle)
@@ -74,7 +84,8 @@ package struct ReaderImageLightboxSheetView: View {
             Divider().overlay(palette.borderSubtle)
             bottomFilmstripBar
         }
-        .frame(width: 920, height: 640)
+        .frame(width: aiDecoderState.isDrawerOpen ? 1040 : 920, height: 640)
+        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: aiDecoderState.isDrawerOpen)
         .background(palette.canvasDetail)
         .focusable()
         .focusEffectDisabled()
@@ -110,6 +121,12 @@ package struct ReaderImageLightboxSheetView: View {
         .task(id: currentItem?.id ?? "") {
             await loadCurrentAndAdjacentIfSafe()
         }
+        .task(id: aiDecodeTriggerKey) {
+            await handleAutoDecodeTrigger()
+        }
+        .sheet(isPresented: $aiDecoderState.isReplySheetPresented) {
+            aiReplySheetView
+        }
     }
 
     // MARK: - Top Toolbar
@@ -123,6 +140,8 @@ package struct ReaderImageLightboxSheetView: View {
             zoomAndRotateControls
                 .fixedSize(horizontal: true, vertical: false)
             exportControls
+                .fixedSize(horizontal: true, vertical: false)
+            aiDecodeToolbarButton
                 .fixedSize(horizontal: true, vertical: false)
             PlumeIconButton(
                 systemImage: "xmark",
@@ -314,20 +333,29 @@ package struct ReaderImageLightboxSheetView: View {
         let activeScale = zoomPreset.scaleFactor ?? fitScale
         let displayW = rawW * activeScale
         let displayH = rawH * activeScale
+        let orientedDisplayW = isQuarterTurn ? displayH : displayW
+        let orientedDisplayH = isQuarterTurn ? displayW : displayH
         let effectiveOffset = CGSize(
             width: panOffset.width + dragTranslation.width,
             height: panOffset.height + dragTranslation.height
         )
 
-        return Image(nsImage: payload.image)
-            .resizable()
-            .interpolation(.high)
-            .frame(width: displayW, height: displayH)
-            .rotationEffect(.degrees(Double(rotationDegrees)))
-            .offset(effectiveOffset)
-            .shadow(color: Color.black.opacity(palette.isDark ? 0.45 : 0.14), radius: 18, x: 0, y: 8)
-            .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: zoomPreset)
-            .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: rotationDegrees)
+        return ZStack {
+            Image(nsImage: payload.image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: displayW, height: displayH)
+                .rotationEffect(.degrees(Double(rotationDegrees)))
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.45 : 0.14), radius: 18, x: 0, y: 8)
+
+            if aiDecoderState.isDrawerOpen {
+                ocrBoundingBoxOverlay(stageSize: CGSize(width: orientedDisplayW, height: orientedDisplayH))
+            }
+        }
+        .frame(width: orientedDisplayW, height: orientedDisplayH)
+        .offset(effectiveOffset)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: zoomPreset)
+        .animation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion), value: rotationDegrees)
             .gesture(
                 DragGesture()
                     .updating($dragTranslation) { value, state, _ in
@@ -519,6 +547,8 @@ package struct ReaderImageLightboxSheetView: View {
             zoomPreset = .fit
             rotationDegrees = 0
             panOffset = .zero
+            aiDecoderState.hoveredOcrBlockId = nil
+            aiDecoderState.selectedOcrBlockId = nil
         }
     }
 
@@ -529,6 +559,8 @@ package struct ReaderImageLightboxSheetView: View {
             zoomPreset = .fit
             rotationDegrees = 0
             panOffset = .zero
+            aiDecoderState.hoveredOcrBlockId = nil
+            aiDecoderState.selectedOcrBlockId = nil
         }
     }
 

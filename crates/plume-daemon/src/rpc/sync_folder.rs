@@ -505,7 +505,9 @@ pub(crate) async fn sync_folder_with_backend(
             let msg_id_for_ai = msg_id.clone();
             let account_id_for_ai = account_id.clone();
             tokio::spawn(async move {
-                let Ok(client) = AiClient::new(ai_cfg, api_key) else {
+                let Ok(client) =
+                    AiClient::for_scenario(&ai_cfg, api_key, plume_core::AiScenario::Triage)
+                else {
                     return;
                 };
                 let plain_for_ai = plume_core::extract_plain_text_for_otp(

@@ -21,6 +21,8 @@ package struct ComposeMarkdownToolbarView: View {
     package var onNormalizeDeliverabilitySubject: (() -> Void)? = nil
     package var onUndoDeliverabilitySubjectFix: (() -> Void)? = nil
     package var onLoadDeliverabilityDemoSample: (() -> Void)? = nil
+    package var onOpenDeliverabilityAiCoach: (() -> Void)? = nil
+    package var onOpenAiClarityStudio: (() -> Void)? = nil
     package var onOpenTableStudio: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
@@ -45,6 +47,8 @@ package struct ComposeMarkdownToolbarView: View {
         onNormalizeDeliverabilitySubject: (() -> Void)? = nil,
         onUndoDeliverabilitySubjectFix: (() -> Void)? = nil,
         onLoadDeliverabilityDemoSample: (() -> Void)? = nil,
+        onOpenDeliverabilityAiCoach: (() -> Void)? = nil,
+        onOpenAiClarityStudio: (() -> Void)? = nil,
         onOpenTableStudio: (() -> Void)? = nil
     ) {
         self._mode = mode
@@ -64,6 +68,8 @@ package struct ComposeMarkdownToolbarView: View {
         self.onNormalizeDeliverabilitySubject = onNormalizeDeliverabilitySubject
         self.onUndoDeliverabilitySubjectFix = onUndoDeliverabilitySubjectFix
         self.onLoadDeliverabilityDemoSample = onLoadDeliverabilityDemoSample
+        self.onOpenDeliverabilityAiCoach = onOpenDeliverabilityAiCoach
+        self.onOpenAiClarityStudio = onOpenAiClarityStudio
         self.onOpenTableStudio = onOpenTableStudio
     }
     package var body: some View {
@@ -389,7 +395,8 @@ package struct ComposeMarkdownToolbarView: View {
             compact: compact,
             canUndoAutoBreak: canUndoAutoBreak,
             onAutoBreakParagraphs: onAutoBreakParagraphs,
-            onUndoAutoBreak: onUndoAutoBreak
+            onUndoAutoBreak: onUndoAutoBreak,
+            onOpenAiClarityStudio: onOpenAiClarityStudio
         )
     }
 
@@ -402,7 +409,8 @@ package struct ComposeMarkdownToolbarView: View {
             isDemoMode: isDemoMode,
             onNormalizeSubject: onNormalizeDeliverabilitySubject,
             onUndoSubjectFix: onUndoDeliverabilitySubjectFix,
-            onLoadDemoSample: onLoadDeliverabilityDemoSample
+            onLoadDemoSample: onLoadDeliverabilityDemoSample,
+            onOpenAiCoach: onOpenDeliverabilityAiCoach
         )
     }
 

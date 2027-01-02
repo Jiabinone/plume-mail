@@ -245,6 +245,7 @@ public enum CsvExplorerTab: String, CaseIterable, Identifiable, Sendable {
     case dataGrid = "data_grid"
     case columnProfile = "column_profile"
     case formulaAudit = "formula_audit"
+    case aiAnalyst = "ai_analyst"
 
     public var id: String { rawValue }
 }

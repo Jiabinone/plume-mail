@@ -282,12 +282,30 @@ package extension AppStore {
         case .aiStreamDelta(let streamId, let messageId, let kind, let delta):
             if kind == "summarize" {
                 guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
+                ReaderAiStreamReasoningHub.shared.markSummaryReasoningPhaseEnded(
+                    streamId: streamId,
+                    messageId: messageId
+                )
                 streamingSummaryRawText.append(delta)
                 let parsed = AiStreamingSummaryParser.parse(streamingSummaryRawText)
                 if !parsed.tldr.isEmpty || !parsed.bulletPoints.isEmpty {
                     aiSummary = parsed
                 }
+            } else if kind == "summarize_reasoning" {
+                guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
+                ReaderAiStreamReasoningHub.shared.appendSummaryReasoning(
+                    streamId: streamId,
+                    messageId: messageId,
+                    delta: delta
+                )
             } else if kind == "draft_reply" {
+                ReaderAiStreamReasoningHub.shared.markDraftReasoningPhaseEnded(
+                    streamId: streamId,
+                    messageId: messageId
+                )
+                if QuickReplyAiStreamHub.shared.handleDelta(streamId: streamId, delta: delta) {
+                    break
+                }
                 guard activeDraftStreamId == streamId, !draftStreamYieldedToUser else { break }
                 if composeState.body != lastStreamedDraftBody {
                     notifyUserEditedDraftBody()
@@ -295,6 +313,12 @@ package extension AppStore {
                 }
                 composeState.body.append(delta)
                 lastStreamedDraftBody = composeState.body
+            } else if kind == "draft_reply_reasoning" {
+                ReaderAiStreamReasoningHub.shared.appendDraftReasoning(
+                    streamId: streamId,
+                    messageId: messageId,
+                    delta: delta
+                )
             } else if kind == "polish_text" {
                 guard activePolishStreamId == streamId else { break }
                 polishStreamRawText.append(delta)
@@ -306,9 +330,56 @@ package extension AppStore {
                     polishPreviewSubject = subj
                 }
                 polishPreviewBody = parsed.body
+            } else if kind == "translate" {
+                handleTranslateStreamDelta(streamId: streamId, messageId: messageId, delta: delta)
+            } else if kind == "translate_reasoning" {
+                guard activeTranslateStreamId == streamId, selectedMessageId == messageId else { break }
+                TranslationStreamReasoningHub.shared.appendReasoning(
+                    streamId: streamId,
+                    messageId: messageId,
+                    delta: delta
+                )
+            } else if kind == "ask_inbox" {
+                AskInboxStreamHub.shared.handleAnswerDelta(streamId: streamId, delta: delta)
+            } else if kind == "ask_inbox_reasoning" {
+                AskInboxStreamHub.shared.handleReasoningDelta(streamId: streamId, delta: delta)
+            } else if kind == "complete_text" {
+                AiCompleteStreamHub.shared.handleTextDelta(streamId: streamId, delta: delta)
+            } else if kind == "complete_text_reasoning" {
+                AiCompleteStreamHub.shared.handleReasoningDelta(streamId: streamId, delta: delta)
+            } else if kind == "translate_batch_item" {
+                InboxBatchTranslateStreamHub.shared.handleItemDelta(
+                    streamId: streamId,
+                    deltaJson: delta
+                )
+            } else if kind == "batch_analyze"
+                || kind == "batch_analyze_reasoning"
+                || kind == "batch_analyze_payload" {
+                BatchAnalyzeStreamHub.shared.handleDelta(
+                    streamId: streamId,
+                    kind: kind,
+                    delta: delta
+                )
             }
+        case .aiTranslateStreamCompleted(let streamId, let messageId, let translateResult):
+            handleTranslateStreamCompleted(
+                streamId: streamId,
+                messageId: messageId,
+                result: translateResult
+            )
+        case .aiAskStreamCompleted(let streamId, _, let result, let suggestedFollowUps, let reasoningSummary):
+            AskInboxStreamHub.shared.handleCompleted(
+                streamId: streamId,
+                result: result,
+                suggestedFollowUps: suggestedFollowUps,
+                reasoningSummary: reasoningSummary
+            )
         case .aiStreamCompleted(let streamId, let messageId, let kind, let summaryResult, let draftResult):
             if kind == "summarize" {
+                ReaderAiStreamReasoningHub.shared.finishSummaryStream(
+                    streamId: streamId,
+                    messageId: messageId
+                )
                 guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
                 if let summaryResult {
                     aiSummary = summaryResult
@@ -318,6 +389,16 @@ package extension AppStore {
                 activeSummaryStreamId = nil
                 aiLoading = false
             } else if kind == "draft_reply" {
+                ReaderAiStreamReasoningHub.shared.finishDraftStream(
+                    streamId: streamId,
+                    messageId: messageId
+                )
+                if QuickReplyAiStreamHub.shared.handleCompleted(
+                    streamId: streamId,
+                    finalBody: draftResult?.body
+                ) {
+                    break
+                }
                 guard activeDraftStreamId == streamId else { break }
                 if composeState.body != lastStreamedDraftBody {
                     notifyUserEditedDraftBody()
@@ -353,9 +434,22 @@ package extension AppStore {
                     polishPreviewBody = parsed.body
                 }
                 activePolishStreamId = nil
+            } else if kind == "complete_text" {
+                AiCompleteStreamHub.shared.handleCompleted(
+                    streamId: streamId,
+                    finalText: draftResult?.body
+                )
+            } else if kind == "translate_batch" {
+                InboxBatchTranslateStreamHub.shared.handleCompleted(streamId: streamId)
+            } else if kind == "batch_analyze" {
+                BatchAnalyzeStreamHub.shared.handleCompleted(streamId: streamId, result: nil)
             }
         case .aiStreamError(let streamId, let messageId, let kind, let error, let canceled):
             if kind == "summarize" {
+                ReaderAiStreamReasoningHub.shared.finishSummaryStream(
+                    streamId: streamId,
+                    messageId: messageId
+                )
                 guard activeSummaryStreamId == streamId, selectedMessageId == messageId else { break }
                 activeSummaryStreamId = nil
                 aiLoading = false
@@ -363,6 +457,17 @@ package extension AppStore {
                     aiError = error
                 }
             } else if kind == "draft_reply" {
+                ReaderAiStreamReasoningHub.shared.finishDraftStream(
+                    streamId: streamId,
+                    messageId: messageId
+                )
+                if QuickReplyAiStreamHub.shared.handleError(
+                    streamId: streamId,
+                    error: error,
+                    canceled: canceled
+                ) {
+                    break
+                }
                 guard activeDraftStreamId == streamId else { break }
                 activeDraftStreamId = nil
                 if !canceled {
@@ -376,6 +481,37 @@ package extension AppStore {
                 if !canceled {
                     polishStreamError = error
                 }
+            } else if kind == "translate" {
+                handleTranslateStreamError(
+                    streamId: streamId,
+                    messageId: messageId,
+                    error: error,
+                    canceled: canceled
+                )
+            } else if kind == "ask_inbox" {
+                AskInboxStreamHub.shared.handleError(
+                    streamId: streamId,
+                    error: error,
+                    canceled: canceled
+                )
+            } else if kind == "complete_text" {
+                AiCompleteStreamHub.shared.handleError(
+                    streamId: streamId,
+                    error: error,
+                    canceled: canceled
+                )
+            } else if kind == "translate_batch" {
+                InboxBatchTranslateStreamHub.shared.handleError(
+                    streamId: streamId,
+                    error: error,
+                    canceled: canceled
+                )
+            } else if kind == "batch_analyze" {
+                BatchAnalyzeStreamHub.shared.handleError(
+                    streamId: streamId,
+                    error: error,
+                    canceled: canceled
+                )
             }
         default:
             break

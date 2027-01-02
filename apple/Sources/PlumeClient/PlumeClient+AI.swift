@@ -84,15 +84,73 @@ extension PlumeAPIClient {
         return try await call(method: "ai.translate", params: P(message_id: messageId, target_language: targetLanguage))
     }
 
-    public func aiTranslateText(subject: String, body: String, targetLanguage: String) async throws -> AiTranslateResult {
+    public func aiTranslateText(
+        subject: String,
+        body: String,
+        targetLanguage: String,
+        tone: String? = nil,
+        glossary: [TranslationGlossaryParam]? = nil
+    ) async throws -> AiTranslateResult {
+        let normalizedTone = tone?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTone = (normalizedTone?.isEmpty == false) ? normalizedTone : nil
+        let effectiveGlossary: [TranslationGlossaryParam]? = if let glossary, !glossary.isEmpty {
+            glossary
+        } else {
+            nil
+        }
         struct P: Encodable, Sendable {
             let subject: String
             let body: String
             let target_language: String
+            let tone: String?
+            let glossary: [TranslationGlossaryParam]?
         }
         return try await call(
             method: "ai.translate_text",
-            params: P(subject: subject, body: body, target_language: targetLanguage)
+            params: P(
+                subject: subject,
+                body: body,
+                target_language: targetLanguage,
+                tone: effectiveTone,
+                glossary: effectiveGlossary
+            )
+        )
+    }
+
+    public func aiCompleteText(
+        system: String? = nil,
+        prompt: String,
+        scenario: String? = "analysis",
+        outputLanguage: String? = nil,
+        responseFormat: String? = "json",
+        glossary: [TranslationGlossaryParam]? = nil
+    ) async throws -> AiCompleteTextResult {
+        let effectiveSystem = system?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveLang = outputLanguage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveFormat = responseFormat?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveGlossary: [TranslationGlossaryParam]? = if let glossary, !glossary.isEmpty {
+            glossary
+        } else {
+            nil
+        }
+        struct P: Encodable, Sendable {
+            let system: String?
+            let prompt: String
+            let scenario: String?
+            let output_language: String?
+            let response_format: String?
+            let glossary: [TranslationGlossaryParam]?
+        }
+        return try await call(
+            method: "ai.complete_text",
+            params: P(
+                system: (effectiveSystem?.isEmpty == false) ? effectiveSystem : nil,
+                prompt: prompt,
+                scenario: scenario,
+                output_language: (effectiveLang?.isEmpty == false) ? effectiveLang : nil,
+                response_format: (effectiveFormat?.isEmpty == false) ? effectiveFormat : nil,
+                glossary: effectiveGlossary
+            )
         )
     }
 

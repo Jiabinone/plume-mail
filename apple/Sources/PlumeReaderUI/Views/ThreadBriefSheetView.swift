@@ -1,4 +1,5 @@
 import AppKit
+import PlumeClient
 import PlumeModels
 import PlumeAppCore
 import PlumeReaderKit
@@ -6,12 +7,14 @@ import SwiftUI
 
 struct ThreadBriefSheetView: View {
     let brief: ThreadExecutiveBrief
+    @Bindable var store: AppStore
     let localeCode: String
     let onJumpToMessage: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var selectedTab: ThreadBriefTab = .overview
     @State private var openQuestionsOnly: Bool = false
@@ -20,6 +23,16 @@ struct ThreadBriefSheetView: View {
     @State private var didCopyBrief: Bool = false
     @State private var copyBriefResetTask: Task<Void, Never>? = nil
     @State private var copyItemResetTask: Task<Void, Never>? = nil
+
+    @State var aiReport: ThreadAiSynthesisReport? = nil
+    @State var isLoadingAiSynthesis: Bool = false
+    @State var aiSynthesisError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var isAiDrawerExpanded: Bool = false
+    @State var showAlignmentSheet: Bool = false
+    @State var didCopyAiMarkdown: Bool = false
+    @State var aiSynthesisTask: Task<Void, Never>? = nil
+    @State var aiCopyResetTask: Task<Void, Never>? = nil
 
     private var displayedQuestions: [ThreadBriefItem] {
         openQuestionsOnly ? brief.openQuestions.filter { $0.questionStatus != .likelyAnswered } : brief.openQuestions
@@ -32,6 +45,10 @@ struct ThreadBriefSheetView: View {
 
             VStack(spacing: PlumeMetrics.space3) {
                 kpiStrip
+                if isAiDrawerExpanded {
+                    aiDrawerSlot
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                }
                 segmentedTabBar
                 tabContent
             }
@@ -39,13 +56,23 @@ struct ThreadBriefSheetView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.canvasDetail)
         }
-        .frame(width: 760, height: 560)
+        .frame(width: 780, height: isAiDrawerExpanded ? 680 : 560)
         .background(palette.canvasDetail)
+        .onAppear {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+        }
         .onDisappear {
             copyBriefResetTask?.cancel()
             copyBriefResetTask = nil
             copyItemResetTask?.cancel()
             copyItemResetTask = nil
+            aiSynthesisTask?.cancel()
+            aiSynthesisTask = nil
+            aiCopyResetTask?.cancel()
+            aiCopyResetTask = nil
+        }
+        .sheet(isPresented: $showAlignmentSheet) {
+            alignmentSheetSlot
         }
     }
 
@@ -93,6 +120,8 @@ struct ThreadBriefSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiDeepBriefButton
+            alignmentReplyHeaderButton
             copyBriefButton
 
             Button { dismiss() } label: {

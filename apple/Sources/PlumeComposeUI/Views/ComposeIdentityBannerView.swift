@@ -13,14 +13,21 @@ package struct ComposeIdentityBannerView: View {
     package let isDemoMode: Bool
     package let onSwitchAccount: (String) -> Void
     package let onApplyDemoMismatch: (() -> Void)?
+    package let store: AppStore?
+    package let subject: String
+    package let bodyText: String
+    package let onPrependNote: ((String) -> Void)?
+    package let onReplaceBody: ((String) -> Void)?
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var dismissedKey: String? = nil
     @State private var showAudiencePopover: Bool = false
     @State private var hasAppliedDemoMismatch: Bool = false
+    @State var showAiDrawer: Bool = false
+    @State var showAiGuardSheet: Bool = false
 
-    private var evaluation: ComposeIdentityEvaluation {
+    var evaluation: ComposeIdentityEvaluation {
         ComposeIdentityMatcher.evaluate(
             ComposeIdentityInput(
                 currentAccountId: currentAccountId,
@@ -51,7 +58,12 @@ package struct ComposeIdentityBannerView: View {
         localeCode: String,
         isDemoMode: Bool,
         onSwitchAccount: @escaping (String) -> Void,
-        onApplyDemoMismatch: (() -> Void)?
+        onApplyDemoMismatch: (() -> Void)?,
+        store: AppStore? = nil,
+        subject: String = "",
+        bodyText: String = "",
+        onPrependNote: ((String) -> Void)? = nil,
+        onReplaceBody: ((String) -> Void)? = nil
     ) {
         self.currentAccountId = currentAccountId
         self.to = to
@@ -62,21 +74,37 @@ package struct ComposeIdentityBannerView: View {
         self.isDemoMode = isDemoMode
         self.onSwitchAccount = onSwitchAccount
         self.onApplyDemoMismatch = onApplyDemoMismatch
+        self.store = store
+        self.subject = subject
+        self.bodyText = bodyText
+        self.onPrependNote = onPrependNote
+        self.onReplaceBody = onReplaceBody
     }
     package var body: some View {
+        let audit = localAuditReport
         Group {
             if let rec = activeRecommendation {
-                mismatchBanner(rec, dismissKey: evaluation.dismissKey)
-                    .padding(.bottom, PlumeMetrics.space2)
-                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                VStack(alignment: .leading, spacing: 0) {
+                    mismatchBanner(rec, dismissKey: evaluation.dismissKey, audit: audit)
+                    aiGuardDrawerSection(audit: audit)
+                }
+                .padding(.bottom, PlumeMetrics.space2)
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             } else if let audience = evaluation.audience {
-                HStack(spacing: PlumeMetrics.space2) {
-                    audiencePill(audience)
-                    Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        audiencePill(audience)
+                        aiGuardTriggerButton(audit: audit, compactOnWarningBanner: false)
+                        Spacer(minLength: 0)
+                    }
+                    aiGuardDrawerSection(audit: audit)
                 }
                 .padding(.bottom, PlumeMetrics.space2)
                 .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
+        }
+        .sheet(isPresented: $showAiGuardSheet) {
+            aiGuardSheetContent(audit: audit)
         }
         .onAppear {
             triggerDemoMismatchIfNeeded()
@@ -102,7 +130,11 @@ package struct ComposeIdentityBannerView: View {
     }
 
     @ViewBuilder
-    private func mismatchBanner(_ rec: IdentitySwitchRecommendation, dismissKey: String?) -> some View {
+    private func mismatchBanner(
+        _ rec: IdentitySwitchRecommendation,
+        dismissKey: String?,
+        audit: ComposeAudienceAuditReport
+    ) -> some View {
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
         let prompt = ComposeIdentityMatcherL10n.format(
             "compose.identity.banner.prompt",
@@ -190,6 +222,8 @@ package struct ComposeIdentityBannerView: View {
                 .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
                 .fixedSize()
                 .help(ComposeIdentityMatcherL10n.string("compose.identity.banner.keep_help", localeCode: localeCode))
+
+                aiGuardTriggerButton(audit: audit, compactOnWarningBanner: true)
             }
         }
         .padding(.horizontal, 10)

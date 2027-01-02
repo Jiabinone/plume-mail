@@ -14,15 +14,18 @@ package struct ImageMetadataInspectorSheetView: View {
     package let item: IndexedAttachmentItem
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
     @State private var originalAttachmentData: Data?
-    @State private var activeData: Data?
-    @State private var activeFilename = ""
-    @State private var report: ImageMetadataInspectionReport?
-    @State private var scrubOptions = ImageMetadataScrubOptions()
-    @State private var scrubResult: ImageMetadataScrubResult?
+    @State var activeData: Data?
+    @State var activeFilename = ""
+    @State var report: ImageMetadataInspectionReport?
+    @State var scrubOptions = ImageMetadataScrubOptions()
+    @State var scrubResult: ImageMetadataScrubResult?
 
     @State private var activeTab: WorkspaceTab = .metadata
     @State private var searchQuery = ""
@@ -30,11 +33,26 @@ package struct ImageMetadataInspectorSheetView: View {
     @State private var isLoading = true
     @State private var isScrubbing = false
     @State private var errorMessage: String?
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    // AI EXIF Privacy Auditor, Bilingual Tag Translator & Clearance Studio state
+    @State var showAiDrawer = false
+    @State var aiDrawerTab: ImageExifAiDrawerTab = .audit
+    @State var aiTargetLanguage: TranslationTargetLanguage = .zhHans
+    @State var aiLanguageInitialized = false
+    @State var aiAuditReport: ImageExifAiAuditReport?
+    @State var aiBilingualTags: ImageExifBilingualTagResult?
+    @State var isRunningAiAudit = false
+    @State var isRunningAiTags = false
+    @State var aiErrorMessage: String?
+    @State var previousScrubOptions: ImageMetadataScrubOptions?
+    @State var showAiClearanceSheet = false
+    @State var aiAuditTask: Task<Void, Never>?
+    @State var aiTagsTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
     private var thumbnailImage: NSImage? { activeData.flatMap { NSImage(data: $0) } }
 
     private var filteredEntries: [ImageMetadataEntry] {
@@ -86,13 +104,25 @@ package struct ImageMetadataInspectorSheetView: View {
             } else if let errorMessage {
                 errorState(errorMessage)
             } else if let report {
-                verdictAndKpiHeader(report)
-                Divider().overlay(palette.borderSubtle)
-                if isDemoActive {
-                    demoBanner(report)
-                    Divider().overlay(palette.borderSubtle)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        verdictAndKpiHeader(report)
+                        Divider().overlay(palette.borderSubtle)
+                        if isDemoActive {
+                            demoBanner(report)
+                            Divider().overlay(palette.borderSubtle)
+                        }
+                        tabBody(report)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showAiDrawer {
+                        Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                        aiAuditorDrawerPane(report)
+                            .frame(width: 320)
+                    }
                 }
-                tabBody(report)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let feedbackMessage {
@@ -102,10 +132,15 @@ package struct ImageMetadataInspectorSheetView: View {
             Divider().overlay(palette.borderSubtle)
             footerBar
         }
-        .frame(width: 760, height: 560)
+        .frame(width: showAiDrawer ? 1080 : 760, height: 560)
         .background(palette.canvasDetail)
         .onExitCommand { dismiss() }
         .onChange(of: scrubOptions) { _, _ in scrubResult = nil }
+        .onChange(of: aiTargetLanguage) { _, _ in handleAiTargetLanguageChange() }
+        .onChange(of: aiDrawerTab) { _, newTab in handleAiDrawerTabChange(newTab) }
+        .onChange(of: scrubResult) { _, _ in handleScrubResultChange() }
+        .onDisappear { cancelAiTasks() }
+        .sheet(isPresented: $showAiClearanceSheet) { aiClearanceSheetContent }
         .task(id: item.id) { await loadAndInspect() }
     }
 
@@ -134,6 +169,7 @@ package struct ImageMetadataInspectorSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+            aiAuditorToggleButton
             segmentedTabSwitcher
             PlumeIconButton(
                 systemImage: "xmark", size: 26, iconSize: 11,
@@ -567,6 +603,11 @@ package struct ImageMetadataInspectorSheetView: View {
     // MARK: - Actions
 
     private func loadAndInspect() async {
+        resetAiStateForReload()
+        if !aiLanguageInitialized {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+            aiLanguageInitialized = true
+        }
         isLoading = true; errorMessage = nil; scrubResult = nil; feedbackMessage = nil
         var resolvedData: Data?; var resolvedDemo = false
 
@@ -596,16 +637,18 @@ package struct ImageMetadataInspectorSheetView: View {
     private func loadBuiltInDemoSample() {
         let sample = ImageMetadataInspectorEngine.makeDemoPhotoWithMetadata()
         guard let parsed = ImageMetadataInspectorEngine.inspect(data: sample, filename: "SF-Bridge-Site-Photo.jpg", isDemoSample: true) else { return }
+        resetAiStateForReload()
         activeData = sample; activeFilename = "SF-Bridge-Site-Photo.jpg"; report = parsed; scrubResult = nil; feedbackMessage = nil
     }
 
     private func restoreOriginalAttachment() {
         guard let orig = originalAttachmentData,
               let parsed = ImageMetadataInspectorEngine.inspect(data: orig, filename: item.filename, isDemoSample: false) else { return }
+        resetAiStateForReload()
         activeData = orig; activeFilename = item.filename; report = parsed; scrubResult = nil; feedbackMessage = nil
     }
 
-    private func performScrub() -> ImageMetadataScrubResult? {
+    func performScrub() -> ImageMetadataScrubResult? {
         guard let data = activeData, let report else { return nil }
         isScrubbing = true; defer { isScrubbing = false }
         let mime = report.isDemoSample ? "image/jpeg" : item.contentType

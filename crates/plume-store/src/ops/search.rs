@@ -3,6 +3,38 @@ use crate::StoreResult;
 use plume_core::{AccountConfig, AccountId, MessageSummary, parse_search_query};
 use rusqlite::Connection;
 
+const MAX_OR_GROUP_TERMS: usize = 8;
+
+fn split_or_group_terms(term: &str) -> Vec<&str> {
+    let mut alts = Vec::new();
+    let mut seen_lower = Vec::new();
+    for raw in term.split('|') {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        if seen_lower.iter().any(|existing| existing == &lower) {
+            continue;
+        }
+        seen_lower.push(lower);
+        alts.push(trimmed);
+        if alts.len() >= MAX_OR_GROUP_TERMS {
+            break;
+        }
+    }
+    alts
+}
+
+fn append_like_term_clause(term: &str, bind_vals: &mut Vec<rusqlite::types::Value>) -> String {
+    let pat = format!("%{}%", escape_like(&term.to_lowercase()));
+    bind_vals.push(rusqlite::types::Value::Text(pat));
+    let idx = bind_vals.len();
+    format!(
+        "(unicode_lower(m.subject) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.snippet) LIKE ?{idx} ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages_fts f_s WHERE f_s.message_id = m.id AND unicode_lower(f_s.text_body) LIKE ?{idx} ESCAPE '\\'))"
+    )
+}
+
 fn resolve_account_filter(conn: &mut Connection, filter: &str) -> StoreResult<Vec<String>> {
     let needle = filter.trim();
     if needle.is_empty() {
@@ -150,13 +182,37 @@ pub fn search_messages(
 
     let mut fts_terms = Vec::new();
     let mut short_terms = Vec::new();
+    let mut or_groups: Vec<Vec<&str>> = Vec::new();
     for term in &parsed.text_terms {
+        if term.contains('|') {
+            let alts = split_or_group_terms(term);
+            if alts.len() >= 2 {
+                or_groups.push(alts);
+                continue;
+            }
+            if let Some(single) = alts.into_iter().next() {
+                if single.chars().count() >= 3 {
+                    fts_terms.push(single);
+                } else {
+                    short_terms.push(single);
+                }
+            }
+            continue;
+        }
         let char_count = term.chars().count();
         if char_count >= 3 {
             fts_terms.push(term.as_str());
         } else if char_count > 0 {
             short_terms.push(term.as_str());
         }
+    }
+
+    if fts_terms.is_empty()
+        && short_terms.is_empty()
+        && or_groups.is_empty()
+        && !parsed.has_structured_filters()
+    {
+        return Ok(Vec::new());
     }
 
     let from_clause = if !fts_terms.is_empty() {
@@ -173,12 +229,15 @@ pub fn search_messages(
     };
 
     for short in short_terms {
-        let pat = format!("%{}%", escape_like(&short.to_lowercase()));
-        bind_vals.push(rusqlite::types::Value::Text(pat));
-        let idx = bind_vals.len();
-        clauses.push(format!(
-            "(unicode_lower(m.subject) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(COALESCE(m.from_name, '')) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.from_addr) LIKE ?{idx} ESCAPE '\\' OR unicode_lower(m.snippet) LIKE ?{idx} ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages_fts f_s WHERE f_s.message_id = m.id AND unicode_lower(f_s.text_body) LIKE ?{idx} ESCAPE '\\'))"
-        ));
+        clauses.push(append_like_term_clause(short, &mut bind_vals));
+    }
+
+    for group in or_groups {
+        let sub_clauses: Vec<String> = group
+            .into_iter()
+            .map(|alt| append_like_term_clause(alt, &mut bind_vals))
+            .collect();
+        clauses.push(format!("({})", sub_clauses.join(" OR ")));
     }
 
     let where_clause = if clauses.is_empty() {

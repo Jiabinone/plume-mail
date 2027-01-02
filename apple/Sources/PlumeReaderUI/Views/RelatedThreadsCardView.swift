@@ -11,10 +11,21 @@ package struct RelatedThreadsCardView: View {
     package let candidates: [RelatedThreadCandidate]
     @Binding package var isCollapsed: Bool
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
     @State private var hoveredRowId: String? = nil
+    @State var isAiDrawerExpanded: Bool = false
+    @State var aiReport: RelatedThreadSynthesisReport? = nil
+    @State var aiHydratedInputs: [RelatedThreadHydratedInput] = []
+    @State var isLoadingAiBrief: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var showBilingualNarrative: Bool = true
+    @State var showAiSynthesizerSheet: Bool = false
+    @State var aiSynthesisTask: Task<Void, Never>? = nil
 
     private var localeCode: String {
         store.effectiveLocaleCode
@@ -37,10 +48,25 @@ package struct RelatedThreadsCardView: View {
     }
 
     package var body: some View {
-        if isCollapsed {
-            collapsedSummary
-        } else {
-            expandedCard
+        Group {
+            if isCollapsed {
+                collapsedSummary
+            } else {
+                expandedCard
+            }
+        }
+        .sheet(isPresented: $showAiSynthesizerSheet) {
+            aiSynthesizerSheetSlot
+        }
+        .onAppear {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: store.effectiveLocaleCode)
+        }
+        .onChange(of: detail.summary.id) {
+            resetAiStateForMessageChange()
+        }
+        .onDisappear {
+            aiSynthesisTask?.cancel()
+            aiSynthesisTask = nil
         }
     }
 
@@ -62,6 +88,11 @@ package struct RelatedThreadsCardView: View {
                 }
 
                 footerRow
+
+                if isAiDrawerExpanded {
+                    aiDrawerSlot
+                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                }
             }
         }
     }
@@ -72,6 +103,7 @@ package struct RelatedThreadsCardView: View {
         HStack(spacing: 7) {
             summaryCount
             Spacer(minLength: PlumeMetrics.space2)
+            aiBriefToggleButton
             collapseButton
         }
     }

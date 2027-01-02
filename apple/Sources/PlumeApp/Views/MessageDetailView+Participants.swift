@@ -62,6 +62,10 @@ extension MessageDetailView {
                         onFilterFrom: { participant in
                             showParticipantsPopover = false
                             store.filterMessagesBySender(participant.displayAddress)
+                        },
+                        onOpenAiStakeholderStudio: {
+                            showParticipantsPopover = false
+                            showStakeholdersAiStudio = true
                         }
                     )
                 }
@@ -105,5 +109,69 @@ extension MessageDetailView {
         ).formattedRecipient
         store.composeState.to = recipient
         openWindow(id: "compose")
+    }
+
+    @ViewBuilder
+    func threadStakeholdersAiSheet(for detail: MessageDetail) -> some View {
+        let summary = threadParticipantsSummary(for: detail)
+        ThreadStakeholdersAiStudioSheetView(
+            store: store,
+            detail: detail,
+            summary: summary,
+            onOpenInCompose: { toEmails, ccEmails, subject, body, targetLanguage in
+                openStakeholderNudgeInCompose(
+                    detail: detail,
+                    summary: summary,
+                    toEmails: toEmails,
+                    ccEmails: ccEmails,
+                    subject: subject,
+                    body: body,
+                    targetLanguage: targetLanguage
+                )
+            }
+        )
+        .environment(\.plumePalette, palette)
+    }
+
+    private func openStakeholderNudgeInCompose(
+        detail: MessageDetail,
+        summary: ThreadParticipantsSummary,
+        toEmails: [String],
+        ccEmails: [String],
+        subject: String,
+        body: String,
+        targetLanguage: TranslationTargetLanguage
+    ) {
+        showStakeholdersAiStudio = false
+        store.prepareReply(detail: detail, replyAll: false)
+        let acctId: String = {
+            if !detail.summary.accountId.isEmpty,
+               store.accounts.contains(where: { $0.id == detail.summary.accountId }) {
+                return detail.summary.accountId
+            }
+            return store.composeState.accountId.isEmpty ? (store.accounts.first?.id ?? "") : store.composeState.accountId
+        }()
+        store.composeState.accountId = acctId
+        store.composeState.to = formattedRecipientList(emails: toEmails, participants: summary.participants)
+        store.composeState.cc = formattedRecipientList(emails: ccEmails, participants: summary.participants)
+        store.composeState.subject = subject
+        store.composeState.body = ComposeSignatureHelper.applyInitialSignature(
+            body: body,
+            signature: store.signatureForAccount(id: acctId, context: .reply)
+        )
+        store.composeState.suggestedTranslateLanguage = targetLanguage
+        openWindow(id: "compose")
+    }
+
+    private func formattedRecipientList(emails: [String], participants: [ThreadParticipant]) -> String {
+        let byNorm = Dictionary(uniqueKeysWithValues: participants.map { ($0.normalizedAddress, $0) })
+        return emails
+            .map { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = byNorm[trimmed.lowercased()]?.displayName ?? ""
+                return ContactSuggestion(email: trimmed, displayName: name).formattedRecipient
+            }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
     }
 }

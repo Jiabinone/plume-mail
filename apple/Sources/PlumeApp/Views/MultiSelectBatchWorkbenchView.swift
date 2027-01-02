@@ -3,6 +3,7 @@ import PlumeModels
 import PlumeAppCore
 import PlumeReaderKit
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 /// Dedicated reading-pane workbench displayed when 2 or more messages are selected,
@@ -52,6 +53,7 @@ struct MultiSelectBatchWorkbenchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                 headerAndKpiCard
+                MultiSelectAiBatchCardView(store: store, targets: targets)
                 if !summary.topSenders.isEmpty {
                     sendersRefinementCard
                 }

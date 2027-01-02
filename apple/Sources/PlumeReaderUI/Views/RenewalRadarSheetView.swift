@@ -9,9 +9,11 @@ struct RenewalRadarSheetView: View {
     @Bindable var store: AppStore
     let attachments: [IndexedAttachmentItem]
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var overrides: [String: RenewalRadarOverride]
     @State private var selectedFilter: RenewalRadarFilter = .all
@@ -21,6 +23,17 @@ struct RenewalRadarSheetView: View {
     @State private var feedbackIsError: Bool = false
     @State private var lastExportURL: URL? = nil
 
+    @State var isAiCoachExpanded: Bool = false
+    @State var aiAuditReport: RenewalAiAuditReport? = nil
+    @State var aiAuditLoading: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiAuditLanguage: RenewalAiLanguage = .en
+    @State var aiAuditLanguageInitialized: Bool = false
+    @State var didCopyAiBrief: Bool = false
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var aiBriefCopyTask: Task<Void, Never>? = nil
+    @State var activeAiNegotiationRequest: RenewalAiNegotiationRequest? = nil
+
     init(store: AppStore, attachments: [IndexedAttachmentItem]) {
         self.store = store
         self.attachments = attachments
@@ -28,11 +41,11 @@ struct RenewalRadarSheetView: View {
         _overrides = State(initialValue: RenewalRadarStore(isDemoMode: demo).loadOverrides())
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
     private var radarStore: RenewalRadarStore { RenewalRadarStore(isDemoMode: isDemoActive) }
 
-    private var allItems: [RenewalRadarItem] {
+    var allItems: [RenewalRadarItem] {
         RenewalRadarEngine.detectItems(
             messages: store.messages,
             attachments: attachments,
@@ -59,6 +72,11 @@ struct RenewalRadarSheetView: View {
             Divider().overlay(palette.borderSubtle)
             kpiAndFilterBar
             Divider().overlay(palette.borderSubtle)
+            if isAiCoachExpanded {
+                aiAuditDrawerSlot
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                Divider().overlay(palette.borderSubtle)
+            }
             radarListContent
             Divider().overlay(palette.borderSubtle)
             footerActionBar
@@ -67,6 +85,25 @@ struct RenewalRadarSheetView: View {
         .background(palette.canvasDetail)
         .onChange(of: isDemoActive) { _, demo in
             overrides = RenewalRadarStore(isDemoMode: demo).loadOverrides()
+        }
+        .onChange(of: aiAuditLanguage) { _, _ in
+            if isAiCoachExpanded {
+                triggerAiSpendAudit(forceRefresh: false)
+            }
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
+            aiBriefCopyTask?.cancel()
+            aiBriefCopyTask = nil
+        }
+        .sheet(item: $activeAiNegotiationRequest) { request in
+            RenewalAiNegotiationSheetView(
+                store: store,
+                item: request.item,
+                initialIntent: request.initialIntent
+            )
+            .environment(\.plumePalette, palette)
         }
     }
 
@@ -109,6 +146,8 @@ struct RenewalRadarSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiCoachToggleButton
 
             Button { resetOverrides() } label: {
                 Text(l("radar.action.reset_overrides"))
@@ -339,8 +378,10 @@ struct RenewalRadarSheetView: View {
                             RenewalRadarItemCard(
                                 item: item,
                                 localeCode: localeCode,
+                                bilingualTranslation: aiAuditReport?.translation(forItemId: item.id),
                                 onOpenEmail: { openEmailOrCopyDraft(item) },
                                 onCopyCancelDraft: { copyCancelDraft(item) },
+                                onAiNegotiate: { openNegotiationStudio(for: item) },
                                 onToggleReviewed: {
                                     overrides = radarStore.setReviewed(item.id, value: !item.isReviewed)
                                 },
@@ -489,8 +530,10 @@ struct RenewalRadarSheetView: View {
 private struct RenewalRadarItemCard: View {
     let item: RenewalRadarItem
     let localeCode: String
+    let bilingualTranslation: RenewalAiItemTranslation?
     let onOpenEmail: () -> Void
     let onCopyCancelDraft: () -> Void
+    let onAiNegotiate: () -> Void
     let onToggleReviewed: () -> Void
     let onToggleCancelled: () -> Void
     let onDismiss: () -> Void
@@ -589,20 +632,37 @@ private struct RenewalRadarItemCard: View {
                 }
 
                 HStack(alignment: .center, spacing: 8) {
-                    Text(item.sourceSubject)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(item.sourceSubject)
+                                .plumeFont(PlumeTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                    Text("·")
-                        .foregroundStyle(palette.inkTertiary)
+                            Text("·")
+                                .foregroundStyle(palette.inkTertiary)
 
-                    Text(item.sourceSender)
-                        .plumeFont(PlumeTypography.timestamp)
-                        .foregroundStyle(palette.inkTertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                            Text(item.sourceSender)
+                                .plumeFont(PlumeTypography.timestamp)
+                                .foregroundStyle(palette.inkTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                        if let bilingualTranslation {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(palette.accentAi)
+                                Text("\(RenewalAiStudioL10n.string("renewal_ai.row.bilingual_prefix", localeCode: localeCode)): \(bilingualTranslation.translatedSubject)")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                    }
 
                     Spacer(minLength: 8)
 
@@ -629,6 +689,14 @@ private struct RenewalRadarItemCard: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+
+            Button(action: onAiNegotiate) {
+                Label(RenewalAiStudioL10n.string("renewal_ai.row.negotiate", localeCode: localeCode), systemImage: "sparkles")
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+            .help(RenewalAiStudioL10n.string("renewal_ai.row.negotiate.help", localeCode: localeCode))
 
             Button(action: onToggleReviewed) {
                 Text(RenewalRadarL10n.string(item.isReviewed ? "radar.action.unmark_reviewed" : "radar.action.mark_reviewed", localeCode: localeCode))

@@ -689,3 +689,68 @@ pub fn retrieve_inbox_rag_context_filtered(
     attach_rag_attachment_names(conn, &mut out)?;
     Ok(out)
 }
+
+/// Fetches deduplicated, Trash/Draft/Junk-free RAG candidates for explicit `message_ids`
+/// under `filter`, preserving the caller's requested ID priority order (capped at 8 IDs).
+pub fn fetch_rag_candidates_by_ids(
+    conn: &mut Connection,
+    message_ids: &[MessageId],
+    filter: &RagRetrievalFilter,
+) -> StoreResult<Vec<RagEmailCandidate>> {
+    let mut ordered_ids: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for mid in message_ids {
+        let trimmed = mid.0.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_owned()) {
+            ordered_ids.push(trimmed.to_owned());
+            if ordered_ids.len() >= 8 {
+                break;
+            }
+        }
+    }
+    if ordered_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut bind_vals: Vec<rusqlite::types::Value> = Vec::new();
+    let filter_clause = append_rag_filter_clauses(filter, &mut bind_vals);
+    let mut placeholders = Vec::with_capacity(ordered_ids.len());
+    for id in &ordered_ids {
+        bind_vals.push(rusqlite::types::Value::Text(id.clone()));
+        placeholders.push(format!("?{}", bind_vals.len()));
+    }
+
+    let sql = format!(
+        "{}
+         SELECT id, account_id, subject, from_name, from_addr, snippet, date_ts,
+                is_read, is_starred, needs_reply, has_attachments,
+                snooze_until_ts, follow_up_at_ts, mail_category, text_body
+         FROM deduped
+         WHERE rn = 1 AND id IN ({})",
+        deduped_visible_rag_messages_cte(&filter_clause),
+        placeholders.join(", ")
+    );
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bind_vals), map_rag_candidate)?;
+    let mut fetched = Vec::new();
+    for r in rows {
+        fetched.push(r?);
+    }
+    attach_rag_attachment_names(conn, &mut fetched)?;
+
+    let mut by_id: std::collections::HashMap<String, RagEmailCandidate> = fetched
+        .into_iter()
+        .map(|c| (c.message_id.0.clone(), c))
+        .collect();
+    let mut out = Vec::with_capacity(by_id.len());
+    for id in ordered_ids {
+        if let Some(cand) = by_id.remove(&id) {
+            out.push(cand);
+        }
+    }
+    Ok(out)
+}

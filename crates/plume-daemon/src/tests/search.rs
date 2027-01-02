@@ -537,17 +537,29 @@ async fn ai_parse_search_demo_mode_preserves_keywords_zh_senders_recipients_and_
             .any(|t| t.eq_ignore_ascii_case("March"))
     );
 
-    // 5. "to <email>" routes to `to:` instead of `from:`
+    // 5. "to <email>" routes to `to:` instead of `from:` (cross-language expansion preserves "invoice")
     let en_to = run("emails sent to alice@example.com about invoice", "en").await;
     assert_eq!(en_to.parsed.to, vec!["alice@example.com"]);
     assert!(en_to.parsed.from.is_empty());
-    assert_eq!(en_to.parsed.text_terms, vec!["invoice"]);
+    assert_eq!(en_to.parsed.text_terms.len(), 1);
+    assert!(
+        en_to.parsed.text_terms[0]
+            .split('|')
+            .any(|t| t.eq_ignore_ascii_case("invoice")),
+        "expected 'invoice' in text_terms: {:?}",
+        en_to.parsed.text_terms
+    );
 
-    // 6. "发给 <email>" routes to `to:` instead of `from:`
+    // 6. "发给 <email>" routes to `to:` instead of `from:` (cross-language expansion preserves "合同")
     let zh_to = run("发给 bob@example.com 的合同邮件", "zh-Hans").await;
     assert_eq!(zh_to.parsed.to, vec!["bob@example.com"]);
     assert!(zh_to.parsed.from.is_empty());
-    assert_eq!(zh_to.parsed.text_terms, vec!["合同"]);
+    assert_eq!(zh_to.parsed.text_terms.len(), 1);
+    assert!(
+        zh_to.parsed.text_terms[0].split('|').any(|t| t == "合同"),
+        "expected '合同' in text_terms: {:?}",
+        zh_to.parsed.text_terms
+    );
 
     // 7. Explicit account phrasing still triggers account:
     let explicit_acct = run("starred emails in work account", "en").await;

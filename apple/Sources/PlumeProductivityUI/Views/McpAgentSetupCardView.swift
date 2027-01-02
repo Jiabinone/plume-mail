@@ -6,14 +6,23 @@ import SwiftUI
 
 package struct McpAgentSetupCardView: View {
     @Bindable package var store: AppStore
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var disclosure = McpConfigDisclosure()
+    @State var disclosure = McpConfigDisclosure()
     @State private var copiedFeedback: Bool = false
     @State private var copiedResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudioSheet: Bool = false
+    @State var aiIntentText: String = ""
+    @State var aiReport: McpAgentAiReport? = nil
+    @State var isCompilingAiPolicy: Bool = false
+    @State var aiAppliedFeedback: Bool = false
+    @State var aiCompileTask: Task<Void, Never>? = nil
+    @State var aiAppliedResetTask: Task<Void, Never>? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
 
     package init(
         store: AppStore
@@ -24,7 +33,7 @@ package struct McpAgentSetupCardView: View {
         McpConfigL10n.string(key, localeCode: localeCode)
     }
 
-    private var connectionTarget: McpConnectionTarget {
+    var connectionTarget: McpConnectionTarget {
         if store.appliedConnectionMode == "remote" {
             let url = store.appliedRemoteBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             return .remoteHttp(
@@ -49,7 +58,7 @@ package struct McpAgentSetupCardView: View {
         return t("mcp.connection.local_hint")
     }
 
-    private var generatedConfigJSON: String {
+    var generatedConfigJSON: String {
         McpConfigBuilder.buildJSON(
             target: disclosure.selectedTarget,
             executablePath: McpConfigBuilder.resolveExecutablePath(),
@@ -63,20 +72,28 @@ package struct McpAgentSetupCardView: View {
             title: t("mcp.section.title"),
             footer: t("mcp.section.footer"),
             headerAccessory: {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(t("mcp.badge.zero_creds"))
-                        .plumeFont(PlumeTypography.keycap)
+                HStack(spacing: 6) {
+                    aiArchitectHeaderButton
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(t("mcp.badge.zero_creds"))
+                            .plumeFont(PlumeTypography.keycap)
+                    }
+                    .foregroundStyle(palette.accentSuccess)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(palette.accentSuccessSoft)
+                    .clipShape(Capsule())
+                    .fixedSize()
                 }
-                .foregroundStyle(palette.accentSuccess)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(palette.accentSuccessSoft)
-                .clipShape(Capsule())
             }
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
+                if showAiDrawer {
+                    aiDrawerSlot
+                    SettingsRowDivider()
+                }
                 SettingsControlRow(label: t("mcp.client.label")) {
                     Picker("", selection: $disclosure.selectedTarget) {
                         ForEach(McpClientTarget.allCases) { target in
@@ -232,8 +249,16 @@ package struct McpAgentSetupCardView: View {
                 )
             }
         }
+        .task(id: policyAuditRefreshKey) {
+            refreshLocalAuditReport()
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            mcpAgentAiStudioSheet
+        }
         .onDisappear {
             copiedResetTask?.cancel()
+            aiCompileTask?.cancel()
+            aiAppliedResetTask?.cancel()
         }
     }
 

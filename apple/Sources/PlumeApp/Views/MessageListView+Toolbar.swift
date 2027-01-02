@@ -83,6 +83,13 @@ extension MessageListView {
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
+            if !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                CrossLanguageSearchBarView(store: store)
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                SearchAiAnswerStripView(store: store)
+                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
             if store.selection == .smart(.unifiedInbox)
                 && store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 inboxTriageFilterBar
@@ -150,22 +157,17 @@ extension MessageListView {
                     }
                 }
             } else {
-                // 常规浏览时让计数靠右。窄列只保留数字，完整说明留给悬停和读屏。
-                HStack(spacing: PlumeMetrics.space1) {
-                    filterTools
-                    Spacer(minLength: 0)
-                    let count = visibleItemCount
-                    let fullCount = count == 1 ? store.l("list.one_item") : store.lf("list.item_count", Int64(count))
-                    ViewThatFits(in: .horizontal) {
-                        Text(fullCount).fixedSize()
-                        Text(String(count)).monospacedDigit().fixedSize()
-                    }
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkSecondary)
-                    .help(fullCount)
-                    .accessibilityLabel(fullCount)
+                // 常规浏览时整行使用 ViewThatFits 实测宽度，按优先级逐级收紧左侧按钮与尾计数，确保右侧计数永不裁切。
+                ViewThatFits(in: .horizontal) {
+                    filterAndCountRow(compactUnread: false, compactFilter: false, compactTranslate: false, fullCount: true)
+                    filterAndCountRow(compactUnread: false, compactFilter: false, compactTranslate: true, fullCount: true)
+                    filterAndCountRow(compactUnread: false, compactFilter: false, compactTranslate: true, fullCount: false)
+                    filterAndCountRow(compactUnread: false, compactFilter: true, compactTranslate: true, fullCount: false)
+                    filterAndCountRow(compactUnread: true, compactFilter: true, compactTranslate: true, fullCount: false)
                 }
             }
+
+            ListTranslationStatusBannerView(store: store)
         }
         .padding(.horizontal, PlumeMetrics.space3)
         .padding(.top, PlumeMetrics.space2)
@@ -173,12 +175,59 @@ extension MessageListView {
     }
 
     @ViewBuilder
+    private func filterAndCountRow(
+        compactUnread: Bool,
+        compactFilter: Bool,
+        compactTranslate: Bool,
+        fullCount: Bool
+    ) -> some View {
+        let count = visibleItemCount
+        let fullCountText = count == 1 ? store.l("list.one_item") : store.lf("list.item_count", Int64(count))
+
+        HStack(spacing: 0) {
+            HStack(spacing: PlumeMetrics.space1) {
+                filterTools(
+                    compactUnread: compactUnread,
+                    compactFilter: compactFilter,
+                    compactTranslate: compactTranslate
+                )
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: 6)
+
+            Text(fullCount ? fullCountText : String(count))
+                .plumeFont(PlumeTypography.timestamp)
+                .monospacedDigit()
+                .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.trailing, 2)
+                .layoutPriority(1)
+                .help(fullCountText)
+                .accessibilityLabel(fullCountText)
+        }
+    }
+
+    @ViewBuilder
     private var filterTools: some View {
-        unreadFilterPill
-        quickFilterMenuButton
+        filterTools(compactUnread: false, compactFilter: false, compactTranslate: false)
+    }
+
+    @ViewBuilder
+    private func filterTools(
+        compactUnread: Bool,
+        compactFilter: Bool,
+        compactTranslate: Bool
+    ) -> some View {
+        unreadFilterPill(compact: compactUnread)
+        quickFilterMenuButton(compact: compactFilter)
         inboxInsightsButton
         actionItemsHubButton
+        InboxTopicClustersButtonView(store: store)
+        InboxStatusReportButtonView(store: store)
         QuickActionMacrosToolbarButton(store: store)
+        ListTranslationControlView(store: store, compact: compactTranslate)
     }
 
     private func splitTabAccentColor(for filter: InboxTriageFilter) -> Color {
@@ -261,6 +310,7 @@ extension MessageListView {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
+                    .fixedSize(horizontal: includeOtherCounts, vertical: false)
                     .frame(maxWidth: isActive ? nil : .infinity, minHeight: 22)
                     .padding(.horizontal, isActive ? 9 : 4)
                     .padding(.vertical, 2.5)
@@ -407,7 +457,7 @@ extension MessageListView {
         .accessibilityLabel(helpText)
     }
 
-    private var unreadFilterPill: some View {
+    private func unreadFilterPill(compact: Bool) -> some View {
         let helpText = UnreadEmptyPresentation.filterHelp(
             isActive: store.unreadOnly,
             localeCode: store.effectiveLocaleCode
@@ -415,17 +465,25 @@ extension MessageListView {
         return Button {
             setUnreadOnly(!store.unreadOnly)
         } label: {
-            HStack(spacing: 4.5) {
-                Image(systemName: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                    .font(.system(size: 11, weight: store.unreadOnly ? .semibold : .medium))
-                Text(store.l("filter.unread"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(store.unreadOnly ? .semibold : .medium)
-                    .lineLimit(1)
+            Group {
+                if compact {
+                    Image(systemName: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 11, weight: store.unreadOnly ? .semibold : .medium))
+                        .frame(width: 24, height: 22)
+                } else {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 11, weight: store.unreadOnly ? .semibold : .medium))
+                        Text(store.l("filter.unread"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(store.unreadOnly ? .semibold : .medium)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                }
             }
             .foregroundStyle(store.unreadOnly ? palette.accentPrimary : palette.inkSecondary)
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 3.5)
             .background(
                 Capsule().fill(store.unreadOnly ? palette.accentPrimarySoft : palette.surfaceSubtle)
             )
@@ -443,6 +501,7 @@ extension MessageListView {
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
         .help(helpText)
+        .accessibilityLabel(store.l("filter.unread"))
         .accessibilityHint(helpText)
         .accessibilityAddTraits(store.unreadOnly ? .isSelected : [])
     }

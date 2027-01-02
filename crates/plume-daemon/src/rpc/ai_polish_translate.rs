@@ -1,12 +1,13 @@
+use super::ai_resilience::resolve_fallback_api_key;
 use super::ai_stream::{chunk_text_for_demo, is_cjk_output, resolve_stream_id};
 use super::{DEMO_AI_POLISH_CHUNK_DELAY_MS, map_store_err, parse_params};
 use crate::{ActiveAiStream, DaemonState};
 use plume_ai::AiClient;
-use plume_core::MessageId;
+use plume_core::{AiScenario, MessageId};
 use plume_protocol::{
-    AiCancelStreamParams, AiCancelStreamResult, AiDraftReplyResult, AiPolishTextStreamParams,
-    AiPolishTextStreamResult, AiTranslateResult, DaemonEvent, ERR_INTERNAL, ERR_INVALID_PARAMS,
-    RpcResponse,
+    AiCancelStreamParams, AiCancelStreamResult, AiCompleteTextParams, AiCompleteTextResult,
+    AiDraftReplyResult, AiPolishTextStreamParams, AiPolishTextStreamResult, AiTranslateResult,
+    DaemonEvent, ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse, TranslationGlossaryParam,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -96,8 +97,9 @@ pub(super) async fn handle_ai_polish_text_stream(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
-            Ok(c) => c,
+        let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Compose) {
+            Ok(c) => c.with_fallback_key(fallback_key),
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
 
@@ -406,6 +408,10 @@ struct AiTranslateTextParams {
     body: String,
     #[serde(default)]
     target_language: Option<String>,
+    #[serde(default)]
+    tone: Option<String>,
+    #[serde(default)]
+    glossary: Vec<TranslationGlossaryParam>,
 }
 
 pub(super) async fn handle_ai_translate_text(
@@ -441,11 +447,19 @@ pub(super) async fn handle_ai_translate_text(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
-            Ok(c) => c,
+        let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Translation) {
+            Ok(c) => c.with_fallback_key(fallback_key),
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
-        return match client.translate(&p.subject, &p.body, &lang).await {
+        let combined_text = format!("{}\n{}", p.subject, p.body);
+        let glossary_items =
+            super::ai_glossary::merge_stored_glossary_for_text(state, &combined_text, p.glossary)
+                .await;
+        return match client
+            .translate_with_options(&p.subject, &p.body, &lang, p.tone.as_deref(), &glossary_items)
+            .await
+        {
             Ok((translated_subject, translated_body)) => RpcResponse::ok(
                 id,
                 serde_json::to_value(AiTranslateResult {
@@ -460,11 +474,7 @@ pub(super) async fn handle_ai_translate_text(
     }
 
     if state.config.demo_mode {
-        let prefix = if lang.to_lowercase().starts_with("zh") {
-            "[译文]"
-        } else {
-            "[Translated]"
-        };
+        let prefix = demo_translation_prefix(&lang);
         let translated_subject = if p.subject.trim().is_empty() {
             String::new()
         } else {
@@ -472,6 +482,8 @@ pub(super) async fn handle_ai_translate_text(
         };
         let translated_body = if p.body.trim().is_empty() {
             String::new()
+        } else if let Some(segmented) = demo_translate_segmented_body(&p.body, &lang) {
+            segmented
         } else {
             format!("{prefix}\n{}", p.body)
         };
@@ -491,4 +503,139 @@ pub(super) async fn handle_ai_translate_text(
         ERR_INVALID_PARAMS,
         "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
     )
+}
+
+pub(super) async fn handle_ai_complete_text(
+    state: &Arc<DaemonState>,
+    id: &str,
+    params: Value,
+) -> RpcResponse {
+    let p: AiCompleteTextParams = match parse_params(params) {
+        Ok(v) => v,
+        Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
+    };
+    if p.prompt.trim().is_empty() {
+        return RpcResponse::ok(
+            id,
+            serde_json::to_value(AiCompleteTextResult {
+                text: String::new(),
+            })
+            .unwrap_or(Value::Null),
+        );
+    }
+
+    let settings = state.store.get_settings().await.unwrap_or_default();
+    if !settings.ai.enabled {
+        return RpcResponse::err(
+            id,
+            ERR_INVALID_PARAMS,
+            "AI Assistant is disabled. Enable and configure an OpenAI-compatible endpoint in Settings -> AI.",
+        );
+    }
+
+    let api_key = settings
+        .ai
+        .api_key_vault_id
+        .as_deref()
+        .and_then(|k| state.vault.get(k).ok());
+    let fallback_key = resolve_fallback_api_key(state, &settings.ai);
+    let scenario = p.scenario.unwrap_or(AiScenario::Analysis);
+    let client = match AiClient::for_scenario(&settings.ai, api_key, scenario) {
+        Ok(c) => c.with_fallback_key(fallback_key),
+        Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+    };
+    let glossary_items: Vec<plume_ai::TranslationGlossaryItem> = p
+        .glossary
+        .into_iter()
+        .filter(|g| !g.source.trim().is_empty())
+        .map(|g| plume_ai::TranslationGlossaryItem {
+            source: g.source,
+            target: g.target,
+            preserve_original: g.preserve_original,
+            note: g.note,
+        })
+        .collect();
+
+    match client
+        .complete_text(
+            p.system.as_deref(),
+            &p.prompt,
+            p.output_language.as_deref(),
+            p.response_format.as_deref(),
+            &glossary_items,
+        )
+        .await
+    {
+        Ok(text) => RpcResponse::ok(
+            id,
+            serde_json::to_value(AiCompleteTextResult { text }).unwrap_or(Value::Null),
+        ),
+        Err(e) => RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
+    }
+}
+
+fn demo_translation_prefix(target_language: &str) -> &'static str {
+    let norm = target_language.trim().to_ascii_lowercase();
+    if norm.starts_with("zh") {
+        "[译文]"
+    } else if norm.starts_with("ja") {
+        "[翻訳]"
+    } else if norm.starts_with("ko") {
+        "[번역]"
+    } else if norm.starts_with("fr") {
+        "[Traduction]"
+    } else if norm.starts_with("de") {
+        "[Übersetzung]"
+    } else if norm.starts_with("es") {
+        "[Traducción]"
+    } else {
+        "[Translated]"
+    }
+}
+
+fn parse_seg_marker_line(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim_start();
+    let rest = trimmed
+        .strip_prefix("[SEG ")
+        .or_else(|| trimmed.strip_prefix("[seg "))?;
+    let end_bracket = rest.find(']')?;
+    let idx_str = rest[..end_bracket].trim();
+    if idx_str.is_empty() || !idx_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let idx = idx_str.parse::<usize>().ok()?;
+    let remainder = rest[end_bracket + 1..].trim();
+    Some((idx, remainder))
+}
+
+fn demo_translate_segmented_body(body: &str, target_language: &str) -> Option<String> {
+    if !body.contains("[SEG ") && !body.contains("[seg ") {
+        return None;
+    }
+    let mut segments: Vec<(usize, Vec<String>)> = Vec::new();
+    for line in body.lines() {
+        if let Some((idx, remainder)) = parse_seg_marker_line(line) {
+            let mut lines = Vec::new();
+            if !remainder.is_empty() {
+                lines.push(remainder.to_owned());
+            }
+            segments.push((idx, lines));
+        } else if let Some((_, lines)) = segments.last_mut() {
+            lines.push(line.to_owned());
+        }
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    let prefix = demo_translation_prefix(target_language);
+    let mut out = Vec::with_capacity(segments.len());
+    for (idx, lines) in segments {
+        let joined = lines.join("\n").trim().to_owned();
+        if joined.is_empty() {
+            out.push(format!("[SEG {idx}]\n"));
+        } else {
+            out.push(format!("[SEG {idx}]\n{prefix} {joined}"));
+        }
+    }
+    Some(out.join("\n\n"))
 }

@@ -1,6 +1,7 @@
 import PlumeClient
 import PlumeModels
 import PlumeAppCore
+import PlumeProductivityKit
 import SwiftUI
 
 private func oooStatusTint(_ status: OutOfOfficeScheduleStatus, palette: PlumePalette) -> Color {
@@ -113,24 +114,25 @@ package struct OutOfOfficeSettingsCard: View {
     }
 }
 
-// MARK: - Out-of-Office Studio Sheet (760×600)
+// MARK: - Out-of-Office Studio Sheet (820×620)
 
 package struct OutOfOfficeStudioSheetView: View {
-    private enum WorkspaceTab { case settings, preview }
+    enum WorkspaceTab { case settings, aiBilingual, preview }
 
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var selectedAccountId: String = ""
-    @State private var activeTab: WorkspaceTab = .settings
+    @State var activeTab: WorkspaceTab = .settings
     @State private var savedConfigs: [String: OutOfOfficeConfig] = [:]
-    @State private var draft: OutOfOfficeConfig = OutOfOfficeConfig.defaultConfig(accountId: "")
-    @State private var useStartDate: Bool = false
-    @State private var useEndDate: Bool = false
-    @State private var startDate: Date = Date()
-    @State private var endDate: Date = Date().addingTimeInterval(86_400 * 5)
+    @State var draft: OutOfOfficeConfig = OutOfOfficeConfig.defaultConfig(accountId: "")
+    @State var useStartDate: Bool = false
+    @State var useEndDate: Bool = false
+    @State var startDate: Date = Date()
+    @State var endDate: Date = Date().addingTimeInterval(86_400 * 5)
     @State private var domainInput: String = ""
     @State private var isLoading: Bool = false
     @State private var isSaving: Bool = false
@@ -140,9 +142,25 @@ package struct OutOfOfficeStudioSheetView: View {
     @State private var isLoadingLog: Bool = false
     @State private var errorMessage: String? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    // AI Bilingual Studio state (rendered in OutOfOfficeStudioSheetView+AiBilingual.swift)
+    @State var aiScenario: OutOfOfficeAiScenario = .vacation
+    @State var aiTone: OutOfOfficeAiTone = .clientProfessional
+    @State var aiPrimaryLang: OutOfOfficeAiLanguage = .en
+    @State var aiSecondaryLang: OutOfOfficeAiLanguage? = .zhCN
+    @State var aiLayoutMode: OutOfOfficeAiLayoutMode = .stackedBilingual
+    @State var aiDelegateName: String = ""
+    @State var aiDelegateEmail: String = ""
+    @State var aiEmergencyContact: String = ""
+    @State var aiExtraNote: String = ""
+    @State var aiResult: OutOfOfficeAiDraftResult? = nil
+    @State var aiResultFromCache: Bool = false
+    @State var isGeneratingAi: Bool = false
+    @State var aiError: String? = nil
+    @State private var didSeedAiLanguageDefaults: Bool = false
 
-    private var selectedAccount: AccountInfo? {
+    var locale: String { store.effectiveLocaleCode }
+
+    var selectedAccount: AccountInfo? {
         store.accounts.first(where: { $0.id == selectedAccountId }) ?? store.accounts.first
     }
 
@@ -183,7 +201,7 @@ package struct OutOfOfficeStudioSheetView: View {
                 }
             }
         }
-        .frame(width: 760, height: 600)
+        .frame(width: 820, height: 620)
         .background(palette.canvasDetail)
         .task { await initialLoad() }
         .onChange(of: activeTab) { _, newTab in
@@ -271,6 +289,8 @@ package struct OutOfOfficeStudioSheetView: View {
                     }
                     .padding(PlumeMetrics.space4)
                 }
+            } else if activeTab == .aiBilingual {
+                aiBilingualWorkspaceContent
             } else {
                 dryRunPreviewContent
             }
@@ -284,6 +304,7 @@ package struct OutOfOfficeStudioSheetView: View {
         let tint = oooStatusTint(status, palette: palette)
         return HStack(spacing: PlumeMetrics.space2) {
             tabPill(.settings, title: l("ooo.tab.settings"), icon: "slider.horizontal.3")
+            tabPill(.aiBilingual, title: OutOfOfficeAiL10n.string("ooo.tab.ai_bilingual", localeCode: locale), icon: "sparkles")
             tabPill(.preview, title: l("ooo.tab.preview"), icon: "eye")
             Spacer(minLength: PlumeMetrics.space2)
             HStack(spacing: 5) {
@@ -596,6 +617,12 @@ package struct OutOfOfficeStudioSheetView: View {
     private func l(_ key: String) -> String { OutOfOfficeL10n.string(key, localeCode: locale) }
 
     private func initialLoad() async {
+        if !didSeedAiLanguageDefaults {
+            let primary = OutOfOfficeAiLanguage.defaultPrimary(localeCode: locale)
+            aiPrimaryLang = primary
+            aiSecondaryLang = OutOfOfficeAiLanguage.defaultSecondary(for: primary)
+            didSeedAiLanguageDefaults = true
+        }
         guard let first = store.accounts.first else { return }
         isLoading = true
         errorMessage = nil
@@ -622,6 +649,9 @@ package struct OutOfOfficeStudioSheetView: View {
         errorMessage = nil
         previewReport = nil
         logEntries = []
+        aiResult = nil
+        aiResultFromCache = false
+        aiError = nil
         Task { await loadLog(accountId: accountId) }
         if activeTab == .preview { Task { await runPreview() } }
     }

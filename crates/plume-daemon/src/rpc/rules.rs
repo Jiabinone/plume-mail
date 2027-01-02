@@ -4,8 +4,9 @@ use super::{emit_counts, map_store_err, parse_params, resolve_move_target};
 use crate::DaemonState;
 use plume_ai::AiClient;
 use plume_core::{
-    AccountId, MailRule, MessageFlagsUpdate, RuleAction, RuleActionKind, RuleAffectedMessage,
-    RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode, validate_rule,
+    AccountId, AiScenario, MailRule, MessageFlagsUpdate, RuleAction, RuleActionKind,
+    RuleAffectedMessage, RuleCondition, RuleConditionField, RuleConditionOp, RuleMatchMode,
+    validate_rule,
 };
 use plume_protocol::{
     AiParseRuleParams, AiParseRuleResult, DaemonEvent, ERR_INTERNAL, ERR_INVALID_PARAMS,
@@ -572,9 +573,8 @@ pub(super) async fn handle_ai_parse_rule(
     }
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.target_language.as_deref());
+    let (effective_ai, _) = settings.ai.resolved_for_scenario(AiScenario::Triage);
+    let output_lang = effective_ai.resolved_output_language(p.target_language.as_deref());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
 
     let (mut rule, explanation) = if settings.ai.is_configured() {
@@ -583,7 +583,7 @@ pub(super) async fn handle_ai_parse_rule(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Triage) {
             Ok(c) => c,
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };

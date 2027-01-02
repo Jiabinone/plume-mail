@@ -484,6 +484,18 @@ public enum DaemonEvent: Sendable {
         summaryResult: AiSummaryResult?,
         draftResult: AiDraftReplyResult?
     )
+    case aiTranslateStreamCompleted(
+        streamId: String,
+        messageId: String,
+        translateResult: AiTranslateResult?
+    )
+    case aiAskStreamCompleted(
+        streamId: String,
+        messageId: String,
+        result: AiAskInboxResult?,
+        suggestedFollowUps: [String],
+        reasoningSummary: String?
+    )
     case aiStreamError(streamId: String, messageId: String, kind: String, error: String, canceled: Bool)
     case heartbeat(Int64)
     case unknown
@@ -601,6 +613,40 @@ public enum DaemonEvent: Sendable {
                         kind: meta.kind,
                         summaryResult: nil,
                         draftResult: draft
+                    )
+                } else if meta.kind == "translate" {
+                    struct TranslatePayload: Decodable { let result: AiTranslateResult? }
+                    let translated = (try? decoder.decode(TranslatePayload.self, from: data))?.result
+                    return .aiTranslateStreamCompleted(
+                        streamId: meta.stream_id,
+                        messageId: meta.message_id,
+                        translateResult: translated
+                    )
+                } else if meta.kind == "ask_inbox" {
+                    struct AskPayload: Decodable {
+                        struct Inner: Decodable {
+                            let answer: String?
+                            let citations: [InboxCitation]?
+                            let retrieved_count: Int?
+                            let suggested_follow_ups: [String]?
+                            let reasoning_summary: String?
+                        }
+                        let result: Inner?
+                    }
+                    let inner = (try? decoder.decode(AskPayload.self, from: data))?.result
+                    let askResult: AiAskInboxResult? = inner.map {
+                        AiAskInboxResult(
+                            answer: $0.answer ?? "",
+                            citations: $0.citations ?? [],
+                            retrievedCount: $0.retrieved_count ?? 0
+                        )
+                    }
+                    return .aiAskStreamCompleted(
+                        streamId: meta.stream_id,
+                        messageId: meta.message_id,
+                        result: askResult,
+                        suggestedFollowUps: inner?.suggested_follow_ups ?? [],
+                        reasoningSummary: inner?.reasoning_summary
                     )
                 } else {
                     return .aiStreamCompleted(

@@ -11,14 +11,16 @@ public enum CommandPaletteJumpL10n: Sendable {
         "palette.scope.commands": "> Commands",
         "palette.scope.labels": "# Labels & Views",
         "palette.scope.messages": "@ Messages",
+        "palette.scope.ai_translate": "tr: AI Translate",
         "palette.live.searching": "Searching mail…",
-        "palette.live.hint": "> Commands · # Labels/Views · @ Messages",
+        "palette.live.hint": "> Commands · # Labels/Views · @ Messages · tr: AI Translate",
         "palette.label.subtitle": "Custom Label",
         "palette.label.subtitle_count": "Custom Label · %lld",
         "palette.empty.commands": "No matching commands",
         "palette.empty.labels_views": "No matching labels or saved views",
         "palette.empty.messages": "No matching messages",
         "palette.empty.messages_short": "Type 2+ characters to search messages",
+        "palette.empty.ai_translate": "Type text after tr: to translate instantly",
     ]
 
     public static let zhHansTable: [String: String] = [
@@ -29,14 +31,16 @@ public enum CommandPaletteJumpL10n: Sendable {
         "palette.scope.commands": "> 命令",
         "palette.scope.labels": "# 标签与视图",
         "palette.scope.messages": "@ 邮件",
+        "palette.scope.ai_translate": "tr: AI 翻译",
         "palette.live.searching": "正在检索邮件…",
-        "palette.live.hint": "> 命令 · # 标签/视图 · @ 邮件",
+        "palette.live.hint": "> 命令 · # 标签/视图 · @ 邮件 · tr: AI 翻译",
         "palette.label.subtitle": "自定义标签",
         "palette.label.subtitle_count": "自定义标签 · %lld 封",
         "palette.empty.commands": "没有匹配的命令",
         "palette.empty.labels_views": "没有匹配的标签或保存视图",
         "palette.empty.messages": "没有匹配的邮件",
         "palette.empty.messages_short": "请输入至少 2 个字符以搜索邮件",
+        "palette.empty.ai_translate": "在 tr: 后输入文本即可即时翻译",
     ]
 
     public static func string(_ key: String, localeCode: String) -> String {

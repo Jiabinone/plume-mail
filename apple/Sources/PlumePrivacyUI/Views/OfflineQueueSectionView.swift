@@ -1,10 +1,21 @@
 import PlumeModels
 import PlumeAppCore
+import PlumePrivacyKit
 import SwiftUI
 
 struct OfflineQueueSectionView: View {
     @Bindable var store: AppStore
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+
+    @State var aiAuditReport: OfflineQueueAiAuditReport? = nil
+    @State var isRunningAiAudit: Bool = false
+    @State var isReplayingSafeOnly: Bool = false
+    @State var isAiDrawerExpanded: Bool = false
+    @State var showOfflineQueueAiStudio: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var aiFeedbackMessage: String? = nil
+    @State var aiAuditTask: Task<Void, Never>? = nil
 
     var body: some View {
         let snapshot = store.offlineQueue
@@ -12,6 +23,8 @@ struct OfflineQueueSectionView: View {
             title: store.l("offline_queue.title"),
             headerAccessory: {
                 HStack(spacing: PlumeMetrics.space2) {
+                    offlineQueueAiHeaderButton
+
                     if snapshot.totalCount > 0 {
                         summaryBadge(for: snapshot)
 
@@ -77,12 +90,27 @@ struct OfflineQueueSectionView: View {
                     .padding(.top, 6)
                 }
 
+                offlineQueueAiDrawerSection
+
                 SettingsRowDivider()
                 Text(store.l("offline_queue.note"))
                     .plumeFont(PlumeTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
                     .padding(.top, 6)
             }
+        }
+        .sheet(isPresented: $showOfflineQueueAiStudio) {
+            offlineQueueAiStudioSheet
+        }
+        .task {
+            await bootstrapOfflineQueueAiIfNeeded()
+        }
+        .onChange(of: store.offlineQueue) { _, _ in
+            scheduleOfflineQueueAiAudit(forceRefresh: false)
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
         }
     }
 

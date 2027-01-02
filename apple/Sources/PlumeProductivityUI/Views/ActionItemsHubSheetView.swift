@@ -5,37 +5,53 @@ import SwiftUI
 
 package struct ActionItemsHubSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var allEntries: [ActionHubEntry] = []
-    @State private var activeFilter: ActionItemFilter = .open
-    @State private var searchQuery: String = ""
+    @State var allEntries: [ActionHubEntry] = []
+    @State var activeFilter: ActionItemFilter = .open
+    @State var searchQuery: String = ""
     @State private var activeSort: ActionItemSort = .urgency
     @State private var quickAddTitle: String = ""
     @State private var quickAddDueHint: String = ""
     @State private var hoveredEntryId: String? = nil
-    @State private var isExporting: Bool = false
-    @State private var exportFeedback: RemindersExportResult? = nil
-    @State private var justCopiedMarkdown: Bool = false
-    @State private var copyResetTask: Task<Void, Never>? = nil
+    @State var isExporting: Bool = false
+    @State var exportFeedback: RemindersExportResult? = nil
+    @State var justCopiedMarkdown: Bool = false
+    @State var copyResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiDrawer: Bool = false
+    @State var aiPlan: ActionAiExecutionPlan? = nil
+    @State var isAiPlanStale: Bool = false
+    @State var isGeneratingAiPlan: Bool = false
+    @State var aiPlanError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var hasInitializedAiLanguage: Bool = false
+    @State var highlightedEntryId: String? = nil
+    @State var scrollToEntryId: String? = nil
+    @State var activeAiFollowUpEntry: ActionHubEntry? = nil
+    @State var activeFollowUpIntent: ActionAiFollowUpIntent = .statusUpdate
+    @State var cachedFollowUpDrafts: [String: ActionAiFollowUpDraft] = [:]
 
-    private var taskStore: EmailActionTaskStore {
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var isAiLive: Bool { store.settings.ai.enabled }
+
+    var taskStore: EmailActionTaskStore {
         EmailActionTaskStore(storageURL: EmailActionTaskStore.defaultStorageURL(isDemoMode: isDemoActive))
     }
 
-    private var summary: ActionHubSummary { ActionItemsHubEngine.summarize(allEntries) }
+    var summary: ActionHubSummary { ActionItemsHubEngine.summarize(allEntries) }
 
-    private var displayedEntries: [ActionHubEntry] {
+    var displayedEntries: [ActionHubEntry] {
         ActionItemsHubEngine.filterAndSort(allEntries, filter: activeFilter, query: searchQuery, sort: activeSort)
     }
 
-    private var isShowingDemoSamples: Bool { allEntries.contains(where: \.isDemoEntry) }
-    private var pendingExportEntries: [ActionHubEntry] {
+    var isShowingDemoSamples: Bool { allEntries.contains(where: \.isDemoEntry) }
+    var pendingExportEntries: [ActionHubEntry] {
         displayedEntries.filter { !$0.task.isCompleted && !$0.task.exportedToReminders }
     }
 
@@ -49,6 +65,8 @@ package struct ActionItemsHubSheetView: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+
+            aiCopilotDrawerSlot
 
             VStack(spacing: PlumeMetrics.space3) {
                 kpiStrip
@@ -71,12 +89,29 @@ package struct ActionItemsHubSheetView: View {
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
             footerBar
         }
-        .frame(width: 820, height: 580)
+        .frame(width: 840, height: showAiDrawer ? 670 : 580)
         .background(palette.canvasDetail)
-        .onAppear { reloadEntries() }
+        .onAppear {
+            reloadEntries()
+            initializeAiCopilotIfNeeded()
+        }
         .onDisappear {
             copyResetTask?.cancel()
             copyResetTask = nil
+        }
+        .sheet(item: $activeAiFollowUpEntry) { entry in
+            ActionItemAiFollowUpSheetView(
+                store: store,
+                entry: entry,
+                initialIntent: activeFollowUpIntent,
+                localeCode: localeCode,
+                initialDraftsByIntent: cachedDraftsByIntent(for: entry.id),
+                onDraftUpdated: { updatedIntent, updatedDraft in
+                    cachedFollowUpDrafts[followUpCacheKey(entryId: entry.id, intent: updatedIntent)] = updatedDraft
+                },
+                onOpenSettings: { openAiSettings() },
+                onOpenInCompose: { draft in openFollowUpInCompose(draft: draft, entry: entry) }
+            )
         }
     }
 
@@ -128,6 +163,19 @@ package struct ActionItemsHubSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            PlumeSubtlePillButton(
+                title: ActionItemsAiCopilotL10n.string("action_ai.hub.trigger_plan", localeCode: localeCode),
+                systemImage: "sparkles",
+                prominentTint: showAiDrawer ? palette.accentAi : nil,
+                horizontalPadding: 9,
+                isLoading: isGeneratingAiPlan,
+                isDisabled: summary.openCount == 0
+            ) {
+                toggleAiDrawer()
+            }
+            .help(ActionItemsAiCopilotL10n.string("action_ai.hub.trigger_plan_help", localeCode: localeCode))
+            .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { reloadEntries() }
@@ -343,22 +391,31 @@ package struct ActionItemsHubSheetView: View {
         } else if displayedEntries.isEmpty {
             emptyState(icon: "line.3.horizontal.decrease.circle", titleKey: "hub.filtered_empty.title", subtitleKey: "hub.filtered_empty.subtitle", resetButton: true)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                    if activeSort == .urgency {
-                        ForEach(ActionItemBucket.allCases) { bucket in
-                            let bucketItems = displayedEntries.filter { $0.bucket == bucket }
-                            if !bucketItems.isEmpty {
-                                bucketSection(bucket: bucket, items: bucketItems)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                        if activeSort == .urgency {
+                            ForEach(ActionItemBucket.allCases) { bucket in
+                                let bucketItems = displayedEntries.filter { $0.bucket == bucket }
+                                if !bucketItems.isEmpty {
+                                    bucketSection(bucket: bucket, items: bucketItems)
+                                }
+                            }
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(displayedEntries) { entry in entryRow(entry) }
                             }
                         }
-                    } else {
-                        VStack(spacing: 6) {
-                            ForEach(displayedEntries) { entry in entryRow(entry) }
-                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .onChange(of: scrollToEntryId) { _, targetId in
+                    guard let targetId else { return }
+                    withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(targetId, anchor: .center)
+                    }
+                    scrollToEntryId = nil
+                }
             }
         }
     }
@@ -387,6 +444,8 @@ package struct ActionItemsHubSheetView: View {
 
     private func entryRow(_ entry: ActionHubEntry) -> some View {
         let isHovered = hoveredEntryId == entry.id
+        let isHighlighted = highlightedEntryId == entry.id
+        let insight = aiPlan?.insightsByEntryId[entry.id]
         let tint = bucketTint(for: entry.bucket)
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
 
@@ -414,6 +473,19 @@ package struct ActionItemsHubSheetView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                if !entry.task.isCompleted, let translated = insight?.translatedTitle, !translated.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(palette.accentAi)
+                        Text(translated)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
                 HStack(spacing: 6) {
                     HStack(spacing: 3.5) {
                         Image(systemName: entry.bucket.systemImage).font(.system(size: 9.5, weight: .semibold))
@@ -424,6 +496,16 @@ package struct ActionItemsHubSheetView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(bucketSoftTint(for: entry.bucket)))
                     .fixedSize(horizontal: true, vertical: false)
+
+                    if !entry.task.isCompleted, let insight {
+                        Text("\(insight.priority.localizedTitle(localeCode: localeCode)) · \(insight.effortLabel)")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(aiPriorityTint(for: insight.priority))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(aiPrioritySoftTint(for: insight.priority)))
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
 
                     HStack(spacing: 4) {
                         Image(systemName: entry.messageId == ActionItemsHubEngine.personalInboxMessageId ? "person.fill" : "envelope.fill")
@@ -461,6 +543,18 @@ package struct ActionItemsHubSheetView: View {
             }
 
             HStack(spacing: 5) {
+                if !entry.task.isCompleted {
+                    PlumeSubtlePillButton(
+                        title: ActionItemsAiCopilotL10n.string("action_ai.row.ai_draft", localeCode: localeCode),
+                        systemImage: "sparkles",
+                        horizontalPadding: 7
+                    ) {
+                        openFollowUpStudio(for: entry)
+                    }
+                    .help(ActionItemsAiCopilotL10n.string("action_ai.row.ai_draft_help", localeCode: localeCode))
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+
                 if entry.canOpenMessage {
                     PlumeSubtlePillButton(
                         title: ActionItemsHubL10n.string("hub.action.open_email", localeCode: localeCode),
@@ -485,10 +579,11 @@ package struct ActionItemsHubSheetView: View {
                 .opacity(isHovered ? 1.0 : 0.45)
             }
         }
+        .id(entry.id)
         .padding(.horizontal, 11)
         .padding(.vertical, 8.5)
-        .background(shape.fill(isHovered ? palette.surfaceHover : palette.surfaceCard))
-        .overlay(shape.strokeBorder(palette.borderSubtle, lineWidth: 1))
+        .background(shape.fill(isHighlighted ? palette.accentAiSoft.opacity(palette.isDark ? 0.45 : 0.75) : (isHovered ? palette.surfaceHover : palette.surfaceCard)))
+        .overlay(shape.strokeBorder(isHighlighted ? palette.accentAi.opacity(0.65) : palette.borderSubtle, lineWidth: isHighlighted ? 1.25 : 1))
         .onHover { hovering in hoveredEntryId = hovering ? entry.id : (hoveredEntryId == entry.id ? nil : hoveredEntryId) }
     }
 
@@ -518,70 +613,9 @@ package struct ActionItemsHubSheetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Footer & Feedback
-
-    private var footerBar: some View {
-        HStack(spacing: PlumeMetrics.space2 + 2) {
-            HStack(spacing: 5) {
-                Image(systemName: "bell.badge.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(palette.accentSuccess)
-                Text(ActionItemsHubL10n.format("hub.footer.synced_count", localeCode: localeCode, Int64(summary.exportedCount)))
-                    .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: PlumeMetrics.space2)
-
-            PlumeSubtlePillButton(
-                title: ActionItemsHubL10n.string(justCopiedMarkdown ? "hub.footer.copied_markdown" : "hub.footer.copy_markdown", localeCode: localeCode),
-                systemImage: justCopiedMarkdown ? "checkmark" : "doc.on.doc",
-                prominentTint: justCopiedMarkdown ? palette.accentSuccess : nil,
-                isDisabled: displayedEntries.isEmpty
-            ) { copyMarkdownChecklist() }
-            .fixedSize(horizontal: true, vertical: false)
-
-            PlumeSubtlePillButton(
-                title: ActionItemsHubL10n.string(isExporting ? "hub.footer.exporting_reminders" : "hub.footer.export_reminders", localeCode: localeCode),
-                systemImage: "bell.badge",
-                prominentTint: pendingExportEntries.isEmpty ? nil : palette.accentPrimary,
-                isLoading: isExporting,
-                isDisabled: pendingExportEntries.isEmpty
-            ) { exportPendingToReminders() }
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.horizontal, PlumeMetrics.space4)
-        .padding(.vertical, PlumeMetrics.space2 + 2)
-        .background(palette.canvasDetail)
-    }
-
-    private func feedbackBanner(_ result: RemindersExportResult) -> some View {
-        let info = feedbackDisplay(for: result)
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        return HStack(spacing: PlumeMetrics.space2) {
-            Image(systemName: info.icon).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(info.tint)
-            Text(info.message).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkPrimary).lineLimit(2)
-            Spacer(minLength: PlumeMetrics.space2)
-            if info.showFallbackCopy {
-                PlumeSubtlePillButton(
-                    title: ActionItemsHubL10n.string("hub.reminders.fallback_copy", localeCode: localeCode),
-                    systemImage: "doc.on.doc",
-                    horizontalPadding: 8
-                ) { copyMarkdownChecklist() }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-            PlumeIconButton(systemImage: "xmark", size: 18, iconSize: 9, accessibilityLabelText: store.l("action.close")) {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { exportFeedback = nil }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(shape.fill(info.softTint))
-        .overlay(shape.strokeBorder(info.tint.opacity(0.24), lineWidth: 1))
-    }
-
     // MARK: - Actions & Helpers
 
-    private func reloadEntries() {
+    func reloadEntries() {
         allEntries = ActionItemsHubEngine.buildEntries(
             records: taskStore.allPersistedRecords(),
             messages: store.messages,
@@ -590,7 +624,7 @@ package struct ActionItemsHubSheetView: View {
         )
     }
 
-    private func tasksSnapshot(for messageId: String) -> [EmailActionTask] {
+    func tasksSnapshot(for messageId: String) -> [EmailActionTask] {
         allEntries.filter { $0.messageId == messageId }.map(\.task)
     }
 
@@ -603,19 +637,23 @@ package struct ActionItemsHubSheetView: View {
                 updated.bucket = ActionItemsHubEngine.bucket(for: updated.task)
                 return updated
             }
+            markAiPlanStaleIfNeeded()
             return
         }
         _ = taskStore.toggleCompleted(messageId: entry.messageId, taskId: entry.task.id, currentTasks: tasksSnapshot(for: entry.messageId))
         reloadEntries()
+        markAiPlanStaleIfNeeded()
     }
 
     private func deleteEntry(_ entry: ActionHubEntry) {
         if entry.isDemoEntry {
             allEntries.removeAll { $0.id == entry.id }
+            markAiPlanStaleIfNeeded()
             return
         }
         _ = taskStore.deleteTask(messageId: entry.messageId, taskId: entry.task.id, currentTasks: tasksSnapshot(for: entry.messageId))
         reloadEntries()
+        markAiPlanStaleIfNeeded()
     }
 
     private func submitQuickAdd() {
@@ -638,127 +676,7 @@ package struct ActionItemsHubSheetView: View {
             quickAddTitle = ""
             quickAddDueHint = ""
             reloadEntries()
-        }
-    }
-
-    private func copyMarkdownChecklist() {
-        let markdown = ActionItemsHubEngine.exportMarkdown(entries: displayedEntries, localeCode: localeCode)
-        store.copyWithToast(value: markdown, label: ActionItemsHubL10n.string("hub.footer.toast_copied", localeCode: localeCode))
-        copyResetTask?.cancel()
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { justCopiedMarkdown = true }
-        copyResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { justCopiedMarkdown = false }
-        }
-    }
-
-    private func exportPendingToReminders() {
-        guard !isExporting else { return }
-        let targets = pendingExportEntries
-        guard !targets.isEmpty else {
-            exportFeedback = .exported(count: 0)
-            return
-        }
-
-        isExporting = true
-        let bridge = AppleRemindersBridge()
-        let demoMode = isDemoActive
-        let grouped = Dictionary(grouping: targets, by: \.messageId)
-
-        Task { @MainActor in
-            var exportedTotal = 0
-            var simulatedTotal = 0
-            var terminalError: RemindersExportResult? = nil
-
-            for (messageId, group) in grouped {
-                guard let first = group.first else { continue }
-                let tasksToExport = group.map(\.task)
-                let result = await bridge.exportTasks(
-                    tasksToExport,
-                    subject: first.messageSubject,
-                    senderDisplay: first.senderDisplay,
-                    messageId: messageId,
-                    accountId: first.accountId,
-                    isDemoMode: demoMode
-                )
-
-                switch result {
-                case .exported(let count):
-                    exportedTotal += count
-                    if count > 0 && !first.isDemoEntry {
-                        _ = taskStore.markExported(messageId: messageId, taskIds: Set(tasksToExport.map(\.id)), currentTasks: tasksSnapshot(for: messageId))
-                    }
-                case .demoSimulated(let count):
-                    simulatedTotal += count
-                    let taskIds = Set(tasksToExport.map(\.id))
-                    if first.isDemoEntry {
-                        allEntries = allEntries.map { entry in
-                            guard entry.messageId == messageId, taskIds.contains(entry.task.id) else { return entry }
-                            var copy = entry
-                            copy.task.exportedToReminders = true
-                            return copy
-                        }
-                    } else {
-                        _ = taskStore.markExported(messageId: messageId, taskIds: taskIds, currentTasks: tasksSnapshot(for: messageId))
-                    }
-                case .permissionDenied, .unavailable:
-                    terminalError = result
-                }
-
-                if terminalError != nil { break }
-            }
-
-            if !isShowingDemoSamples || !demoMode {
-                reloadEntries()
-            }
-
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                isExporting = false
-                if let terminalError {
-                    exportFeedback = terminalError
-                } else if simulatedTotal > 0 {
-                    exportFeedback = .demoSimulated(count: simulatedTotal)
-                } else {
-                    exportFeedback = .exported(count: exportedTotal)
-                }
-            }
-        }
-    }
-
-    private func bucketTint(for bucket: ActionItemBucket) -> Color {
-        switch bucket {
-        case .overdue: palette.accentDanger
-        case .dueToday: palette.accentWarning
-        case .dueThisWeek: palette.accentPrimary
-        case .noDueDate: palette.inkSecondary
-        case .completed: palette.accentSuccess
-        }
-    }
-
-    private func bucketSoftTint(for bucket: ActionItemBucket) -> Color {
-        switch bucket {
-        case .overdue: palette.accentDangerSoft
-        case .dueToday: palette.accentWarningSoft
-        case .dueThisWeek: palette.accentPrimarySoft
-        case .noDueDate: palette.surfaceSubtle
-        case .completed: palette.accentSuccessSoft
-        }
-    }
-
-    private func feedbackDisplay(for result: RemindersExportResult) -> (icon: String, message: String, tint: Color, softTint: Color, showFallbackCopy: Bool) {
-        switch result {
-        case .exported(let count):
-            if count == 0 {
-                return ("checkmark.circle.fill", ActionItemsHubL10n.string("hub.reminders.none_pending", localeCode: localeCode), palette.accentPrimary, palette.accentPrimarySoft, false)
-            }
-            return ("checkmark.circle.fill", ActionItemsHubL10n.format("hub.reminders.exported", localeCode: localeCode, Int64(count)), palette.accentSuccess, palette.accentSuccessSoft, false)
-        case .demoSimulated(let count):
-            return ("sparkles", ActionItemsHubL10n.format("hub.reminders.demo_simulated", localeCode: localeCode, Int64(count)), palette.accentPrimary, palette.accentPrimarySoft, false)
-        case .permissionDenied:
-            return ("exclamationmark.triangle.fill", ActionItemsHubL10n.string("hub.reminders.permission_denied", localeCode: localeCode), palette.accentWarning, palette.accentWarningSoft, true)
-        case .unavailable:
-            return ("info.circle.fill", ActionItemsHubL10n.string("hub.reminders.unavailable", localeCode: localeCode), palette.accentWarning, palette.accentWarningSoft, true)
+            markAiPlanStaleIfNeeded()
         }
     }
 }

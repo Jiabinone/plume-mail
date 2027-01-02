@@ -291,21 +291,33 @@ extension MessageListView {
     }
 
     var quickFilterMenuButton: some View {
+        quickFilterMenuButton(compact: false)
+    }
+
+    func quickFilterMenuButton(compact: Bool) -> some View {
         let hasChips = !store.parsedSearchChips.isEmpty
         return Button {
             showQuickFilterPopover.toggle()
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 10.5, weight: hasChips ? .semibold : .medium))
-                Text(store.l("search.filter.menu_button"))
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(hasChips ? .semibold : .medium)
-                    .lineLimit(1)
+            Group {
+                if compact {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 10.5, weight: hasChips ? .semibold : .medium))
+                        .frame(width: 24, height: 22)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: hasChips ? .semibold : .medium))
+                        Text(store.l("search.filter.menu_button"))
+                            .plumeFont(PlumeTypography.caption)
+                            .fontWeight(hasChips ? .semibold : .medium)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                }
             }
             .foregroundStyle(hasChips ? palette.accentPrimary : palette.inkSecondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
             .background(
                 Capsule().fill(hasChips ? palette.accentPrimarySoft : palette.surfaceSubtle)
             )
@@ -322,6 +334,7 @@ extension MessageListView {
         .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
         .help(store.l("search.filter.menu_help"))
+        .accessibilityLabel(store.l("search.filter.menu_button"))
         .popover(isPresented: $showQuickFilterPopover, arrowEdge: .bottom) {
             quickFilterPopoverContent
         }

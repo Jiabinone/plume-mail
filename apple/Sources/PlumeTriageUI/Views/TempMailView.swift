@@ -424,6 +424,7 @@ package struct TempMailMessagesDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var copiedAddress: Bool = false
     @State private var copyAddressTask: Task<Void, Never>? = nil
+    @State private var aiState = TempMailAiViewState()
 
     private let demoState = TempMailDemoShowcaseState.shared
 
@@ -467,16 +468,26 @@ package struct TempMailMessagesDetailView: View {
                     subtitle: visibility.mailSummary(localeCode: store.effectiveLocaleCode)
                 )
             case .noMessages(let alias):
-                selectedInbox(alias, nowTs: nowTs) {
+                selectedInbox(alias, messages: [], nowTs: nowTs) {
                     detailEmptyState(icon: "tray", title: "no_messages", subtitle: "awaiting_mail")
                 }
             case .messages(let alias, let messages):
-                selectedInbox(alias, nowTs: nowTs) {
-                    messageList(messages)
+                selectedInbox(alias, messages: messages, nowTs: nowTs) {
+                    messageList(messages, alias: alias)
                 }
             }
         }
         .background(palette.canvasDetail)
+        .sheet(isPresented: $aiState.showShieldSheet) {
+            if let sheetAlias = aiState.activeShieldAlias {
+                TempMailAiShieldSheetView(
+                    store: store,
+                    alias: sheetAlias,
+                    messages: aiState.activeShieldMessages,
+                    aiState: aiState
+                )
+            }
+        }
         .onChange(of: store.selectedTempAliasId) {
             copyAddressTask?.cancel()
             copiedAddress = false
@@ -493,10 +504,11 @@ package struct TempMailMessagesDetailView: View {
     }
 
     private func selectedInbox<Content: View>(
-        _ alias: TempAlias, nowTs: Int64, @ViewBuilder content: () -> Content
+        _ alias: TempAlias, messages: [TempMessage], nowTs: Int64, @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(spacing: 0) {
             aliasHeader(alias, nowTs: nowTs)
+            aiShieldHeaderStrip(alias: alias, messages: messages, aiState: aiState)
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
@@ -504,7 +516,7 @@ package struct TempMailMessagesDetailView: View {
         }
     }
 
-    private func messageList(_ messages: [TempMessage]) -> some View {
+    private func messageList(_ messages: [TempMessage], alias: TempAlias) -> some View {
         let latestOtpMessage = TempMailHubOrganizer.latestOtpMessage(in: messages)
         let latestOtpCode = latestOtpMessage.flatMap(TempMailHubOrganizer.normalizedOtpCode(for:))
         return ScrollView {
@@ -520,7 +532,7 @@ package struct TempMailMessagesDetailView: View {
                 }
 
                 ForEach(messages) { msg in
-                    TempMessageCard(msg: msg, store: store)
+                    TempMessageCard(msg: msg, alias: alias, store: store, aiState: aiState)
                 }
             }
             .padding(PlumeMetrics.space5)
@@ -564,7 +576,9 @@ package struct TempMailMessagesDetailView: View {
 
 private struct TempMessageCard: View {
     let msg: TempMessage
+    let alias: TempAlias
     let store: AppStore
+    @Bindable var aiState: TempMailAiViewState
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -639,11 +653,21 @@ private struct TempMessageCard: View {
                     .frame(height: 1)
                     .padding(.vertical, 2)
 
-                Text(msg.textBody)
-                    .plumeFont(PlumeTypography.body)
-                    .foregroundStyle(palette.inkPrimary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !(aiState.expandedMessageIds.contains(msg.id) && aiState.decodeResults[msg.id] != nil) {
+                    Text(msg.textBody)
+                        .plumeFont(PlumeTypography.body)
+                        .foregroundStyle(palette.inkPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                TempMailAiDecoderDrawerView(
+                    message: msg,
+                    alias: alias,
+                    store: store,
+                    aiState: aiState
+                )
+                .padding(.top, 2)
             }
         }
         .onDisappear { otpResetTask?.cancel() }

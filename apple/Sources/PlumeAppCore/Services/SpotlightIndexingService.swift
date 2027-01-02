@@ -95,10 +95,16 @@ package final class SpotlightIndexingService {
 
     package private(set) var isDemoMode: Bool
     package var preferences: SpotlightIndexingPreferences
+    package private(set) var bilingualEnrichmentsById: [String: SpotlightBilingualEnrichmentEntry]
+    package private(set) var bilingualLanguagePack: SpotlightBilingualLanguagePack
     package private(set) var indexedCount: Int = 0
     package private(set) var lastIndexedAt: Date? = nil
     package private(set) var isIndexing: Bool = false
     package private(set) var lastError: String? = nil
+
+    package var enrichedRecordCount: Int {
+        bilingualEnrichmentsById.count
+    }
 
     package init(
         defaults: UserDefaults = .standard,
@@ -113,6 +119,12 @@ package final class SpotlightIndexingService {
             self.backend = isDemoMode ? InMemorySpotlightIndexBackend() : CoreSpotlightIndexBackend()
         }
         self.preferences = SpotlightIndexingPreferences.load(from: defaults, isDemoMode: isDemoMode)
+        self.bilingualEnrichmentsById = SpotlightAiEnrichmentStore.load(from: defaults, isDemoMode: isDemoMode)
+        self.bilingualLanguagePack = SpotlightAiEnrichmentStore.loadLanguagePack(
+            from: defaults,
+            isDemoMode: isDemoMode,
+            localeCode: Locale.current.identifier
+        )
     }
 
     package func configureForDemoIfNeeded(isDemo: Bool) {
@@ -122,6 +134,8 @@ package final class SpotlightIndexingService {
             isDemoMode = true
             backend = InMemorySpotlightIndexBackend()
             preferences = SpotlightIndexingPreferences()
+            bilingualEnrichmentsById = [:]
+            bilingualLanguagePack = SpotlightBilingualLanguagePack.defaultPack(for: Locale.current.identifier)
             lastIndexedRecordsById = [:]
             indexedCount = 0
             lastIndexedAt = nil
@@ -193,10 +207,15 @@ package final class SpotlightIndexingService {
                 return
             }
 
-            let targetRecords = SpotlightSearchableRecord.buildRecords(
+            let rawRecords = SpotlightSearchableRecord.buildRecords(
                 from: messages,
                 preferences: self.preferences,
                 localeCode: localeCode
+            )
+            let targetRecords = SpotlightAiBilingualEngine.applyEnrichments(
+                to: rawRecords,
+                enrichments: self.bilingualEnrichmentsById,
+                preferences: self.preferences
             )
             if targetRecords.isEmpty && self.lastIndexedRecordsById.isEmpty {
                 return
@@ -253,10 +272,15 @@ package final class SpotlightIndexingService {
                 return
             }
 
-            let targetRecords = SpotlightSearchableRecord.buildRecords(
+            let rawRecords = SpotlightSearchableRecord.buildRecords(
                 from: messages,
                 preferences: self.preferences,
                 localeCode: localeCode
+            )
+            let targetRecords = SpotlightAiBilingualEngine.applyEnrichments(
+                to: rawRecords,
+                enrichments: self.bilingualEnrichmentsById,
+                preferences: self.preferences
             )
             let activeBackend = self.backend
 
@@ -321,6 +345,33 @@ package final class SpotlightIndexingService {
         SpotlightIndexingPreferences.save(preferences, to: defaults, isDemoMode: isDemoMode)
         if preferences.isEnabled {
             await reindexNow(messages: messages, localeCode: localeCode)
+        }
+    }
+
+    package func setBilingualLanguagePack(_ pack: SpotlightBilingualLanguagePack) {
+        bilingualLanguagePack = pack
+        SpotlightAiEnrichmentStore.saveLanguagePack(pack, to: defaults, isDemoMode: isDemoMode)
+    }
+
+    package func applyBilingualEnrichments(
+        _ entries: [SpotlightBilingualEnrichmentEntry],
+        messages: [MessageSummary],
+        localeCode: String
+    ) async {
+        for entry in entries {
+            bilingualEnrichmentsById[entry.messageId] = entry
+        }
+        SpotlightAiEnrichmentStore.save(bilingualEnrichmentsById, to: defaults, isDemoMode: isDemoMode)
+        if preferences.isEnabled && !messages.isEmpty {
+            await syncMessages(messages, localeCode: localeCode)
+        }
+    }
+
+    package func clearBilingualEnrichments(messages: [MessageSummary], localeCode: String) async {
+        bilingualEnrichmentsById.removeAll()
+        SpotlightAiEnrichmentStore.clear(from: defaults, isDemoMode: isDemoMode)
+        if preferences.isEnabled && !messages.isEmpty {
+            await syncMessages(messages, localeCode: localeCode)
         }
     }
 }

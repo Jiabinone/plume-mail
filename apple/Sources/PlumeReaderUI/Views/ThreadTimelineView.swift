@@ -8,8 +8,8 @@ package struct ThreadTimelineView: View {
     @Bindable package var store: AppStore
     package let currentMessageId: String
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @Binding private var isExpanded: Bool
     @State private var isHeaderHovered: Bool = false
@@ -20,8 +20,11 @@ package struct ThreadTimelineView: View {
     @State private var showBriefSheet: Bool = false
     @State private var showRevisionDiffSheet: Bool = false
     @State private var showCaseFileSheet: Bool = false
+    @State private var showCopilotSheet: Bool = false
+    @State var showAiArcSheet: Bool = false
+    @State var aiArcAutoRefreshToken: Int = 0
 
-    private var orderedMessages: [MessageSummary] {
+    var orderedMessages: [MessageSummary] {
         ThreadTimelineHelper.orderedChronologically(store.threadMessages)
     }
 
@@ -37,7 +40,7 @@ package struct ThreadTimelineView: View {
         ThreadTimelineInsightsEngine.metrics(for: orderedMessages, vipAddresses: vipAddresses)
     }
 
-    private var filteredMessages: [MessageSummary] {
+    var filteredMessages: [MessageSummary] {
         ThreadTimelineInsightsEngine.filter(orderedMessages, state: filterState)
     }
 
@@ -118,6 +121,8 @@ package struct ThreadTimelineView: View {
                     .fill(palette.borderSubtle.opacity(0.55))
                     .frame(height: 1)
 
+                aiArcInlineStrip
+
                 expandedTimelineList
                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
@@ -138,6 +143,8 @@ package struct ThreadTimelineView: View {
             showBriefSheet = false
             showRevisionDiffSheet = false
             showCaseFileSheet = false
+            showCopilotSheet = false
+            showAiArcSheet = false
         }
         .onDisappear {
             copyFeedbackTask?.cancel()
@@ -146,6 +153,7 @@ package struct ThreadTimelineView: View {
         .sheet(isPresented: $showBriefSheet) {
             ThreadBriefSheetView(
                 brief: threadBrief,
+                store: store,
                 localeCode: store.effectiveLocaleCode,
                 onJumpToMessage: { messageId in
                     Task { await store.openThreadMessage(id: messageId) }
@@ -166,6 +174,15 @@ package struct ThreadTimelineView: View {
                 currentMessageId: currentMessageId
             )
             .environment(\.plumePalette, palette)
+        }
+        .sheet(isPresented: $showCopilotSheet) {
+            ThreadCopilotSheetView(store: store, currentMessageId: currentMessageId) { messageId in
+                Task { await store.openThreadMessage(id: messageId) }
+            }
+            .environment(\.plumePalette, palette)
+        }
+        .sheet(isPresented: $showAiArcSheet) {
+            aiArcStudioSheet
         }
     }
 
@@ -239,6 +256,8 @@ package struct ThreadTimelineView: View {
                 }
             }
 
+            copilotButton
+
             if orderedMessages.count >= 2 || store.isDemoMode || store.launchDemoMode {
                 revisionDiffButton
             }
@@ -298,6 +317,26 @@ package struct ThreadTimelineView: View {
             PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
                 .strokeBorder(palette.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private var copilotButton: some View {
+        let locale = store.effectiveLocaleCode
+        let title = ThreadCopilotL10n.string("thread.copilot.trigger.title", localeCode: locale)
+        let helpText = ThreadCopilotL10n.string("thread.copilot.trigger.help", localeCode: locale)
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusXs + 2)
+        return Button { showCopilotSheet = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.accentAi)
+                Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(palette.accentAi).lineLimit(1)
+            }
+            .padding(.horizontal, 7).frame(height: 20)
+            .background(shape.fill(palette.accentAiSoft))
+            .overlay(shape.strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.38 : 0.24), lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.94))
+        .focusEffectDisabled().fixedSize(horizontal: true, vertical: false)
+        .help(helpText).accessibilityLabel(helpText)
     }
 
     private var revisionDiffButton: some View {

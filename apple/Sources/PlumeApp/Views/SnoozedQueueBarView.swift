@@ -1,12 +1,15 @@
 import PlumeModels
 import PlumeAppCore
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 /// Atelier Wake-Up Timeline bar shown at the top of `--view snoozed`.
 /// Provides time-bucket filter pills with live counts, soonest-wake sort toggle,
 /// and one-click Wake Now / +1d / +1w / Reschedule actions for the selected message.
 struct SnoozedQueueBarView: View {
+    @Bindable var store: AppStore
+    let snoozedMessages: [MessageSummary]
     let counts: SnoozedQueueCounts
     @Binding var filter: SnoozedQueueFilter
     @Binding var sort: SnoozedQueueSort
@@ -15,11 +18,18 @@ struct SnoozedQueueBarView: View {
     let onWakeNow: (MessageSummary) -> Void
     let onPushDays: (MessageSummary, Int) -> Void
     let onReschedule: (MessageSummary) -> Void
+    let onOpenComposeDraft: (MessageSummary, String, String, TranslationTargetLanguage?, Bool) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace private var filterNamespace
     @State private var hoveredFilter: SnoozedQueueFilter? = nil
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudioSheet: Bool = false
+    @State var studioInitialMessageId: String? = nil
+    @State var queueAuditResult: SnoozedAiQueueAuditResult? = nil
+    @State var isAuditingQueue: Bool = false
+    @State var queueAuditTask: Task<Void, Never>? = nil
 
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
@@ -27,6 +37,9 @@ struct SnoozedQueueBarView: View {
         VStack(alignment: .leading, spacing: 7) {
             filterSegmentedBar
             actionAndSortRow
+            if showAiDrawer {
+                aiReentryDrawerSection
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -40,6 +53,15 @@ struct SnoozedQueueBarView: View {
         .padding(.horizontal, PlumeMetrics.space2 + 2)
         .padding(.top, PlumeMetrics.space2)
         .padding(.bottom, 2)
+        .task(id: aiQueueAuditFingerprint) {
+            triggerQueueAudit(forceRefresh: false)
+        }
+        .onDisappear {
+            queueAuditTask?.cancel()
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiReentryStudioSheet
+        }
     }
 
     // MARK: - Wake Bucket Segmented Pills
@@ -182,16 +204,20 @@ struct SnoozedQueueBarView: View {
                     countdownText: countdownText
                 )
             }
-        } else if counts.count(for: filter) > 0 {
+        } else if counts.count(for: filter) > 0 || !snoozedMessages.isEmpty {
             HStack(spacing: 6) {
                 Text(SnoozedQueueL10n.string("snoozed.queue.select_hint", localeCode: localeCode))
                     .plumeFont(PlumeTypography.timestamp)
                     .foregroundStyle(palette.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
 
                 Spacer(minLength: 4)
 
-                sortToggleButton(compact: false)
+                aiReentryTriggerPill
+                ViewThatFits(in: .horizontal) {
+                    sortToggleButton(compact: false)
+                    sortToggleButton(compact: true)
+                }
             }
         }
     }
@@ -206,6 +232,7 @@ struct SnoozedQueueBarView: View {
             HStack(spacing: 4) {
                 countdownBadge(text: countdownText, color: bucketColor, soft: bucketSoft)
                 Spacer(minLength: 4)
+                aiReentryTriggerPill
                 sortToggleButton(compact: true)
             }
             HStack(spacing: 4) {
@@ -238,6 +265,7 @@ struct SnoozedQueueBarView: View {
 
             rescheduleButton(for: msg, compact: compactReschedule)
 
+            aiReentryTriggerPill
             sortToggleButton(compact: true)
         }
     }
@@ -405,7 +433,10 @@ struct SnoozedQueueBarView: View {
 
 extension MessageListView {
     var snoozedQueueBar: some View {
-        SnoozedQueueBarView(
+        let snoozed = store.messages.filter { $0.snoozeUntilTs != nil }
+        return SnoozedQueueBarView(
+            store: store,
+            snoozedMessages: snoozed,
             counts: SnoozedQueueEngine.counts(store.messages),
             filter: $snoozedFilter,
             sort: $snoozedSort,
@@ -419,6 +450,15 @@ extension MessageListView {
             },
             onReschedule: { msg in
                 SmartSnoozeController.shared.open(for: [msg])
+            },
+            onOpenComposeDraft: { msg, subject, body, targetLanguage, wakeAfterOpen in
+                openSnoozedAiCompose(
+                    msg,
+                    subject: subject,
+                    body: body,
+                    targetLanguage: targetLanguage,
+                    wakeAfterOpen: wakeAfterOpen
+                )
             }
         )
     }

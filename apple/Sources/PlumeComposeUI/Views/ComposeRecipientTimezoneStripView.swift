@@ -13,36 +13,38 @@ package struct ComposeRecipientTimezoneStripView: View {
     package let isDemoMode: Bool
     package let onScheduleAt: (Date) -> Void
     package let onApplyDemoRecipients: ((String) -> Void)?
+    package let store: AppStore?
+    package let composeSubject: String
+    package let composeBody: String
+    package let onInsertCourtesyNote: ((String, ComposeTimezonePlacement) -> Void)?
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var tzStore: RecipientTimezoneStore
-    @State private var storeRevision: Int = 0
+    @State var tzStore: RecipientTimezoneStore
+    @State var storeRevision: Int = 0
     @State private var showAdvisorPopover: Bool = false
     @State private var selectedDomainScopeByEmail: [String: Bool] = [:]
-    @State private var nowTick: Date = Date()
+    @State var nowTick: Date = Date()
+    @State var showAiEtiquetteDrawer: Bool = false
+    @State var showAiEtiquetteStudio: Bool = false
+    @State var aiState = ComposeTimezoneAiSessionState()
 
     package init(
-        to: String,
-        cc: String,
-        bcc: String,
-        localeCode: String,
-        isDemoMode: Bool,
+        to: String, cc: String, bcc: String, localeCode: String, isDemoMode: Bool,
         onScheduleAt: @escaping (Date) -> Void,
-        onApplyDemoRecipients: ((String) -> Void)? = nil
+        onApplyDemoRecipients: ((String) -> Void)? = nil,
+        store: AppStore? = nil, composeSubject: String = "", composeBody: String = "",
+        onInsertCourtesyNote: ((String, ComposeTimezonePlacement) -> Void)? = nil
     ) {
-        self.to = to
-        self.cc = cc
-        self.bcc = bcc
-        self.localeCode = localeCode
-        self.isDemoMode = isDemoMode
-        self.onScheduleAt = onScheduleAt
-        self.onApplyDemoRecipients = onApplyDemoRecipients
+        self.to = to; self.cc = cc; self.bcc = bcc; self.localeCode = localeCode; self.isDemoMode = isDemoMode
+        self.onScheduleAt = onScheduleAt; self.onApplyDemoRecipients = onApplyDemoRecipients
+        self.store = store; self.composeSubject = composeSubject; self.composeBody = composeBody
+        self.onInsertCourtesyNote = onInsertCourtesyNote
         _tzStore = State(initialValue: RecipientTimezoneStore(isDemoMode: isDemoMode))
     }
 
-    private var evaluation: RecipientTimezoneEvaluation {
+    var evaluation: RecipientTimezoneEvaluation {
         _ = storeRevision
         return RecipientTimezoneEngine.evaluate(
             to: to,
@@ -56,14 +58,20 @@ package struct ComposeRecipientTimezoneStripView: View {
     package var body: some View {
         let eval = evaluation
         Group {
-            if !eval.groups.isEmpty || showAdvisorPopover {
-                activeStrip(eval)
-                    .padding(.bottom, 6)
-                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            if !eval.groups.isEmpty || showAdvisorPopover || showAiEtiquetteDrawer {
+                VStack(alignment: .leading, spacing: 6) {
+                    activeStrip(eval)
+                    aiEtiquetteDrawerContainer(eval)
+                }
+                .padding(.bottom, 6)
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
             }
         }
         .popover(isPresented: $showAdvisorPopover, arrowEdge: .bottom) {
             advisorPopoverContent(eval)
+        }
+        .sheet(isPresented: $showAiEtiquetteStudio) {
+            aiEtiquetteStudioSheet(eval)
         }
         .task {
             while !Task.isCancelled {
@@ -124,6 +132,7 @@ package struct ComposeRecipientTimezoneStripView: View {
                 scheduleSuggestionCapsule(suggestion)
                     .layoutPriority(1)
             }
+            aiEtiquetteTriggerButton(eval).layoutPriority(1)
         }
     }
 

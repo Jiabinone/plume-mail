@@ -1,21 +1,35 @@
 import PlumeModels
 import PlumeAppCore
+import PlumeReaderKit
 import SwiftUI
 
 package struct InboxInsightsSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedWindow: InboxInsightsWindow = .days30
+    @State var selectedWindow: InboxInsightsWindow = .days30
     @State private var requestRevision = UUID()
-    @State private var result: InboxInsightsReportResult?
+    @State var result: InboxInsightsReportResult?
     @State private var hoveredDayKey: String? = nil
     @State private var hoveredHour: Int? = nil
     @State private var hoveredSenderAddr: String? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    // AI Executive Strategist & Bilingual Digest Studio state
+    @State var isAiDrawerExpanded: Bool = false
+    @State var aiAuditReport: InboxInsightsAiAuditReport? = nil
+    @State var isLoadingAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var showBilingualAudit: Bool = false
+    @State var aiOutputLanguage: TranslationTargetLanguage = .en
+    @State var showAiDigestSheet: Bool = false
+    @State var initialDigestKind: InboxInsightsAiDigestKind = .weeklyOpsDigest
+    @State var aiAuditTask: Task<Void, Never>? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
 
     private var scopedAccountId: String? {
         if case .folder(let accountId, _, _) = store.selection {
@@ -24,11 +38,11 @@ package struct InboxInsightsSheetView: View {
         return nil
     }
 
-    private var request: InboxInsightsReportRequest {
+    var request: InboxInsightsReportRequest {
         InboxInsightsReportRequest(window: selectedWindow, accountId: scopedAccountId, revision: requestRevision)
     }
 
-    private var phase: InboxInsightsReportPhase { result?.phase(for: request) ?? .loading }
+    var phase: InboxInsightsReportPhase { result?.phase(for: request) ?? .loading }
 
     package init(
         store: AppStore
@@ -50,8 +64,18 @@ package struct InboxInsightsSheetView: View {
         }
         .frame(width: 760, height: 560)
         .background(palette.canvasDetail)
+        .onAppear {
+            aiOutputLanguage = TranslationTargetLanguage.from(code: localeCode)
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
+        }
         .task(id: activeRequest) {
             await loadInsights(activeRequest)
+        }
+        .sheet(isPresented: $showAiDigestSheet) {
+            aiDigestSheetSlot
         }
     }
 
@@ -83,6 +107,8 @@ package struct InboxInsightsSheetView: View {
             }
 
             Spacer()
+
+            aiStrategistHeaderButton
 
             windowSwitcher
 
@@ -245,6 +271,8 @@ package struct InboxInsightsSheetView: View {
         case .loaded(let report):
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    aiStrategistDrawerSection(for: report)
+
                     InboxInsightsDigestCardView(
                         report: report,
                         localeCode: localeCode,
@@ -702,28 +730,13 @@ package struct InboxInsightsSheetView: View {
 
     // MARK: - Helpers
 
-    private var cardBackground: some View {
-        PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-            .fill(palette.surfaceCard)
-            .overlay(
-                PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
-                    .strokeBorder(palette.borderSubtle, lineWidth: 1)
-            )
-    }
-
-    private func categoryColor(_ category: String) -> Color {
-        switch category.lowercased() {
-        case "primary": palette.accentPrimary
-        case "updates": palette.accentOtp
-        case "newsletters": palette.accentAi
-        case "promotions": palette.accentWarning
-        default: palette.inkTertiary
-        }
-    }
-
     private func loadInsights(_ activeRequest: InboxInsightsReportRequest) async {
         guard !Task.isCancelled, activeRequest == request else { return }
         // 每次请求独立显示进度，避免切换范围后沿用旧报表。
+        aiAuditTask?.cancel()
+        aiAuditTask = nil
+        aiAuditReport = nil
+        aiAuditError = nil
         result = nil
         do {
             let fetched = try await store.client.getInboxInsights(
@@ -733,6 +746,9 @@ package struct InboxInsightsSheetView: View {
             guard !Task.isCancelled, activeRequest == request else { return }
             withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
                 result = InboxInsightsReportResult(request: activeRequest, phase: .loaded(fetched))
+            }
+            if isAiDrawerExpanded && !fetched.isEmpty {
+                triggerAiStrategistAudit(for: fetched, forceRefresh: false)
             }
         } catch {
             guard !Task.isCancelled, activeRequest == request else { return }
@@ -744,7 +760,7 @@ package struct InboxInsightsSheetView: View {
         drillDown(toQuery: sender.searchFilterQuery)
     }
 
-    private func drillDown(toQuery query: String) {
+    func drillDown(toQuery query: String) {
         store.searchText = query
         dismiss()
         Task {

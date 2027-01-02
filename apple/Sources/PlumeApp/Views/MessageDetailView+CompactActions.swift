@@ -9,12 +9,45 @@ extension MessageDetailView {
         return store.showAiPanel && expandedTopCapsule == nil ? .ai : nil
     }
 
-    @ViewBuilder
-    func expandedReaderTool(_ tool: TopBarCapsule, detail: MessageDetail) -> some View {
+    func expandedReaderTool(_ tool: TopBarCapsule, detail: MessageDetail) -> ExpandedReaderToolView {
+        ExpandedReaderToolView(
+            tool: tool,
+            detail: detail,
+            store: store,
+            expandedTopCapsule: $expandedTopCapsule,
+            showDraftReplyPopover: $showDraftReplyPopover,
+            draftReplyInstruction: $draftReplyInstruction
+        )
+    }
+}
+
+struct ExpandedReaderToolView: View {
+    let tool: MessageDetailView.TopBarCapsule
+    let detail: MessageDetail
+    @Bindable var store: AppStore
+    @Binding var expandedTopCapsule: MessageDetailView.TopBarCapsule?
+    @Binding var showDraftReplyPopover: Bool
+    @Binding var draftReplyInstruction: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         Group {
             switch tool {
-            case .ai: inlineAiCapsule(detail)
-            case .translation: inlineTranslationCapsule(detail)
+            case .ai:
+                InlineAiCapsuleView(
+                    store: store,
+                    detail: detail,
+                    expandedTopCapsule: $expandedTopCapsule,
+                    showDraftReplyPopover: $showDraftReplyPopover,
+                    draftReplyInstruction: $draftReplyInstruction
+                )
+            case .translation:
+                InlineTranslationCapsuleView(
+                    store: store,
+                    detail: detail,
+                    expandedTopCapsule: $expandedTopCapsule
+                )
             }
         }
         .transition(PlumeMotion.scaleRevealTransition(anchor: .trailing, reduceMotion: reduceMotion))

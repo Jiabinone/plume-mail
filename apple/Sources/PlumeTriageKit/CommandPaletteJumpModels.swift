@@ -9,11 +9,12 @@ public enum CommandPaletteScope: String, Equatable, Hashable, CaseIterable, Send
     case commands
     case labelsAndViews
     case messages
+    case aiTranslate
 
-    /// Single-character prefix that activates this scope in the search field (`nil` for `.all`).
+    /// Single-character prefix that activates this scope in the search field (`nil` for `.all` and `.aiTranslate`).
     public var prefixCharacter: Character? {
         switch self {
-        case .all: nil
+        case .all, .aiTranslate: nil
         case .commands: ">"
         case .labelsAndViews: "#"
         case .messages: "@"
@@ -21,11 +22,17 @@ public enum CommandPaletteScope: String, Equatable, Hashable, CaseIterable, Send
     }
 
     public var prefixString: String {
-        prefixCharacter.map { String($0) } ?? ""
+        switch self {
+        case .all: ""
+        case .commands: ">"
+        case .labelsAndViews: "#"
+        case .messages: "@"
+        case .aiTranslate: "tr:"
+        }
     }
 }
 
-/// Parsed query decomposed into an optional scope prefix (`>`, `#`, `@`) and trimmed search term.
+/// Parsed query decomposed into an optional scope prefix (`>`, `#`, `@`, `tr:`) and trimmed search term.
 public struct CommandPaletteParsedQuery: Equatable, Sendable {
     public let scope: CommandPaletteScope
     public let term: String
@@ -37,8 +44,8 @@ public struct CommandPaletteParsedQuery: Equatable, Sendable {
 
     /// Parses a raw command palette query string into scope + trimmed search term.
     public static func parse(_ raw: String) -> CommandPaletteParsedQuery {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else {
+        let leadingTrimmed = String(raw.drop(while: { $0.isWhitespace }))
+        guard let first = leadingTrimmed.first else {
             return CommandPaletteParsedQuery(scope: .all, term: "")
         }
 
@@ -47,14 +54,18 @@ public struct CommandPaletteParsedQuery: Equatable, Sendable {
         switch first {
         case ">":
             scope = .commands
-            remainder = trimmed.dropFirst()
+            remainder = leadingTrimmed.dropFirst()
         case "#":
             scope = .labelsAndViews
-            remainder = trimmed.dropFirst()
+            remainder = leadingTrimmed.dropFirst()
         case "@":
             scope = .messages
-            remainder = trimmed.dropFirst()
+            remainder = leadingTrimmed.dropFirst()
         default:
+            if let aiTerm = parseAiTranslateRemainder(from: leadingTrimmed) {
+                return CommandPaletteParsedQuery(scope: .aiTranslate, term: aiTerm)
+            }
+            let trimmed = leadingTrimmed.trimmingCharacters(in: .whitespacesAndNewlines)
             return CommandPaletteParsedQuery(scope: .all, term: trimmed)
         }
 
@@ -65,7 +76,45 @@ public struct CommandPaletteParsedQuery: Equatable, Sendable {
     /// Rewrites `raw` so it carries `targetScope`'s prefix while preserving the parsed search term.
     public static func applyingScope(_ targetScope: CommandPaletteScope, to raw: String) -> String {
         let parsed = parse(raw)
+        if parsed.scope == .aiTranslate && targetScope != .aiTranslate {
+            let clean = CommandPaletteAiTranslatorEngine.parseTranslatorInput(parsed.term).text
+            return "\(targetScope.prefixString)\(clean)"
+        }
         return "\(targetScope.prefixString)\(parsed.term)"
+    }
+
+    private static func parseAiTranslateRemainder(from leadingTrimmed: String) -> String? {
+        let lower = leadingTrimmed.lowercased()
+        for prefix in ["tr", "翻译"] {
+            guard lower.hasPrefix(prefix) else { continue }
+            let afterPrefix = String(leadingTrimmed.dropFirst(prefix.count))
+            if afterPrefix.hasPrefix("->") {
+                return afterPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if afterPrefix.hasPrefix(":") || afterPrefix.hasPrefix("：") {
+                let afterColon = String(afterPrefix.dropFirst())
+                let trimmedAfter = afterColon.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let firstChar = afterColon.first, !firstChar.isWhitespace,
+                   let rewritten = rewriteCompactColonTarget(trimmedAfter) {
+                    return rewritten
+                }
+                return trimmedAfter
+            }
+            if let firstChar = afterPrefix.first, firstChar.isWhitespace {
+                return afterPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return nil
+    }
+
+    private static func rewriteCompactColonTarget(_ text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        let parts = text.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+        guard let head = parts.first.map(String.init) else { return nil }
+        guard CommandPaletteAiTranslatorEngine.matchLanguageCodePrefix(head) != nil else {
+            return nil
+        }
+        return "->\(text)"
     }
 }
 

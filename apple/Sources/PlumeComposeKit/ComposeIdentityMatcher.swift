@@ -25,7 +25,7 @@ public struct ComposeIdentityInput: Sendable, Equatable {
 }
 
 /// Recommendation to switch the compose `From` account to match recipient organization domains.
-public struct IdentitySwitchRecommendation: Sendable, Equatable, Hashable {
+public struct IdentitySwitchRecommendation: Codable, Sendable, Equatable, Hashable {
     public var accountId: String
     public var displayName: String
     public var emailAddress: String

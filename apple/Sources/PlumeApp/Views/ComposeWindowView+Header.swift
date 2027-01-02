@@ -1,6 +1,7 @@
 import AppKit
 import PlumeModels
 import PlumeAppCore
+import PlumeComposeKit
 import PlumeComposeUI
 import PlumeProductivityKit
 import SwiftUI
@@ -46,6 +47,39 @@ extension ComposeWindowView {
                 },
                 onApplyDemoMismatch: {
                     applyDemoIdentityMismatchSample()
+                },
+                store: store,
+                subject: store.composeState.subject,
+                bodyText: ComposeSignatureHelper.splitBodyAndSignature(
+                    store.composeState.body,
+                    signature: store.activeComposeSignature
+                ).editableBody,
+                onPrependNote: { note in
+                    let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmedNote.isEmpty else { return }
+                    let split = ComposeSignatureHelper.splitBodyAndSignature(
+                        store.composeState.body,
+                        signature: store.activeComposeSignature
+                    )
+                    let existingEditable = split.editableBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nextEditable = existingEditable.isEmpty
+                        ? trimmedNote
+                        : "\(trimmedNote)\n\n\(existingEditable)"
+                    store.composeState.body = ComposeSignatureHelper.rejoin(
+                        editableBody: nextEditable,
+                        trailingSignatureBlock: split.trailingSignatureBlock
+                    )
+                    draftSaved = false
+                    scheduleDraftAutosave()
+                },
+                onReplaceBody: { newEditableBody in
+                    store.composeState.body = ComposeSignatureHelper.applyPolishedBody(
+                        newEditableBody,
+                        toCurrentBody: store.composeState.body,
+                        activeSignature: store.activeComposeSignature
+                    )
+                    draftSaved = false
+                    scheduleDraftAutosave()
                 }
             )
 
@@ -64,6 +98,12 @@ extension ComposeWindowView {
                     store.composeState.to = trimmed.isEmpty ? sampleLine : "\(trimmed), \(sampleLine)"
                     draftSaved = false
                     scheduleDraftAutosave()
+                },
+                store: store,
+                composeSubject: store.composeState.subject,
+                composeBody: store.composeState.body,
+                onInsertCourtesyNote: { note, placement in
+                    insertTimezoneCourtesyNote(note, placement: placement)
                 }
             )
 
@@ -81,23 +121,45 @@ extension ComposeWindowView {
             hairlineDivider
 
             headerRow(label: store.l("compose.subject")) {
-                ZStack(alignment: .leading) {
-                    if store.composeState.subject.isEmpty {
-                        Text(store.l("compose.subject_placeholder"))
+                HStack(spacing: PlumeMetrics.space2) {
+                    ZStack(alignment: .leading) {
+                        if store.composeState.subject.isEmpty {
+                            Text(store.l("compose.subject_placeholder"))
+                                .plumeFont(PlumeTypography.cardTitle)
+                                .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
+                                .allowsHitTesting(false)
+                        }
+                        TextField("", text: $store.composeState.subject)
+                            .textFieldStyle(.plain)
                             .plumeFont(PlumeTypography.cardTitle)
-                            .foregroundStyle(palette.isDark ? palette.inkTertiary.opacity(0.95) : palette.inkTertiary)
-                            .allowsHitTesting(false)
+                            .foregroundStyle(palette.inkPrimary)
+                            .onChange(of: store.composeState.subject) { _, _ in
+                                draftSaved = false
+                                scheduleDraftAutosave()
+                            }
                     }
-                    TextField("", text: $store.composeState.subject)
-                        .textFieldStyle(.plain)
-                        .plumeFont(PlumeTypography.cardTitle)
-                        .foregroundStyle(palette.inkPrimary)
-                        .onChange(of: store.composeState.subject) { _, _ in
+
+                    ComposeSubjectAiButtonView(
+                        store: store,
+                        subject: $store.composeState.subject,
+                        bodyText: ComposeSignatureHelper.splitBodyAndSignature(
+                            store.composeState.body,
+                            signature: store.activeComposeSignature
+                        ).editableBody,
+                        recipientsSummary: [store.composeState.to, store.composeState.cc]
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: ", "),
+                        isDemoMode: isComposeDemoMode,
+                        onSubjectApplied: {
                             draftSaved = false
                             scheduleDraftAutosave()
                         }
+                    )
                 }
             }
+
+            composeSignatureHintStrip
         }
         .padding(.horizontal, PlumeMetrics.space5)
         .padding(.top, 2)
@@ -110,6 +172,29 @@ extension ComposeWindowView {
 
     private var isComposeDemoMode: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
+    }
+
+    private func insertTimezoneCourtesyNote(_ note: String, placement: ComposeTimezonePlacement) {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedNote.isEmpty else { return }
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        let existingEditable = split.editableBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextEditable: String = switch placement {
+        case .prependOpening:
+            existingEditable.isEmpty ? trimmedNote : "\(trimmedNote)\n\n\(existingEditable)"
+        case .appendClosing:
+            existingEditable.isEmpty ? trimmedNote : "\(existingEditable)\n\n\(trimmedNote)"
+        }
+        store.composeState.body = ComposeSignatureHelper.applyPolishedBody(
+            nextEditable,
+            toCurrentBody: store.composeState.body,
+            activeSignature: store.activeComposeSignature
+        )
+        draftSaved = false
+        scheduleDraftAutosave()
     }
 
     private var selectedComposeAccount: AccountInfo? {

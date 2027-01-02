@@ -13,35 +13,49 @@ private struct DiffComparisonTaskKey: Equatable {
 
 package struct AttachmentVersionDiffSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
 
     @State private var sourceAttachments: [IndexedAttachmentItem]
     @State private var selectedPairId: String? = nil
     @State private var manualOlderId: String? = nil
     @State private var manualNewerId: String? = nil
-    @State private var diffMode: AttachmentDiffMode = .sideBySide
-    @State private var onlyChanges: Bool = false
-    @State private var activeHunkCursor: Int = 0
+    @State var diffMode: AttachmentDiffMode = .sideBySide
+    @State var onlyChanges: Bool = false
+    @State var activeHunkCursor: Int = 0
 
     @State private var textCache: [String: String] = [:]
-    @State private var currentReport: AttachmentDiffReport? = nil
+    @State var currentReport: AttachmentDiffReport? = nil
     @State private var isLoadingAttachments: Bool = false
     @State private var isLoadingDiff: Bool = false
     @State private var loadErrorMessage: String? = nil
     @State private var retryNonce: Int = 0
 
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
+
+    @State var showAiRedlineDrawer: Bool = false
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiLanguageInitialized: Bool = false
+    @State var aiRedlineReport: AttachmentDiffAiReport? = nil
+    @State var aiRedlineFromCache: Bool = false
+    @State var isRunningAiRedline: Bool = false
+    @State var aiRedlineError: String? = nil
+    @State var aiRedlineTask: Task<Void, Never>? = nil
+    @State var showAiSignOffSheet: Bool = false
+    @State var pendingScrollLineId: Int? = nil
+    @State var pendingScrollCsvRow: Int? = nil
+    @State var scrollJumpNonce: Int = 0
 
     package init(store: AppStore) {
         self.store = store
         _sourceAttachments = State(initialValue: store.indexedAttachments)
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     private var demoItems: [IndexedAttachmentItem] {
         guard isDemoActive else { return [] }
@@ -69,15 +83,15 @@ package struct AttachmentVersionDiffSheetView: View {
         return (AttachmentVersionDiffEngine.demoPairs() + basePairs).filter { seen.insert($0.id).inserted }
     }
 
-    private var activeOlder: IndexedAttachmentItem? {
+    var activeOlder: IndexedAttachmentItem? {
         manualOlderId.flatMap { id in comparableItems.first(where: { $0.id == id }) }
     }
 
-    private var activeNewer: IndexedAttachmentItem? {
+    var activeNewer: IndexedAttachmentItem? {
         manualNewerId.flatMap { id in comparableItems.first(where: { $0.id == id }) }
     }
 
-    private var isCsvAvailable: Bool {
+    var isCsvAvailable: Bool {
         guard let older = activeOlder, let newer = activeNewer else { return false }
         return AttachmentVersionDiffEngine.isTabularItem(older) && AttachmentVersionDiffEngine.isTabularItem(newer)
     }
@@ -98,9 +112,34 @@ package struct AttachmentVersionDiffSheetView: View {
             await loadAllAttachments()
             selectInitialPairIfNeeded()
         }
-        .onAppear { selectInitialPairIfNeeded() }
+        .onAppear {
+            if !aiLanguageInitialized {
+                aiTargetLanguage = TranslationTargetLanguage.from(code: store.effectiveLocaleCode)
+                aiLanguageInitialized = true
+            }
+            selectInitialPairIfNeeded()
+        }
+        .onDisappear {
+            aiRedlineTask?.cancel()
+            aiRedlineTask = nil
+        }
+        .onChange(of: aiTargetLanguage) { _, _ in
+            if showAiRedlineDrawer && currentReport != nil {
+                runAiRedlineAnalysis(forceRefresh: false)
+            }
+        }
         .task(id: DiffComparisonTaskKey(olderId: activeOlder?.id, newerId: activeNewer?.id, retryNonce: retryNonce)) {
             await computeSelectedDiff()
+        }
+        .sheet(isPresented: $showAiSignOffSheet) {
+            if let older = activeOlder, let newer = activeNewer, let aiReport = aiRedlineReport {
+                AttachmentDiffAiSignOffSheetView(
+                    store: store,
+                    older: older,
+                    newer: newer,
+                    aiReport: aiReport
+                )
+            }
         }
     }
 
@@ -134,6 +173,8 @@ package struct AttachmentVersionDiffSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
             if isLoadingAttachments { ProgressView().controlSize(.small) }
+
+            aiRedlineHeaderButton
 
             Button(l("diff.sheet.done")) { dismiss() }
                 .buttonStyle(SettingsActionButtonStyle(variant: .primary, compact: true))
@@ -261,6 +302,10 @@ package struct AttachmentVersionDiffSheetView: View {
             Divider().overlay(palette.borderSubtle)
             sourceEmailsAndExportBar
             Divider().overlay(palette.borderSubtle)
+            if showAiRedlineDrawer {
+                aiRedlineDrawerMount
+                Divider().overlay(palette.borderSubtle)
+            }
             if let feedbackMessage {
                 feedbackBanner(feedbackMessage, isError: feedbackIsError)
                 Divider().overlay(palette.borderSubtle)
@@ -385,6 +430,9 @@ package struct AttachmentVersionDiffSheetView: View {
                     case .sideBySide: lineDiffScrollView(report: report, sideBySide: true)
                     case .table: csvTableDiffView(report: report)
                     }
+                }
+                .onChange(of: scrollJumpNonce) { _, _ in
+                    handlePendingScrollJump(proxy: proxy)
                 }
             }
         }
@@ -527,6 +575,7 @@ package struct AttachmentVersionDiffSheetView: View {
                                     csvValueCell(cell.newValue, highlight: cell.status == .removed ? .clear : palette.accentSuccess.opacity(palette.isDark ? 0.14 : 0.09))
                                 }
                                 .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 6)
+                                .id("csv-row-\(cell.rowIndex)")
                                 Divider().overlay(palette.borderSubtle)
                             }
                         }
@@ -547,53 +596,6 @@ package struct AttachmentVersionDiffSheetView: View {
     }
 
     // MARK: - Helpers & Loading
-
-    private enum DisplayRow: Identifiable {
-        case line(AttachmentDiffLine)
-        case collapsed(id: String, count: Int)
-        var id: String {
-            switch self {
-            case .line(let line): "line-\(line.id)"
-            case .collapsed(let id, _): id
-            }
-        }
-    }
-
-    private func buildDisplayRows(from lines: [AttachmentDiffLine]) -> [DisplayRow] {
-        guard onlyChanges else { return lines.map { .line($0) } }
-        var rows: [DisplayRow] = []
-        var skipped = 0
-        for (idx, line) in lines.enumerated() {
-            if line.isChanged {
-                if skipped > 0 { rows.append(.collapsed(id: "collapsed-\(idx)", count: skipped)); skipped = 0 }
-                rows.append(.line(line))
-            } else { skipped += 1 }
-        }
-        if skipped > 0 && !rows.isEmpty { rows.append(.collapsed(id: "collapsed-end", count: skipped)) }
-        return rows
-    }
-
-    private enum InlineSide { case oldOnly, newOnly }
-
-    private func attributedInlineText(segments: [AttachmentInlineDiffSpan], side: InlineSide) -> AttributedString {
-        var result = AttributedString()
-        for span in segments {
-            switch (side, span.kind) {
-            case (.oldOnly, .added), (.newOnly, .removed): continue
-            default:
-                var part = AttributedString(span.text)
-                part.foregroundColor = palette.inkPrimary
-                if side == .oldOnly && span.kind == .removed {
-                    part.backgroundColor = palette.accentDanger.opacity(palette.isDark ? 0.34 : 0.24)
-                    part.strikethroughStyle = .single
-                } else if side == .newOnly && span.kind == .added {
-                    part.backgroundColor = palette.accentSuccess.opacity(palette.isDark ? 0.34 : 0.24)
-                }
-                result.append(part)
-            }
-        }
-        return result
-    }
 
     private func selectInitialPairIfNeeded() {
         guard manualOlderId == nil, manualNewerId == nil else { return }
@@ -656,6 +658,13 @@ package struct AttachmentVersionDiffSheetView: View {
     }
 
     private func computeSelectedDiff() async {
+        aiRedlineTask?.cancel()
+        aiRedlineTask = nil
+        aiRedlineReport = nil
+        aiRedlineFromCache = false
+        aiRedlineError = nil
+        isRunningAiRedline = false
+
         guard let older = activeOlder, let newer = activeNewer else {
             currentReport = nil; loadErrorMessage = nil; isLoadingDiff = false; return
         }
@@ -673,6 +682,9 @@ package struct AttachmentVersionDiffSheetView: View {
             currentReport = computed
             if !computed.isCsvModeAvailable && diffMode == .table { diffMode = .sideBySide }
             isLoadingDiff = false
+            if showAiRedlineDrawer {
+                runAiRedlineAnalysis(forceRefresh: false)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -725,68 +737,8 @@ package struct AttachmentVersionDiffSheetView: View {
         }
     }
 
-    // MARK: - Styling Helpers
-
-    private func statBadge(_ text: String, fg: Color, bg: Color) -> some View {
-        Text(text).plumeFont(PlumeTypography.timestamp).fontWeight(.semibold).foregroundStyle(fg)
-            .padding(.horizontal, 6).padding(.vertical, 3).background(Capsule().fill(bg))
-            .monospacedDigit().fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func csvStatusBadge(_ status: AttachmentCsvCellStatus) -> some View {
-        let (fg, bg): (Color, Color) = switch status {
-        case .added: (palette.accentSuccess, palette.accentSuccessSoft)
-        case .removed: (palette.accentDanger, palette.accentDangerSoft)
-        case .modified: (palette.accentWarning, palette.accentWarningSoft)
-        }
-        return Text(l("diff.csv.status.\(status.rawValue)")).font(.system(size: 10.5, weight: .semibold))
-            .foregroundStyle(fg).padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(bg))
-    }
-
-    private func feedbackBanner(_ message: String, isError: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 11.5)).foregroundStyle(isError ? palette.accentDanger : palette.accentSuccess)
-            Text(message).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkPrimary).lineLimit(1)
-            Spacer()
-            Button { feedbackMessage = nil } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.inkTertiary)
-            }.buttonStyle(.plain)
-        }
-        .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 6)
-        .background(isError ? palette.accentDangerSoft : palette.accentSuccessSoft)
-    }
-
-    private func gutterSymbol(for kind: AttachmentDiffLineKind) -> String {
-        switch kind { case .unchanged: " "; case .added: "+"; case .removed: "-"; case .modified: "~" }
-    }
-    private func gutterColor(for kind: AttachmentDiffLineKind) -> Color {
-        switch kind { case .unchanged: palette.inkTertiary; case .added: palette.accentSuccess; case .removed: palette.accentDanger; case .modified: palette.accentWarning }
-    }
-    private func rowBackground(for kind: AttachmentDiffLineKind) -> Color {
-        switch kind {
-        case .unchanged: .clear
-        case .added: palette.accentSuccess.opacity(palette.isDark ? 0.14 : 0.09)
-        case .removed: palette.accentDanger.opacity(palette.isDark ? 0.14 : 0.09)
-        case .modified: palette.accentWarning.opacity(palette.isDark ? 0.11 : 0.07)
-        }
-    }
-    private func leftCellBackground(for kind: AttachmentDiffLineKind) -> Color {
-        switch kind {
-        case .removed: palette.accentDanger.opacity(palette.isDark ? 0.14 : 0.09)
-        case .modified: palette.accentWarning.opacity(palette.isDark ? 0.10 : 0.06)
-        case .added: palette.surfaceSubtle.opacity(0.45); case .unchanged: .clear
-        }
-    }
-    private func rightCellBackground(for kind: AttachmentDiffLineKind) -> Color {
-        switch kind {
-        case .added: palette.accentSuccess.opacity(palette.isDark ? 0.14 : 0.09)
-        case .modified: palette.accentWarning.opacity(palette.isDark ? 0.10 : 0.06)
-        case .removed: palette.surfaceSubtle.opacity(0.45); case .unchanged: .clear
-        }
-    }
-    private func l(_ key: String) -> String { AttachmentVersionDiffL10n.string(key, localeCode: localeCode) }
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func l(_ key: String) -> String { AttachmentVersionDiffL10n.string(key, localeCode: localeCode) }
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         String(format: AttachmentVersionDiffL10n.string(key, localeCode: localeCode), locale: Locale(identifier: localeCode), arguments: args)
     }
 }

@@ -215,6 +215,8 @@ struct PrivacySettingsTab: View {
                     )
                 }
 
+                PrivacyTranslationGuardCardView(store: store)
+
                 SettingsSectionCard(
                     title: store.lf("settings.privacy.trusted_section", Int64(store.trustedSenders.count))
                 ) {

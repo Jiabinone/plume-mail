@@ -15,6 +15,9 @@ struct ComposePdfEncryptChipButton: View {
     let isShowingDemoPreview: Bool
     let demoState: ComposePdfEncryptDemoState
     var demoWatermarkBytes: Data? = nil
+    var store: AppStore? = nil
+    var recipientHint: String? = nil
+    var onInsertCoverNote: ((String) -> Void)? = nil
     var onIsPdfEncrypted: ((UUID) -> Bool)? = nil
     var onLastPdfEncryptResult: ((UUID) -> PdfEncryptResult?)? = nil
     var onActivePdfPasswords: (() -> [(filename: String, password: String)])? = nil
@@ -126,7 +129,23 @@ struct ComposePdfEncryptChipButton: View {
                         return await onEncryptPdf(id, options)
                     }
                     return (nil, PdfEncryptL10n.string("pdf_encrypt.error.source_unavailable", localeCode: localeCode))
-                }
+                },
+                store: store,
+                composeSubject: composeSubject,
+                composeBody: composeBody,
+                recipientHint: recipientHint,
+                isShowingDemoPreview: isShowingDemoPreview,
+                existingActivePasswordPairs: activePasswordPairs(),
+                activePasswordLookup: { attId in
+                    if isShowingDemoPreview, let pw = demoState.activePasswords[attId], !pw.isEmpty {
+                        return pw
+                    }
+                    guard let fname = pdfAttachments.first(where: { $0.id == attId })?.filename else {
+                        return nil
+                    }
+                    return activePasswordPairs().first(where: { $0.filename == fname })?.password
+                },
+                onInsertCoverNote: onInsertCoverNote
             )
         }
     }
@@ -141,21 +160,36 @@ struct ComposePdfEncryptPopoverView: View {
     let isEncrypted: (UUID) -> Bool
     let lastResult: (UUID) -> PdfEncryptResult?
     let onEncryptPdf: (UUID, PdfEncryptionOptions) async -> (result: PdfEncryptResult?, errorMessage: String?)
+    var store: AppStore? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var recipientHint: String? = nil
+    var isShowingDemoPreview: Bool = false
+    var existingActivePasswordPairs: [(filename: String, password: String)] = []
+    var activePasswordLookup: ((UUID) -> String?)? = nil
+    var onInsertCoverNote: ((String) -> Void)? = nil
 
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var selectedAttachmentId: UUID? = nil
-    @State private var password: String = ""
+    @State var selectedAttachmentId: UUID? = nil
+    @State var password: String = ""
     @State private var revealPassword: Bool = false
-    @State private var allowPrinting: Bool = true
-    @State private var allowCopying: Bool = false
+    @State var allowPrinting: Bool = true
+    @State var allowCopying: Bool = false
     @State private var isProcessing: Bool = false
     @State private var didCopyPassword: Bool = false
-    @State private var statusMessage: String? = nil
-    @State private var statusIsError: Bool = false
+    @State var statusMessage: String? = nil
+    @State var statusIsError: Bool = false
+    @State var aiReports: [UUID: PdfEncryptAiHandoverReport] = [:]
+    @State var aiTargetLanguage: PdfEncryptTargetLanguage = .en
+    @State var aiRegister: PdfEncryptCoverNoteRegister = .politeBusiness
+    @State var aiChannel: PdfEncryptHandoverChannel = .signal
+    @State var isAiAuditing: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var showAiStudioSheet: Bool = false
 
-    private var activeAttachment: ComposeAttachment? {
+    var activeAttachment: ComposeAttachment? {
         if let selectedAttachmentId,
            let matched = pdfAttachments.first(where: { $0.id == selectedAttachmentId }) {
             return matched
@@ -201,6 +235,8 @@ struct ComposePdfEncryptPopoverView: View {
                     verifiedResultCard(res)
                 }
 
+                aiHandoverDrawerSection
+
                 footerSection
             }
         }
@@ -211,6 +247,17 @@ struct ComposePdfEncryptPopoverView: View {
             if selectedAttachmentId == nil {
                 selectedAttachmentId = activeAttachment?.id
             }
+            if aiReports.isEmpty {
+                aiTargetLanguage = PdfEncryptTargetLanguage.recommended(
+                    subject: composeSubject,
+                    body: composeBody,
+                    recipientHint: recipientHint,
+                    uiLocale: localeCode
+                )
+            }
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiHandoverStudioSheet
         }
     }
 
@@ -611,70 +658,6 @@ struct ComposePdfEncryptPopoverView: View {
         .overlay(cardShape.strokeBorder(palette.borderSubtle, lineWidth: 1))
     }
 
-    // MARK: - Verified Result Card
-
-    private func verifiedResultCard(_ result: PdfEncryptResult) -> some View {
-        let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        let origText = ComposeAttachment.formattedByteSize(result.originalBytes)
-        let encText = ComposeAttachment.formattedByteSize(result.encryptedBytes)
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(palette.accentSuccess)
-
-                Text(PdfEncryptL10n.string("pdf_encrypt.result.verified", localeCode: localeCode))
-                    .plumeFont(PlumeTypography.timestamp)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(palette.accentSuccess)
-
-                Spacer(minLength: 4)
-
-                Text("\(origText) → \(encText)")
-                    .plumeFont(PlumeTypography.timestamp)
-                    .foregroundStyle(palette.inkSecondary)
-            }
-
-            HStack(spacing: 6) {
-                permissionBadge(
-                    allowed: result.allowPrinting,
-                    title: PdfEncryptL10n.string(
-                        result.allowPrinting ? "pdf_encrypt.result.print_allowed" : "pdf_encrypt.result.print_locked",
-                        localeCode: localeCode
-                    )
-                )
-                permissionBadge(
-                    allowed: result.allowCopying,
-                    title: PdfEncryptL10n.string(
-                        result.allowCopying ? "pdf_encrypt.result.copy_allowed" : "pdf_encrypt.result.copy_locked",
-                        localeCode: localeCode
-                    )
-                )
-            }
-        }
-        .padding(PlumeMetrics.space2 + 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardShape.fill(palette.accentSuccessSoft.opacity(0.65)))
-        .overlay(cardShape.strokeBorder(palette.accentSuccess.opacity(0.28), lineWidth: 1))
-    }
-
-    private func permissionBadge(allowed: Bool, title: String) -> some View {
-        let fg = allowed ? palette.inkSecondary : palette.accentPrimary
-        let bg = allowed ? palette.surfaceCard : palette.accentPrimarySoft
-        return HStack(spacing: 3) {
-            Image(systemName: allowed ? "checkmark.circle" : "lock.fill")
-                .font(.system(size: 8.5, weight: .semibold))
-            Text(title)
-                .plumeFont(PlumeTypography.timestamp)
-                .fontWeight(.medium)
-        }
-        .foregroundStyle(fg)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(bg))
-    }
-
     // MARK: - Footer & Actions
 
     private var footerSection: some View {
@@ -735,7 +718,7 @@ struct ComposePdfEncryptPopoverView: View {
         }
     }
 
-    private func applyGeneratedPassword(_ generated: String) {
+    func applyGeneratedPassword(_ generated: String) {
         password = generated
         revealPassword = true
         didCopyPassword = false

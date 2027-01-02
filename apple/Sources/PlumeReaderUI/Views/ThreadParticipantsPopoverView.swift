@@ -11,6 +11,7 @@ package struct ThreadParticipantsPopoverView: View {
     package let localeCode: String
     package let onComposeTo: (ThreadParticipant) -> Void
     package let onFilterFrom: (ThreadParticipant) -> Void
+    package var onOpenAiStakeholderStudio: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,12 +26,14 @@ package struct ThreadParticipantsPopoverView: View {
         summary: ThreadParticipantsSummary,
         localeCode: String,
         onComposeTo: @escaping (ThreadParticipant) -> Void,
-        onFilterFrom: @escaping (ThreadParticipant) -> Void
+        onFilterFrom: @escaping (ThreadParticipant) -> Void,
+        onOpenAiStakeholderStudio: (() -> Void)? = nil
     ) {
         self.summary = summary
         self.localeCode = localeCode
         self.onComposeTo = onComposeTo
         self.onFilterFrom = onFilterFrom
+        self.onOpenAiStakeholderStudio = onOpenAiStakeholderStudio
     }
     package var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
@@ -39,6 +42,10 @@ package struct ThreadParticipantsPopoverView: View {
             Rectangle()
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
+
+            if let onOpenAiStakeholderStudio {
+                aiStakeholderStudioCta(action: onOpenAiStakeholderStudio)
+            }
 
             participantsListSection
 
@@ -375,6 +382,32 @@ package struct ThreadParticipantsPopoverView: View {
             PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
                 .fill(palette.accentWarningSoft.opacity(0.65))
         )
+    }
+
+    private func aiStakeholderStudioCta(action: @escaping () -> Void) -> some View {
+        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+                Text(ThreadStakeholdersAiL10n.string("participants.ai_studio.cta", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkPrimary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.accentAi)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(shape.fill(palette.accentAiSoft.opacity(palette.isDark ? 0.85 : 0.75)))
+            .overlay(shape.strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.36 : 0.25), lineWidth: 1))
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(ThreadStakeholdersAiL10n.string("participants.ai_studio.cta_help", localeCode: localeCode))
     }
 
     // MARK: - Pasteboard

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeProductivityKit
 import PlumeTriageKit
 import SwiftUI
 
@@ -452,15 +453,24 @@ package extension AppStore {
                 let sample = detail.summary.subject + "\n" + (detail.textBody.isEmpty ? (detail.sanitizedHtml ?? "") : detail.textBody)
                 let nativeTarget = defaultTranslationTarget
                 let senderPref = senderPreference(for: detail.summary.from.address)
+                SenderLanguageProfileStore.shared.configureDemoModeIfNeeded(
+                    isDemo: isDemoMode || launchDemoMode,
+                    localeCode: effectiveLocaleCode
+                )
+                let senderProfile = SenderLanguageProfileStore.shared.profile(for: detail.summary.from.address)
+                let effectiveGlobalAutoTranslate = autoTranslateForeignEmails
+                    || (senderPref?.autoTranslate == nil && senderProfile.autoTranslateForeign)
                 let resolved = SenderPreferenceResolver.resolve(
                     senderPreference: senderPref,
-                    globalAutoTranslateForeign: autoTranslateForeignEmails,
+                    globalAutoTranslateForeign: effectiveGlobalAutoTranslate,
                     globalEngine: preferredTranslationEngine,
                     textSample: sample,
                     nativeTarget: nativeTarget,
                     sessionManualAutoTranslate: manuallyDismissedTranslationMessageId == id ? false : nil
                 )
                 if resolved.shouldAutoTranslate {
+                    let preferredTarget = senderProfile.resolvedTargetLanguage ?? resolved.targetLanguage
+                    let preferredTone = senderProfile.translationTone.mappedTranslationTone
                     autoTranslateTask = Task { [weak self] in
                         defer {
                             if let self, !Task.isCancelled, self.loadMessageDetailGeneration == generation {
@@ -480,8 +490,9 @@ package extension AppStore {
                         self.translationDisplayMode = resolved.displayMode
                         await self.requestTranslation(
                             for: currentDetail,
-                            target: resolved.targetLanguage,
-                            engine: resolved.engine
+                            target: preferredTarget,
+                            engine: resolved.engine,
+                            toneOverride: preferredTone
                         )
                     }
                 }

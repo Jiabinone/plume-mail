@@ -1,13 +1,15 @@
-import PlumeModels
 import PlumeAppCore
+import PlumeModels
+import PlumeTriageKit
 import SwiftUI
 
 package struct OutboxFailedSummaryBar: View {
     @Bindable package var store: AppStore
     @Environment(\.plumePalette) private var palette
     @State private var isRetryingAll = false
+    @State var isRetryingSafeOnly = false
 
-    private var failedCount: Int {
+    var failedCount: Int {
         store.outboxItems.filter { $0.status == .failed }.count
     }
 
@@ -21,64 +23,121 @@ package struct OutboxFailedSummaryBar: View {
         if failedCount > 0 {
             let localeCode = store.effectiveLocaleCode
             let title = OutboxRecoveryL10n.failureSummary(count: failedCount, localeCode: localeCode)
+            let safeIds = safeRetryableIds
 
-            HStack(spacing: PlumeMetrics.space2) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.accentDanger)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: PlumeMetrics.space2) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.accentDanger)
 
-                Text(title)
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.inkPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-                    .layoutPriority(1)
+                    Text(title)
+                        .plumeFont(PlumeTypography.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                        .layoutPriority(1)
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                Button {
-                    guard !isRetryingAll else { return }
-                    isRetryingAll = true
-                    Task {
-                        defer { isRetryingAll = false }
-                        _ = await store.retryAllFailedOutbox()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        if isRetryingAll {
-                            ProgressView()
-                                .controlSize(.small)
-                                .scaleEffect(0.68)
-                                .frame(width: 11, height: 11)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5, weight: .semibold))
+                    Button {
+                        guard !isRetryingAll, !isRetryingSafeOnly else { return }
+                        isRetryingAll = true
+                        Task {
+                            defer { isRetryingAll = false }
+                            _ = await store.retryAllFailedOutbox()
                         }
-                        Text(
-                            OutboxRecoveryL10n.string(
-                                isRetryingAll ? "outbox.recovery.banner.retrying" : "outbox.recovery.banner.retry_all",
-                                localeCode: localeCode
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isRetryingAll {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .scaleEffect(0.68)
+                                    .frame(width: 11, height: 11)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            Text(
+                                OutboxRecoveryL10n.string(
+                                    isRetryingAll ? "outbox.recovery.banner.retrying" : "outbox.recovery.banner.retry_all",
+                                    localeCode: localeCode
+                                )
+                            )
+                            .plumeFont(PlumeTypography.badgeCount)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(palette.accentDanger)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(palette.accentDangerSoft))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                palette.accentDanger.opacity(palette.isDark ? 0.38 : 0.26),
+                                lineWidth: 1
                             )
                         )
-                        .plumeFont(PlumeTypography.badgeCount)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(palette.accentDanger)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(palette.accentDangerSoft))
-                    .overlay(
-                        Capsule().strokeBorder(
-                            palette.accentDanger.opacity(palette.isDark ? 0.38 : 0.26),
-                            lineWidth: 1
-                        )
-                    )
+                    .buttonStyle(PlumePressButtonStyle())
+                    .disabled(isRetryingAll || isRetryingSafeOnly)
                 }
-                .buttonStyle(PlumePressButtonStyle())
-                .disabled(isRetryingAll)
+
+                if hasMixedSafeRetry {
+                    HStack(spacing: 6) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(palette.accentAi)
+
+                        Text(OutboxRecoveryAiL10n.string("outbox_ai.banner.safe_retry_hint", localeCode: localeCode))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            Task { await retrySafeOutboxItems(safeIds) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isRetryingSafeOnly {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .scaleEffect(0.68)
+                                        .frame(width: 11, height: 11)
+                                } else {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                                Text(
+                                    isRetryingSafeOnly
+                                        ? OutboxRecoveryAiL10n.string("outbox_ai.banner.safe_retry_retrying", localeCode: localeCode)
+                                        : OutboxRecoveryAiL10n.format("outbox_ai.banner.safe_retry_badge", localeCode: localeCode, Int64(safeIds.count))
+                                )
+                                .plumeFont(PlumeTypography.badgeCount)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentAi)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(palette.accentAiSoft))
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    palette.accentAi.opacity(palette.isDark ? 0.38 : 0.25),
+                                    lineWidth: 1
+                                )
+                            )
+                        }
+                        .buttonStyle(PlumePressButtonStyle())
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help(OutboxRecoveryAiL10n.string("outbox_ai.banner.safe_retry_help", localeCode: localeCode))
+                        .disabled(isRetryingAll || isRetryingSafeOnly)
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -104,13 +163,20 @@ package struct OutboxRecoveryDetailCard: View {
     @Bindable package var store: AppStore
     package let item: OutboxItem
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
     @State private var showRawError = false
-    @State private var isRetrying = false
-    @State private var isRestoring = false
+    @State var isRetrying = false
+    @State var isRestoring = false
     @State private var isDiscarding = false
     @State private var showDiscardConfirm = false
+    @State var showAiDrawer = false
+    @State var showAiStudioSheet = false
+    @State var aiDiagnosis: OutboxRecoveryAiDiagnosis? = nil
+    @State var isRunningAiDoctor = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiDoctorTask: Task<Void, Never>? = nil
 
     private var category: OutboxFailureCategory {
         OutboxFailureCategory.classify(item.lastError)
@@ -138,7 +204,7 @@ package struct OutboxRecoveryDetailCard: View {
         }
     }
 
-    private var isBusy: Bool {
+    var isBusy: Bool {
         isRetrying || isRestoring || isDiscarding
     }
 
@@ -196,7 +262,9 @@ package struct OutboxRecoveryDetailCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+
+                    aiDoctorToggleButton
                 }
 
                 Divider()
@@ -248,6 +316,8 @@ package struct OutboxRecoveryDetailCard: View {
                         }
                     }
                 }
+
+                aiDoctorDrawerSlot
 
                 HStack(spacing: PlumeMetrics.space2 + 2) {
                     Button {
@@ -376,8 +446,23 @@ package struct OutboxRecoveryDetailCard: View {
         } message: {
             Text(OutboxRecoveryL10n.string("outbox.recovery.discard_confirm.message", localeCode: localeCode))
         }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiDoctorStudioSheet
+        }
         .onChange(of: item.id) { _, _ in
             showRawError = false
+            aiDoctorTask?.cancel()
+            aiDoctorTask = nil
+            aiDiagnosis = nil
+            aiErrorMessage = nil
+            isRunningAiDoctor = false
+            if showAiDrawer {
+                scheduleAiDiagnosis(forceRefresh: false)
+            }
+        }
+        .onDisappear {
+            aiDoctorTask?.cancel()
+            aiDoctorTask = nil
         }
     }
 }

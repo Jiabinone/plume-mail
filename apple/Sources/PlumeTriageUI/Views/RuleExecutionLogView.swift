@@ -1,6 +1,7 @@
 import AppKit
 import PlumeModels
 import PlumeAppCore
+import PlumeTriageKit
 import SwiftUI
 
 // MARK: - Smart Mail Rules Execution Audit Log & Activity Studio
@@ -8,23 +9,32 @@ import SwiftUI
 package struct RuleExecutionLogView: View {
     @Bindable package var store: AppStore
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var entries: [RuleExecutionLogEntry] = []
-    @State private var hitStats: [RuleHitStat] = []
+    @State var entries: [RuleExecutionLogEntry] = []
+    @State var hitStats: [RuleHitStat] = []
     @State private var isLoading: Bool = false
     @State private var isClearing: Bool = false
-    @State private var errorMessage: String? = nil
-    @State private var statusMessage: String? = nil
-    @State private var selectedRuleId: String = ""
+    @State var errorMessage: String? = nil
+    @State var statusMessage: String? = nil
+    @State var selectedRuleId: String = ""
     @State private var triggerFilter: RuleAuditTriggerFilter = .all
     @State private var searchText: String = ""
     @State private var copiedEntryId: String? = nil
     @State private var showClearConfirm: Bool = false
     @State private var clearResetTask: Task<Void, Never>? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudio: Bool = false
+    @State var aiReport: RuleAuditAiReport? = nil
+    @State var isRunningAiForensics: Bool = false
+    @State var aiError: String? = nil
+    @State var aiForensicsTask: Task<Void, Never>? = nil
+    @State var applyingPatchIds: Set<String> = []
+    @State var appliedPatchIds: Set<String> = []
+
+    var locale: String { store.effectiveLocaleCode }
 
     private var totalRuleHitCount: UInt64 {
         store.mailRules.reduce(0) { $0 + $1.hitCount }
@@ -110,6 +120,11 @@ package struct RuleExecutionLogView: View {
                 }
             ) {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    if showAiDrawer {
+                        aiForensicsDrawerSection
+                        SettingsRowDivider()
+                    }
+
                     if !hitStats.isEmpty {
                         topRuleStatsStrip
                     }
@@ -144,8 +159,17 @@ package struct RuleExecutionLogView: View {
         .onChange(of: totalRuleHitCount) { _, _ in
             Task { await reloadLogs() }
         }
+        .onChange(of: locale) { _, _ in
+            if showAiDrawer || showAiStudio {
+                scheduleAiForensics(forceRefresh: false)
+            }
+        }
         .onDisappear {
             clearResetTask?.cancel()
+            aiForensicsTask?.cancel()
+        }
+        .sheet(isPresented: $showAiStudio) {
+            aiForensicsStudioSheet
         }
         .alert(
             t("rule_audit.confirm_clear.title"),
@@ -180,6 +204,8 @@ package struct RuleExecutionLogView: View {
                 .background(
                     Capsule().fill(totalCount > 0 ? palette.accentPrimarySoft : palette.surfaceSubtle)
                 )
+
+            aiForensicsHeaderButton
 
             Button {
                 Task { await reloadLogs() }

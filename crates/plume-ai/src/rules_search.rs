@@ -36,8 +36,73 @@ struct AiParsedSearchDraft {
     account: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_or_string_or_vec")]
     text_terms: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_null_or_string_or_vec")]
+    cross_language_terms: Vec<String>,
     #[serde(default)]
     explanation: Option<String>,
+}
+
+const MAX_AI_OR_GROUP_TERMS: usize = 4;
+
+fn sanitize_cross_language_term(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .replace('|', " ")
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”' | '‘' | '’' | ',' | ';'))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() || cleaned.contains(':') || cleaned.chars().count() > 36 {
+        return None;
+    }
+    Some(cleaned)
+}
+
+fn merge_cross_language_terms(text_terms: &mut [String], cross_language_terms: Vec<String>) {
+    let mut cleaned_cross = Vec::new();
+    for raw in cross_language_terms {
+        if let Some(term) = sanitize_cross_language_term(&raw)
+            && !cleaned_cross
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&term))
+        {
+            cleaned_cross.push(term);
+        }
+    }
+    if cleaned_cross.is_empty() || text_terms.is_empty() {
+        return;
+    }
+
+    let mut group_parts: Vec<String> = Vec::new();
+    for part in text_terms[0].split('|') {
+        if let Some(clean) = sanitize_cross_language_term(part)
+            && !group_parts
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&clean))
+        {
+            group_parts.push(clean);
+        }
+    }
+    if group_parts.is_empty() {
+        return;
+    }
+
+    for alt in cleaned_cross {
+        if group_parts.len() >= MAX_AI_OR_GROUP_TERMS {
+            break;
+        }
+        let dup_in_group = group_parts
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&alt));
+        let dup_in_other_terms = text_terms[1..]
+            .iter()
+            .any(|other| other.eq_ignore_ascii_case(&alt));
+        if !dup_in_group && !dup_in_other_terms {
+            group_parts.push(alt);
+        }
+    }
+
+    text_terms[0] = group_parts.join("|");
 }
 
 impl AiClient {
@@ -167,7 +232,7 @@ impl AiClient {
 
         let system = format!(
             "You are a deterministic email search query compiler for Plume Mail. Translate the user's natural-language search sentence into a single strict JSON object matching:\n\
-             {{\"from\":[],\"to\":[],\"has_attachment\":null,\"is_read\":null,\"is_starred\":null,\"is_vip\":null,\"category\":null,\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":[],\"explanation\":\"...\"}}\n\
+             {{\"from\":[],\"to\":[],\"has_attachment\":null,\"is_read\":null,\"is_starred\":null,\"is_vip\":null,\"category\":null,\"after_date\":null,\"before_date\":null,\"account\":null,\"text_terms\":[],\"cross_language_terms\":[],\"explanation\":\"...\"}}\n\
              STRICT SCHEMA RULES:\n\
              - from / to: arrays of sender or recipient names, domains, or email addresses.\n\
              - has_attachment: true or null (use null if not requested).\n\
@@ -178,6 +243,7 @@ impl AiClient {
              - after_date / before_date: inclusive UTC calendar dates formatted as \"YYYY-MM-DD\", or null. Resolve relative dates (today, yesterday, last week, this month) against the provided Today (UTC) date.\n\
              - account: account display name, email, or id from Available accounts if the user scoped the search to a specific account, otherwise null.\n\
              - text_terms: remaining subject/body keywords or exact phrases not covered by structured filters.\n\
+             - cross_language_terms: when `text_terms` contains a general workplace/office topic keyword (such as Chinese 发票/合同/账单/机票/会议/报价/报销/续约/快递/验证码/安全/周报 or English invoice/contract/meeting/receipt/flight/renewal/quote/expense), provide 1 to 3 concise core cross-language equivalents (add English equivalents for Chinese input; add Chinese equivalents for English input) to enable bilingual OR recall. Leave `cross_language_terms` as [] for proper nouns, person/brand names, order IDs, or exact codes. When non-empty, briefly mention the cross-language expansion in `explanation`.\n\
              - Return ONLY strict JSON with no markdown prose or commentary. {lang_instruction}"
         );
 
@@ -224,6 +290,7 @@ impl AiClient {
             text_terms: draft.text_terms,
         };
         parsed.normalize();
+        merge_cross_language_terms(&mut parsed.text_terms, draft.cross_language_terms);
 
         if parsed.is_empty() {
             parsed.text_terms.push(trimmed_query.to_owned());

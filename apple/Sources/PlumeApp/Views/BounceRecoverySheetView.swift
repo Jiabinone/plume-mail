@@ -2,6 +2,7 @@ import AppKit
 import PlumeModels
 import PlumeAppCore
 import PlumePrivacyKit
+import PlumePrivacyUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,10 +11,11 @@ import UniformTypeIdentifiers
 struct BounceRecoverySheetView: View {
     @Bindable var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var hygieneSnapshot: BounceHygieneSnapshot = .empty
     @State private var activeFilter: BounceRecoveryFilter = .all
@@ -24,8 +26,20 @@ struct BounceRecoverySheetView: View {
     @State private var feedbackIsError: Bool = false
     @State private var lastExportURL: URL? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiForensicsDrawer: Bool = false
+    @State var aiSelectedItemId: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiAudience: BounceAiAudience = .plainLanguageUser
+    @State var aiReport: BounceAiForensicReport? = nil
+    @State var aiIsRunning: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiOutreachItem: BounceDiagnosticItem? = nil
+    @State var aiOutreachIntent: BounceAiOutreachIntent? = nil
+    @State var aiTask: Task<Void, Never>? = nil
+    @State var hasInitializedAiPrefs: Bool = false
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
     private var bounceStore: BounceRecoveryStore { BounceRecoveryStore.shared(isDemoMode: isDemoActive) }
 
     private var ownAddresses: Set<String> {
@@ -50,7 +64,7 @@ struct BounceRecoverySheetView: View {
         )
     }
 
-    private var allItems: [BounceDiagnosticItem] {
+    var allItems: [BounceDiagnosticItem] {
         let real = scannedItems
         if real.isEmpty && isDemoActive {
             return BounceRecoveryEngine.demoShowcaseItems(
@@ -69,7 +83,7 @@ struct BounceRecoverySheetView: View {
         BounceRecoveryEngine.summarize(allItems)
     }
 
-    private var filteredItems: [BounceDiagnosticItem] {
+    var filteredItems: [BounceDiagnosticItem] {
         BounceRecoveryEngine.filter(
             allItems,
             filter: activeFilter,
@@ -82,6 +96,8 @@ struct BounceRecoverySheetView: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+
+            aiForensicsDrawerSlot
 
             VStack(spacing: PlumeMetrics.space3) {
                 kpiStrip
@@ -99,9 +115,17 @@ struct BounceRecoverySheetView: View {
         .background(palette.canvasDetail)
         .onAppear {
             hygieneSnapshot = bounceStore.snapshot()
+            initializeAiForensicsIfNeeded()
+        }
+        .onDisappear {
+            aiTask?.cancel()
+            aiTask = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: BounceRecoveryStore.didChangeNotification)) { _ in
             hygieneSnapshot = bounceStore.snapshot()
+        }
+        .sheet(item: $aiOutreachItem) { item in
+            aiOutreachSheetContent(for: item)
         }
     }
 
@@ -153,6 +177,8 @@ struct BounceRecoverySheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiForensicsHeaderButton
 
             Button {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -482,6 +508,7 @@ struct BounceRecoverySheetView: View {
 
                 Spacer(minLength: PlumeMetrics.space2)
 
+                rowAiForensicsButton(item)
                 rowActionButton(l("bounce.row.locate"), icon: "envelope.open", tint: palette.inkPrimary, softFill: palette.surfaceSubtle, helpText: l("bounce.row.locate_help")) {
                     locateOriginalBounce(item)
                 }
@@ -691,7 +718,7 @@ struct BounceRecoverySheetView: View {
         }
     }
 
-    private func setFeedback(_ message: String, isError: Bool) {
+    func setFeedback(_ message: String, isError: Bool) {
         feedbackMessage = message
         feedbackIsError = isError
     }

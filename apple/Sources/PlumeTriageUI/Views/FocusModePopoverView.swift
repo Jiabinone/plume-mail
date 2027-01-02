@@ -349,6 +349,12 @@ package struct FocusModePopoverView: View {
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State var showAiPolicyStudio: Bool = false
+    @State var showAiQuickDrawer: Bool = false
+    @State var aiStudioInitialTab: FocusPolicyAiStudioTab = .architect
+    @State var aiActiveBlueprint: FocusAiPolicyBlueprint? = nil
+    @State var aiUndoSnapshot: FocusConfigSnapshot? = nil
+
 
     package init(
         controller: FocusModeController,
@@ -392,6 +398,7 @@ package struct FocusModePopoverView: View {
             Divider()
                 .opacity(0.6)
             presetsSection
+            aiPolicyArchitectEntryStrip
             FocusQuietScheduleControls(
                 controller: controller,
                 localeCode: localeCode,
@@ -402,6 +409,9 @@ package struct FocusModePopoverView: View {
         .padding(PlumeMetrics.space4)
         .frame(width: 368)
         .background(palette.surfaceFloating)
+        .sheet(isPresented: $showAiPolicyStudio) {
+            aiPolicyStudioSheet
+        }
     }
 
     // MARK: - Sections

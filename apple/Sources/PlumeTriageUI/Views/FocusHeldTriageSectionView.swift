@@ -5,34 +5,58 @@ import SwiftUI
 
 /// Tiered Focus Catch-Up & Batch Triage deck inside `FocusModePopoverView`.
 /// Separates held notifications into Priority (VIP / Needs Reply / Starred) and Regular,
-/// provides inline per-row actions (Mark Read, Archive, Snooze 1h, Open), and supports
-/// one-click batch catch-up (Mark All Read, Archive Regular, Clear).
+/// provides inline per-row actions (Mark Read, Archive, Snooze 1h, Open), AI bilingual briefing,
+/// and one-click batch catch-up (Mark All Read, Archive Regular, Clear, or Studio Release Plan).
 struct FocusHeldTriageSectionView: View {
     @Bindable var controller: FocusModeController
     @Bindable var store: AppStore
     let localeCode: String
     let onOpenMessage: (String) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
 
-    @State private var activeFilter: FocusCatchUpFilter = .all
-    @State private var isProcessingBatch: Bool = false
-    @State private var processingRowIds: Set<String> = []
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackClearTask: Task<Void, Never>? = nil
+    @State var activeFilter: FocusCatchUpFilter = .all
+    @State var isProcessingBatch: Bool = false
+    @State var processingRowIds: Set<String> = []
+    @State var feedbackMessage: String? = nil
+    @State var feedbackClearTask: Task<Void, Never>? = nil
 
-    private func lc(_ key: String) -> String {
+    @State var aiBrief: FocusAiCatchUpBrief? = nil
+    @State var isLoadingAiBrief: Bool = false
+    @State var aiBriefError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage
+    @State var isAiDrawerExpanded: Bool = false
+    @State var showAiTriageSheet: Bool = false
+    @State var aiLoadTask: Task<Void, Never>? = nil
+
+    init(
+        controller: FocusModeController,
+        store: AppStore,
+        localeCode: String,
+        onOpenMessage: @escaping (String) -> Void
+    ) {
+        self.controller = controller
+        self.store = store
+        self.localeCode = localeCode
+        self.onOpenMessage = onOpenMessage
+        _aiTargetLanguage = State(
+            initialValue: FocusCatchUpAiEngine.defaultTargetLanguage(for: localeCode)
+        )
+    }
+
+    func lc(_ key: String) -> String {
         FocusCatchUpL10n.string(key, localeCode: localeCode)
     }
 
-    private func lcf(_ key: String, _ args: CVarArg...) -> String {
+    func lcf(_ key: String, _ args: CVarArg...) -> String {
         let resolved = FocusCatchUpL10n.resolvedLocaleCode(from: localeCode)
         let template = FocusCatchUpL10n.string(key, localeCode: resolved)
         return String(format: template, locale: Locale(identifier: resolved), arguments: args)
     }
 
-    private var vipAddresses: Set<String> {
+    var vipAddresses: Set<String> {
         Set(
             store.senderPreferences
                 .filter { $0.isVip == true }
@@ -40,7 +64,7 @@ struct FocusHeldTriageSectionView: View {
         )
     }
 
-    private var knownMessages: [MessageSummary] {
+    var knownMessages: [MessageSummary] {
         var combined: [MessageSummary] = []
         var seen: Set<String> = []
         for msg in store.messages {
@@ -59,7 +83,7 @@ struct FocusHeldTriageSectionView: View {
         return combined
     }
 
-    private var classifiedItems: [FocusCatchUpItem] {
+    var classifiedItems: [FocusCatchUpItem] {
         FocusCatchUpEngine.classify(
             records: controller.heldNotifications,
             messages: knownMessages,
@@ -67,19 +91,19 @@ struct FocusHeldTriageSectionView: View {
         )
     }
 
-    private var summary: FocusCatchUpSummary {
+    var summary: FocusCatchUpSummary {
         FocusCatchUpEngine.summarize(classifiedItems)
     }
 
-    private var visibleItems: [FocusCatchUpItem] {
+    var visibleItems: [FocusCatchUpItem] {
         FocusCatchUpEngine.filter(classifiedItems, by: activeFilter)
     }
 
-    private var cardFill: Color {
+    var cardFill: Color {
         palette.isDark ? palette.surfaceSubtle : palette.surfaceCard
     }
 
-    private var cardBorder: Color {
+    var cardBorder: Color {
         palette.isDark ? palette.borderSubtle : palette.borderStrong
     }
 
@@ -90,6 +114,9 @@ struct FocusHeldTriageSectionView: View {
             if !summary.isEmpty {
                 filterPillBar
                 batchActionBar
+                if isAiDrawerExpanded {
+                    aiCatchUpDrawerSlot
+                }
             }
 
             if summary.isEmpty {
@@ -102,6 +129,7 @@ struct FocusHeldTriageSectionView: View {
                         ForEach(visibleItems) { item in
                             FocusHeldTriageRowView(
                                 item: item,
+                                bilingualGloss: aiBrief?.assessment(for: item.id)?.bilingualSubjectGloss,
                                 localeCode: localeCode,
                                 isBusy: isProcessingBatch || processingRowIds.contains(item.id),
                                 onOpen: {
@@ -131,6 +159,12 @@ struct FocusHeldTriageSectionView: View {
                 localeCode: localeCode
             )
         }
+        .sheet(isPresented: $showAiTriageSheet) {
+            aiTriageStudioSheet
+        }
+        .onDisappear {
+            aiLoadTask?.cancel()
+        }
     }
 
     // MARK: - Subviews
@@ -140,6 +174,7 @@ struct FocusHeldTriageSectionView: View {
             Text(FocusModeL10n.format("focus.held.section", localeCode: localeCode, Int64(summary.totalCount)))
                 .plumeFont(PlumeTypography.sectionHeader)
                 .foregroundStyle(palette.inkSecondary)
+                .lineLimit(1)
 
             if !summary.isEmpty {
                 Text(summary.badgeText(localeCode: localeCode))
@@ -169,17 +204,23 @@ struct FocusHeldTriageSectionView: View {
                 .background(Capsule().fill(palette.accentSuccessSoft))
                 .transition(.opacity)
             } else if !summary.isEmpty {
-                Button(lc("catchup.batch.clear")) {
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        controller.clearHeldNotifications()
-                        showFeedback(lc("catchup.feedback.cleared"))
+                HStack(spacing: 6) {
+                    aiCatchUpHeaderButton
+
+                    Button(lc("catchup.batch.clear")) {
+                        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                            controller.clearHeldNotifications()
+                            aiBrief = nil
+                            isAiDrawerExpanded = false
+                            showFeedback(lc("catchup.feedback.cleared"))
+                        }
                     }
+                    .buttonStyle(PlumePressButtonStyle())
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(palette.inkSecondary)
+                    .help(lc("catchup.batch.clear_help"))
                 }
-                .buttonStyle(PlumePressButtonStyle())
-                .plumeFont(PlumeTypography.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(palette.inkSecondary)
-                .help(lc("catchup.batch.clear_help"))
             }
         }
     }
@@ -311,7 +352,7 @@ struct FocusHeldTriageSectionView: View {
     // MARK: - Actions
 
     @MainActor
-    private func resolveSummary(for item: FocusCatchUpItem) async -> MessageSummary? {
+    func resolveSummary(for item: FocusCatchUpItem) async -> MessageSummary? {
         if let matched = item.matchedSummary {
             return matched
         }
@@ -319,7 +360,7 @@ struct FocusHeldTriageSectionView: View {
     }
 
     @MainActor
-    private func performRowTriage(
+    func performRowTriage(
         _ item: FocusCatchUpItem,
         feedbackKey: String,
         mutation: ([MessageSummary]) async -> Bool
@@ -349,21 +390,21 @@ struct FocusHeldTriageSectionView: View {
     }
 
     @MainActor
-    private func markSingleRead(_ item: FocusCatchUpItem) async {
+    func markSingleRead(_ item: FocusCatchUpItem) async {
         await performRowTriage(item, feedbackKey: "catchup.feedback.marked_read") { summaries in
             await store.setMessagesRead(summaries, isRead: true)
         }
     }
 
     @MainActor
-    private func archiveSingle(_ item: FocusCatchUpItem) async {
+    func archiveSingle(_ item: FocusCatchUpItem) async {
         await performRowTriage(item, feedbackKey: "catchup.feedback.archived") { summaries in
             await store.archiveMessages(summaries)
         }
     }
 
     @MainActor
-    private func snoozeSingleOneHour(_ item: FocusCatchUpItem) async {
+    func snoozeSingleOneHour(_ item: FocusCatchUpItem) async {
         await performRowTriage(item, feedbackKey: "catchup.feedback.snoozed_1h") { summaries in
             guard let summary = summaries.first else { return false }
             await store.snoozeMessage(summary, hours: 1)
@@ -372,7 +413,7 @@ struct FocusHeldTriageSectionView: View {
     }
 
     @MainActor
-    private func performBatchTriage(
+    func performBatchTriage(
         _ targets: [FocusCatchUpItem],
         feedbackFormatKey: String,
         mutation: ([MessageSummary]) async -> Bool
@@ -407,21 +448,21 @@ struct FocusHeldTriageSectionView: View {
     }
 
     @MainActor
-    private func markAllVisibleRead(_ targets: [FocusCatchUpItem]) async {
+    func markAllVisibleRead(_ targets: [FocusCatchUpItem]) async {
         await performBatchTriage(targets, feedbackFormatKey: "catchup.feedback.marked_all_read") { summaries in
             await store.setMessagesRead(summaries, isRead: true)
         }
     }
 
     @MainActor
-    private func archiveRegular(_ targets: [FocusCatchUpItem]) async {
+    func archiveRegular(_ targets: [FocusCatchUpItem]) async {
         await performBatchTriage(targets, feedbackFormatKey: "catchup.feedback.archived_regular") { summaries in
             await store.archiveMessages(summaries)
         }
     }
 
     @MainActor
-    private func showFeedback(_ message: String) {
+    func showFeedback(_ message: String) {
         feedbackClearTask?.cancel()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             feedbackMessage = message
@@ -438,6 +479,7 @@ struct FocusHeldTriageSectionView: View {
 
 private struct FocusHeldTriageRowView: View {
     let item: FocusCatchUpItem
+    let bilingualGloss: String?
     let localeCode: String
     let isBusy: Bool
     let onOpen: () -> Void
@@ -497,6 +539,17 @@ private struct FocusHeldTriageRowView: View {
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
+
+                    if let bilingualGloss, !bilingualGloss.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(bilingualGloss)
+                                .font(.system(size: 10.5))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(palette.accentAi)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

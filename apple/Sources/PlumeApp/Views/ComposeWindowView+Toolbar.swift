@@ -161,6 +161,42 @@ extension ComposeWindowView {
                 draftSaved = false
                 scheduleDraftAutosave()
             })
+            ComposeReplyCoverageAiButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeDualLanguageAudienceButtonView(store: store, isMarkdown: formatMode == .markdown, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeLiveMirrorButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeDiplomaticLadderButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeCommitmentGateButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeNativeProofreaderButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeConsistencyAuditButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeBilingualCowriterButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
+            ComposeFollowUpSequenceButtonView(store: store, compact: tier == .compactAllSecondary, onDraftMutated: {
+                draftSaved = false
+                scheduleDraftAutosave()
+            })
         }
     }
 
@@ -306,6 +342,18 @@ extension ComposeWindowView {
             onActivePdfPasswords: { store.activePdfPasswordsForLeakGuard() },
             onEncryptPdfAttachment: { id, options in
                 await store.encryptComposePdfAttachment(id: id, options: options)
+            },
+            store: store,
+            onInsertCoverNote: { snippet in
+                let updated = ComposeAttachmentAiAuditorEngine.insertCoverNote(
+                    snippet,
+                    into: store.composeState.body,
+                    signature: store.activeComposeSignature
+                )
+                guard updated != store.composeState.body else { return }
+                store.composeState.body = updated
+                draftSaved = false
+                scheduleDraftAutosave()
             }
         )
     }

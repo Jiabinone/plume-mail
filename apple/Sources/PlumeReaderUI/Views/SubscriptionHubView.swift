@@ -6,16 +6,17 @@ import SwiftUI
 
 package struct SubscriptionHubListView: View {
     @Bindable package var store: AppStore
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    @Binding private var scope: SubscriptionHubScope
+    @Binding var scope: SubscriptionHubScope
     @State private var showBulkUnsubscribeConfirm: Bool = false
     @State private var showDigestIssue: Bool = false
+    @State var showPortfolioAiAudit: Bool = false
     @State private var senderToReveal: String?
 
-    private var feedController: SubscriptionFeedController {
+    var feedController: SubscriptionFeedController {
         SubscriptionFeedController.shared(for: store)
     }
 
@@ -223,6 +224,9 @@ package struct SubscriptionHubListView: View {
         .sheet(isPresented: $showDigestIssue) {
             SubscriptionDigestIssueSheetView(store: store)
         }
+        .sheet(isPresented: $showPortfolioAiAudit) {
+            portfolioAiAuditSheet
+        }
         .onChange(of: senderSelectionSnapshot, initial: true) { previous, current in
             let update = SubscriptionSenderSelection.reconcile(
                 from: previous == current ? nil : previous,
@@ -402,6 +406,8 @@ package struct SubscriptionHubListView: View {
 
     private var hubActionButtons: some View {
         HStack(spacing: PlumeMetrics.space2) {
+            portfolioAiAuditButton
+
             Button { showDigestIssue = true } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "book.pages").font(.system(size: 10.5, weight: .semibold))

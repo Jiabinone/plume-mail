@@ -1,3 +1,11 @@
+use super::ai_ops_bridge::{
+    ai_ops_bridge_resources, ai_ops_bridge_tool_tier, ai_ops_bridge_tools,
+    call_ai_ops_bridge_tool, read_ai_ops_bridge_resource,
+};
+use super::ai_translate_ops::{
+    ai_translate_ops_resources, ai_translate_ops_tool_tier, ai_translate_ops_tools,
+    call_ai_translate_ops_tool, read_ai_translate_ops_resource,
+};
 use super::tools::{
     MAX_LIST_LIMIT, McpServerConfig, RpcBackend, ToolTier, clamp_limit, opt_str, req_str,
     rpc_request,
@@ -23,7 +31,7 @@ pub fn inbox_ops_tool_tier(name: &str) -> Option<ToolTier> {
         | "plume_sync_health"
         | "plume_inbox_insights" => Some(ToolTier::ReadOnly),
         "plume_decide_screener" | "plume_archive_subscription" => Some(ToolTier::Triage),
-        _ => None,
+        _ => ai_translate_ops_tool_tier(name).or_else(|| ai_ops_bridge_tool_tier(name)),
     }
 }
 
@@ -178,6 +186,8 @@ pub fn inbox_ops_tools(config: &McpServerConfig) -> Vec<Value> {
         ]);
     }
 
+    tools.extend(ai_translate_ops_tools(config));
+    tools.extend(ai_ops_bridge_tools(config));
     tools
 }
 
@@ -195,13 +205,16 @@ pub async fn call_inbox_ops_tool<B: RpcBackend>(
         "plume_inbox_insights" => Some(dispatch_inbox_insights(args, backend).await),
         "plume_decide_screener" => Some(dispatch_decide_screener(args, backend).await),
         "plume_archive_subscription" => Some(dispatch_archive_subscription(args, backend).await),
-        _ => None,
+        _ => match call_ai_translate_ops_tool(name, args, backend).await {
+            Some(res) => Some(res),
+            None => call_ai_ops_bridge_tool(name, args, backend).await,
+        },
     }
 }
 
 /// Additional read-only MCP resources exposed by Inbox Operations.
 pub fn inbox_ops_resources() -> Vec<Value> {
-    vec![
+    let mut resources = vec![
         json!({
             "uri": "plume://screener/pending",
             "name": "Pending Screener Senders",
@@ -220,7 +233,10 @@ pub fn inbox_ops_resources() -> Vec<Value> {
             "description": "Per-account sync telemetry and pending offline mutation queue.",
             "mimeType": "application/json"
         }),
-    ]
+    ];
+    resources.extend(ai_translate_ops_resources());
+    resources.extend(ai_ops_bridge_resources());
+    resources
 }
 
 /// Read an Inbox Operations MCP resource by URI.
@@ -252,7 +268,10 @@ pub async fn read_inbox_ops_resource<B: RpcBackend>(
                 .await
                 .map_err(|e| (-32603, e)),
         ),
-        _ => None,
+        _ => match read_ai_translate_ops_resource(uri, backend).await {
+            Some(res) => Some(res),
+            None => read_ai_ops_bridge_resource(uri, backend).await,
+        },
     }
 }
 

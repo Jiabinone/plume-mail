@@ -9,10 +9,47 @@ use super::search_query::{
 };
 use crate::DaemonState;
 use plume_ai::AiClient;
-use plume_core::{AiParseSearchResult, MailCategory, StructuredSearchQuery, parse_utc_date};
+use plume_core::{AiParseSearchResult, AiScenario, MailCategory, StructuredSearchQuery, parse_utc_date};
 use plume_protocol::{AiParseSearchParams, ERR_INTERNAL, ERR_INVALID_PARAMS, RpcResponse};
 use serde_json::Value;
 use std::sync::Arc;
+
+const DEMO_BILINGUAL_TOPIC_EXPANSIONS: &[(&str, &str)] = &[
+    ("发票", "发票|invoice|receipt"), ("invoice", "invoice|发票|账单"), ("receipt", "receipt|收据|发票"),
+    ("账单", "账单|invoice|bill|billing"), ("billing", "billing|账单|发票"), ("bill", "bill|账单|发票"),
+    ("合同", "合同|contract|agreement"), ("contract", "contract|合同|协议"), ("agreement", "agreement|协议|合同"),
+    ("续约", "续约|renewal|subscription"), ("续费", "续费|renewal|subscription"), ("renewal", "renewal|续约|续费"),
+    ("subscription", "subscription|订阅|续约"), ("会议", "会议|meeting|invite|standup"), ("评审", "评审|review|meeting"),
+    ("meeting", "meeting|会议|邀请"), ("standup", "standup|例会|会议"), ("calendar", "calendar|日程|会议"),
+    ("机票", "机票|flight|itinerary"), ("航班", "航班|flight|itinerary"), ("行程", "行程|itinerary|trip|flight"),
+    ("flight", "flight|机票|航班"), ("itinerary", "itinerary|行程|机票"), ("快递", "快递|delivery|tracking|shipment"),
+    ("物流", "物流|shipment|delivery|tracking"), ("发货", "发货|shipment|delivery|order"), ("delivery", "delivery|快递|发货"),
+    ("tracking", "tracking|物流|快递"), ("shipment", "shipment|发货|物流"), ("验证码", "验证码|verification|code|otp"),
+    ("verification", "verification|验证码|验证"), ("otp", "otp|验证码|code"), ("报价", "报价|quote|proposal|pricing"),
+    ("quote", "quote|报价|报价单"), ("proposal", "proposal|方案|报价"), ("pricing", "pricing|定价|报价"),
+    ("报销", "报销|reimbursement|expense"), ("expense", "expense|报销|费用"), ("reimbursement", "reimbursement|报销|退款"),
+    ("安全", "安全|security|alert"), ("security", "security|安全|告警"), ("alert", "alert|告警|安全"),
+    ("周报", "周报|weekly|digest|dispatch"), ("简报", "简报|digest|weekly|newsletter"), ("weekly", "weekly|周报|每周"),
+    ("digest", "digest|简报|周报"), ("折扣", "折扣|discount|sale|offer"), ("大促", "大促|sale|discount|offer"),
+    ("discount", "discount|折扣|优惠"), ("sale", "sale|大促|折扣"), ("退款", "退款|refund|reimbursement"),
+    ("refund", "refund|退款"), ("订单", "订单|order|shipment"), ("order", "order|订单|发货"),
+    ("设计", "设计|design|palette"), ("design", "design|设计|视觉"), ("审批", "审批|approval|sign-off"),
+    ("签署", "签署|sign-off|signature|contract"), ("approval", "approval|审批|批准"),
+];
+
+fn match_demo_bilingual_topic(trimmed: &str, lower: &str) -> Option<(&'static str, &'static str)> {
+    for &(needle, expanded) in DEMO_BILINGUAL_TOPIC_EXPANSIONS {
+        let matched = if needle.is_ascii() {
+            contains_ascii_word(lower, needle)
+        } else {
+            trimmed.contains(needle)
+        };
+        if matched {
+            return Some((needle, expanded));
+        }
+    }
+    None
+}
 
 fn demo_parse_search_query(
     query: &str,
@@ -218,25 +255,23 @@ fn demo_parse_search_query(
         }
     }
 
-    // 9. Topic keywords (known + meaningful leftover non-stopword keywords)
-    for (needle, term) in [
-        ("发票", "发票"),
-        ("invoice", "invoice"),
-        ("账单", "账单"),
-        ("receipt", "receipt"),
-        ("验证码", "验证码"),
-        ("合同", "合同"),
-        ("contract", "contract"),
-    ] {
-        if lower.contains(needle) || trimmed.contains(needle) {
-            consumed_entities.push(needle.to_owned());
-            parsed.text_terms.push(term.to_owned());
-            break;
-        }
+    // 9. Topic keywords (cross-language bilingual OR expansion + meaningful leftover keywords)
+    let mut has_bilingual_expansion = false;
+    if let Some((needle, expanded)) = match_demo_bilingual_topic(trimmed, &lower) {
+        consumed_entities.push(needle.to_owned());
+        parsed.text_terms.push(expanded.to_owned());
+        has_bilingual_expansion = expanded.contains('|');
     }
 
     for kw in extract_leftover_keywords(trimmed, &consumed_entities, &parsed.text_terms) {
-        parsed.text_terms.push(kw);
+        let already_in_or_group = parsed
+            .text_terms
+            .iter()
+            .flat_map(|t| t.split('|'))
+            .any(|part| part.eq_ignore_ascii_case(&kw));
+        if !already_in_or_group {
+            parsed.text_terms.push(kw);
+        }
     }
 
     parsed.normalize();
@@ -313,8 +348,19 @@ fn demo_parse_search_query(
         });
     }
     if !parsed.text_terms.is_empty() {
-        let joined = parsed.text_terms.join(" ");
-        parts.push(if is_cjk {
+        let joined = parsed
+            .text_terms
+            .iter()
+            .map(|t| t.replace('|', " / "))
+            .collect::<Vec<_>>()
+            .join(" ");
+        parts.push(if has_bilingual_expansion {
+            if is_cjk {
+                format!("跨语言检索「{joined}」")
+            } else {
+                format!("cross-language \"{joined}\"")
+            }
+        } else if is_cjk {
             format!("关键词「{joined}」")
         } else {
             format!("matching \"{joined}\"")
@@ -362,7 +408,8 @@ pub(super) async fn handle_ai_parse_search(
         .unwrap_or_else(current_utc_date_string);
 
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings.ai.resolved_output_language(p.locale.as_deref());
+    let (effective_ai, _) = settings.ai.resolved_for_scenario(AiScenario::Triage);
+    let output_lang = effective_ai.resolved_output_language(p.locale.as_deref());
 
     let account_hints: Vec<(String, String, String)> = state
         .store
@@ -379,7 +426,7 @@ pub(super) async fn handle_ai_parse_search(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Triage) {
             Ok(c) => c,
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };

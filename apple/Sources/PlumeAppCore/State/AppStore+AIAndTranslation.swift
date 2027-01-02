@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import PlumeClient
 import PlumeModels
+import PlumeProductivityKit
 import SwiftUI
 
 package extension AppStore {
@@ -34,7 +35,9 @@ package extension AppStore {
     func requestTranslation(
         for detail: MessageDetail,
         target: TranslationTargetLanguage? = nil,
-        engine: TranslationEngine? = nil
+        engine: TranslationEngine? = nil,
+        toneOverride: TranslationTone? = nil,
+        forceRefresh: Bool = false
     ) async {
         let paragraphs = EmailTranslationHelper.extractParagraphs(
             textBody: detail.textBody,
@@ -60,10 +63,33 @@ package extension AppStore {
         }
 
         let detectedSourceId = EmailTranslationHelper.detectSourceLanguageIdentifier(for: detectionSample)
-        let resolvedTarget = target ?? EmailTranslationHelper.smartTargetLanguage(
-            for: detectionSample,
-            preferredDefault: defaultTranslationTarget
+        SenderLanguageProfileStore.shared.configureDemoModeIfNeeded(
+            isDemo: isDemoMode || launchDemoMode,
+            localeCode: effectiveLocaleCode
         )
+        let senderProfile = SenderLanguageProfileStore.shared.profile(for: detail.summary.from.address)
+        let resolvedTarget: TranslationTargetLanguage = {
+            if let target {
+                return target
+            }
+            if let profileTarget = senderProfile.resolvedTargetLanguage {
+                let matchesSource: Bool = {
+                    guard let src = detectedSourceId else { return false }
+                    if src == profileTarget.rawValue { return true }
+                    return src.hasPrefix("zh-") && profileTarget.rawValue.hasPrefix("zh-")
+                }()
+                if !matchesSource {
+                    return profileTarget
+                }
+            }
+            return EmailTranslationHelper.smartTargetLanguage(
+                for: detectionSample,
+                preferredDefault: defaultTranslationTarget
+            )
+        }()
+        let effectiveTone = toneOverride
+            ?? senderProfile.translationTone.mappedTranslationTone
+            ?? activeTranslationTone
         let explicitSourceId: String? = {
             guard let src = detectedSourceId else { return nil }
             // Avoid passing source == target into Apple's TranslationSession
@@ -81,24 +107,34 @@ package extension AppStore {
         }
         activeTranslationTarget = resolvedTarget
         activeTranslationEngine = resolvedEngine
+        activeTranslationTone = effectiveTone
         translationError = nil
 
-        let cacheKey = "\(detail.summary.id)|\(resolvedEngine.rawValue)|\(resolvedTarget.rawValue)"
-        if let cached = translationCache.value(forKey: cacheKey) {
-            activeTranslation = cached
-            translationLoading = false
-            return
-        }
+        let cacheKey = translationCacheKey(
+            messageId: detail.summary.id,
+            engine: resolvedEngine,
+            target: resolvedTarget,
+            tone: effectiveTone
+        )
+        if !forceRefresh {
+            if let cached = translationCache.value(forKey: cacheKey) {
+                cancelActiveTranslateStream()
+                activeTranslation = cached
+                translationLoading = false
+                return
+            }
 
-        // Check persistent SQLite translation cache before invoking Apple Translation or AI API
-        if let persistedJson = try? await client.getTranslationCache(key: cacheKey),
-           let data = persistedJson.data(using: .utf8),
-           let decoded = try? JSONDecoder().decode(EmailTranslationResult.self, from: data) {
-            guard selectedMessageId == detail.summary.id else { return }
-            translationCache[cacheKey] = decoded
-            activeTranslation = decoded
-            translationLoading = false
-            return
+            // Check persistent SQLite translation cache before invoking Apple Translation or AI API
+            if let persistedJson = try? await client.getTranslationCache(key: cacheKey),
+               let data = persistedJson.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(EmailTranslationResult.self, from: data) {
+                guard selectedMessageId == detail.summary.id else { return }
+                cancelActiveTranslateStream()
+                translationCache[cacheKey] = decoded
+                activeTranslation = decoded
+                translationLoading = false
+                return
+            }
         }
 
         let subjectTrimmed = detail.summary.subject.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -109,6 +145,7 @@ package extension AppStore {
         }
 
         if resolvedEngine == .system {
+            cancelActiveTranslateStream()
             translationLoading = true
             pendingSystemTranslation = PendingSystemTranslation(
                 messageId: detail.summary.id,
@@ -120,84 +157,16 @@ package extension AppStore {
             )
             systemTranslationRequestNonce += 1
         } else {
-            translationLoading = true
-            pendingSystemTranslation = nil
-            do {
-                if let htmlDocument {
-                    let chunks = EmailHtmlTranslator.encodeAiSegmentChunks(uniqueTexts: htmlDocument.uniqueTexts)
-                    var translatedSubject = detail.summary.subject
-                    var translatedHtmlMap: [Int: String] = [:]
-
-                    for (chunkIdx, chunk) in chunks.enumerated() {
-                        let res = try await client.aiTranslateText(
-                            subject: chunkIdx == 0 ? detail.summary.subject : "",
-                            body: chunk.payload,
-                            targetLanguage: resolvedTarget.aiLanguageCode
-                        )
-                        guard selectedMessageId == detail.summary.id else { return }
-                        if chunkIdx == 0 {
-                            let s = res.translatedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !s.isEmpty {
-                                translatedSubject = s
-                            }
-                        }
-                        let decoded = EmailHtmlTranslator.decodeAiSegmentPayload(
-                            res.translatedBody,
-                            allowedIndices: Set(chunk.indices)
-                        )
-                        for (idx, text) in decoded {
-                            translatedHtmlMap[idx] = text
-                        }
-                    }
-
-                    if !translatedHtmlMap.isEmpty {
-                        let translatedHtml = htmlDocument.renderTranslatedHtml(translations: translatedHtmlMap)
-                        let bilingualHtml = htmlDocument.renderBilingualHtml(translations: translatedHtmlMap)
-                        let result = EmailTranslationResult(
-                            messageId: detail.summary.id,
-                            engine: .ai,
-                            sourceLanguageCode: detectedSourceId,
-                            targetLanguage: resolvedTarget,
-                            translatedSubject: translatedSubject,
-                            paragraphs: [],
-                            translatedHtml: translatedHtml,
-                            bilingualHtml: bilingualHtml
-                        )
-                        translationCache[cacheKey] = result
-                        persistTranslationCache(key: cacheKey, result: result)
-                        activeTranslation = result
-                        translationLoading = false
-                        return
-                    }
-                }
-
-                // Plain-text email or fallback when segment markers weren't returned
-                let res = try await client.aiTranslate(
-                    messageId: detail.summary.id,
-                    targetLanguage: resolvedTarget.aiLanguageCode
-                )
-                guard selectedMessageId == detail.summary.id else { return }
-                let paired = EmailTranslationHelper.pairParagraphs(
-                    originals: paragraphs,
-                    translatedBody: res.translatedBody
-                )
-                let result = EmailTranslationResult(
-                    messageId: detail.summary.id,
-                    engine: .ai,
-                    sourceLanguageCode: detectedSourceId,
-                    targetLanguage: resolvedTarget,
-                    translatedSubject: res.translatedSubject,
-                    paragraphs: paired
-                )
-                translationCache[cacheKey] = result
-                persistTranslationCache(key: cacheKey, result: result)
-                activeTranslation = result
-                translationLoading = false
-            } catch {
-                guard selectedMessageId == detail.summary.id else { return }
-                translationLoading = false
-                translationError = error.localizedDescription
-            }
+            await startStreamingAiTranslation(
+                for: detail,
+                paragraphs: paragraphs,
+                htmlDocument: htmlDocument,
+                detectedSourceId: detectedSourceId,
+                target: resolvedTarget,
+                cacheKey: cacheKey,
+                forceRefresh: forceRefresh,
+                tone: effectiveTone
+            )
         }
     }
 
@@ -212,7 +181,7 @@ package extension AppStore {
         pendingSystemTranslation = nil
     }
 
-    private func persistTranslationCache(key: String, result: EmailTranslationResult) {
+    func persistTranslationCache(key: String, result: EmailTranslationResult) {
         guard let data = try? JSONEncoder().encode(result),
               let json = String(data: data, encoding: .utf8) else {
             return
@@ -230,7 +199,9 @@ package extension AppStore {
     }
 
     func dismissTranslation() {
+        cancelActiveTranslateStream()
         manuallyDismissedTranslationMessageId = selectedMessageId
+        showTranslationGlossarySheet = false
         showTranslationBar = false
         translationDisplayMode = .original
         translationLoading = false
@@ -253,6 +224,7 @@ package extension AppStore {
         guard let streamId = activeSummaryStreamId else { return }
         activeSummaryStreamId = nil
         aiLoading = false
+        ReaderAiStreamReasoningHub.shared.cancelSummaryStream(streamId: streamId)
         Task { [client] in
             _ = try? await client.aiCancelStream(streamId: streamId)
         }
@@ -261,6 +233,7 @@ package extension AppStore {
     func cancelActiveDraftStream() {
         guard let streamId = activeDraftStreamId else { return }
         activeDraftStreamId = nil
+        ReaderAiStreamReasoningHub.shared.cancelDraftStream(streamId: streamId)
         Task { [client] in
             _ = try? await client.aiCancelStream(streamId: streamId)
         }
@@ -361,6 +334,7 @@ package extension AppStore {
         cancelActiveSummaryStream()
         let streamId = UUID().uuidString
         activeSummaryStreamId = streamId
+        ReaderAiStreamReasoningHub.shared.beginSummaryStream(streamId: streamId, messageId: mid)
         streamingSummaryRawText = ""
         aiSummary = nil
         aiError = nil
@@ -373,14 +347,21 @@ package extension AppStore {
             )
             guard activeSummaryStreamId == streamId, selectedMessageId == mid else { return }
             if let cached = res.cached {
+                ReaderAiStreamReasoningHub.shared.finishSummaryStream(streamId: streamId, messageId: mid)
                 activeSummaryStreamId = nil
                 aiSummary = cached
                 aiLoading = false
             } else if res.streamId != streamId {
+                ReaderAiStreamReasoningHub.shared.rebindSummaryStream(
+                    oldStreamId: streamId,
+                    newStreamId: res.streamId,
+                    messageId: mid
+                )
                 activeSummaryStreamId = res.streamId
             }
         } catch {
             guard activeSummaryStreamId == streamId, selectedMessageId == mid else { return }
+            ReaderAiStreamReasoningHub.shared.finishSummaryStream(streamId: streamId, messageId: mid)
             activeSummaryStreamId = nil
             aiError = error.localizedDescription
             aiLoading = false
@@ -399,6 +380,7 @@ package extension AppStore {
         )
         let streamId = UUID().uuidString
         activeDraftStreamId = streamId
+        ReaderAiStreamReasoningHub.shared.beginDraftStream(streamId: streamId, messageId: detail.summary.id)
         draftStreamYieldedToUser = false
         lastStreamedDraftBody = ""
         draftStreamError = nil
@@ -425,6 +407,11 @@ package extension AppStore {
             )
             guard activeDraftStreamId == streamId else { return }
             if res.streamId != streamId {
+                ReaderAiStreamReasoningHub.shared.rebindDraftStream(
+                    oldStreamId: streamId,
+                    newStreamId: res.streamId,
+                    messageId: detail.summary.id
+                )
                 activeDraftStreamId = res.streamId
             }
             if !res.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -433,6 +420,10 @@ package extension AppStore {
             }
         } catch {
             guard activeDraftStreamId == streamId else { return }
+            ReaderAiStreamReasoningHub.shared.finishDraftStream(
+                streamId: streamId,
+                messageId: detail.summary.id
+            )
             activeDraftStreamId = nil
             draftStreamError = error.localizedDescription
             aiError = error.localizedDescription
@@ -533,6 +524,10 @@ package extension AppStore {
         }
         if isStreamingSummary {
             cancelActiveSummaryStream()
+            return true
+        }
+        if isStreamingTranslation {
+            cancelActiveTranslateStream()
             return true
         }
         if showAiPanel {

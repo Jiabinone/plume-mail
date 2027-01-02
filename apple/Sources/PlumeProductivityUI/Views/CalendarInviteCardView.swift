@@ -11,7 +11,7 @@ package struct CalendarInviteCardView: View {
     package let invite: CalendarInvite
     package let onRsvpReply: (CalendarRsvpStatus) -> Void
 
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
 
@@ -19,7 +19,8 @@ package struct CalendarInviteCardView: View {
     @State private var selectedRsvp: CalendarRsvpStatus? = nil
     @State private var pendingSuspiciousConferenceURL: SuspiciousLinkWarning? = nil
     @State private var scheduleResult: CalendarScheduleLoadResult? = nil
-    @State private var conflictAssessment: CalendarConflictAssessment? = nil
+    @State var conflictAssessment: CalendarConflictAssessment? = nil
+    @State var showAiMeetingPrep: Bool = false
 
     private var locale: Locale {
         Locale(identifier: store.effectiveLocaleCode)
@@ -185,6 +186,9 @@ package struct CalendarInviteCardView: View {
         }
         .task(id: conflictReloadKey) {
             await loadScheduleAndEvaluate()
+        }
+        .sheet(isPresented: $showAiMeetingPrep) {
+            aiMeetingPrepSheetContent()
         }
         .alert(
             store.l("security.link_guard.title"),
@@ -479,6 +483,8 @@ package struct CalendarInviteCardView: View {
             }
 
             rsvpSegmentControl
+
+            aiMeetingPrepButton
 
             secondaryActionButton(
                 title: store.l("calendar.add_to_calendar"),

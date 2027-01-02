@@ -14,26 +14,39 @@ struct EmailRevisionDiffSheetView: View {
     @Bindable var store: AppStore
     let currentMessageId: String
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var baseMessageId: String? = nil
-    @State private var targetMessageId: String? = nil
-    @State private var isViewingDemoPair: Bool = false
+    @State var baseMessageId: String? = nil
+    @State var targetMessageId: String? = nil
+    @State var isViewingDemoPair: Bool = false
 
     @State private var viewMode: EmailDiffViewMode = .unified
-    @State private var stripQuotes: Bool = true
-    @State private var expandAllContext: Bool = false
-    @State private var activeHunkCursor: Int = 0
+    @State var stripQuotes: Bool = true
+    @State var expandAllContext: Bool = false
+    @State var activeHunkCursor: Int = 0
 
-    @State private var detailCache: [String: MessageDetail] = [:]
+    @State var detailCache: [String: MessageDetail] = [:]
     @State private var isHydratingBodies: Bool = false
     @State private var didCopyReport: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var isAiRedlineExpanded: Bool = false
+    @State var aiRedlineReport: EmailRevisionAiReport? = nil
+    @State var aiRedlineLoading: Bool = false
+    @State var aiRedlineError: String? = nil
+    @State var aiRedlineTargetLang: TranslationTargetLanguage = .zhHans
+    @State var aiRedlineFilterSeverity: EmailRevisionRiskSeverity? = nil
+    @State var didCopyAiMemo: Bool = false
+    @State var showCounterDraftSheet: Bool = false
+    @State var aiRedlineTask: Task<Void, Never>? = nil
+    @State var aiMemoCopyTask: Task<Void, Never>? = nil
+    @State var pendingScrollToHunkLineId: Int? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     private var candidates: [MessageSummary] {
         EmailRevisionDiffEngine.candidateMessages(
@@ -47,19 +60,19 @@ struct EmailRevisionDiffSheetView: View {
         EmailRevisionDiffEngine.buildDemoPair(localeCode: localeCode)
     }
 
-    private var resolvedBaseInput: EmailDiffInput? {
+    var resolvedBaseInput: EmailDiffInput? {
         if isViewingDemoPair { return demoPair.base }
         guard let id = baseMessageId, let summary = candidates.first(where: { $0.id == id }) else { return nil }
         return EmailDiffInput(summary: summary, detail: resolvedDetail(for: id))
     }
 
-    private var resolvedTargetInput: EmailDiffInput? {
+    var resolvedTargetInput: EmailDiffInput? {
         if isViewingDemoPair { return demoPair.target }
         guard let id = targetMessageId, let summary = candidates.first(where: { $0.id == id }) else { return nil }
         return EmailDiffInput(summary: summary, detail: resolvedDetail(for: id))
     }
 
-    private var diffResult: EmailDiffResult? {
+    var diffResult: EmailDiffResult? {
         guard let base = resolvedBaseInput, let target = resolvedTargetInput else { return nil }
         return EmailRevisionDiffEngine.diffLines(
             base: base,
@@ -77,14 +90,36 @@ struct EmailRevisionDiffSheetView: View {
             Divider().overlay(palette.borderSubtle)
             toolbarBar
             Divider().overlay(palette.borderSubtle)
-            diffBodyContent
+            HStack(spacing: 0) {
+                diffBodyContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if isAiRedlineExpanded {
+                    Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                    aiRedlineDrawerSlot
+                        .frame(width: 356)
+                        .transition(PlumeMotion.revealTransition(edge: .trailing, reduceMotion: reduceMotion))
+                }
+            }
         }
         .frame(width: 840, height: 590)
         .background(palette.canvasDetail)
-        .onAppear { initializePairSelectionIfNeeded() }
-        .onDisappear { copyResetTask?.cancel(); copyResetTask = nil }
+        .onAppear {
+            aiRedlineTargetLang = TranslationTargetLanguage.from(code: store.effectiveLocaleCode)
+            initializePairSelectionIfNeeded()
+        }
+        .onDisappear {
+            copyResetTask?.cancel(); copyResetTask = nil
+            aiRedlineTask?.cancel(); aiRedlineTask = nil
+            aiMemoCopyTask?.cancel(); aiMemoCopyTask = nil
+        }
         .task(id: RevisionHydrationKey(baseId: baseMessageId, targetId: targetMessageId, viewingDemo: isViewingDemoPair)) {
             await hydrateSelectedBodies()
+        }
+        .task(id: aiRedlineReloadSignature) {
+            await handleAiRedlineContextChange()
+        }
+        .sheet(isPresented: $showCounterDraftSheet) {
+            aiCounterDraftSheetContent
         }
         .onChange(of: stripQuotes) { _, _ in resetCursorAndContext() }
         .onChange(of: baseMessageId) { _, _ in resetCursorAndContext() }
@@ -257,6 +292,7 @@ struct EmailRevisionDiffSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space1)
             if isHydratingBodies { ProgressView().controlSize(.small) }
+            aiRedlineToolbarButton
             copyReportButton
         }
         .padding(.horizontal, PlumeMetrics.space4).padding(.vertical, 7).background(palette.canvasDetail)
@@ -316,6 +352,13 @@ struct EmailRevisionDiffSheetView: View {
                         Divider().overlay(palette.borderSubtle)
                     }
                     diffLinesView(result: result)
+                }
+                .onChange(of: pendingScrollToHunkLineId) { _, targetLineId in
+                    guard let targetLineId else { return }
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        proxy.scrollTo("email-diff-line-\(targetLineId)", anchor: .center)
+                    }
+                    pendingScrollToHunkLineId = nil
                 }
             }
         }
@@ -527,7 +570,7 @@ struct EmailRevisionDiffSheetView: View {
         }
     }
 
-    private func resolvedDetail(for id: String) -> MessageDetail? {
+    func resolvedDetail(for id: String) -> MessageDetail? {
         if let selected = store.selectedDetail, selected.id == id { return selected }
         return detailCache[id]
     }

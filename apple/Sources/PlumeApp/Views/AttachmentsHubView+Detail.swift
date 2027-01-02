@@ -9,12 +9,19 @@ import SwiftUI
 struct AttachmentsHubDetailView: View {
     @Bindable var store: AppStore
     @Environment(\.plumePalette) private var palette
+    @Environment(\.openWindow) var openWindow
     @State private var pendingRiskRequest: AttachmentRiskConfirmationRequest?
     @State private var pdfPrivacyTarget: IndexedAttachmentItem?
     @State private var zipInspectorTarget: IndexedAttachmentItem?
     @State private var imageMetadataTarget: IndexedAttachmentItem?
     @State private var csvExplorerTarget: IndexedAttachmentItem?
     @State private var nestedEmlTarget: IndexedAttachmentItem?
+    @State private var aiStudioTarget: AttachmentAiStudioLaunchTarget?
+    @State var ocrBilingualTarget: IndexedAttachmentItem?
+    @State var safetyAiReports: [String: AttachmentSafetyAiReport] = [:]
+    @State var safetyAiLoadingIds: Set<String> = []
+    @State var safetyAiErrors: [String: String] = [:]
+    @State var safetyAiStudioTarget: AttachmentSafetyAiLaunchTarget?
 
     var body: some View {
         let presentation = store.attachmentEmptyPresentation(
@@ -28,6 +35,9 @@ struct AttachmentsHubDetailView: View {
                     VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                         attachmentStudioCard(item)
                         AttachmentExtractedContentCardView(item: item, store: store)
+                        AttachmentAiStudioCardView(item: item, store: store) { tab, autoTrigger in
+                            aiStudioTarget = AttachmentAiStudioLaunchTarget(item: item, initialTab: tab, autoTriggerOnOpen: autoTrigger)
+                        }
                         sourceEmailCard(item)
                     }
                     .padding(PlumeMetrics.space5)
@@ -58,6 +68,9 @@ struct AttachmentsHubDetailView: View {
         .sheet(item: $imageMetadataTarget) { ImageMetadataInspectorSheetView(item: $0, store: store) }
         .sheet(item: $csvExplorerTarget) { CsvDataExplorerSheetView(item: $0, store: store) }
         .sheet(item: $nestedEmlTarget) { NestedEmlViewerSheetView(item: $0, store: store) }
+        .sheet(item: $aiStudioTarget) { AttachmentAiStudioSheetView(target: $0, store: store) }
+        .sheet(item: $safetyAiStudioTarget) { attachmentSafetyAiStudioSheet($0) }
+        .sheet(item: $ocrBilingualTarget) { ocrBilingualStudioSheet($0) }
         .attachmentRiskConfirmationAlert(
             request: $pendingRiskRequest,
             localeCode: store.effectiveLocaleCode
@@ -160,6 +173,7 @@ struct AttachmentsHubDetailView: View {
                     report: safetyReport,
                     localeCode: store.effectiveLocaleCode
                 )
+                attachmentSafetyAiDrawer(item: item, safetyReport: safetyReport)
 
                 Rectangle()
                     .fill(palette.borderSubtle)
@@ -230,6 +244,22 @@ struct AttachmentsHubDetailView: View {
                     .focusEffectDisabled()
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(isBusy)
+
+                    Button { aiStudioTarget = AttachmentAiStudioLaunchTarget(item: item, initialTab: .brief, autoTriggerOnOpen: false) } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles").font(.system(size: 11.5, weight: .semibold))
+                            Text(AttachmentAiStudioL10n.string("att_ai.hub.button", localeCode: store.effectiveLocaleCode))
+                        }
+                        .plumeFont(PlumeTypography.callout).fontWeight(.medium).foregroundStyle(palette.accentAi)
+                        .padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 7)
+                        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).fill(palette.accentAiSoft))
+                        .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2).strokeBorder(palette.accentAi.opacity(palette.isDark ? 0.35 : 0.22), lineWidth: 1))
+                    }
+                    .buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
+                    .fixedSize(horizontal: true, vertical: false).disabled(isBusy)
+                    .help(AttachmentAiStudioL10n.string("att_ai.hub.button_help", localeCode: store.effectiveLocaleCode))
+
+                    ocrBilingualTrigger(for: item)
 
                     if item.filename.lowercased().hasSuffix(".pdf") || item.contentType.lowercased().contains("pdf") {
                         Button { pdfPrivacyTarget = item } label: {

@@ -1,64 +1,64 @@
 import AppKit
-import PlumeModels
 import PlumeAppCore
 import PlumeComposeKit
+import PlumeModels
 import SwiftUI
 import WebKit
 
 package struct ComposeMarkdownPreviewView: View {
     package let markdown: String
     package let localeCode: String
+    package let store: AppStore?
+    package let onApplyMarkdown: ((String) -> Void)?
 
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+
+    @State var previewMode: ComposeMarkdownPreviewMode = .source
+    @State var targetLanguage: TranslationTargetLanguage = .en
+    @State var tone: ComposeMarkdownAiTone = .executive
+    @State var aiResult: ComposeMarkdownAiResult? = nil
+    @State var isTranslating: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var showAiStudioSheet: Bool = false
+    @State var initializedLanguage: Bool = false
+    @State var lastTranslatedSource: String = ""
+    @State var translationTask: Task<Void, Never>? = nil
     @State private var isWebViewReady: Bool = false
 
     private var isBodyEmpty: Bool {
         markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    var effectiveMarkdown: String {
+        switch previewMode {
+        case .source:
+            return markdown
+        case .translated:
+            return aiResult?.translatedMarkdown ?? markdown
+        case .interleavedBilingual:
+            return aiResult?.interleavedMarkdown ?? markdown
+        }
+    }
 
     package init(
         markdown: String,
-        localeCode: String
+        localeCode: String,
+        store: AppStore? = nil,
+        onApplyMarkdown: ((String) -> Void)? = nil
     ) {
         self.markdown = markdown
         self.localeCode = localeCode
+        self.store = store
+        self.onApplyMarkdown = onApplyMarkdown
     }
+
     package var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: PlumeMetrics.space2) {
-                HStack(spacing: 5) {
-                    Image(systemName: "eye")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimary)
-                    Text(ComposeMarkdownL10n.string("compose.markdown.preview.title", localeCode: localeCode))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.inkSecondary)
-                        .lineLimit(1)
-                }
+            previewHeaderBar
 
-                Spacer(minLength: 4)
-
-                Label(
-                    ComposeMarkdownL10n.string("compose.markdown.preview.sandbox_badge", localeCode: localeCode),
-                    systemImage: "lock.shield.fill"
-                )
-                .plumeFont(PlumeTypography.sectionHeader)
-                .foregroundStyle(palette.accentOtp)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(palette.accentOtpSoft)
-                .clipShape(Capsule())
-                .fixedSize()
-            }
-            .padding(.horizontal, PlumeMetrics.space3)
-            .padding(.vertical, 6)
-            .background(palette.canvasList.opacity(palette.isDark ? 0.55 : 0.65))
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(palette.borderSubtle)
-                    .frame(height: 1)
+            if store != nil, !isBodyEmpty, (previewMode != .source || aiErrorMessage != nil) {
+                aiMicroStatusStrip
             }
 
             if isBodyEmpty {
@@ -76,13 +76,13 @@ package struct ComposeMarkdownPreviewView: View {
             } else {
                 ZStack(alignment: .topLeading) {
                     if !isWebViewReady {
-                        InstantNativeMarkdownPreview(markdown: markdown)
+                        InstantNativeMarkdownPreview(markdown: effectiveMarkdown)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(palette.canvasDetail)
                     }
 
                     SandboxedMarkdownWebView(
-                        markdown: markdown,
+                        markdown: effectiveMarkdown,
                         isDark: palette.isDark,
                         onDidFinishLoad: {
                             if !isWebViewReady {
@@ -108,6 +108,16 @@ package struct ComposeMarkdownPreviewView: View {
             }
         }
         .background(palette.canvasDetail)
+        .onAppear {
+            initializeLanguageIfNeeded()
+        }
+        .onDisappear {
+            translationTask?.cancel()
+            translationTask = nil
+        }
+        .onChange(of: markdown) { _, newValue in
+            handleSourceMarkdownChanged(newValue)
+        }
         .onChange(of: isBodyEmpty) { _, empty in
             if empty {
                 isWebViewReady = false
@@ -115,6 +125,50 @@ package struct ComposeMarkdownPreviewView: View {
         }
         .onChange(of: palette.isDark) { _, _ in
             isWebViewReady = false
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiStudioSheetView
+        }
+    }
+
+    private var previewHeaderBar: some View {
+        HStack(spacing: PlumeMetrics.space2) {
+            HStack(spacing: 5) {
+                Image(systemName: "eye")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(palette.accentPrimary)
+                Text(ComposeMarkdownL10n.string("compose.markdown.preview.title", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if store != nil {
+                aiHeaderControls
+            } else {
+                Label(
+                    ComposeMarkdownL10n.string("compose.markdown.preview.sandbox_badge", localeCode: localeCode),
+                    systemImage: "lock.shield.fill"
+                )
+                .plumeFont(PlumeTypography.sectionHeader)
+                .foregroundStyle(palette.accentOtp)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(palette.accentOtpSoft)
+                .clipShape(Capsule())
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, PlumeMetrics.space3)
+        .padding(.vertical, 6)
+        .background(palette.canvasList.opacity(palette.isDark ? 0.55 : 0.65))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.borderSubtle)
+                .frame(height: 1)
         }
     }
 }

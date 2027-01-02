@@ -14,8 +14,13 @@ struct UnifiedScheduleEventCardView: View {
     let onViewScheduled: (UnifiedScheduleEvent) -> Void
     let onViewRecurring: (UnifiedScheduleEvent) -> Void
     let onUnverifiedJoinLink: () -> Void
+    var onOpenAiReschedule: ((UnifiedScheduleEvent) -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
+
+    private var showAiReschedulePill: Bool {
+        onOpenAiReschedule != nil && event.supportsAiReschedule
+    }
 
     var body: some View {
         let presentation = UnifiedScheduleCardPresentation(
@@ -38,7 +43,7 @@ struct UnifiedScheduleEventCardView: View {
             VStack(alignment: .leading, spacing: presentation.isCompactPane ? 7 : 6) {
                 badgeRow(presentation: presentation)
                 titleAndTimeSection(presentation: presentation)
-                if !event.subtitle.isEmpty || !presentation.actions.isEmpty {
+                if !event.subtitle.isEmpty || !presentation.actions.isEmpty || showAiReschedulePill {
                     subtitleAndActionsSection(presentation: presentation)
                 }
             }
@@ -150,7 +155,7 @@ struct UnifiedScheduleEventCardView: View {
                         .lineLimit(presentation.subtitleLineLimit)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if !presentation.actions.isEmpty {
+                if !presentation.actions.isEmpty || showAiReschedulePill {
                     actionsFlowCluster(presentation: presentation)
                 }
             }
@@ -169,6 +174,9 @@ struct UnifiedScheduleEventCardView: View {
                         ForEach(presentation.actions) { action in
                             actionButton(for: action, presentation: presentation)
                         }
+                        if showAiReschedulePill {
+                            aiRescheduleActionButton
+                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
@@ -181,7 +189,7 @@ struct UnifiedScheduleEventCardView: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !presentation.actions.isEmpty {
+                    if !presentation.actions.isEmpty || showAiReschedulePill {
                         actionsFlowCluster(presentation: presentation)
                     }
                 }
@@ -194,7 +202,39 @@ struct UnifiedScheduleEventCardView: View {
             ForEach(presentation.actions) { action in
                 actionButton(for: action, presentation: presentation)
             }
+            if showAiReschedulePill {
+                aiRescheduleActionButton
+            }
         }
+    }
+
+    private var aiRescheduleActionButton: some View {
+        Button {
+            onOpenAiReschedule?(event)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(UnifiedScheduleAiL10n.string("sched_ai.card.reschedule", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(palette.accentAi)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                UnifiedScheduleRoundedPill(
+                    radius: PlumeMetrics.radiusSm,
+                    fill: palette.accentAiSoft,
+                    border: palette.accentAi.opacity(0.30)
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+        .focusEffectDisabled()
+        .help(UnifiedScheduleAiL10n.string("sched_ai.card.reschedule.help", localeCode: localeCode))
     }
 
     @ViewBuilder

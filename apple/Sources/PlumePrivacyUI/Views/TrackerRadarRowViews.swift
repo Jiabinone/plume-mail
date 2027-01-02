@@ -101,6 +101,31 @@ struct TrackerRadarHostRowView: View {
     let onDeleteDomainPolicy: ((String) async -> Void)?
     let onCopyHost: (String) -> Void
     let onShowFeedback: (String, Bool) -> Void
+    let onQuickOptOut: ((AttributedTrackerHost) -> Void)?
+
+    init(
+        item: AttributedTrackerHost,
+        maxCount: Int,
+        isBusy: Bool,
+        isCopied: Bool,
+        localeCode: String,
+        onApplyDomainPolicy: @escaping (String, DomainTrustLevel) async -> Void,
+        onDeleteDomainPolicy: ((String) async -> Void)?,
+        onCopyHost: @escaping (String) -> Void,
+        onShowFeedback: @escaping (String, Bool) -> Void,
+        onQuickOptOut: ((AttributedTrackerHost) -> Void)? = nil
+    ) {
+        self.item = item
+        self.maxCount = maxCount
+        self.isBusy = isBusy
+        self.isCopied = isCopied
+        self.localeCode = localeCode
+        self.onApplyDomainPolicy = onApplyDomainPolicy
+        self.onDeleteDomainPolicy = onDeleteDomainPolicy
+        self.onCopyHost = onCopyHost
+        self.onShowFeedback = onShowFeedback
+        self.onQuickOptOut = onQuickOptOut
+    }
 
     @Environment(\.plumePalette) private var palette
 
@@ -311,17 +336,65 @@ struct TrackerRadarHostRowView: View {
                 .help(removeHelp)
                 .accessibilityLabel(removeHelp)
             }
+
+            if let onQuickOptOut {
+                let optOutTitle = TrackerRadarAiL10n.string("tracker_ai.row.quick_optout", localeCode: localeCode)
+                let optOutHelp = TrackerRadarAiL10n.string("tracker_ai.row.quick_optout_help", localeCode: localeCode)
+                Button {
+                    onQuickOptOut(item)
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "envelope.badge.shield.half.filled")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(optOutTitle)
+                            .plumeFont(PlumeTypography.timestamp)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(palette.accentAi)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        TrackerRadarStyle.roundedPill(
+                            radius: PlumeMetrics.radiusXs,
+                            fill: palette.accentAiSoft,
+                            border: palette.accentAi.opacity(0.32)
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize(horizontal: true, vertical: false)
+                .help(optOutHelp)
+                .accessibilityLabel(optOutHelp)
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 }
 
-/// Two-tier vendor rollup card separating primary identity/stats from wrapping category/risk badges.
+/// Two-tier vendor rollup card separating primary identity/stats from wrapping category/risk badges
+/// and an optional quick AI Opt-Out shortcut matching `TrackerRadarHostRowView`.
 struct TrackerRadarVendorRowView: View {
     let vendor: TrackerVendorRollup
     let maxCount: Int
     let localeCode: String
+    let onQuickOptOut: ((TrackerVendorRollup) -> Void)?
     let onSelect: () -> Void
+
+    init(
+        vendor: TrackerVendorRollup,
+        maxCount: Int,
+        localeCode: String,
+        onQuickOptOut: ((TrackerVendorRollup) -> Void)? = nil,
+        onSelect: @escaping () -> Void
+    ) {
+        self.vendor = vendor
+        self.maxCount = maxCount
+        self.localeCode = localeCode
+        self.onQuickOptOut = onQuickOptOut
+        self.onSelect = onSelect
+    }
 
     @Environment(\.plumePalette) private var palette
 
@@ -330,8 +403,8 @@ struct TrackerRadarVendorRowView: View {
         let catTone = TrackerRadarStyle.categoryTone(vendor.category, palette: palette)
         let riskTone = TrackerRadarStyle.riskTone(vendor.risk, palette: palette)
 
-        Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 7) {
+            Button(action: onSelect) {
                 HStack(alignment: .center, spacing: PlumeMetrics.space2) {
                     Image(systemName: vendor.category.systemImage)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -368,7 +441,11 @@ struct TrackerRadarVendorRowView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkTertiary)
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
+            HStack(alignment: .center, spacing: PlumeMetrics.space2) {
                 PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
                     TrackerRadarBadgePill(
                         text: vendor.category.localizedTitle(localeCode: localeCode),
@@ -382,19 +459,53 @@ struct TrackerRadarVendorRowView: View {
                     )
                 }
 
-                TrackerRadarHitShareBar(fraction: fraction, color: catTone.fg)
+                Spacer(minLength: PlumeMetrics.space2)
+
+                if let onQuickOptOut {
+                    let optOutTitle = TrackerRadarAiL10n.string("tracker_ai.row.quick_optout", localeCode: localeCode)
+                    let optOutHelp = TrackerRadarAiL10n.string("tracker_ai.row.quick_optout_help", localeCode: localeCode)
+                    Button {
+                        onQuickOptOut(vendor)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "envelope.badge.shield.half.filled")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(optOutTitle)
+                                .plumeFont(PlumeTypography.timestamp)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(palette.accentAi)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            TrackerRadarStyle.roundedPill(
+                                radius: PlumeMetrics.radiusXs,
+                                fill: palette.accentAiSoft,
+                                border: palette.accentAi.opacity(0.32)
+                            )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(optOutHelp)
+                    .accessibilityLabel(optOutHelp)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                TrackerRadarStyle.roundedPill(
-                    radius: PlumeMetrics.radiusMd,
-                    fill: palette.surfaceCard,
-                    border: palette.borderSubtle
-                )
-            )
-            .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd))
+
+            TrackerRadarHitShareBar(fraction: fraction, color: catTone.fg)
         }
-        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.99))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            TrackerRadarStyle.roundedPill(
+                radius: PlumeMetrics.radiusMd,
+                fill: palette.surfaceCard,
+                border: palette.borderSubtle
+            )
+        )
+        .contentShape(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd))
+        .onTapGesture(perform: onSelect)
     }
 }

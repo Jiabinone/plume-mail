@@ -45,19 +45,21 @@ package struct RecurringEmailsSidebarRow: View {
 
 struct RecurringEmailsStudioSheetView: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
     @Environment(\.plumePalette) private var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var schedules: [RecurringSchedule] = []
-    @State private var selectedId: String? = nil
-    @State private var draft = RecurringSchedule(accountId: "")
-    @State private var toText = ""
-    @State private var ccText = ""
-    @State private var bccText = ""
-    @State private var useEndDate = false
-    @State private var endDate = Date().addingTimeInterval(86_400 * 90)
-    @State private var useMaxRuns = false
-    @State private var maxRunsValue = 12
+    @State var schedules: [RecurringSchedule] = []
+    @State var selectedId: String? = nil
+    @State var draft = RecurringSchedule(accountId: "")
+    @State var toText = ""
+    @State var ccText = ""
+    @State var bccText = ""
+    @State var useEndDate = false
+    @State var endDate = Date().addingTimeInterval(86_400 * 90)
+    @State var useMaxRuns = false
+    @State var maxRunsValue = 12
     @State private var previewTimestamps: [Int64] = []
     @State private var runHistory: [RecurringRunEntry] = []
 
@@ -66,15 +68,36 @@ struct RecurringEmailsStudioSheetView: View {
     @State private var isRunningNow = false
     @State private var isLoadingPreview = false
     @State private var isLoadingRuns = false
-    @State private var errorMessage: String? = nil
+    @State var errorMessage: String? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    @State var showAiDrawer = false
+    @State var showAiMultilingualSheet = false
+    @State var aiScenario: RecurringAiScenario = .weeklyExecStatus
+    @State var aiGoalPrompt = ""
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiTargetLanguageInitialized = false
+    @State var aiTone: RecurringAiTone = .executive
+    @State var aiBlueprint: RecurringAiBlueprint? = nil
+    @State var aiIsGenerating = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiUndoSnapshot: RecurringAiUndoSnapshot? = nil
+    @State var aiTask: Task<Void, Never>? = nil
+
+    @State var aiLocalizedVariant: RecurringAiLocalizedVariant? = nil
+    @State var aiLocalizeTargetLanguage: TranslationTargetLanguage = .ja
+    @State var aiLocalizeTone: RecurringAiTone = .executive
+    @State var aiIsLocalizing = false
+    @State var aiIsSavingClone = false
+    @State var aiLocalizeError: String? = nil
+    @State var aiLocalizeTask: Task<Void, Never>? = nil
+
+    var locale: String { store.effectiveLocaleCode }
     private var nowTs: Int64 { Int64(Date().timeIntervalSince1970) }
-    private var isDemo: Bool {
+    var isDemo: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
-    private var effectiveDraft: RecurringSchedule {
+    var effectiveDraft: RecurringSchedule {
         var s = draft
         s.to = RecurringSchedule.parseEmailList(toText)
         s.cc = RecurringSchedule.parseEmailList(ccText)
@@ -123,6 +146,13 @@ struct RecurringEmailsStudioSheetView: View {
         .background(palette.canvasDetail)
         .task { await loadSchedules() }
         .task(id: previewKey) { await refreshPreview() }
+        .sheet(isPresented: $showAiMultilingualSheet) { aiMultilingualSheetContent }
+        .onDisappear {
+            aiTask?.cancel()
+            aiTask = nil
+            aiLocalizeTask?.cancel()
+            aiLocalizeTask = nil
+        }
     }
 
     private var headerBar: some View {
@@ -142,6 +172,28 @@ struct RecurringEmailsStudioSheetView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             if !store.accounts.isEmpty {
+                Button { toggleAiStrategistDrawer() } label: {
+                    Label(
+                        RecurringAiStrategistL10n.string("rec_ai.trigger.strategist", localeCode: locale),
+                        systemImage: "sparkles"
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: showAiDrawer ? .primary : .secondary, compact: true))
+                .help(RecurringAiStrategistL10n.string("rec_ai.trigger.strategist.help", localeCode: locale))
+
+                Button { openMultilingualStudio() } label: {
+                    Label(
+                        RecurringAiStrategistL10n.string("rec_ai.trigger.localize", localeCode: locale),
+                        systemImage: "globe"
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .help(RecurringAiStrategistL10n.string("rec_ai.trigger.localize.help", localeCode: locale))
+
                 Button { startNewSchedule() } label: {
                     Label(l("rec.sheet.new"), systemImage: "plus").lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }
@@ -197,6 +249,9 @@ struct RecurringEmailsStudioSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space3 + 2) {
+                    if showAiDrawer {
+                        aiStrategistDrawerSlot
+                    }
                     RecurringComposeCardView(draft: $draft, toText: $toText, ccText: $ccText, bccText: $bccText, accounts: store.accounts, localeCode: locale)
                     RecurringCadenceCardView(draft: $draft, localeCode: locale)
                     RecurringLimitsAndPreviewCardView(
@@ -221,9 +276,9 @@ struct RecurringEmailsStudioSheetView: View {
         }
     }
 
-    private func l(_ key: String) -> String { RecurringEmailL10n.string(key, localeCode: locale) }
+    func l(_ key: String) -> String { RecurringEmailL10n.string(key, localeCode: locale) }
 
-    private func applyDraft(_ sched: RecurringSchedule) {
+    func applyDraft(_ sched: RecurringSchedule) {
         draft = sched
         toText = RecurringSchedule.formatEmailList(sched.to)
         ccText = RecurringSchedule.formatEmailList(sched.cc)
@@ -234,7 +289,7 @@ struct RecurringEmailsStudioSheetView: View {
         if let maxR = sched.maxRuns { maxRunsValue = maxR }
     }
 
-    private func selectSchedule(_ sched: RecurringSchedule) {
+    func selectSchedule(_ sched: RecurringSchedule) {
         selectedId = sched.id; errorMessage = nil; applyDraft(sched)
         Task { await loadRuns(for: sched.id) }
     }

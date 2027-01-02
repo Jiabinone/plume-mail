@@ -71,6 +71,13 @@ pub(super) async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return RpcResponse::err(id, ERR_INVALID_PARAMS, e),
             };
+            let existing = if p.settings.ai.api_key_vault_id.is_none()
+                || p.settings.ai.fallback.api_key_vault_id.is_none()
+            {
+                state.store.get_settings().await.ok()
+            } else {
+                None
+            };
             if let Some(api_key) = p.ai_api_key_plaintext.filter(|s| !s.trim().is_empty()) {
                 let key_id = "ai_api_key".to_owned();
                 if let Err(e) = state.vault.set(&key_id, &SecretValue::new(api_key)) {
@@ -78,9 +85,24 @@ pub(super) async fn dispatch(
                 }
                 p.settings.ai.api_key_vault_id = Some(key_id);
             } else if p.settings.ai.api_key_vault_id.is_none()
-                && let Ok(existing) = state.store.get_settings().await
+                && let Some(ref existing_settings) = existing
             {
-                p.settings.ai.api_key_vault_id = existing.ai.api_key_vault_id;
+                p.settings.ai.api_key_vault_id = existing_settings.ai.api_key_vault_id.clone();
+            }
+            if let Some(fb_key) = p
+                .ai_fallback_api_key_plaintext
+                .filter(|s| !s.trim().is_empty())
+            {
+                let key_id = "ai_fallback_api_key".to_owned();
+                if let Err(e) = state.vault.set(&key_id, &SecretValue::new(fb_key)) {
+                    return RpcResponse::err(id, ERR_INTERNAL, e.to_string());
+                }
+                p.settings.ai.fallback.api_key_vault_id = Some(key_id);
+            } else if p.settings.ai.fallback.api_key_vault_id.is_none()
+                && let Some(ref existing_settings) = existing
+            {
+                p.settings.ai.fallback.api_key_vault_id =
+                    existing_settings.ai.fallback.api_key_vault_id.clone();
             }
             match state.store.save_settings(p.settings.clone()).await {
                 Ok(()) => {

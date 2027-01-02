@@ -198,26 +198,111 @@ extension ComposeWindowView {
 
     var composeBodyStudio: some View {
         let layout = previewPresentation.visibleLayout(for: formatMode)
+        let isPreviewDrawerOpen = isTranslating || translationError != nil || previewResult != nil || store.polishPreviewVisible
         // 单栏与分栏共用相同的编辑器，避免在缩放时丢失输入焦点和选区。
-        return HStack(spacing: 0) {
-            if layout != .preview {
-                composeBodyEditor
+        return VStack(spacing: 0) {
+            if !isPreviewDrawerOpen {
+                HStack(spacing: 0) {
+                    ComposeBulletsArchitectTriggerBarView(
+                        store: store,
+                        onApplyResult: { result, applySubject in
+                            applyBulletsArchitectResult(result, applySubject: applySubject)
+                        }
+                    )
+                    .frame(maxWidth: .infinity)
+                    ComposePersuasionLabButtonView(
+                        store: store,
+                        onApplyDraft: { newSubject, newEditableBody in
+                            applyPersuasionLabDraft(subject: newSubject, editableBody: newEditableBody)
+                        },
+                        onRestoreSnapshot: { beforeSubject, beforeBody in
+                            restorePersuasionLabSnapshot(subject: beforeSubject, body: beforeBody)
+                        }
+                    )
+                    .padding(.trailing, PlumeMetrics.space3)
+                }
+                .background(palette.canvasList.opacity(palette.isDark ? 0.55 : 0.72))
+                Divider().overlay(palette.borderSubtle)
+            }
+            HStack(spacing: 0) {
+                if layout != .preview {
+                    composeBodyEditor
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if layout == .split {
+                    Rectangle()
+                        .fill(palette.borderSubtle)
+                        .frame(width: 1)
+                        .accessibilityHidden(true)
+                }
+                if layout != .edit {
+                    ComposeMarkdownPreviewView(
+                        markdown: store.composeState.body,
+                        localeCode: store.effectiveLocaleCode,
+                        store: store,
+                        onApplyMarkdown: { updated in
+                            store.composeState.body = updated
+                            draftSaved = false
+                            scheduleDraftAutosave()
+                        }
+                    )
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if layout == .split {
-                Rectangle()
-                    .fill(palette.borderSubtle)
-                    .frame(width: 1)
-                    .accessibilityHidden(true)
-            }
-            if layout != .edit {
-                ComposeMarkdownPreviewView(
-                    markdown: store.composeState.body,
-                    localeCode: store.effectiveLocaleCode
-                )
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
+    }
+
+    private func applyBulletsArchitectResult(_ result: ComposeBulletsArchitectResult, applySubject: Bool) {
+        let assembledBody = ComposeBulletsArchitectEngine.assembleTargetBody(from: result)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !assembledBody.isEmpty else { return }
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        if !split.trailingSignatureBlock.isEmpty {
+            store.composeState.body = ComposeSignatureHelper.rejoin(
+                editableBody: assembledBody,
+                trailingSignatureBlock: split.trailingSignatureBlock
+            )
+        } else {
+            store.composeState.body = ComposeSignatureHelper.applyInitialSignature(
+                body: assembledBody,
+                signature: store.activeComposeSignature
+            )
+        }
+        if applySubject {
+            let subj = result.generatedSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !subj.isEmpty { store.composeState.subject = subj }
+        }
+        store.composeState.suggestedTranslateLanguage = result.targetLanguage
+        draftSaved = false
+        scheduleDraftAutosave()
+    }
+
+    private func applyPersuasionLabDraft(subject newSubject: String?, editableBody newEditableBody: String) {
+        let trimmedBody = newEditableBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBody.isEmpty else { return }
+        store.composeState.body = ComposeSignatureHelper.applyPolishedBody(
+            trimmedBody,
+            toCurrentBody: store.composeState.body,
+            activeSignature: store.activeComposeSignature
+        )
+        if let newSubject {
+            let trimmedSubject = newSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSubject.isEmpty {
+                store.composeState.subject = trimmedSubject
+            }
+        }
+        draftSaved = false
+        scheduleDraftAutosave()
+    }
+
+    private func restorePersuasionLabSnapshot(subject beforeSubject: String, body beforeBody: String) {
+        store.composeState.subject = beforeSubject
+        store.composeState.body = beforeBody
+        draftSaved = false
+        scheduleDraftAutosave()
     }
 
     func applyMarkdownFormatting(_ action: MarkdownFormattingAction) {
@@ -337,6 +422,69 @@ extension ComposeWindowView {
             **Jiabin**
             """
         }
+        draftSaved = false
+        scheduleDraftAutosave()
+    }
+
+    // MARK: - AI Deliverability Coach Studio
+
+    func deliverabilityAiCoachSheetView() -> some View {
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            store.composeState.body,
+            signature: store.activeComposeSignature
+        )
+        let canUndo = deliverabilityRewriteSnapshot.map {
+            $0.afterSubject == store.composeState.subject && $0.afterBody == store.composeState.body
+        } ?? false
+
+        return ComposeDeliverabilityAiCoachSheetView(
+            store: store,
+            subject: store.composeState.subject,
+            editableBody: split.editableBody,
+            originalReport: deliverabilityReport,
+            canUndoRewrite: canUndo,
+            onApplyRewrite: { newSubject, newEditableBody in
+                applyDeliverabilityAiRewrite(subject: newSubject, editableBody: newEditableBody)
+            },
+            onUndoRewrite: {
+                undoDeliverabilityAiRewrite()
+            },
+            onLoadDemoSample: {
+                applyDeliverabilityDemoSample()
+            }
+        )
+        .plumeThemeScope()
+    }
+
+    func applyDeliverabilityAiRewrite(subject newSubject: String, editableBody newEditableBody: String) {
+        let beforeSubject = store.composeState.subject
+        let beforeBody = store.composeState.body
+        let split = ComposeSignatureHelper.splitBodyAndSignature(
+            beforeBody,
+            signature: store.activeComposeSignature
+        )
+        let rejoinedBody = ComposeSignatureHelper.rejoin(
+            editableBody: newEditableBody,
+            trailingSignatureBlock: split.trailingSignatureBlock
+        )
+        deliverabilityRewriteSnapshot = ComposeDeliverabilityRewriteSnapshot(
+            beforeSubject: beforeSubject,
+            beforeBody: beforeBody,
+            afterSubject: newSubject,
+            afterBody: rejoinedBody
+        )
+        deliverabilitySubjectSnapshot = nil
+        store.composeState.subject = newSubject
+        store.composeState.body = rejoinedBody
+        draftSaved = false
+        scheduleDraftAutosave()
+    }
+
+    func undoDeliverabilityAiRewrite() {
+        guard let snapshot = deliverabilityRewriteSnapshot else { return }
+        store.composeState.subject = snapshot.beforeSubject
+        store.composeState.body = snapshot.beforeBody
+        deliverabilityRewriteSnapshot = nil
         draftSaved = false
         scheduleDraftAutosave()
     }

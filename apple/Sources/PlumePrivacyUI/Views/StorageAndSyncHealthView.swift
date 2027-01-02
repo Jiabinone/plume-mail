@@ -1,13 +1,21 @@
 import PlumeModels
 import PlumeAppCore
+import PlumePrivacyKit
 import SwiftUI
 
 package struct StorageAndSyncHealthView: View {
     @Bindable package var store: AppStore
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSearchIndexHealth = false
     @State private var searchIndexRefreshToken = 0
+    @State var showAiDoctorSheet = false
+    @State var isAiDoctorDrawerExpanded = false
+    @State var aiDoctorReport: SyncStorageAiDiagnosticReport? = nil
+    @State var isRunningAiDoctor = false
+    @State var aiDoctorError: String? = nil
+    @State var aiDoctorTask: Task<Void, Never>? = nil
+    @State var aiDoctorInitialTab: SyncStorageAiDoctorTab = .syncTranslator
 
 
     package init(
@@ -17,6 +25,7 @@ package struct StorageAndSyncHealthView: View {
     }
     package var body: some View {
         VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
+            aiDoctorDrawerSection
             syncHealthCard
             OfflineQueueSectionView(store: store)
             storageCard
@@ -34,13 +43,24 @@ package struct StorageAndSyncHealthView: View {
         ) {
             SearchIndexHealthSheetView(store: store)
         }
+        .sheet(isPresented: $showAiDoctorSheet) {
+            aiDoctorSheetContent
+        }
         .task {
             await store.refreshDiagnostics()
+            await runAiDoctorDiagnosis(forceRefresh: false)
         }
         .onChange(of: store.isConnected) { _, connected in
             if connected, store.syncHealthReport == nil || store.storageBreakdown == nil {
-                Task { await store.refreshDiagnostics() }
+                Task {
+                    await store.refreshDiagnostics()
+                    await runAiDoctorDiagnosis(forceRefresh: false)
+                }
             }
+        }
+        .onDisappear {
+            aiDoctorTask?.cancel()
+            aiDoctorTask = nil
         }
     }
 
@@ -51,7 +71,10 @@ package struct StorageAndSyncHealthView: View {
             title: store.l("diagnostics.sync_health.title"),
             headerAccessory: {
                 Button {
-                    Task { await store.refreshDiagnostics() }
+                    Task {
+                        await store.refreshDiagnostics()
+                        await runAiDoctorDiagnosis(forceRefresh: false)
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         if store.isLoadingDiagnostics {
@@ -82,7 +105,7 @@ package struct StorageAndSyncHealthView: View {
                         .controlSize(.small)
                     Text(store.l("diagnostics.loading"))
                         .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 4)
@@ -92,7 +115,7 @@ package struct StorageAndSyncHealthView: View {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
                     Text(store.l("diagnostics.sync_health.empty"))
                         .plumeFont(PlumeTypography.callout)
-                        .foregroundStyle(palette.inkTertiary)
+                        .foregroundStyle(palette.inkSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 4)
                     if let err = store.diagnosticsError {
@@ -317,7 +340,7 @@ package struct StorageAndSyncHealthView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(store.l("diagnostics.storage.per_account"))
                                 .plumeFont(PlumeTypography.sectionHeader)
-                                .foregroundStyle(palette.inkTertiary)
+                                .foregroundStyle(palette.inkSecondary)
 
                             ForEach(breakdown.accounts) { acct in
                                 HStack(spacing: PlumeMetrics.space2) {
@@ -334,7 +357,7 @@ package struct StorageAndSyncHealthView: View {
                                             )
                                         )
                                         .plumeFont(PlumeTypography.caption)
-                                        .foregroundStyle(palette.inkTertiary)
+                                        .foregroundStyle(palette.inkSecondary)
                                     }
 
                                     Spacer(minLength: 8)
@@ -359,7 +382,7 @@ package struct StorageAndSyncHealthView: View {
                             .controlSize(.small)
                         Text(store.l("diagnostics.loading"))
                             .plumeFont(PlumeTypography.callout)
-                            .foregroundStyle(palette.inkTertiary)
+                            .foregroundStyle(palette.inkSecondary)
                     }
                 } else {
                     diagnosticsErrorRow(message: store.diagnosticsError)
@@ -435,7 +458,7 @@ package struct StorageAndSyncHealthView: View {
 
                 Text(store.l("diagnostics.storage.note"))
                     .plumeFont(PlumeTypography.caption)
-                    .foregroundStyle(palette.inkTertiary)
+                    .foregroundStyle(palette.inkSecondary)
             }
             .animation(
                 PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion),

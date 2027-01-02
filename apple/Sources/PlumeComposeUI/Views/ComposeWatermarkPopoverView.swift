@@ -81,6 +81,10 @@ struct ComposeWatermarkChipButton: View {
     let isShowingDemoPreview: Bool
     let demoState: ComposeWatermarkDemoState
     var recipientHint: String? = nil
+    var store: AppStore? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var onInsertCoverNote: ((String) -> Void)? = nil
     var onIsWatermarked: ((UUID) -> Bool)? = nil
     var onLastResult: ((UUID) -> WatermarkResult?)? = nil
     var onLoadSourceData: ((ComposeAttachment) -> Data?)? = nil
@@ -171,7 +175,11 @@ struct ComposeWatermarkChipButton: View {
                         )
                     }
                     return await onApplyWatermark?(id, options)
-                }
+                },
+                store: store,
+                composeSubject: composeSubject,
+                composeBody: composeBody,
+                onInsertCoverNote: onInsertCoverNote
             )
         }
     }
@@ -187,17 +195,27 @@ struct ComposeWatermarkPopoverView: View {
     let lastResult: (UUID) -> WatermarkResult?
     let loadSourceData: (ComposeAttachment) -> Data?
     let onApplyWatermark: (UUID, WatermarkOptions) async -> WatermarkResult?
+    var store: AppStore? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var onInsertCoverNote: ((String) -> Void)? = nil
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedAttachmentId: UUID? = nil
-    @State private var options = WatermarkOptions()
-    @State private var isProcessing: Bool = false
-    @State private var statusMessage: String? = nil
-    @State private var statusIsError: Bool = false
+    @State var selectedAttachmentId: UUID? = nil
+    @State var options = WatermarkOptions()
+    @State var isProcessing: Bool = false
+    @State var statusMessage: String? = nil
+    @State var statusIsError: Bool = false
+    @State var aiReports: [UUID: ComposeWatermarkAiReport] = [:]
+    @State var isAnalyzingAi: Bool = false
+    @State var aiError: String? = nil
+    @State var selectedAiTargetLang: TranslationTargetLanguage = .zhHans
+    @State var selectedAiTone: WatermarkNoticeTone = .standardBusiness
+    @State var showAiStudioSheet: Bool = false
 
-    private var activeAttachment: ComposeAttachment? {
+    var activeAttachment: ComposeAttachment? {
         if let selectedAttachmentId,
            let matched = supportedAttachments.first(where: { $0.id == selectedAttachmentId }) {
             return matched
@@ -247,6 +265,7 @@ struct ComposeWatermarkPopoverView: View {
                 }
                 previewCard
                 controlsCard
+                aiGuardSection
                 footerSection
             }
         }
@@ -257,6 +276,17 @@ struct ComposeWatermarkPopoverView: View {
             if selectedAttachmentId == nil {
                 selectedAttachmentId = activeAttachment?.id
             }
+            if aiReports.isEmpty {
+                selectedAiTargetLang = ComposeWatermarkAiEngine.recommendedTargetLanguage(
+                    subject: composeSubject,
+                    body: composeBody,
+                    recipientHint: recipientHint,
+                    uiLocale: localeCode
+                )
+            }
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiStudioSheet
         }
     }
 
@@ -676,107 +706,6 @@ struct ComposeWatermarkPopoverView: View {
                 .fontWeight(.medium)
                 .foregroundStyle(palette.inkPrimary)
                 .frame(width: 38, alignment: .trailing)
-        }
-    }
-
-    // MARK: - Footer
-
-    private var footerSection: some View {
-        HStack(alignment: .center, spacing: PlumeMetrics.space2) {
-            if let statusMessage {
-                HStack(spacing: 4) {
-                    Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(statusMessage)
-                        .plumeFont(PlumeTypography.caption)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .foregroundStyle(statusIsError ? palette.accentDanger : palette.accentSuccess)
-            }
-
-            Spacer(minLength: 4)
-
-            let alreadyApplied = activeAttachment.map { isWatermarked($0.id) } ?? false
-            Button {
-                Task {
-                    await applyToSelectedAttachment()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if isProcessing {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
-                            .tint(palette.inkOnAccent)
-                    } else {
-                        Image(systemName: "seal.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    Text(
-                        isProcessing
-                            ? ComposeWatermarkL10n.string("watermark.action.applying", localeCode: localeCode)
-                            : ComposeWatermarkL10n.string(
-                                alreadyApplied ? "watermark.action.reapply" : "watermark.action.apply",
-                                localeCode: localeCode
-                            )
-                    )
-                    .plumeFont(PlumeTypography.caption)
-                    .fontWeight(.semibold)
-                }
-                .foregroundStyle(palette.inkOnAccent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6.5)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1)
-                        .fill(palette.accentPrimary)
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-            .focusEffectDisabled()
-            .disabled(isProcessing || activeAttachment == nil)
-            .opacity((isProcessing || activeAttachment == nil) ? 0.5 : 1.0)
-        }
-    }
-
-    @MainActor
-    private func applyToSelectedAttachment() async {
-        guard let att = activeAttachment, !isProcessing else { return }
-        isProcessing = true
-        statusMessage = nil
-        statusIsError = false
-        defer { isProcessing = false }
-
-        if let res = await onApplyWatermark(att.id, options) {
-            PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                statusIsError = false
-                let sizeStr = ComposeAttachment.formattedByteSize(res.byteSize)
-                if ComposeWatermarkHelper.isPDFAttachment(att) {
-                    if res.pageCount > 1 {
-                        statusMessage = ComposeWatermarkL10n.format(
-                            "watermark.feedback.success_pdf",
-                            localeCode: localeCode,
-                            Int64(res.pageCount),
-                            sizeStr
-                        )
-                    } else {
-                        statusMessage = ComposeWatermarkL10n.format(
-                            "watermark.feedback.success_pdf_single",
-                            localeCode: localeCode,
-                            sizeStr
-                        )
-                    }
-                } else {
-                    statusMessage = ComposeWatermarkL10n.format(
-                        "watermark.feedback.success_image",
-                        localeCode: localeCode,
-                        sizeStr
-                    )
-                }
-            }
-        } else {
-            statusIsError = true
-            statusMessage = ComposeWatermarkL10n.string("watermark.feedback.failed", localeCode: localeCode)
         }
     }
 }

@@ -244,6 +244,8 @@ struct ScreenerDomainGroupCard: View {
     let onToggleExpand: () -> Void
     let onBatchDecision: (ScreenerDecision) -> Void
     let onCandidateDecision: (ScreenerCandidate, ScreenerDecision) -> Void
+    var aiVerdicts: [String: ScreenerAiSenderVerdict] = [:]
+    var onAiDecline: ((ScreenerCandidate) -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
 
@@ -274,6 +276,7 @@ struct ScreenerDomainGroupCard: View {
 
                 VStack(spacing: PlumeMetrics.space2) {
                     ForEach(group.candidates) { candidate in
+                        let verdictKey = candidate.senderAddress.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         ScreenerCandidateCardView(
                             candidate: candidate,
                             isTopCandidate: candidate.id == topCandidateId,
@@ -282,6 +285,10 @@ struct ScreenerDomainGroupCard: View {
                             localeCode: localeCode,
                             onDecision: { decision in
                                 onCandidateDecision(candidate, decision)
+                            },
+                            aiVerdict: aiVerdicts[verdictKey],
+                            onAiDecline: onAiDecline.map { handler in
+                                { handler(candidate) }
                             }
                         )
                     }
@@ -437,6 +444,8 @@ struct ScreenerCandidateCardView: View {
     let showDomainPill: Bool
     let localeCode: String
     let onDecision: (ScreenerDecision) -> Void
+    var aiVerdict: ScreenerAiSenderVerdict? = nil
+    var onAiDecline: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
 
@@ -525,6 +534,17 @@ struct ScreenerCandidateCardView: View {
                 PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
                     .fill(palette.canvasList.opacity(0.75))
             )
+
+            if let aiVerdict {
+                ScreenerAiVerdictBadgeView(
+                    candidate: candidate,
+                    verdict: aiVerdict,
+                    isBusy: isBusy,
+                    localeCode: localeCode,
+                    onAcceptVerdict: onDecision,
+                    onPoliteDecline: onAiDecline
+                )
+            }
 
             HStack(spacing: PlumeMetrics.space2) {
                 decisionButton(

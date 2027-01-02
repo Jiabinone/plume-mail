@@ -7,9 +7,11 @@ import UniformTypeIdentifiers
 
 struct SubscriptionDigestIssueSheetView: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var window: DigestIssueWindow = .week
@@ -20,8 +22,9 @@ struct SubscriptionDigestIssueSheetView: View {
 
     @State private var rawMessages: [MessageSummary] = []
     @State private var rawSubscriptions: [SubscriptionSenderSummary] = []
-    @State private var bodyTextById: [String: String] = [:]
+    @State var bodyTextById: [String: String] = [:]
     @State private var demoArchivedIds: Set<String> = []
+    @State var aiEditor = DigestAiEditorState()
 
     @State private var isLoading: Bool = false
     @State private var isArchiving: Bool = false
@@ -33,12 +36,12 @@ struct SubscriptionDigestIssueSheetView: View {
     @State private var feedbackResetTask: Task<Void, Never>? = nil
     @State private var anchorDate: Date = Date()
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool {
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
-    private var compiledIssue: SubscriptionDigestIssue {
+    var compiledIssue: SubscriptionDigestIssue {
         let visibleMessages = demoArchivedIds.isEmpty
             ? rawMessages
             : rawMessages.filter { !demoArchivedIds.contains($0.id) }
@@ -89,6 +92,7 @@ struct SubscriptionDigestIssueSheetView: View {
             if isDemoActive { Task { await loadDigestSources() } }
         }
         .onDisappear {
+            aiEditor.cancelAll()
             copyResetTask?.cancel()
             copyResetTask = nil
             feedbackResetTask?.cancel()
@@ -201,6 +205,8 @@ struct SubscriptionDigestIssueSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiEditionTriggerPill
+
             if !issue.sections.isEmpty {
                 Button {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { tocVisible.toggle() }
@@ -249,6 +255,11 @@ struct SubscriptionDigestIssueSheetView: View {
 
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: PlumeMetrics.space5) {
+                            aiEditorialDrawerSlot(issue: issue) { articleId in
+                                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                                    scrollProxy.scrollTo("article-\(articleId)", anchor: .top)
+                                }
+                            }
                             ForEach(issue.sections) { section in sectionBlock(section) }
                         }
                         .padding(PlumeMetrics.space4)
@@ -336,7 +347,10 @@ struct SubscriptionDigestIssueSheetView: View {
             .overlay(alignment: .bottom) { Rectangle().fill(palette.borderSubtle).frame(height: 1) }
             .id(section.id)
 
-            ForEach(section.articles) { article in articleCard(article) }
+            ForEach(section.articles) { article in
+                articleCard(article)
+                    .id("article-\(article.messageId)")
+            }
         }
     }
 
@@ -672,7 +686,7 @@ struct SubscriptionDigestIssueSheetView: View {
         return formatter.string(from: date)
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message
         feedbackIsError = isError

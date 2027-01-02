@@ -46,25 +46,48 @@ package struct MeetingsAgendaSidebarRow: View {
 
 struct MeetingsAgendaHubView: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
-    @State private var allItems: [MeetingAgendaItem] = []
-    @State private var cachedDetails: [String: MessageDetail] = [:]
+    @State var allItems: [MeetingAgendaItem] = []
+    @State var cachedDetails: [String: MessageDetail] = [:]
     @State private var externalDayEvents: [CalendarDayEventSlot] = []
     @State private var selectedBucket: MeetingAgendaBucket = .all
     @State private var conflictsOnly: Bool = false
     @State private var searchQuery: String = ""
     @State private var showHidden: Bool = false
-    @State private var isLoading: Bool = false
+    @State var isLoading: Bool = false
     @State private var stateStore: MeetingsAgendaStateStore
     @State private var copiedTokenId: String? = nil
     @State private var copiedResetTask: Task<Void, Never>? = nil
+    @State private var aiPrepTarget: MeetingsAiPrepTarget? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool {
+    @State var aiScope: MeetingsAgendaAiFocusScope = .visibleSlate
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiTargetLanguageInitialized: Bool = false
+    @State var showAiDrawer: Bool = false
+    @State var showAiBriefingStudio: Bool = false
+    @State var aiBriefing: MeetingsAgendaAiBriefing? = nil
+    @State var isRunningAiBriefing: Bool = false
+    @State var aiBriefingError: String? = nil
+    @State var aiDraftIntent: MeetingsAgendaAiDraftIntent = .preReadReminder
+    @State var aiDraftTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiDraft: MeetingsAgendaAiDraft? = nil
+    @State var aiDraftSubject: String = ""
+    @State var aiDraftBody: String = ""
+    @State var aiCustomGuidance: String = ""
+    @State var isGeneratingAiDraft: Bool = false
+    @State var isTranslatingSecondary: Bool = false
+    @State var aiPrepChecklistChecked: Set<String> = []
+    @State var didCopyAiHandover: Bool = false
+    @State var aiBriefingTask: Task<Void, Never>? = nil
+    @State var aiCopyHandoverResetTask: Task<Void, Never>? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
@@ -74,9 +97,9 @@ struct MeetingsAgendaHubView: View {
         _stateStore = State(initialValue: MeetingsAgendaStateStore(isDemo: demo))
     }
 
-    private var summary: MeetingsAgendaSummary { MeetingsAgendaEngine.summarize(items: allItems) }
+    var summary: MeetingsAgendaSummary { MeetingsAgendaEngine.summarize(items: allItems) }
 
-    private var visibleItems: [MeetingAgendaItem] {
+    var visibleItems: [MeetingAgendaItem] {
         MeetingsAgendaEngine.filter(
             items: allItems, bucket: selectedBucket, query: searchQuery,
             showHidden: showHidden, conflictsOnly: conflictsOnly, localeCode: localeCode
@@ -103,8 +126,30 @@ struct MeetingsAgendaHubView: View {
             stateStore = MeetingsAgendaStateStore(isDemo: demo)
             Task { await reloadAgenda() }
         }
-        .onChange(of: localeCode) { _, _ in if isDemoActive { Task { await reloadAgenda() } } }
-        .onDisappear { copiedResetTask?.cancel(); copiedResetTask = nil }
+        .onChange(of: localeCode) { _, _ in
+            if isDemoActive {
+                aiBriefing = nil
+                aiDraft = nil
+                Task { await reloadAgenda() }
+            }
+        }
+        .onDisappear {
+            copiedResetTask?.cancel(); copiedResetTask = nil
+            aiBriefingTask?.cancel(); aiBriefingTask = nil
+            aiCopyHandoverResetTask?.cancel(); aiCopyHandoverResetTask = nil
+        }
+        .sheet(isPresented: $showAiBriefingStudio) { aiBriefingStudioSheet }
+        .sheet(item: $aiPrepTarget) { target in
+            AiMeetingPrepSheetView(
+                store: store,
+                input: AiMeetingPrepInput(
+                    item: target.item,
+                    detail: target.detail,
+                    localeCode: localeCode
+                ),
+                sourceDetail: target.detail
+            )
+        }
     }
 
     // MARK: - Header & KPI Strip
@@ -136,6 +181,8 @@ struct MeetingsAgendaHubView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiHeaderTriggerButton
 
             PlumeIconButton(
                 systemImage: "arrow.clockwise", isDisabled: isLoading, size: 28, iconSize: 12,
@@ -220,10 +267,21 @@ struct MeetingsAgendaHubView: View {
         } else if allItems.isEmpty {
             emptyStateView("calendar.badge.clock", l("meetings.empty.title"), l("meetings.empty.subtitle"), showReset: false)
         } else if visibleItems.isEmpty {
-            emptyStateView("line.3.horizontal.decrease.circle", l("meetings.empty.filtered.title"), l("meetings.empty.filtered.subtitle"), showReset: true)
+            VStack(spacing: 0) {
+                if showAiDrawer {
+                    aiBriefingDrawerSlot
+                        .padding(.horizontal, PlumeMetrics.space4)
+                        .padding(.top, PlumeMetrics.space3)
+                }
+                emptyStateView("line.3.horizontal.decrease.circle", l("meetings.empty.filtered.title"), l("meetings.empty.filtered.subtitle"), showReset: true)
+            }
         } else {
             ScrollView(.vertical) {
                 LazyVStack(spacing: PlumeMetrics.space2 + 2) {
+                    if showAiDrawer {
+                        aiBriefingDrawerSlot
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
                     ForEach(visibleItems) { item in
                         MeetingsAgendaCardView(
                             item: item,
@@ -236,7 +294,8 @@ struct MeetingsAgendaHubView: View {
                             onRsvp: { applyRsvp($0, to: item) },
                             onExportIcs: { exportICS(for: item) },
                             onOpenEmail: { Task { await openSourceEmail(for: item) } },
-                            onToggleDismissal: { toggleDismissal(for: item) }
+                            onToggleDismissal: { toggleDismissal(for: item) },
+                            onAiPrep: { Task { await openAiPrep(for: item) } }
                         )
                     }
                 }
@@ -313,6 +372,9 @@ struct MeetingsAgendaHubView: View {
                 extracted: extracted, localeCode: localeCode, rsvpOverrides: rsvpOverrides, dismissedIds: dismissedIds, externalDayEvents: ekEvents
             )
             : extracted
+        if showAiDrawer || showAiBriefingStudio {
+            triggerAiAgendaBriefing(forceRefresh: false)
+        }
     }
 
     private func shouldHydrateMessage(_ msg: MessageSummary) -> Bool {
@@ -385,7 +447,18 @@ struct MeetingsAgendaHubView: View {
         }
     }
 
-    private func openSourceEmail(for item: MeetingAgendaItem) async {
+    func openAiPrep(for item: MeetingAgendaItem) async {
+        var detail = cachedDetails[item.sourceMessageId]
+        if detail == nil && !item.isSample {
+            detail = try? await store.client.readMessage(id: item.sourceMessageId, allowRemote: false)
+            if let detail {
+                cachedDetails[item.sourceMessageId] = detail
+            }
+        }
+        aiPrepTarget = MeetingsAiPrepTarget(item: item, detail: detail)
+    }
+
+    func openSourceEmail(for item: MeetingAgendaItem) async {
         if item.isSample {
             var exists = store.messages.contains(where: { $0.id == item.sourceMessageId })
             if !exists { exists = (try? await store.client.readMessage(id: item.sourceMessageId, allowRemote: false)) != nil }
@@ -432,4 +505,10 @@ struct MeetingsAgendaHubView: View {
     private func lf(_ key: String, _ args: CVarArg...) -> String {
         String(format: MeetingsAgendaL10n.string(key, localeCode: localeCode), locale: store.effectiveLocale, arguments: args)
     }
+}
+
+private struct MeetingsAiPrepTarget: Identifiable {
+    var id: String { item.id }
+    let item: MeetingAgendaItem
+    let detail: MessageDetail?
 }

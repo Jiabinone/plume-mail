@@ -8,6 +8,9 @@ struct UnifiedScheduleHeaderBar: View {
     let isLoading: Bool
     let exportedCopied: Bool
     let localeCode: String
+    var isAiDrawerOpen: Bool = false
+    var isAiLoading: Bool = false
+    var onToggleAiStrategist: (() -> Void)? = nil
     let onExportMarkdown: () -> Void
     let onRefresh: () -> Void
     let onClose: () -> Void
@@ -51,6 +54,41 @@ struct UnifiedScheduleHeaderBar: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: PlumeMetrics.space2) {
+                if let onToggleAiStrategist {
+                    Button(action: onToggleAiStrategist) {
+                        HStack(spacing: 5) {
+                            if isAiLoading {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.72)
+                                    .frame(width: 11, height: 11)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(isAiDrawerOpen ? palette.inkOnAccent : palette.accentAi)
+                            }
+                            Text(UnifiedScheduleAiL10n.string("sched_ai.trigger.title", localeCode: localeCode))
+                                .plumeFont(PlumeTypography.caption)
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .foregroundStyle(isAiDrawerOpen ? palette.inkOnAccent : palette.inkPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            UnifiedScheduleRoundedPill(
+                                radius: PlumeMetrics.radiusSm,
+                                fill: isAiDrawerOpen ? palette.accentAi : palette.accentAiSoft,
+                                border: isAiDrawerOpen ? palette.accentAi : palette.accentAi.opacity(0.32)
+                            )
+                        )
+                    }
+                    .buttonStyle(PlumePressButtonStyle())
+                    .focusEffectDisabled()
+                    .help(UnifiedScheduleAiL10n.string("sched_ai.trigger.help", localeCode: localeCode))
+                }
+
                 Button(action: onExportMarkdown) {
                     HStack(spacing: 5) {
                         Image(systemName: exportedCopied ? "checkmark" : "doc.text")

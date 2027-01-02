@@ -10,18 +10,22 @@ package struct TriageSprintSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
     @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var session: TriageSprintSession
-    @State private var candidatePool: [MessageSummary] = []
-    @State private var previewBodyById: [String: String] = [:]
+    @State var session: TriageSprintSession
+    @State var candidatePool: [MessageSummary] = []
+    @State var previewBodyById: [String: String] = [:]
     @State private var cachedDetailById: [String: MessageDetail] = [:]
     @State private var isLoadingPool: Bool = false
-    @State private var isApplyingAction: Bool = false
+    @State var isApplyingAction: Bool = false
     @State private var showSnoozePicker: Bool = false
     @State private var inlineFeedback: String? = nil
     @State private var feedbackTask: Task<Void, Never>? = nil
     @State private var keyMonitor: Any? = nil
+    @State var aiCopilotEnabled: Bool
+    @State var sortMode: TriageSprintSortMode = .chronological
+    @State var aiStatesByMessageId: [String: TriageSprintAiLoadState] = [:]
+    @State var aiPrefetchTasks: [String: Task<Void, Never>] = [:]
 
     package init(store: AppStore) {
         self.store = store
@@ -33,14 +37,22 @@ package struct TriageSprintSheetView: View {
         let scope = TriageSprintEngine.recommendedInitialScope(messages: initialPool, vipAddresses: vip)
         _candidatePool = State(initialValue: initialPool)
         _session = State(initialValue: TriageSprintSession(messages: initialPool, scope: scope, vipAddresses: vip))
+        _aiCopilotEnabled = State(initialValue: store.settings.ai.enabled || store.isDemoMode || store.launchDemoMode)
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var vipAddresses: Set<String> { Self.vipAddressSet(from: store) }
+    var localeCode: String { store.effectiveLocaleCode }
+    var vipAddresses: Set<String> { Self.vipAddressSet(from: store) }
+    private var currentCardTaskKey: String {
+        "\(session.currentMessage?.id ?? "none")|\(aiCopilotEnabled)|\(localeCode)"
+    }
 
     package var body: some View {
         VStack(spacing: 0) {
             headerBar
+            if !session.isComplete && !session.queue.isEmpty {
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
+                copilotControlBar
+            }
             progressTrack
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
 
@@ -61,17 +73,23 @@ package struct TriageSprintSheetView: View {
                 actionBar
             }
         }
-        .frame(width: 760, height: 580)
+        .frame(width: 780, height: 620)
         .background(palette.canvasDetail)
         .task { await loadExpandedCandidatePool() }
-        .task(id: session.currentMessage?.id) {
+        .task(id: currentCardTaskKey) {
             if let current = session.currentMessage {
                 await loadPreviewDetailIfNeeded(for: current)
+                if aiCopilotEnabled {
+                    await ensureAiAdvice(for: current, forceRefresh: false)
+                    scheduleNextCardPrefetch()
+                }
             }
         }
         .onAppear { installKeyMonitor() }
         .onDisappear {
             feedbackTask?.cancel()
+            aiPrefetchTasks.values.forEach { $0.cancel() }
+            aiPrefetchTasks.removeAll()
             removeKeyMonitor()
         }
     }
@@ -191,8 +209,7 @@ package struct TriageSprintSheetView: View {
     // MARK: - Active Deck Card & Bottom Action Bar
 
     private func activeDeckView(for msg: MessageSummary) -> some View {
-        let isVip = msg.isVip
-            || vipAddresses.contains(msg.from.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        let isVip = isMessageVip(msg)
         let accountName = store.accounts.first(where: { $0.id == msg.accountId })?.displayName
         let bodyText = TriageSprintEngine.sanitizedPreviewBody(textBody: previewBodyById[msg.id], snippet: msg.snippet)
 
@@ -205,7 +222,13 @@ package struct TriageSprintSheetView: View {
             inlineFeedback: inlineFeedback,
             remainingCount: session.remainingCount,
             localeCode: localeCode,
-            onToggleStar: { Task { await handleToggleStar() } }
+            aiCopilotEnabled: aiCopilotEnabled,
+            aiState: aiStatesByMessageId[msg.id] ?? .idle,
+            availableLabels: store.labels,
+            onToggleStar: { Task { await handleToggleStar() } },
+            onAcceptAiAction: { advice in Task { await handleAcceptAiRecommendation(advice) } },
+            onApplySuggestedLabel: { name in Task { await handleApplySuggestedLabel(name) } },
+            onRefreshAi: { Task { await ensureAiAdvice(for: msg, forceRefresh: true) } }
         )
     }
 
@@ -351,6 +374,9 @@ package struct TriageSprintSheetView: View {
     // MARK: - Actions & Data Loading
 
     private func l(_ key: String) -> String { TriageSprintL10n.string(key, localeCode: localeCode) }
+    func isMessageVip(_ msg: MessageSummary) -> Bool {
+        msg.isVip || vipAddresses.contains(msg.from.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
 
     private func handleActionKind(_ kind: TriageSprintActionKind) async {
         switch kind {
@@ -370,6 +396,7 @@ package struct TriageSprintSheetView: View {
         inlineFeedback = nil
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             session = TriageSprintSession(messages: candidatePool, scope: scope, vipAddresses: vipAddresses)
+            applySortOrderIfNeeded(pinCurrent: false)
         }
     }
 
@@ -380,10 +407,11 @@ package struct TriageSprintSheetView: View {
         candidatePool = refreshedPool
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             session = TriageSprintSession(messages: refreshedPool, scope: session.scope, vipAddresses: vipAddresses)
+            applySortOrderIfNeeded(pinCurrent: false)
         }
     }
 
-    private func showFeedback(_ message: String) {
+    func showFeedback(_ message: String) {
         feedbackTask?.cancel()
         inlineFeedback = message
         feedbackTask = Task {
@@ -393,7 +421,7 @@ package struct TriageSprintSheetView: View {
         }
     }
 
-    private func performDeckAction(_ action: TriageSprintAction) async {
+    func performDeckAction(_ action: TriageSprintAction) async {
         guard !isApplyingAction, let current = session.currentMessage else { return }
         showSnoozePicker = false
         isApplyingAction = true
@@ -419,7 +447,7 @@ package struct TriageSprintSheetView: View {
         }
     }
 
-    private func performSnooze(preset: TriageSprintSnoozePreset) async {
+    func performSnooze(preset: TriageSprintSnoozePreset) async {
         guard !isApplyingAction, let current = session.currentMessage else { return }
         isApplyingAction = true
         defer { isApplyingAction = false }
@@ -429,7 +457,7 @@ package struct TriageSprintSheetView: View {
         }
     }
 
-    private func handleToggleStar() async {
+    func handleToggleStar() async {
         guard !isApplyingAction, let current = session.currentMessage else { return }
         isApplyingAction = true
         defer { isApplyingAction = false }
@@ -461,21 +489,32 @@ package struct TriageSprintSheetView: View {
 
     private func handleReplyAndExit() async {
         guard !isApplyingAction, let current = session.currentMessage else { return }
+        await openReplyCompose(for: current, aiInstruction: nil, useAiStream: false)
+    }
+
+    func openReplyCompose(for message: MessageSummary, aiInstruction: String?, useAiStream: Bool) async {
         showSnoozePicker = false
         isApplyingAction = true
         defer { isApplyingAction = false }
 
-        var detail = cachedDetailById[current.id]
+        var detail = cachedDetailById[message.id]
         if detail == nil {
-            detail = try? await store.client.readMessage(id: current.id, allowRemote: false)
+            detail = try? await store.client.readMessage(id: message.id, allowRemote: false)
         }
-        if let detail {
-            store.prepareReply(detail: detail, replyAll: false)
+        guard let detail else {
+            store.openMessageInInbox(id: message.id)
             dismiss()
-            openWindow(id: "compose")
+            return
+        }
+        dismiss()
+        openWindow(id: "compose")
+        if useAiStream, store.settings.ai.enabled {
+            await store.startAiDraftReplyStream(detail: detail, instruction: aiInstruction)
         } else {
-            store.openMessageInInbox(id: current.id)
-            dismiss()
+            store.prepareReply(detail: detail, replyAll: false)
+            if useAiStream {
+                seedReplyIntentStarterIfNeeded(instruction: aiInstruction)
+            }
         }
     }
 
@@ -498,10 +537,11 @@ package struct TriageSprintSheetView: View {
             let vip = vipAddresses
             let scope = TriageSprintEngine.recommendedInitialScope(messages: merged, vipAddresses: vip)
             session = TriageSprintSession(messages: merged, scope: scope, vipAddresses: vip)
+            applySortOrderIfNeeded(pinCurrent: false)
         }
     }
 
-    private func loadPreviewDetailIfNeeded(for msg: MessageSummary) async {
+    func loadPreviewDetailIfNeeded(for msg: MessageSummary) async {
         if previewBodyById[msg.id] != nil { return }
         guard let detail = try? await store.client.readMessage(id: msg.id, allowRemote: false) else { return }
         cachedDetailById[msg.id] = detail
@@ -546,33 +586,29 @@ package struct TriageSprintSheetView: View {
             case "h": showSnoozePicker.toggle(); return nil
             case "r": Task { await handleReplyAndExit() }; return nil
             case "z": Task { await handleUndo() }; return nil
+            case "g":
+                if aiCopilotEnabled,
+                   let current = session.currentMessage,
+                   let advice = aiStatesByMessageId[current.id]?.advice {
+                    Task { await handleAcceptAiRecommendation(advice) }
+                    return nil
+                }
+                return event
             default: return event
             }
         }
     }
 
     private func removeKeyMonitor() {
-        if let monitor = keyMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyMonitor = nil
-        }
+        if let monitor = keyMonitor { NSEvent.removeMonitor(monitor); keyMonitor = nil }
     }
 
     private static func vipAddressSet(from store: AppStore) -> Set<String> {
-        Set(
-            store.senderPreferences
-                .filter { $0.isVip == true }
-                .map { $0.senderAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty }
-        )
+        Set(store.senderPreferences.filter { $0.isVip == true }.map { $0.senderAddr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
     }
 
     private static func mergeCandidateMessages(primary: [MessageSummary], secondary: [MessageSummary]) -> [MessageSummary] {
         var seen = Set<String>()
-        var result: [MessageSummary] = []
-        for msg in primary + secondary where seen.insert(msg.id).inserted {
-            result.append(msg)
-        }
-        return result
+        return (primary + secondary).filter { seen.insert($0.id).inserted }
     }
 }

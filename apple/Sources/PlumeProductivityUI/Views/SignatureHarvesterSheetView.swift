@@ -13,25 +13,40 @@ struct SignatureHarvesterSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var harvesterStore: SignatureHarvesterStore
-    @State private var cards: [HarvestedContactCard] = []
-    @State private var bodiesByMessageId: [String: String] = [:]
+    @State var harvesterStore: SignatureHarvesterStore
+    @State var cards: [HarvestedContactCard] = []
+    @State var bodiesByMessageId: [String: String] = [:]
     @State private var selectedFilter: SignatureHarvesterFilter = .all
     @State private var searchQuery: String = ""
-    @State private var selectedEmails: Set<String> = []
+    @State var selectedEmails: Set<String> = []
     @State private var isScanning: Bool = false
     @State private var scanProgress: Int = 0
     @State private var scanTotal: Int = 0
     @State private var scanTask: Task<Void, Never>? = nil
     @State private var copiedToken: String? = nil
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiDrawer: Bool = true
+    @State var isAiDrawerExpanded: Bool = true
+    @State var showAiStudioSheet: Bool = false
+    @State var selectedAiEmail: String? = nil
+    @State var aiEnrichedProfiles: [String: SignatureAiEnrichedProfile] = [:]
+    @State var aiAppliedEmails: Set<String> = []
+    @State var aiPortfolioAudit = SignatureAiPortfolioAudit(
+        totalCards: 0, multilingualCount: 0, enrichableCount: 0,
+        seniorityCounts: [:], detectedLanguages: [], topPriorityEmails: [], summaryText: ""
+    )
+    @State var isAiBatchParsing: Bool = false
+    @State var aiBatchProgress: Int = 0
+    @State var aiBatchTotal: Int = 0
+    @State var aiBatchTask: Task<Void, Never>? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     init(
         store: AppStore,
@@ -47,7 +62,7 @@ struct SignatureHarvesterSheetView: View {
         _harvesterStore = State(initialValue: SignatureHarvesterStore(isDemoMode: demo))
     }
 
-    private var summary: SignatureHarvesterSummary {
+    var summary: SignatureHarvesterSummary {
         SignatureHarvesterSummary.summarize(cards)
     }
 
@@ -64,6 +79,10 @@ struct SignatureHarvesterSheetView: View {
             headerBar
             Divider().overlay(palette.borderSubtle)
             kpiStrip
+            if showAiDrawer {
+                Divider().overlay(palette.borderSubtle)
+                aiDrawerSection
+            }
             Divider().overlay(palette.borderSubtle)
             controlsBar
             Divider().overlay(palette.borderSubtle)
@@ -83,11 +102,18 @@ struct SignatureHarvesterSheetView: View {
         .onChange(of: isDemoActive) { _, demo in
             harvesterStore = SignatureHarvesterStore(isDemoMode: demo)
             selectedEmails.removeAll()
+            aiEnrichedProfiles.removeAll()
+            aiAppliedEmails.removeAll()
             seedInitialBodiesAndRefresh()
         }
         .onDisappear {
             scanTask?.cancel()
             scanTask = nil
+            aiBatchTask?.cancel()
+            aiBatchTask = nil
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            aiStudioSheetContent
         }
     }
 
@@ -118,6 +144,8 @@ struct SignatureHarvesterSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiHeaderTriggerButton
 
             if isScanning {
                 HStack(spacing: 6) {
@@ -151,43 +179,6 @@ struct SignatureHarvesterSheetView: View {
         }
         .padding(.horizontal, PlumeMetrics.space4)
         .padding(.vertical, PlumeMetrics.space3)
-    }
-
-    // MARK: - KPI Strip
-
-    private var kpiStrip: some View {
-        HStack(spacing: PlumeMetrics.space2) {
-            kpiTile(value: summary.totalCards, label: l("harvester.kpi.total"), tint: palette.inkPrimary)
-            kpiTile(value: summary.withPhoneCount, label: l("harvester.kpi.phone"), tint: palette.accentPrimary)
-            kpiTile(value: summary.withRoleCount, label: l("harvester.kpi.role"), tint: palette.accentAi)
-            kpiTile(
-                value: summary.newContactCount + summary.enrichableCount,
-                label: l("harvester.kpi.actionable"),
-                tint: palette.accentWarning
-            )
-            kpiTile(value: summary.mergedCount, label: l("harvester.kpi.merged"), tint: palette.accentSuccess)
-        }
-        .padding(.horizontal, PlumeMetrics.space4)
-        .padding(.vertical, PlumeMetrics.space2 + 2)
-        .background(palette.canvasList.opacity(0.55))
-    }
-
-    private func kpiTile(value: Int, label: String, tint: Color) -> some View {
-        let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-        return VStack(spacing: 2) {
-            Text("\(value)")
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-            Text(label)
-                .plumeFont(PlumeTypography.timestamp)
-                .foregroundStyle(palette.inkTertiary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-        .background(shape.fill(palette.surfaceCard))
-        .overlay(shape.strokeBorder(palette.borderSubtle, lineWidth: 1))
     }
 
     // MARK: - Controls
@@ -448,6 +439,13 @@ struct SignatureHarvesterSheetView: View {
         let vcardCopied = copiedToken == "vcard:\(card.email)"
         return HStack(spacing: 5) {
             if !card.isDismissed {
+                PlumeIconButton(
+                    systemImage: "sparkles",
+                    isActive: aiEnrichedProfiles[card.email] != nil,
+                    activeTint: palette.accentAi,
+                    size: 26, iconSize: 11.5,
+                    helpText: SignatureHarvesterAiL10n.string("sig_ai.row.inspect_help", localeCode: localeCode)
+                ) { openAiStudio(for: card) }
                 Button { mergeCards([card]) } label: {
                     Label(
                         l(card.isMerged ? "harvester.action.merged" : "harvester.action.merge"),
@@ -520,22 +518,6 @@ struct SignatureHarvesterSheetView: View {
         .background(palette.surfaceCard)
     }
 
-    private func feedbackBar(message: String, isError: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 11.5))
-                .foregroundStyle(isError ? palette.accentDanger : palette.accentSuccess)
-            Text(message)
-                .plumeFont(PlumeTypography.caption)
-                .foregroundStyle(isError ? palette.accentDanger : palette.inkSecondary)
-                .lineLimit(1)
-            Spacer()
-        }
-        .padding(.horizontal, PlumeMetrics.space4)
-        .padding(.vertical, 6)
-        .background(palette.surfaceCard)
-    }
-
     // MARK: - Actions & Scanning
 
     private func seedInitialBodiesAndRefresh() {
@@ -545,7 +527,7 @@ struct SignatureHarvesterSheetView: View {
         refreshCards()
     }
 
-    private func refreshCards() {
+    func refreshCards() {
         let existingContacts = contactStore.allContacts()
         let existingSet = Set(existingContacts.map { ContactsDirectoryBuilder.normalizeEmail($0.email) })
         let dismissed = harvesterStore.dismissedEmails()
@@ -560,7 +542,10 @@ struct SignatureHarvesterSheetView: View {
         )
 
         if !scanned.isEmpty {
-            harvesterStore.upsertCachedCards(scanned)
+            let unapplied = scanned.filter { !aiAppliedEmails.contains($0.email) }
+            if !unapplied.isEmpty {
+                harvesterStore.upsertCachedCards(unapplied)
+            }
         }
 
         var byEmail: [String: HarvestedContactCard] = [:]
@@ -572,6 +557,9 @@ struct SignatureHarvesterSheetView: View {
             byEmail[card.email] = card
         }
         for fresh in scanned {
+            if aiAppliedEmails.contains(fresh.email), byEmail[fresh.email] != nil {
+                continue
+            }
             byEmail[fresh.email] = fresh
         }
 
@@ -593,6 +581,7 @@ struct SignatureHarvesterSheetView: View {
             if lhs.confidence != rhs.confidence { return lhs.confidence > rhs.confidence }
             return lhs.extractedAtTs > rhs.extractedAtTs
         }
+        refreshAiPortfolioAudit()
     }
 
     private func startDeepScan() {
@@ -772,11 +761,11 @@ struct SignatureHarvesterSheetView: View {
         }
     }
 
-    private func l(_ key: String) -> String {
+    func l(_ key: String) -> String {
         SignatureHarvesterL10n.string(key, localeCode: localeCode)
     }
 
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         String(format: l(key), locale: Locale(identifier: localeCode), arguments: args)
     }
 }

@@ -11,29 +11,60 @@ package struct EmailTableExtractorSheetView: View {
     package let tables: [ExtractedEmailTable]
     package let subject: String
     package let localeCode: String
+    package let store: AppStore?
+    package let messageId: String?
+    package let senderName: String?
+    package let senderEmail: String?
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedTableIndex: Int = 0
-    @State private var searchQuery: String = ""
-    @State private var sortOrder: EmailTableSortOrder = .none
-    @State private var neutralizeFormulas: Bool = true
+    @State var selectedTableIndex: Int = 0
+    @State var searchQuery: String = ""
+    @State var sortOrder: EmailTableSortOrder = .none
+    @State var neutralizeFormulas: Bool = true
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
 
-    private var activeTable: ExtractedEmailTable? {
+    // AI Bilingual Translator, Executive Analyst, Q&A & Inquiry Studio state
+    @State var showAiDrawer: Bool = false
+    @State var aiDrawerTab: EmailTableAiDrawerTab = .insights
+    @State var aiDisplayMode: EmailTableAiDisplayMode = .original
+    @State var aiTargetLanguage: TranslationTargetLanguage = .zhHans
+    @State var didInitializeAiLanguage: Bool = false
+    @State var aiTranslation: EmailTableTranslationResult? = nil
+    @State var aiBrief: EmailTableAiBrief? = nil
+    @State var aiQaTurns: [EmailTableAiQaTurn] = []
+    @State var aiQaInput: String = ""
+    @State var highlightedRowIndex: Int? = nil
+    @State var selectedAnomalyIds: Set<String> = []
+    @State var selectedInquiryRowIndices: Set<Int> = []
+    @State var showAiInquirySheet: Bool = false
+    @State var isTranslatingTable: Bool = false
+    @State var isAnalyzingBrief: Bool = false
+    @State var isAnsweringQa: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var aiTranslateTask: Task<Void, Never>? = nil
+    @State var aiBriefTask: Task<Void, Never>? = nil
+    @State var aiQaTask: Task<Void, Never>? = nil
+    @State var aiQaLoadTask: Task<Void, Never>? = nil
+
+    var activeTable: ExtractedEmailTable? {
         guard !tables.isEmpty else { return nil }
         let safeIndex = min(max(selectedTableIndex, 0), tables.count - 1)
         return tables[safeIndex]
     }
 
-    private var displayedRows: [[String]] {
+    var displayedIndexedRows: [EmailTableIndexedRow] {
         guard let table = activeTable else { return [] }
-        let filtered = EmailTableExtractor.filterRows(in: table, query: searchQuery)
-        return EmailTableExtractor.sortRows(filtered, in: table, order: sortOrder)
+        return table.filteredAndSortedIndexedRows(searchQuery: searchQuery, sortOrder: sortOrder)
+    }
+
+    var displayedRows: [[String]] {
+        displayedIndexedRows.map(\.cells)
     }
 
     private var numericColumnStats: [(column: EmailTableColumn, stats: EmailTableNumericStats)] {
@@ -41,34 +72,49 @@ package struct EmailTableExtractorSheetView: View {
         return EmailTableExtractor.allNumericStats(for: table, rows: displayedRows)
     }
 
-
     package init(
         tables: [ExtractedEmailTable],
         subject: String,
-        localeCode: String
+        localeCode: String,
+        store: AppStore? = nil,
+        messageId: String? = nil,
+        senderName: String? = nil,
+        senderEmail: String? = nil
     ) {
         self.tables = tables
         self.subject = subject
         self.localeCode = localeCode
+        self.store = store
+        self.messageId = messageId
+        self.senderName = senderName
+        self.senderEmail = senderEmail
     }
+
     package var body: some View {
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(palette.borderSubtle)
 
             if let table = activeTable {
-                if tables.count > 1 {
-                    tableSelectorBar
-                    Divider().overlay(palette.borderSubtle)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        if tables.count > 1 {
+                            tableSelectorBar
+                            Divider().overlay(palette.borderSubtle)
+                        }
+
+                        toolbarBar(table)
+                        Divider().overlay(palette.borderSubtle)
+
+                        dataGridArea(table)
+
+                        Divider().overlay(palette.borderSubtle)
+                        numericSummaryStrip
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    aiAnalystDrawerPane(table)
                 }
-
-                toolbarBar(table)
-                Divider().overlay(palette.borderSubtle)
-
-                dataGridArea(table)
-
-                Divider().overlay(palette.borderSubtle)
-                numericSummaryStrip
 
                 Divider().overlay(palette.borderSubtle)
                 footerExportBar(table)
@@ -76,11 +122,20 @@ package struct EmailTableExtractorSheetView: View {
                 noTablesEmptyState
             }
         }
-        .frame(width: 780, height: 560)
+        .frame(width: showAiDrawer ? 1060 : 780, height: 560)
         .background(palette.canvasDetail)
+        .animation(PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion), value: showAiDrawer)
+        .sheet(isPresented: $showAiInquirySheet) {
+            aiInquirySheetContent
+        }
+        .onAppear {
+            initializeDefaultAiLanguageIfNeeded()
+            triggerLoadPersistedQaTurns()
+        }
         .onDisappear {
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
+            cancelAiTasks()
         }
     }
 
@@ -134,6 +189,8 @@ package struct EmailTableExtractorSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiAnalystHeaderControls
+
             Button(l("table_extractor.sheet.done")) {
                 dismiss()
             }
@@ -160,10 +217,14 @@ package struct EmailTableExtractorSheetView: View {
                     let dimLabel = lf("table_extractor.selector.dimensions", Int64(table.rowCount), Int64(table.columnCount))
 
                     Button {
+                        let changed = selectedTableIndex != idx
                         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
                             selectedTableIndex = idx
                             sortOrder = .none
                             searchQuery = ""
+                        }
+                        if changed {
+                            resetAiStateForTableSwitch()
                         }
                     } label: {
                         HStack(spacing: 5) {
@@ -277,11 +338,11 @@ package struct EmailTableExtractorSheetView: View {
     // MARK: - Scrollable Data Grid
 
     private func dataGridArea(_ table: ExtractedEmailTable) -> some View {
-        let rows = displayedRows
-        let widths = computeColumnWidths(for: table, visibleRows: rows)
+        let indexedRows = displayedIndexedRows
+        let widths = computeColumnWidths(for: table, visibleRows: indexedRows.map(\.cells))
 
         return Group {
-            if rows.isEmpty {
+            if indexedRows.isEmpty {
                 VStack(spacing: PlumeMetrics.space2) {
                     Spacer()
                     Image(systemName: "line.3.horizontal.decrease.circle")
@@ -297,19 +358,34 @@ package struct EmailTableExtractorSheetView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView([.horizontal, .vertical]) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        headerRow(table: table, widths: widths)
-                        Divider().overlay(palette.borderSubtle)
+                ScrollViewReader { proxy in
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            headerRow(table: table, widths: widths)
+                            Divider().overlay(palette.borderSubtle)
 
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
-                                dataRow(table: table, row: row, rowIndex: rowIdx, widths: widths)
-                                Divider().overlay(palette.borderSubtle.opacity(0.55))
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(indexedRows.enumerated()), id: \.element.id) { displayIdx, indexedRow in
+                                    dataRow(
+                                        table: table,
+                                        row: indexedRow.cells,
+                                        rowIndex: displayIdx,
+                                        sourceRowIndex: indexedRow.sourceIndex,
+                                        widths: widths
+                                    )
+                                    .id("table-row-\(indexedRow.sourceIndex)")
+                                    Divider().overlay(palette.borderSubtle.opacity(0.55))
+                                }
                             }
                         }
+                        .frame(minWidth: showAiDrawer ? 740 : 780, alignment: .leading)
                     }
-                    .frame(minWidth: 780, alignment: .leading)
+                    .onChange(of: highlightedRowIndex) { _, newRow in
+                        guard let newRow else { return }
+                        withAnimation(PlumeMotion.adaptive(PlumeMotion.snappy, reduceMotion: reduceMotion)) {
+                            proxy.scrollTo("table-row-\(newRow)", anchor: .center)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -332,30 +408,25 @@ package struct EmailTableExtractorSheetView: View {
                 let isSortedDesc = sortOrder == .descending(column: col.index)
                 let isSorted = isSortedAsc || isSortedDesc
 
-                Button {
-                    cycleSort(for: col.index)
-                } label: {
+                let titlePair = headerDisplayTitle(for: col)
+                Button { cycleSort(for: col.index) } label: {
                     HStack(spacing: 4) {
-                        if isNumeric {
-                            Spacer(minLength: 0)
+                        if isNumeric { Spacer(minLength: 0) }
+                        VStack(alignment: isNumeric ? .trailing : .leading, spacing: 1) {
+                            Text(titlePair.primary)
+                                .plumeFont(PlumeTypography.caption).fontWeight(.semibold)
+                                .foregroundStyle(isSorted ? palette.accentPrimary : palette.inkPrimary)
+                                .lineLimit(1).truncationMode(.tail)
+                            if let secondary = titlePair.secondary {
+                                Text(secondary).font(.system(size: 9.5)).foregroundStyle(palette.inkTertiary).lineLimit(1).truncationMode(.tail)
+                            }
                         }
-                        Text(col.header.isEmpty ? "Col \(col.index + 1)" : col.header)
-                            .plumeFont(PlumeTypography.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(isSorted ? palette.accentPrimary : palette.inkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
                         Image(systemName: isSortedAsc ? "chevron.up" : (isSortedDesc ? "chevron.down" : "arrow.up.arrow.down"))
                             .font(.system(size: isSorted ? 9 : 8.5, weight: .semibold))
                             .foregroundStyle(isSorted ? palette.accentPrimary : palette.inkTertiary.opacity(0.75))
-
-                        if !isNumeric {
-                            Spacer(minLength: 0)
-                        }
+                        if !isNumeric { Spacer(minLength: 0) }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
                     .frame(width: colWidth, alignment: isNumeric ? .trailing : .leading)
                     .contentShape(Rectangle())
                 }
@@ -368,36 +439,43 @@ package struct EmailTableExtractorSheetView: View {
     }
 
     private func dataRow(
-        table: ExtractedEmailTable,
-        row: [String],
-        rowIndex: Int,
-        widths: [CGFloat]
+        table: ExtractedEmailTable, row: [String], rowIndex: Int, sourceRowIndex: Int, widths: [CGFloat]
     ) -> some View {
-        HStack(spacing: 0) {
-            Text("\(rowIndex + 1)")
-                .plumeFont(PlumeTypography.timestamp)
-                .monospacedDigit()
-                .foregroundStyle(palette.inkTertiary)
-                .frame(width: 40, alignment: .center)
-                .padding(.vertical, 7)
+        let isHighlighted = highlightedRowIndex == sourceRowIndex
+        let isSelectedForInquiry = selectedInquiryRowIndices.contains(sourceRowIndex)
+
+        return HStack(spacing: 0) {
+            Button {
+                if showAiDrawer { toggleRowSelectionForInquiry(sourceRowIndex) }
+                else { highlightedRowIndex = isHighlighted ? nil : sourceRowIndex }
+            } label: {
+                HStack(spacing: 2) {
+                    if showAiDrawer {
+                        Image(systemName: isSelectedForInquiry ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(isSelectedForInquiry ? palette.accentAi : palette.inkTertiary)
+                    }
+                    Text("\(sourceRowIndex + 1)").plumeFont(PlumeTypography.timestamp).monospacedDigit()
+                        .foregroundStyle(isHighlighted ? palette.accentPrimary : palette.inkTertiary)
+                }
+                .frame(width: 40, alignment: .center).padding(.vertical, 7).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).focusEffectDisabled()
+            .help(EmailTableAiL10n.format("table_ai.grid.row_select_help", localeCode: localeCode, Int64(sourceRowIndex + 1)))
 
             ForEach(table.columns) { col in
                 let colWidth = col.index < widths.count ? widths[col.index] : 130
                 let isNumeric = col.inferredType.isNumeric
                 let value = col.index < row.count ? row[col.index] : ""
-
-                Text(value)
-                    .plumeFont(col.inferredType == .date || isNumeric ? PlumeTypography.timestamp : PlumeTypography.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(value.isEmpty ? palette.inkTertiary : palette.inkPrimary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                dataCellView(col: col, originalValue: value, sourceRowIndex: sourceRowIndex)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
                     .frame(width: colWidth, alignment: isNumeric ? .trailing : .leading)
             }
         }
-        .background(rowIndex.isMultiple(of: 2) ? Color.clear : palette.surfaceSubtle.opacity(0.38))
+        .background(isHighlighted ? palette.accentPrimarySoft.opacity(0.62) : (isSelectedForInquiry ? palette.accentAiSoft.opacity(0.45) : (rowIndex.isMultiple(of: 2) ? Color.clear : palette.surfaceSubtle.opacity(0.38))))
+        .overlay(alignment: .leading) {
+            if isHighlighted { Rectangle().fill(palette.accentPrimary).frame(width: 3) }
+        }
     }
 
     // MARK: - Numeric Summary Strip
@@ -597,7 +675,7 @@ package struct EmailTableExtractorSheetView: View {
         }
     }
 
-    private func copyToPasteboard(_ content: String, feedback: String) {
+    func copyToPasteboard(_ content: String, feedback: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(content, forType: .string)
         showFeedback(feedback, isError: false)
@@ -628,7 +706,7 @@ package struct EmailTableExtractorSheetView: View {
         }
     }
 
-    private func showFeedback(_ message: String, isError: Bool) {
+    func showFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message
         feedbackIsError = isError

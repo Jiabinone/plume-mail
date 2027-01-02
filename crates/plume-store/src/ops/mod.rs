@@ -1,4 +1,6 @@
 mod accounts;
+mod ai_cache_batch;
+mod ai_telemetry;
 mod attachments;
 mod backfills;
 mod duplicates;
@@ -26,9 +28,13 @@ mod storage;
 mod storage_hogs;
 mod subscriptions;
 mod temp_mail_and_settings;
+mod translation_glossary;
+mod translation_memory;
 mod triage;
 
 pub use accounts::*;
+pub use ai_cache_batch::*;
+pub use ai_telemetry::*;
 pub use attachments::*;
 pub use backfills::*;
 pub use duplicates::*;
@@ -56,6 +62,8 @@ pub use storage::*;
 pub use storage_hogs::*;
 pub use subscriptions::*;
 pub use temp_mail_and_settings::*;
+pub use translation_glossary::*;
+pub use translation_memory::*;
 pub use triage::*;
 
 use plume_core::{

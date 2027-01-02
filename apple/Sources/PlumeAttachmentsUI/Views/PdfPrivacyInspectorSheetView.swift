@@ -9,21 +9,39 @@ package struct PdfPrivacyInspectorSheetView: View {
     package let item: IndexedAttachmentItem
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
     @State private var sourceData: Data?
-    @State private var inspectionReport: PdfPrivacyInspectionReport?
-    @State private var scrubOptions = PdfScrubOptions()
-    @State private var scrubResult: PdfScrubResult?
+    @State var inspectionReport: PdfPrivacyInspectionReport?
+    @State var scrubOptions = PdfScrubOptions()
+    @State var scrubResult: PdfScrubResult?
     @State private var isLoading = true
     @State private var isScrubbing = false
     @State private var errorMessage: String?
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    // AI Privacy Risk Auditor, Bilingual Translator & Clearance Studio state
+    @State var showAiDrawer = false
+    @State var aiDrawerTab: PdfAiDrawerTab = .audit
+    @State var aiTargetLanguage: TranslationTargetLanguage = .zhHans
+    @State var aiLanguageInitialized = false
+    @State var aiAuditReport: PdfAiAuditReport?
+    @State var aiBilingualTranslation: PdfAiBilingualTranslation?
+    @State var isRunningAiAudit = false
+    @State var isRunningAiTranslation = false
+    @State var aiErrorMessage: String?
+    @State var previousScrubOptions: PdfScrubOptions?
+    @State var showAiClearanceSheet = false
+    @State var aiAuditTask: Task<Void, Never>?
+    @State var aiTranslationTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     private var estimatedRemovalCount: Int {
         guard let report = inspectionReport else { return 0 }
@@ -59,21 +77,33 @@ package struct PdfPrivacyInspectorSheetView: View {
             } else if let errorMessage {
                 errorState(errorMessage)
             } else if let report = inspectionReport {
-                summaryStrip(report)
-                Divider().overlay(palette.borderSubtle)
-                if report.isDemoSample {
-                    demoBanner
-                    Divider().overlay(palette.borderSubtle)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        summaryStrip(report)
+                        Divider().overlay(palette.borderSubtle)
+                        if report.isDemoSample {
+                            demoBanner
+                            Divider().overlay(palette.borderSubtle)
+                        }
+                        HStack(alignment: .top, spacing: 0) {
+                            findingsColumn(report).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                            policyColumn(report).frame(width: 286).frame(maxHeight: .infinity)
+                        }
+                        if let result = scrubResult {
+                            Divider().overlay(palette.borderSubtle)
+                            comparisonBanner(result)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showAiDrawer {
+                        Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                        aiAuditorDrawerPane(report)
+                            .frame(width: 320)
+                    }
                 }
-                HStack(alignment: .top, spacing: 0) {
-                    findingsColumn(report).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Rectangle().fill(palette.borderSubtle).frame(width: 1)
-                    policyColumn(report).frame(width: 286).frame(maxHeight: .infinity)
-                }
-                if let result = scrubResult {
-                    Divider().overlay(palette.borderSubtle)
-                    comparisonBanner(result)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let feedbackMessage {
@@ -83,10 +113,15 @@ package struct PdfPrivacyInspectorSheetView: View {
             Divider().overlay(palette.borderSubtle)
             footerBar
         }
-        .frame(width: 760, height: 560)
+        .frame(width: showAiDrawer ? 1080 : 760, height: 560)
         .background(palette.canvasDetail)
         .onExitCommand { dismiss() }
         .task(id: item.id) { await loadAndInspect() }
+        .onChange(of: aiTargetLanguage) { _, _ in handleAiTargetLanguageChange() }
+        .onChange(of: aiDrawerTab) { _, newTab in handleAiDrawerTabChange(newTab) }
+        .onChange(of: scrubResult) { _, _ in handleScrubResultChange() }
+        .onDisappear { cancelAiTasks() }
+        .sheet(isPresented: $showAiClearanceSheet) { aiClearanceSheetContent }
     }
 
     private var headerBar: some View {
@@ -114,6 +149,7 @@ package struct PdfPrivacyInspectorSheetView: View {
                     .plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkSecondary).lineLimit(1)
             }
             Spacer(minLength: PlumeMetrics.space2)
+            aiAuditorToggleButton
             PlumeIconButton(
                 systemImage: "xmark", size: 26, iconSize: 11,
                 helpText: l("pdf_privacy.action.close"), accessibilityLabelText: l("pdf_privacy.action.close")
@@ -430,6 +466,11 @@ package struct PdfPrivacyInspectorSheetView: View {
     }
 
     private func loadAndInspect() async {
+        resetAiStateForReload()
+        if !aiLanguageInitialized {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+            aiLanguageInitialized = true
+        }
         isLoading = true; errorMessage = nil; scrubResult = nil; feedbackMessage = nil
         var resolvedData: Data?
         var resolvedDemo = false

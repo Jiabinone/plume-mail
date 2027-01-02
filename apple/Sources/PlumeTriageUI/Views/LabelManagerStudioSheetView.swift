@@ -10,8 +10,9 @@ import UniformTypeIdentifiers
 package struct LabelManagerStudioSheetView: View {
     @Bindable package var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var searchText: String = ""
     @State private var sortOrder: LabelManagerSortOrder = .manual
@@ -25,22 +26,35 @@ package struct LabelManagerStudioSheetView: View {
 
     @State private var pendingDeleteLabel: MailLabel? = nil
     @State private var showCleanupConfirm: Bool = false
-    @State private var mergeSheetState: MergeSheetContext? = nil
+    @State var mergeSheetState: MergeSheetContext? = nil
     @State private var pendingImportPreview: LabelImportPreview? = nil
 
-    private struct MergeSheetContext: Identifiable {
+    @State var showAiDrawer: Bool = false
+    @State var aiDrawerTab: LabelAiDrawerTab = .taxonomy
+    @State var aiTargetLanguage: TranslationTargetLanguage = .zhHans
+    @State var aiTaxonomyAudit: LabelAiTaxonomyAudit? = nil
+    @State var aiBilingualGloss: LabelAiBilingualGlossReport? = nil
+    @State var isRunningAiTaxonomy: Bool = false
+    @State var isRunningAiBilingual: Bool = false
+    @State var aiErrorMessage: String? = nil
+    @State var showAiAutoTaggerSheet: Bool = false
+    @State var aiTaxonomyTask: Task<Void, Never>? = nil
+    @State var aiBilingualTask: Task<Void, Never>? = nil
+
+    struct MergeSheetContext: Identifiable {
         let id = UUID()
         var sourceIds: Set<String>
         var targetId: String
         var deleteSources: Bool = true
     }
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
 
     package init(
         store: AppStore
     ) {
         self.store = store
+        self._aiTargetLanguage = State(initialValue: TranslationTargetLanguage.from(code: store.effectiveLocaleCode))
     }
     private func t(_ key: String) -> String { LabelManagerL10n.string(key, localeCode: locale) }
     private func tf(_ key: String, _ args: CVarArg...) -> String {
@@ -60,36 +74,48 @@ package struct LabelManagerStudioSheetView: View {
     }
 
     package var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Rectangle().fill(palette.borderSubtle).frame(height: 1)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                headerBar
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
 
-            VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
-                statsRow
-                healthBanner
-                feedbackStrip
+                VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                    statsRow
+                    healthBanner
+                    feedbackStrip
 
-                if showCreateBar {
-                    createLabelBar
-                        .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    if showCreateBar {
+                        createLabelBar
+                            .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                    }
+
+                    toolbarRow
+                    labelListArea
                 }
-
-                toolbarRow
-                labelListArea
+                .padding(PlumeMetrics.space4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(PlumeMetrics.space4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            if showAiDrawer {
+                aiTaxonomyDrawerPane
+            }
         }
-        .frame(width: 780, height: 560)
+        .frame(width: showAiDrawer ? 1100 : 780, height: 560)
         .background(palette.canvasDetail)
         .onAppear {
             Task { await store.loadLabels() }
+        }
+        .onDisappear {
+            cancelAiTaxonomyTasks()
         }
         .sheet(item: $mergeSheetState) { ctx in
             mergeLabelsSheet(initial: ctx)
         }
         .sheet(item: $pendingImportPreview) { preview in
             importPreviewSheet(preview)
+        }
+        .sheet(isPresented: $showAiAutoTaggerSheet) {
+            aiAutoTaggerSheetContent
         }
         .alert(
             t("labels.studio.delete_confirm.title"),
@@ -151,6 +177,8 @@ package struct LabelManagerStudioSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiTaxonomyToggleButton
 
             Button {
                 PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {

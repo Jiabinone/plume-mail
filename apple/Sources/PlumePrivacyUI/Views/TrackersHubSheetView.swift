@@ -5,11 +5,13 @@ import SwiftUI
 
 package struct TrackersHubSheetView: View {
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var allItems: [TrackerHubItem] = []
+    @State var allItems: [TrackerHubItem] = []
     @State private var selectedCategory: TrackersHubCategory = .all
     @State private var searchQuery: String = ""
     @State private var showHidden: Bool = false
@@ -18,8 +20,17 @@ package struct TrackersHubSheetView: View {
     @State private var copiedTokenId: String? = nil
     @State private var copiedResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    @State var showAiConciergeDrawer: Bool = false
+    @State var aiConciergeReport: TrackersAiConciergeReport? = nil
+    @State var isGeneratingAiConcierge: Bool = false
+    @State var aiConciergeError: String? = nil
+    @State var aiTargetLanguage: TrackersAiLanguage = .zhHans
+    @State var hasInitializedAiLanguage: Bool = false
+    @State var activeAiOutreachRequest: TrackersAiOutreachRequest? = nil
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var isAiLive: Bool { store.settings.ai.enabled }
 
     package init(store: AppStore) {
         self.store = store
@@ -46,6 +57,8 @@ package struct TrackersHubSheetView: View {
             headerBar
 
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+
+            aiConciergeDrawerSlot
 
             kpiStrip
                 .padding(.horizontal, PlumeMetrics.space4)
@@ -85,6 +98,20 @@ package struct TrackersHubSheetView: View {
         .onDisappear {
             copiedResetTask?.cancel()
             copiedResetTask = nil
+        }
+        .sheet(item: $activeAiOutreachRequest) { request in
+            TrackersAiOutreachSheetView(
+                store: store,
+                request: request,
+                onOpenInCompose: { subject, body, targetLanguage in
+                    openAiOutreachInCompose(
+                        item: request.item,
+                        subject: subject,
+                        body: body,
+                        targetLanguage: targetLanguage
+                    )
+                }
+            )
         }
     }
 
@@ -129,6 +156,8 @@ package struct TrackersHubSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiConciergeToggleButton
 
             PlumeIconButton(
                 systemImage: "arrow.clockwise",
@@ -241,6 +270,7 @@ package struct TrackersHubSheetView: View {
                             localeCode: localeCode,
                             formattedTimestamp: formattedTimestamp(item.receivedDate),
                             copiedTokenId: copiedTokenId,
+                            aiAnnotation: aiConciergeReport?.annotationsByDedupKey[item.dedupKey],
                             onCopy: { value, tokenId in copyValue(value, tokenId: tokenId) },
                             onOpenEmail: {
                                 Task {
@@ -248,7 +278,8 @@ package struct TrackersHubSheetView: View {
                                     dismiss()
                                 }
                             },
-                            onToggleDismissal: { toggleDismissal(for: item) }
+                            onToggleDismissal: { toggleDismissal(for: item) },
+                            onOpenAiSupport: { openAiOutreach(for: item) }
                         )
                     }
                 }
@@ -332,6 +363,39 @@ package struct TrackersHubSheetView: View {
         } else {
             allItems = extracted
         }
+        initializeAiConciergeIfNeeded()
+    }
+
+    private var aiConciergeToggleButton: some View {
+        let labelText = TrackersAiConciergeL10n.string("trackers_ai.toggle.concierge", localeCode: localeCode)
+        let helpText = TrackersAiConciergeL10n.string("trackers_ai.toggle.concierge_help", localeCode: localeCode)
+        let fill = showAiConciergeDrawer ? palette.accentAiSoft : palette.surfaceCard
+        let border = showAiConciergeDrawer
+            ? palette.accentAi.opacity(palette.isDark ? 0.50 : 0.35)
+            : palette.borderSubtle
+
+        return Button {
+            toggleAiConciergeDrawer()
+        } label: {
+            HStack(spacing: 4.5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(labelText)
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(showAiConciergeDrawer ? palette.accentAi : palette.inkPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(trackersHubRoundedPill(fill: fill, border: border))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(PlumePressButtonStyle())
+        .focusEffectDisabled()
+        .help(helpText)
+        .accessibilityLabel(labelText)
     }
 
     private func copyValue(_ value: String, tokenId: String) {

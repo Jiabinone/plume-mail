@@ -168,7 +168,7 @@ struct SettingsCardsAndDetailBarLayoutTests {
         guard let actionBar = Self.extractSlice(
             from: source,
             startToken: "func detailActionBar(",
-            endToken: "@ViewBuilder\n    private func detailActionReplyCluster"
+            endToken: "private func detailActionReplyCluster"
         ) else {
             Issue.record("Could not locate detailActionBar")
             return
@@ -202,13 +202,14 @@ struct SettingsCardsAndDetailBarLayoutTests {
         guard let singleLineHelper = Self.extractSlice(
             from: source,
             startToken: "private func singleLineDetailActionBar(",
-            endToken: "@ViewBuilder\n    private func detailActionUtilityCluster"
+            endToken: "private func detailActionUtilityCluster"
         ) else {
             Issue.record("Could not locate singleLineDetailActionBar")
             return
         }
         #expect(singleLineHelper.contains("compact: Bool = false"))
-        #expect(singleLineHelper.contains("HStack(spacing: compact ? 1 : PlumeMetrics.space1)"))
+        #expect(singleLineHelper.contains("let clusterSpacing: CGFloat = compact ? 1 : PlumeMetrics.space1"))
+        #expect(singleLineHelper.contains("HStack(spacing: clusterSpacing)"))
         #expect(singleLineHelper.contains("Spacer(minLength: compact ? PlumeMetrics.space1 : PlumeMetrics.space2)"))
         #expect(singleLineHelper.contains(".padding(.horizontal, compact ? PlumeMetrics.space3 : PlumeMetrics.space5)"))
     }

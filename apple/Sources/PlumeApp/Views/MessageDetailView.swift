@@ -34,7 +34,6 @@ struct MessageDetailView: View {
     @State var preferredReaderResult: ReaderResultPresentation.Section = .summary
     @State var showDraftReplyPopover: Bool = false
     @State var draftReplyInstruction: String = ""
-    @FocusState var draftReplyFieldFocused: Bool
     @State var showSnoozePopover: Bool = false
     @State var showCustomSnoozePicker: Bool = false
     @State var customSnoozeDate: Date = Date().addingTimeInterval(3600 * 24)
@@ -55,9 +54,11 @@ struct MessageDetailView: View {
     @State var showParticipantsPopover: Bool = false
     @State var showReaderOutlinePopover: Bool = false
     @State var outlineScrollTarget: (anchorId: String, nonce: Int)? = nil
+    @State var semanticFindScrollTarget: (quote: String, nonce: Int)? = nil
     @State var showLinkInspectorPopover: Bool = false
     @State var showTableExtractorSheet: Bool = false
     @State var showCodeInspectorSheet: Bool = false
+    @State var showStakeholdersAiStudio: Bool = false
     @State var readAloudService = EmailReadAloudService()
     @State var actionTasksStore: EmailActionTaskStore? = nil
     @State var cachedActionTasks: CachedActionTasksState? = nil
@@ -65,6 +66,7 @@ struct MessageDetailView: View {
     @State var relatedThreadsCollapsed: Bool = true
     @State var isExportingActionTasks: Bool = false
     @State var actionTaskExportFeedback: RemindersExportResult? = nil
+    @State var selectionAssist = SelectionTranslateViewState()
 
     var isSenderHeaderHovered: Bool {
         isAvatarHovered || isSenderNameHovered
@@ -78,6 +80,7 @@ struct MessageDetailView: View {
             }
             .onDisappear {
                 readAloudService.stop()
+                resetSelectionTranslateState()
             }
             .onAppear {
                 handleDetailAppear()
@@ -191,10 +194,14 @@ struct MessageDetailView: View {
         showParticipantsPopover = false
         showReaderOutlinePopover = false
         outlineScrollTarget = nil
+        semanticFindScrollTarget = nil
         showLinkInspectorPopover = false
         showTableExtractorSheet = false
         showCodeInspectorSheet = false
+        showStakeholdersAiStudio = false
         readAloudService.stop()
+        resetSelectionTranslateState()
+        glossarySession.resetForMessageChange()
         relatedThreadsCollapsed = true
         actionTasksCollapsed = true
         refreshStructuredEntities(for: store.selectedDetail)
@@ -468,6 +475,7 @@ struct MessageDetailView: View {
                         || showActionTasks
                         || showRelatedThreads
                         || (store.showTranslationBar && store.translationError != nil)
+                        || shouldShowTranslationTelemetryBanner(detail)
                         || !detail.attachments.isEmpty
 
                     if hasCards {
@@ -555,6 +563,12 @@ struct MessageDetailView: View {
                                     .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
                             }
 
+                            if shouldShowTranslationTelemetryBanner(detail) {
+                                translationReasoningTelemetryBanner(detail)
+                                    .padding(.horizontal, PlumeMetrics.space6)
+                                    .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+                            }
+
                             if !detail.attachments.isEmpty {
                                 attachmentsStrip(detail)
                                     .readerHeaderRow()
@@ -593,9 +607,16 @@ struct MessageDetailView: View {
                             maxContentWidth: store.readerWidthMode.maxContentWidth,
                             mismatchedLinks: detail.security.mismatchedLinks,
                             scrollToOutlineAnchor: outlineScrollTarget,
+                            highlightPassageQuote: semanticFindScrollTarget,
                             onInterceptSuspiciousLink: { warning in
                                 pendingSuspiciousLink = warning
-                            }
+                            },
+                            onSelectionChange: { selection in
+                                handleWebViewSelectionChange(selection, for: detail)
+                            },
+                            glossaryHighlights: activeGlossaryDescriptors(for: detail),
+                            focusGlossaryTarget: glossarySession.focusTarget,
+                            onSelectGlossaryHit: { handleGlossaryWebViewClick($0, for: detail) }
                         )
                     } else if let translation = activeTranslation,
                               store.translationDisplayMode != .original {
@@ -613,9 +634,16 @@ struct MessageDetailView: View {
                             maxContentWidth: store.readerWidthMode.maxContentWidth,
                             mismatchedLinks: detail.security.mismatchedLinks,
                             scrollToOutlineAnchor: outlineScrollTarget,
+                            highlightPassageQuote: semanticFindScrollTarget,
                             onInterceptSuspiciousLink: { warning in
                                 pendingSuspiciousLink = warning
-                            }
+                            },
+                            onSelectionChange: { selection in
+                                handleWebViewSelectionChange(selection, for: detail)
+                            },
+                            glossaryHighlights: activeGlossaryDescriptors(for: detail),
+                            focusGlossaryTarget: glossarySession.focusTarget,
+                            onSelectGlossaryHit: { handleGlossaryWebViewClick($0, for: detail) }
                         )
                     } else {
                         ScrollView {
@@ -632,6 +660,9 @@ struct MessageDetailView: View {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .overlay(alignment: .topTrailing) {
+                    selectionTranslateOverlay(detail)
+                }
             }
             .id(detail.summary.id)
 
@@ -653,6 +684,12 @@ struct MessageDetailView: View {
         }
         .sheet(isPresented: $showCodeInspectorSheet) {
             codeInspectorSheetContent(detail, effectiveHtml: effectiveHtmlForPaper)
+        }
+        .sheet(isPresented: $showStakeholdersAiStudio) {
+            threadStakeholdersAiSheet(for: detail)
+        }
+        .sheet(item: glossaryInspectorBinding) { item in
+            glossaryInspectorSheetContent(detail, item: item)
         }
         .animation(
             PlumeMotion.adaptive(PlumeMotion.standard, reduceMotion: reduceMotion),

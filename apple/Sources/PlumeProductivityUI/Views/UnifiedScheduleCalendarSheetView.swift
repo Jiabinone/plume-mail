@@ -42,11 +42,12 @@ package struct UnifiedScheduleCalendarSidebarRow: View {
 struct UnifiedScheduleCalendarSheetView: View {
     @Bindable var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var viewMode: UnifiedScheduleViewMode = .week
+    @State var viewMode: UnifiedScheduleViewMode = .week
     @State private var anchorDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @State private var selectedKinds: Set<UnifiedScheduleKind> = Set(UnifiedScheduleKind.allCases)
@@ -56,18 +57,29 @@ struct UnifiedScheduleCalendarSheetView: View {
     @State private var loadedMeetings: [MeetingAgendaItem] = []
     @State private var loadedOutbox: [OutboxItem] = []
     @State private var loadedRecurring: [RecurringSchedule] = []
-    @State private var loadedMessages: [MessageSummary] = []
-    @State private var allEvents: [UnifiedScheduleEvent] = []
+    @State var loadedMessages: [MessageSummary] = []
+    @State var allEvents: [UnifiedScheduleEvent] = []
 
     @State private var isLoading: Bool = false
     @State private var exportedCopied: Bool = false
     @State private var exportResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var calendar: Calendar { Calendar.current }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
+    @State var showAiStrategist: Bool = false
+    @State var aiPlan: UnifiedScheduleAiPlan? = nil
+    @State var isRunningAiPlan: Bool = false
+    @State var aiPlanError: String? = nil
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiTargetLanguageInitialized: Bool = false
+    @State var didCopyAiPlanMarkdown: Bool = false
+    @State var aiPlanTask: Task<Void, Never>? = nil
+    @State var aiCopyResetTask: Task<Void, Never>? = nil
+    @State var rescheduleTargetEvent: UnifiedScheduleEvent? = nil
 
-    private var filteredEvents: [UnifiedScheduleEvent] {
+    var localeCode: String { store.effectiveLocaleCode }
+    var calendar: Calendar { Calendar.current }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo") }
+
+    var filteredEvents: [UnifiedScheduleEvent] {
         UnifiedScheduleCalendarEngine.filter(events: allEvents, kinds: selectedKinds, query: searchQuery, attentionOnly: attentionOnly, localeCode: localeCode)
     }
     private var stats: UnifiedScheduleStats { UnifiedScheduleCalendarEngine.summarizeStats(events: allEvents, now: Date(), calendar: calendar) }
@@ -75,13 +87,14 @@ struct UnifiedScheduleCalendarSheetView: View {
     private var monthCells: [UnifiedScheduleMonthCell] { UnifiedScheduleCalendarEngine.buildMonthGrid(monthAnchor: anchorDate, events: filteredEvents, now: Date(), calendar: calendar) }
     private var selectedDaySummary: UnifiedScheduleDaySummary { UnifiedScheduleCalendarEngine.summarizeDay(selectedDate, events: filteredEvents, calendar: calendar) }
     private var agendaSections: [(section: UnifiedScheduleAgendaSection, events: [UnifiedScheduleEvent])] { UnifiedScheduleCalendarEngine.groupForAgenda(events: filteredEvents, now: Date(), calendar: calendar) }
-    private var periodTitle: String { UnifiedScheduleToolbarPresentation.periodTitle(viewMode: viewMode, anchorDate: anchorDate, weekDays: weekDays, locale: store.effectiveLocale) }
+    var periodTitle: String { UnifiedScheduleToolbarPresentation.periodTitle(viewMode: viewMode, anchorDate: anchorDate, weekDays: weekDays, locale: store.effectiveLocale) }
 
     var body: some View {
         VStack(spacing: 0) {
             UnifiedScheduleHeaderBar(
                 isDemoActive: isDemoActive, isLoading: isLoading, exportedCopied: exportedCopied,
-                localeCode: localeCode, onExportMarkdown: copyMarkdownReport,
+                localeCode: localeCode, isAiDrawerOpen: showAiStrategist, isAiLoading: isRunningAiPlan,
+                onToggleAiStrategist: toggleAiStrategistDrawer, onExportMarkdown: copyMarkdownReport,
                 onRefresh: { Task { await reloadAll() } }, onClose: { dismiss() }
             )
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
@@ -91,6 +104,10 @@ struct UnifiedScheduleCalendarSheetView: View {
                 onStepPeriod: stepPeriod, onJumpToday: jumpToday, onResetFilters: resetFilters
             )
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            if showAiStrategist {
+                aiStrategistDrawerSlot
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            }
             contentBody.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 880, height: 620)
@@ -99,7 +116,17 @@ struct UnifiedScheduleCalendarSheetView: View {
         .onChange(of: anchorDate) { _, _ in rebuildEvents() }
         .onChange(of: localeCode) { _, _ in rebuildEvents() }
         .onChange(of: isDemoActive) { _, _ in Task { await reloadAll() } }
-        .onDisappear { exportResetTask?.cancel(); exportResetTask = nil }
+        .onChange(of: aiTargetLanguage) { _, _ in
+            if showAiStrategist { triggerAiScheduleStrategist(forceRefresh: false) }
+        }
+        .onDisappear {
+            exportResetTask?.cancel(); exportResetTask = nil
+            aiPlanTask?.cancel(); aiPlanTask = nil
+            aiCopyResetTask?.cancel(); aiCopyResetTask = nil
+        }
+        .sheet(item: $rescheduleTargetEvent) { target in
+            UnifiedScheduleAiRescheduleSheetView(store: store, event: target, allEvents: allEvents)
+        }
     }
 
     // MARK: - Content Body
@@ -297,7 +324,8 @@ struct UnifiedScheduleCalendarSheetView: View {
                 else { store.selectSidebar(.smart(.scheduled)); dismiss() }
             },
             onViewRecurring: { item in store.showActionToast(lf("sched_hub.toast.recurring_hint", item.title)) },
-            onUnverifiedJoinLink: { store.showActionToast(l("sched_hub.toast.unverified_link")) }
+            onUnverifiedJoinLink: { store.showActionToast(l("sched_hub.toast.unverified_link")) },
+            onOpenAiReschedule: { ev in rescheduleTargetEvent = ev }
         )
     }
 

@@ -8,26 +8,38 @@ import UniformTypeIdentifiers
 // MARK: - RFC 5228 Sieve Filter Studio Sheet (760×580)
 
 package struct SieveStudioSheetView: View {
-    private enum StudioTab: CaseIterable { case export, `import` }
+    enum StudioTab: CaseIterable { case export, `import` }
 
     @Bindable package var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var activeTab: StudioTab = .export
+    @State var activeTab: StudioTab = .export
     @State private var selectedExportIds: Set<String> = []
     @State private var copiedFeedback: Bool = false
     @State private var copyResetTask: Task<Void, Never>? = nil
 
-    @State private var importScriptText: String = ""
+    @State var importScriptText: String = ""
     @State private var importPreview = SieveImportPreview(declaredCapabilities: [], candidates: [], diagnostics: [])
     @State private var selectedImportIndices: Set<Int> = []
     @State private var isImporting: Bool = false
-    @State private var sheetStatusMessage: String? = nil
-    @State private var sheetErrorMessage: String? = nil
+    @State var sheetStatusMessage: String? = nil
+    @State var sheetErrorMessage: String? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    // AI Auditor Drawer & Architect Sheet State
+    @State var showAiAuditorDrawer: Bool = false
+    @State var selectedAiServer: SieveTargetServer = .genericRfc5228
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditReport: SieveAiAuditReport? = nil
+    @State var aiAuditError: String? = nil
+    @State var showBilingualAuditSecondary: Bool = false
+    @State var aiAuditTask: Task<Void, Never>? = nil
+    @State var showAiArchitectSheet: Bool = false
+
+    var locale: String { store.effectiveLocaleCode }
 
     package init(
         store: AppStore
@@ -40,7 +52,7 @@ package struct SieveStudioSheetView: View {
     }
 
     private var selectedRulesForExport: [MailRule] { store.mailRules.filter { selectedExportIds.contains($0.id) } }
-    private var compileResult: SieveCompileResult { SieveRulesEngine.compile(selectedRulesForExport, localeCode: locale) }
+    var compileResult: SieveCompileResult { SieveRulesEngine.compile(selectedRulesForExport, localeCode: locale) }
     private var selectedImportCandidates: [SieveParsedRuleCandidate] {
         importPreview.importableCandidates.filter { selectedImportIndices.contains($0.index) }
     }
@@ -49,16 +61,32 @@ package struct SieveStudioSheetView: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            if showAiAuditorDrawer {
+                sieveAiAuditorDrawerSection
+                Rectangle().fill(palette.borderSubtle).frame(height: 1)
+            }
             if activeTab == .export { exportWorkspace } else { importWorkspace }
         }
         .frame(width: 760, height: 580)
         .background(palette.canvasDetail)
         .onAppear { initializeExportSelection() }
-        .onDisappear { copyResetTask?.cancel() }
+        .onDisappear {
+            copyResetTask?.cancel()
+            aiAuditTask?.cancel()
+        }
         .onChange(of: importScriptText) { _, newValue in reparseImportScript(newValue) }
+        .onChange(of: activeTab) { _, _ in
+            if showAiAuditorDrawer { scheduleAiAudit(forceRefresh: false) }
+        }
+        .onChange(of: selectedAiServer) { _, _ in
+            if showAiAuditorDrawer { scheduleAiAudit(forceRefresh: false) }
+        }
         .onChange(of: store.mailRules) { _, _ in
             selectedExportIds = selectedExportIds.intersection(Set(store.mailRules.map(\.id)))
             if activeTab == .import && !importScriptText.isEmpty { reparseImportScript(importScriptText) }
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            sieveAiArchitectSheetContent
         }
     }
 
@@ -79,6 +107,8 @@ package struct SieveStudioSheetView: View {
                 Text(t("sieve.studio.subtitle")).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkSecondary).lineLimit(1)
             }
             Spacer(minLength: PlumeMetrics.space2)
+
+            sieveAiHeaderButtons
 
             HStack(spacing: 4) {
                 tabButton(.export, title: t("sieve.studio.tab.export"), icon: "square.and.arrow.up")

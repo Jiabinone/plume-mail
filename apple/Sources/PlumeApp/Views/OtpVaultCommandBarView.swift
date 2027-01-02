@@ -1,10 +1,12 @@
 import PlumeModels
 import PlumeAppCore
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 /// 验证码邮件按到达时间与已读状态分组。复制与归档始终使用原始邮件。
 struct OtpVaultCommandBarView: View {
+    let store: AppStore?
     let messages: [MessageSummary]
     let clock: OtpListClock
     @Binding var filter: OtpVaultFilter
@@ -14,15 +16,19 @@ struct OtpVaultCommandBarView: View {
     let onCopyHero: (OtpHeroItem, Bool) -> Bool
     let onCleanExpired: ([MessageSummary]) -> Void
 
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterNamespace
     @State private var hoveredFilter: OtpVaultFilter? = nil
     @State private var copiedMessageId: String? = nil
     @State private var copiedResetTask: Task<Void, Never>? = nil
     @State private var autoArchiveAfterCopy: Bool
+    @State var showAiSecurityStudio: Bool = false
+    @State var studioInitialMessageId: String? = nil
+    @State var studioInitialTab: OtpVaultSecurityStudioTab = .decode
 
     init(
+        store: AppStore? = nil,
         messages: [MessageSummary],
         clock: OtpListClock = OtpListClock(now: .now),
         filter: Binding<OtpVaultFilter>,
@@ -32,6 +38,7 @@ struct OtpVaultCommandBarView: View {
         onCopyHero: @escaping (OtpHeroItem, Bool) -> Bool,
         onCleanExpired: @escaping ([MessageSummary]) -> Void
     ) {
+        self.store = store
         self.messages = messages
         self.clock = clock
         self._filter = filter
@@ -66,6 +73,13 @@ struct OtpVaultCommandBarView: View {
             } else if filter != .expired {
                 noActiveHeroBanner
             }
+
+            if store != nil {
+                aiSecurityDrawerSection(hero: hero, now: clock.now)
+            }
+        }
+        .sheet(isPresented: $showAiSecurityStudio) {
+            aiSecurityStudioSheet
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -508,6 +522,7 @@ struct OtpVaultCommandBarView: View {
 extension MessageListView {
     var otpVaultCommandBar: some View {
         OtpVaultCommandBarView(
+            store: store,
             messages: store.messages,
             clock: otpClock,
             filter: Binding(get: { otpFilter }, set: { selectOtpFilter($0) }),

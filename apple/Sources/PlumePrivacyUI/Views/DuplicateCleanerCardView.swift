@@ -5,26 +5,37 @@ import SwiftUI
 
 struct DuplicateCleanerCardView: View {
     @Bindable var store: AppStore
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var report: DuplicateScanReport?
-    @State private var isScanning = false
+    @State var report: DuplicateScanReport?
+    @State var isScanning = false
     @State private var loadError: String?
-    @State private var isCleaning = false
+    @State var isCleaning = false
     @State private var cleaningGroupKeys: Set<String> = []
     @State private var expandedGroupKeys: Set<String> = []
     @State private var showCleanAllConfirm = false
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiDrawer = false
+    @State var showAiStudio = false
+    @State var aiAuditReport: DuplicateAiAuditReport?
+    @State var isRunningAiAudit = false
+    @State var aiAuditError: String?
+    @State var showSafeCleanConfirm = false
+    @State var aiAuditTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
 
     var body: some View {
         SettingsSectionCard(
             title: DuplicateCleanerL10n.string("duplicates.title", localeCode: localeCode),
             headerAccessory: {
                 HStack(spacing: PlumeMetrics.space2) {
+                    aiAuditHeaderButton
+
                     if let report, !report.allRedundantMessageIds.isEmpty {
                         Button {
                             showCleanAllConfirm = true
@@ -68,6 +79,8 @@ struct DuplicateCleanerCardView: View {
             }
         ) {
             VStack(alignment: .leading, spacing: PlumeMetrics.space3) {
+                aiSummaryStrip
+                aiAuditDrawerSlot
                 contentBody
 
                 if let feedbackMessage {
@@ -104,6 +117,45 @@ struct DuplicateCleanerCardView: View {
         .onChange(of: store.isConnected) { _, connected in
             if connected, report == nil {
                 Task { await scanDuplicates() }
+            }
+        }
+        .onDisappear {
+            aiAuditTask?.cancel()
+            aiAuditTask = nil
+        }
+        .sheet(isPresented: $showAiStudio) {
+            aiStudioSheetContent
+        }
+        .confirmationDialog(
+            DuplicateCleanerAiL10n.string("dup_ai.confirm.safe_title", localeCode: localeCode),
+            isPresented: $showSafeCleanConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(
+                DuplicateCleanerAiL10n.string("dup_ai.confirm.safe_action", localeCode: localeCode),
+                role: .destructive
+            ) {
+                Task { await cleanSafeVerifiedGroups() }
+            }
+            Button(
+                DuplicateCleanerL10n.string("duplicates.action.cancel", localeCode: localeCode),
+                role: .cancel
+            ) {}
+        } message: {
+            if let aiAuditReport {
+                let count = Int64(aiAuditReport.safeRedundantMessageIds.count)
+                let sizeStr = DuplicateScanReport.formattedBytes(
+                    aiAuditReport.safeReclaimableBytes,
+                    localeCode: localeCode
+                )
+                Text(
+                    DuplicateCleanerAiL10n.format(
+                        "dup_ai.confirm.safe_message",
+                        localeCode: localeCode,
+                        count,
+                        sizeStr
+                    )
+                )
             }
         }
         .confirmationDialog(
@@ -396,7 +448,7 @@ struct DuplicateCleanerCardView: View {
 
     // MARK: - Actions
 
-    private func scanDuplicates() async {
+    func scanDuplicates() async {
         guard !isScanning else { return }
         isScanning = true
         loadError = nil
@@ -404,12 +456,34 @@ struct DuplicateCleanerCardView: View {
 
         do {
             let scanned = try await store.client.scanDuplicateMessages(limit: 50)
-            report = scanned
-            if expandedGroupKeys.isEmpty, let first = scanned.groups.first {
+            let resolved = DuplicateCleanerAiEngine.effectiveDemoScanReport(from: scanned, isDemo: isDemoActive)
+            report = resolved
+            if expandedGroupKeys.isEmpty, let first = resolved?.groups.first {
                 expandedGroupKeys.insert(first.dedupKey)
             }
+            if let resolved, !resolved.isEmpty {
+                aiAuditReport = DuplicateCleanerAiEngine.analyzeLocally(
+                    report: resolved,
+                    localeCode: localeCode,
+                    isDemo: isDemoActive
+                )
+            } else {
+                aiAuditReport = nil
+            }
         } catch {
-            loadError = DuplicateCleanerL10n.string("duplicates.error.load_failed", localeCode: localeCode)
+            if isDemoActive, let demo = DuplicateCleanerAiEngine.effectiveDemoScanReport(from: nil, isDemo: true) {
+                report = demo
+                if expandedGroupKeys.isEmpty, let first = demo.groups.first {
+                    expandedGroupKeys.insert(first.dedupKey)
+                }
+                aiAuditReport = DuplicateCleanerAiEngine.analyzeLocally(
+                    report: demo,
+                    localeCode: localeCode,
+                    isDemo: true
+                )
+            } else {
+                loadError = DuplicateCleanerL10n.string("duplicates.error.load_failed", localeCode: localeCode)
+            }
         }
     }
 
@@ -418,6 +492,7 @@ struct DuplicateCleanerCardView: View {
         cleaningGroupKeys.insert(group.dedupKey)
         defer { cleaningGroupKeys.remove(group.dedupKey) }
         await performCleanup(messageIds: group.redundantMessageIds)
+        await runAiDuplicateAudit(forceRefresh: false)
     }
 
     private func cleanAllRedundant() async {
@@ -425,9 +500,13 @@ struct DuplicateCleanerCardView: View {
         isCleaning = true
         defer { isCleaning = false }
         await performCleanup(messageIds: ids)
+        await runAiDuplicateAudit(forceRefresh: false)
     }
 
-    private func performCleanup(messageIds: [String]) async {
+    func performCleanup(messageIds: [String]) async {
+        if applyDemoCleanupIfNeeded(messageIds: messageIds) {
+            return
+        }
         do {
             let res = try await store.client.cleanupDuplicateMessages(messageIds: messageIds)
             let bytesText = DuplicateScanReport.formattedBytes(res.reclaimedBytes, localeCode: localeCode)

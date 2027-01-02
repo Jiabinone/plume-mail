@@ -2,6 +2,7 @@ import AppKit
 import PlumeModels
 import PlumeAppCore
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 @MainActor
@@ -11,13 +12,13 @@ private enum DemoMenuBarTabMemory {
 
 struct MenuBarView: View {
     @Bindable var store: AppStore
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedTab: MenuBarFilterTab
+    @State var selectedTab: MenuBarFilterTab
     @State private var hoveredTab: MenuBarFilterTab? = nil
     @State private var inboxSnapshot: [MessageSummary] = []
     @State private var copiedOtpId: String? = nil
@@ -27,6 +28,25 @@ struct MenuBarView: View {
     @State private var inFlightActionIds: Set<String> = []
     @State private var feedbackMessage: String? = nil
     @State private var feedbackTask: Task<Void, Never>? = nil
+    @State var isBilingualEnabled: Bool = false
+    @State var isTranslatingSubjects: Bool = false
+    @State var rowTranslations: [String: MenuBarAiRowTranslation] = [:]
+    @State var isAiDigestExpanded: Bool = false
+    @State var isLoadingAiDigest: Bool = false
+    @State var aiDigest: MenuBarAiMicroDigest? = nil
+    @State var aiDigestError: String? = nil
+    @State var digestTargetLanguage: MenuBarAiTargetLanguage = .auto
+    @State var quickReplyMessage: MessageSummary? = nil
+    @State var quickReplyDraft: MenuBarAiQuickReplyDraft? = nil
+    @State var quickReplySenderTag: String = "EN"
+    @State var quickReplyIntent: String = ""
+    @State var quickReplyTone: MenuBarAiReplyTone = .warm
+    @State var quickReplySubject: String = ""
+    @State var quickReplyBody: String = ""
+    @State var isGeneratingQuickReply: Bool = false
+    @State var quickReplyError: String? = nil
+    @State var bilingualHovered: Bool = false
+    @State var aiDigestHovered: Bool = false
     @Namespace private var filterTabNamespace
 
     init(store: AppStore) {
@@ -37,11 +57,11 @@ struct MenuBarView: View {
         self._selectedTab = State(initialValue: initialTab)
     }
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
-    private var vipAddresses: Set<String> {
+    var vipAddresses: Set<String> {
         Set(
             store.senderPreferences
                 .filter { $0.isVip == true }
@@ -49,7 +69,7 @@ struct MenuBarView: View {
         )
     }
 
-    private var sourceMessages: [MessageSummary] {
+    var sourceMessages: [MessageSummary] {
         if store.selection == .smart(.unifiedInbox),
            !store.unreadOnly,
            store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -68,7 +88,7 @@ struct MenuBarView: View {
         )
     }
 
-    private var filteredMessages: [MessageSummary] {
+    var filteredMessages: [MessageSummary] {
         MenuBarTriageFilter.filter(
             messages: sourceMessages,
             recentUnread: store.recentUnreadMessages,
@@ -110,11 +130,13 @@ struct MenuBarView: View {
                     Text(store.lf("menubar.unread_count", Int64(store.totalUnread)))
                         .plumeFont(PlumeTypography.badgeCount)
                         .foregroundStyle(palette.accentPrimary)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(palette.accentPrimarySoft)
                         .clipShape(Capsule())
                 }
+
+                headerAiTriggers
 
                 Button {
                     Task {
@@ -164,41 +186,53 @@ struct MenuBarView: View {
 
             // Quick Triage Filter Tabs + List
             hairlineDivider
-            VStack(alignment: .leading, spacing: PlumeMetrics.space2 - 2) {
-                filterTabStrip
+            if isAiDigestExpanded {
+                aiDigestStripSlot
+            }
 
-                subheaderRow
+            if quickReplyMessage != nil {
+                quickReplyPopoverSlot
+            } else {
+                VStack(alignment: .leading, spacing: PlumeMetrics.space2 - 2) {
+                    filterTabStrip
 
-                if !filteredMessages.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(filteredMessages) { msg in
-                            let isVip = msg.isVip || vipAddresses.contains(SenderPreference.normalizedAddress(msg.from.address))
-                            MenuBarTriageRow(
-                                message: msg,
-                                isVip: isVip,
-                                time: relativeTimeString(for: msg.date, localeCode: localeCode),
-                                localeCode: localeCode,
-                                isBusy: inFlightActionIds.contains(msg.id),
-                                onOpen: {
-                                    store.openMessageInInbox(id: msg.id)
-                                    NSApplication.shared.activate(ignoringOtherApps: true)
-                                    openWindow(id: "main")
-                                    dismiss()
-                                },
-                                onToggleRead: {
-                                    Task { await performToggleRead(msg) }
-                                },
-                                onArchive: {
-                                    Task { await performArchive(msg) }
-                                },
-                                onToggleStar: {
-                                    Task { await performToggleStar(msg) }
-                                }
-                            )
+                    subheaderRow
+
+                    if !filteredMessages.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(filteredMessages) { msg in
+                                let isVip = msg.isVip || vipAddresses.contains(SenderPreference.normalizedAddress(msg.from.address))
+                                MenuBarTriageRow(
+                                    message: msg,
+                                    isVip: isVip,
+                                    time: relativeTimeString(for: msg.date, localeCode: localeCode),
+                                    localeCode: localeCode,
+                                    isBusy: inFlightActionIds.contains(msg.id),
+                                    translation: isBilingualEnabled ? rowTranslations[msg.id] : nil,
+                                    onOpen: {
+                                        store.openMessageInInbox(id: msg.id)
+                                        NSApplication.shared.activate(ignoringOtherApps: true)
+                                        openWindow(id: "main")
+                                        dismiss()
+                                    },
+                                    onToggleRead: {
+                                        Task { await performToggleRead(msg) }
+                                    },
+                                    onArchive: {
+                                        Task { await performArchive(msg) }
+                                    },
+                                    onToggleStar: {
+                                        Task { await performToggleStar(msg) }
+                                    },
+                                    onQuickReply: {
+                                        openQuickReply(for: msg)
+                                    }
+                                )
+                            }
                         }
+                    } else {
+                        emptyStateCard
                     }
-                } else {
-                    emptyStateCard
                 }
             }
 
@@ -262,9 +296,17 @@ struct MenuBarView: View {
             }
         }
         .padding(PlumeMetrics.space3)
-        .frame(width: 344)
+        .frame(width: 372)
         .task(id: MenuBarSnapshotRefreshTrigger(isConnected: store.isConnected, totalUnread: store.totalUnread)) {
             await refreshInboxSnapshot()
+            if isBilingualEnabled {
+                await translateVisibleSubjectsIfNeeded(showEmptyFeedback: false)
+            }
+        }
+        .onChange(of: selectedTab) { _, _ in
+            if isBilingualEnabled {
+                Task { await translateVisibleSubjectsIfNeeded(showEmptyFeedback: false) }
+            }
         }
         .onDisappear {
             feedbackTask?.cancel()
@@ -563,7 +605,7 @@ struct MenuBarView: View {
         }
     }
 
-    private func showFeedback(_ text: String) {
+    func showFeedback(_ text: String) {
         feedbackTask?.cancel()
         PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
             feedbackMessage = text

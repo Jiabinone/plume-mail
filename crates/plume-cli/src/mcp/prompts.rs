@@ -147,6 +147,48 @@ pub fn list_prompts() -> Vec<Value> {
                 }
             ]
         }),
+        json!({
+            "name": "bilingual_translate_and_reply",
+            "description": "Translate an incoming foreign-language message with glossary preservation, extract action items, draft a reply, and verify via back-translation (never auto-sending).",
+            "arguments": [
+                {
+                    "name": "message_id",
+                    "description": "Target message ID to translate and reply to.",
+                    "required": true
+                },
+                {
+                    "name": "target_language",
+                    "description": "Target language for reading and back-translating (optional, defaults to \"zh-Hans\").",
+                    "required": false
+                },
+                {
+                    "name": "reply_tone",
+                    "description": "Desired reply tone: \"concise\", \"warm\", \"formal\", or \"technical\" (optional).",
+                    "required": false
+                }
+            ]
+        }),
+        json!({
+            "name": "multilingual_batch_executive_brief",
+            "description": "Gather cross-language emails from a smart folder, run batch fact comparison and priority triage, and synthesize a unified bilingual briefing.",
+            "arguments": [
+                {
+                    "name": "smart",
+                    "description": "Smart folder view to inspect, e.g. \"needs_reply\", \"unified_inbox\", \"follow_up\" (optional, defaults to \"needs_reply\").",
+                    "required": false
+                },
+                {
+                    "name": "output_language",
+                    "description": "Output language for the briefing, e.g. \"zh-Hans\" or \"en\" (optional, defaults to \"zh-Hans\").",
+                    "required": false
+                },
+                {
+                    "name": "limit",
+                    "description": "Maximum messages to fetch and batch-analyze (optional integer, 1..=25, default 10).",
+                    "required": false
+                }
+            ]
+        }),
     ]
 }
 
@@ -161,6 +203,8 @@ pub fn get_prompt(name: &str, args: &Value) -> Result<Value, (i32, String)> {
         "security_privacy_review" => render_security_privacy_review(args),
         "sender_briefing" => render_sender_briefing(args),
         "automation_maintenance_audit" => render_automation_maintenance_audit(args),
+        "bilingual_translate_and_reply" => render_bilingual_translate_and_reply(args),
+        "multilingual_batch_executive_brief" => render_multilingual_batch_executive_brief(args),
         _ => Err((ERR_INVALID_PARAMS, format!("unknown prompt '{name}'"))),
     }
 }
@@ -463,6 +507,62 @@ fn render_automation_maintenance_audit(args: &Value) -> Result<Value, (i32, Stri
 
     Ok(prompt_result(
         "Guided audit of automation rules, dry-run retention policies, and offline queue remediation.",
+        text,
+    ))
+}
+
+fn render_bilingual_translate_and_reply(args: &Value) -> Result<Value, (i32, String)> {
+    let message_id = opt_str(args, "message_id")?.ok_or_else(|| {
+        (
+            ERR_INVALID_PARAMS,
+            "missing or empty required prompt argument 'message_id'".to_owned(),
+        )
+    })?;
+    let target_language = opt_str(args, "target_language")?.unwrap_or("zh-Hans");
+    let reply_tone = opt_str(args, "reply_tone")?;
+    let tone_line = match reply_tone {
+        Some(tone) => format!("Desired reply tone: `{tone}`."),
+        None => "Use a clear, natural, professional reply tone matching the thread.".to_owned(),
+    };
+    let draft_instr = reply_tone
+        .map(|t| format!(", `instruction: \"Use a {t} tone\"`"))
+        .unwrap_or_default();
+
+    let text = format!(
+        "Translate message `{message_id}` into `{target_language}` with domain terminology preservation, prepare a cross-language reply, and verify accuracy via back-translation.\n\
+        {tone_line}\n\n\
+        Workflow:\n\
+        1. Call `plume_read_message` (and `plume_read_thread` if part of a conversation) for `message_id: \"{message_id}\"` to inspect the original language, sender, subject, and any product/technical terms.\n\
+        2. Call `plume_ai_translate_message` with `message_id: \"{message_id}\"` and `target_language: \"{target_language}\"` (or `plume_ai_translate_text` with `glossary` entries if specific brands, identifiers, or terms must stay verbatim).\n\
+        3. Call `plume_ai_extract_todos` with `message_id: \"{message_id}\"` and `output_language: \"{target_language}\"` to verify all commitments and deadlines.\n\
+        4. Call `plume_ai_draft_reply` with `message_id: \"{message_id}\"`{draft_instr} to generate a reply draft in the sender's language.\n\
+        5. Verify fidelity by calling `plume_ai_translate_text` on the drafted reply with `target_language: \"{target_language}\"` (applying the same glossary rules) as a back-translation check.\n\
+        6. Optionally save the verified draft via `plume_save_draft` when `--allow-triage` is enabled, but NEVER send autonomously. Present the translation, extracted todos, draft reply, and back-translation side by side for human approval."
+    );
+
+    Ok(prompt_result(
+        "Bilingual translate, extract todos, draft reply, and back-translate verification workflow.",
+        text,
+    ))
+}
+
+fn render_multilingual_batch_executive_brief(args: &Value) -> Result<Value, (i32, String)> {
+    let smart = opt_str(args, "smart")?.unwrap_or("needs_reply");
+    let output_language = opt_str(args, "output_language")?.unwrap_or("zh-Hans");
+    let limit = opt_clamped_usize(args, "limit", 10, 1, 25)?;
+    let lang_hint = language_hint(output_language);
+
+    let text = format!(
+        "Prepare a multilingual batch executive brief from smart view `{smart}` (up to {limit} messages; {lang_hint}).\n\n\
+        Workflow:\n\
+        1. Call `plume_list_messages` with `smart: \"{smart}\"` and `limit: {limit}` to collect the target `message_id` list across languages.\n\
+        2. If no messages are returned, report that `{smart}` is clear and stop. Otherwise pass the collected `message_ids` to `plume_ai_batch_analyze` with `mode: \"compare_facts\"` and `output_language: \"{output_language}\"` to extract a unified cross-language fact comparison table.\n\
+        3. Run `plume_ai_batch_analyze` on the same `message_ids` with `mode: \"triage_actions\"` and `output_language: \"{output_language}\"` to generate P0/P1/P2 priorities and recommended actions.\n\
+        4. Synthesize a concise executive briefing containing: (a) Headline & Detected Languages, (b) Cross-Language Fact Comparison Table, (c) Prioritized Action Plan (P0 urgent, P1 follow-up, P2 archive/snooze), and (d) Safe Next Steps. Never modify flags, move messages, or send email without explicit user confirmation."
+    );
+
+    Ok(prompt_result(
+        "Multilingual batch executive brief combining fact comparison and priority triage.",
         text,
     ))
 }

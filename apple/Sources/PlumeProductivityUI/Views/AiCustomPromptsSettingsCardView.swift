@@ -12,7 +12,9 @@ package struct AiCustomPromptsSettingsCardView: View {
 
     @Environment(\.plumePalette) private var palette
     @State private var promptStore = AiCustomPromptStore.shared
+    @State private var playbookStore = AiEmailPlaybookStore.shared
     @State private var showStudioSheet: Bool = false
+    @State private var showPlaybooksSheet: Bool = false
     @State private var studioInitialId: String? = nil
     @State private var studioNewDraft: Bool = false
 
@@ -115,11 +117,34 @@ package struct AiCustomPromptsSettingsCardView: View {
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
                 .focusEffectDisabled()
 
+                Button {
+                    showPlaybooksSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "flowchart")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.accentAi)
+                        Text(AiEmailPlaybookL10n.string("settings.entry.button", localeCode: locale))
+                        let pinnedPlaybookCount = playbookStore.pinnedPlaybooks.count
+                        if pinnedPlaybookCount > 0 {
+                            Text(AiEmailPlaybookL10n.format("settings.entry.badge", localeCode: locale, Int64(pinnedPlaybookCount)))
+                                .plumeFont(PlumeTypography.keycap)
+                                .foregroundStyle(palette.accentAi)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(palette.accentAiSoft))
+                        }
+                    }
+                }
+                .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
+                .focusEffectDisabled()
+
                 Spacer(minLength: 0)
             }
         }
         .onAppear {
             promptStore.configureDemoModeIfNeeded(isDemo: isDemoActive)
+            playbookStore.configureDemoModeIfNeeded(isDemo: isDemoActive)
         }
         .sheet(isPresented: $showStudioSheet) {
             AiCustomPromptsStudioSheetView(
@@ -127,6 +152,9 @@ package struct AiCustomPromptsSettingsCardView: View {
                 initialSelectedId: studioInitialId,
                 startInNewDraft: studioNewDraft
             )
+        }
+        .sheet(isPresented: $showPlaybooksSheet) {
+            AiEmailPlaybooksStudioSheetView(store: store, detail: nil)
         }
     }
 

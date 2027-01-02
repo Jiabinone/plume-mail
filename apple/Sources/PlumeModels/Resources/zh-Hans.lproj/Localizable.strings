@@ -374,7 +374,6 @@
 "compose.translate.menu.ai_blocked_local_only" = "云端 AI（已被隐私设置禁用）";
 "compose.translate.menu.include_subject" = "同时翻译主题";
 "compose.translate.menu.translate_now" = "立即翻译草稿";
-"compose.translate.badge.offline" = "本机离线";
 "compose.translate.badge.local_ai" = "本地 AI · %@";
 "compose.translate.badge.cloud_ai" = "云端 · %@";
 "compose.translate.cloud_alert.title" = "发送草稿至云端 AI 翻译？";
@@ -382,7 +381,6 @@
 "compose.translate.cloud_alert.confirm_once" = "仅本次翻译";
 "compose.translate.cloud_alert.confirm_remember" = "翻译并记住选择";
 "compose.translate.cloud_alert.cancel" = "取消";
-"compose.translate.preview.title" = "翻译预览 · %@";
 "compose.translate.preview.subject_prefix" = "主题：%@";
 
 /* Compose AI Polish */
@@ -408,16 +406,12 @@
 "compose.polish.cloud_alert.confirm_once" = "仅本次润色";
 "compose.polish.cloud_alert.confirm_remember" = "润色并记住选择";
 "compose.polish.undo.applied" = "已应用「%@」润色结果。";
-"compose.translate.preview.replace" = "替换正文";
-"compose.translate.preview.insert_bilingual" = "插入双语对照";
 "compose.translate.preview.copy" = "复制译文";
 "compose.translate.preview.copied" = "已复制";
 "compose.translate.preview.close" = "关闭";
 "compose.translate.undo.applied_replace" = "已将草稿替换为%@译文。";
 "compose.translate.undo.applied_bilingual" = "已插入%@双语对照译文。";
 "compose.translate.undo.restore" = "恢复原文";
-"compose.translate.loading_offline" = "正在本机离线翻译...";
-"compose.translate.loading_ai" = "正在使用 AI（%@）翻译...";
 "compose.translate.error.empty" = "请先输入邮件主题或正文再翻译。";
 "compose.translate.error.local_only_blocked" = "已在隐私设置中禁止使用云端 AI 翻译草稿。";
 "compose.translate.error.ai_not_enabled" = "请先在设置中启用 AI 助手以使用 AI 翻译。";
@@ -1141,11 +1135,8 @@
 "briefing.open_email" = "查看原信";
 "briefing.ask.placeholder" = "输入想向收件箱提问的内容...";
 "briefing.ask.submit" = "提问";
-"briefing.ask.loading" = "正在本地检索邮件并核验引用...";
 "briefing.ask.answer_title" = "基于邮件的回答";
 "briefing.ask.retrieved_count" = "已检索 %lld 封相关邮件";
-"briefing.ask.citations_title" = "参考原信";
-"briefing.ask.no_citations" = "本次回答未匹配到可引用的原邮件。";
 "briefing.ask.empty.title" = "跨账户智能检索问答";
 "briefing.ask.empty.subtitle" = "全程由本地 SQLite FTS5 检索引擎召回相关邮件，每条回答均附带可核验的原信跳转卡片。";
 "briefing.ask.starter.1" = "有哪些待我回复的邮件？";

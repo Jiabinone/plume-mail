@@ -1,11 +1,7 @@
-#if canImport(AppKit)
-import AppKit
-#endif
 import PlumeModels
 import PlumeAppCore
 import PlumeTriageKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Atelier Workspace Spaces management studio (720x520) for creating, reordering, editing,
 /// assigning member accounts, and exporting/importing JSON space bundles.
@@ -13,28 +9,31 @@ package struct WorkspaceSpaceStudioSheetView: View {
     @Bindable package var store: AppStore
     package var onSelectSpace: ((String?) -> Void)? = nil
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var selectedSpaceId: String? = nil
+    @State var selectedSpaceId: String? = nil
     @State private var hoveredRowId: String? = nil
     @State private var pendingDeleteSpace: WorkspaceSpace? = nil
     @State private var feedbackMessage: String? = nil
     @State private var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
+    @State var showAiDrawer: Bool = false
+    @State var showAiArchitectSheet: Bool = false
 
-    private var spaceStore: WorkspaceSpaceStore { .shared }
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool {
+    var spaceStore: WorkspaceSpaceStore { .shared }
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
     private var availableAccountIds: Set<String> { Set(store.accounts.map(\.id)) }
-    private var rollupItems: [AccountUnreadRollupItem] {
+    var rollupItems: [AccountUnreadRollupItem] {
         SidebarFilterEngine.buildAccountRollup(accounts: store.accounts, folders: store.folders)
     }
 
-    private var selectedSpace: WorkspaceSpace? {
+    var selectedSpace: WorkspaceSpace? {
         if let selectedSpaceId,
            let match = spaceStore.spaces.first(where: { $0.id == selectedSpaceId }) {
             return match
@@ -54,6 +53,10 @@ package struct WorkspaceSpaceStudioSheetView: View {
         VStack(spacing: 0) {
             headerBar
             hairlineDivider
+
+            if showAiDrawer {
+                aiAuditDrawerSection
+            }
 
             HStack(spacing: 0) {
                 sidebarColumn
@@ -80,7 +83,15 @@ package struct WorkspaceSpaceStudioSheetView: View {
                 accountIds: store.accounts.map(\.id),
                 localeCode: localeCode
             )
+            policyStore.syncDemoPolicies(
+                isDemo: isDemoActive,
+                spaces: spaceStore.spaces,
+                localeCode: localeCode
+            )
             ensureValidSelection()
+        }
+        .sheet(isPresented: $showAiArchitectSheet) {
+            aiArchitectSheetContent
         }
         .onAppear {
             selectedSpaceId = spaceStore.activeSpaceId ?? spaceStore.spaces.first?.id
@@ -102,6 +113,7 @@ package struct WorkspaceSpaceStudioSheetView: View {
                 let targetId = target.id
                 pendingDeleteSpace = nil
                 spaceStore.deleteSpace(id: targetId)
+                policyStore.remove(spaceId: targetId)
                 ensureValidSelection()
             }
         } message: { target in
@@ -147,6 +159,8 @@ package struct WorkspaceSpaceStudioSheetView: View {
             Spacer(minLength: PlumeMetrics.space2)
 
             HStack(spacing: PlumeMetrics.space2) {
+                aiArchitectHeaderButton
+
                 Button { runImportPanel() } label: {
                     Label(l("spaces.studio.import_json"), systemImage: "square.and.arrow.down")
                         .plumeFont(PlumeTypography.caption)
@@ -342,6 +356,7 @@ package struct WorkspaceSpaceStudioSheetView: View {
                     identityCard(for: space)
                     membersCard(for: space)
                     hintsCard(for: space)
+                    selectedSpaceLanguagePolicyBanner(for: space)
                 }
                 .padding(PlumeMetrics.space4)
             }
@@ -651,6 +666,7 @@ package struct WorkspaceSpaceStudioSheetView: View {
             } else if isDemoActive {
                 Button(l("spaces.studio.reset_demo")) {
                     spaceStore.resetToDefaults(accountIds: store.accounts.map(\.id), localeCode: localeCode)
+                    policyStore.resetDemoPolicies(spaces: spaceStore.spaces, localeCode: localeCode)
                     ensureValidSelection()
                 }
                 .buttonStyle(SettingsActionButtonStyle(variant: .secondary, compact: true))
@@ -695,14 +711,14 @@ package struct WorkspaceSpaceStudioSheetView: View {
         }
     }
 
-    private func ensureValidSelection() {
+    func ensureValidSelection() {
         if let selectedSpaceId, spaceStore.spaces.contains(where: { $0.id == selectedSpaceId }) {
             return
         }
         selectedSpaceId = spaceStore.activeSpaceId ?? spaceStore.spaces.first?.id
     }
 
-    private func setFeedback(_ message: String, isError: Bool) {
+    func setFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message
         feedbackIsError = isError
@@ -713,59 +729,15 @@ package struct WorkspaceSpaceStudioSheetView: View {
         }
     }
 
-    private func runExportPanel() {
-        guard !spaceStore.spaces.isEmpty else {
-            setFeedback(l("spaces.feedback.export_empty"), isError: true)
-            return
-        }
-        #if canImport(AppKit)
-        let panel = NSSavePanel()
-        panel.title = l("spaces.studio.export_panel_title")
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = l("spaces.studio.export_filename")
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try spaceStore.exportJSON()
-            try data.write(to: url, options: .atomic)
-            setFeedback(lf("spaces.feedback.exported", Int64(spaceStore.spaces.count), url.lastPathComponent), isError: false)
-        } catch {
-            setFeedback(lf("spaces.feedback.export_failed", error.localizedDescription), isError: true)
-        }
-        #endif
-    }
-
-    private func runImportPanel() {
-        #if canImport(AppKit)
-        let panel = NSOpenPanel()
-        panel.title = l("spaces.studio.import_panel_title")
-        panel.allowedContentTypes = [.json]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try Data(contentsOf: url)
-            let count = try spaceStore.importJSON(data, replaceExisting: false)
-            ensureValidSelection()
-            setFeedback(lf("spaces.feedback.imported", Int64(count)), isError: false)
-        } catch let importErr as WorkspaceSpaceImportError {
-            setFeedback(importErr.localizedMessage(localeCode: localeCode), isError: true)
-        } catch {
-            setFeedback(error.localizedDescription, isError: true)
-        }
-        #endif
-    }
-
     private var hairlineDivider: some View {
         Rectangle().fill(palette.borderSubtle).frame(height: 1)
     }
 
-    private func l(_ key: String) -> String {
+    func l(_ key: String) -> String {
         WorkspaceSpaceL10n.string(key, localeCode: localeCode)
     }
 
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         let template = WorkspaceSpaceL10n.string(key, localeCode: localeCode)
         return String(format: template, locale: Locale(identifier: localeCode), arguments: args)
     }

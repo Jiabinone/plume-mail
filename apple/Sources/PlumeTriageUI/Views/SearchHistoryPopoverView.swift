@@ -8,6 +8,10 @@ package struct SearchHistoryPopoverButton: View {
 
     @Environment(\.plumePalette) private var palette
     @State private var isPresented: Bool = false
+    @State private var showAiStudioSheet: Bool = false
+    @State private var studioInitialMode: SearchHistoryAiMode = .bilingualRewrite
+    @State private var studioInitialReport: SearchHistoryAiReport? = nil
+    @State private var studioTargetLanguage: SearchHistoryAiTargetLanguage = .en
 
     private var helpText: String {
         SearchHistoryL10n.string("search_history.button.help", localeCode: store.effectiveLocaleCode)
@@ -38,8 +42,28 @@ package struct SearchHistoryPopoverButton: View {
         .help(helpText)
         .accessibilityLabel(helpText)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            SearchHistoryPopoverView(store: store, isPresented: $isPresented)
-                .presentationBackground(palette.surfaceCard)
+            SearchHistoryPopoverView(
+                store: store,
+                isPresented: $isPresented,
+                onOpenStudio: { mode, report, targetLang in
+                    studioInitialMode = mode
+                    studioInitialReport = report
+                    studioTargetLanguage = targetLang
+                    showAiStudioSheet = true
+                }
+            )
+            .presentationBackground(palette.surfaceCard)
+        }
+        .sheet(isPresented: $showAiStudioSheet) {
+            SearchHistoryAiStudioSheetView(
+                store: store,
+                initialMode: studioInitialMode,
+                initialReport: studioInitialReport,
+                initialTargetLanguage: studioTargetLanguage,
+                onApplyQueryAndClose: { query in
+                    store.applyRecentSearchQuery(query)
+                }
+            )
         }
     }
 }
@@ -47,22 +71,32 @@ package struct SearchHistoryPopoverButton: View {
 struct SearchHistoryPopoverView: View {
     @Bindable var store: AppStore
     @Binding var isPresented: Bool
+    let onOpenStudio: (SearchHistoryAiMode, SearchHistoryAiReport?, SearchHistoryAiTargetLanguage) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var hoveredEntryId: String? = nil
 
-    private var localeCode: String {
+    @State var showAiDrawer: Bool = false
+    @State var aiReport: SearchHistoryAiReport? = nil
+    @State var isLoadingAiReport: Bool = false
+    @State var aiTargetLanguage: SearchHistoryAiTargetLanguage = .en
+    @State var aiLoadGeneration: Int = 0
+    @State var aiLoadTask: Task<Void, Never>? = nil
+
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
-    private var recentEntries: [RecentSearchEntry] {
+    var recentEntries: [RecentSearchEntry] {
         store.recentSearchEntries()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             quickOperatorsSection
+
+            aiStrategistSection
 
             Rectangle()
                 .fill(palette.borderSubtle)
@@ -71,16 +105,28 @@ struct SearchHistoryPopoverView: View {
             recentSearchesSection
         }
         .padding(12)
-        .frame(width: 320)
+        .frame(width: 340)
         .background(palette.surfaceCard)
+        .onAppear {
+            prepareAiStrategistOnAppear()
+        }
+        .onDisappear {
+            aiLoadTask?.cancel()
+        }
     }
 
     private var quickOperatorsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(SearchHistoryL10n.string("search_history.operators.title", localeCode: localeCode))
-                .plumeFont(PlumeTypography.timestamp)
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.inkSecondary)
+            HStack(spacing: 6) {
+                Text(SearchHistoryL10n.string("search_history.operators.title", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.timestamp)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.inkSecondary)
+
+                Spacer()
+
+                aiHeaderToggleButton
+            }
 
             PlumeFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
                 ForEach(QuickSearchOperatorPreset.allCases) { preset in

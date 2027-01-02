@@ -1,7 +1,7 @@
 use super::{DEMO_AI_STREAM_CHUNK_DELAY_MS, map_store_err, parse_params};
 use crate::{ActiveAiStream, DaemonState};
 use plume_ai::{AiClient, parse_streaming_summary, reply_subject_for};
-use plume_core::{AiBackend, MessageId, SecretValue};
+use plume_core::{AiBackend, AiScenario, MessageId, SecretValue};
 use plume_protocol::{
     AiDraftReplyResult, AiDraftReplyStreamParams, AiDraftReplyStreamResult,
     AiSummarizeStreamParams, AiSummarizeStreamResult, DaemonEvent, ERR_INTERNAL,
@@ -35,31 +35,37 @@ pub(super) async fn resolve_ai_api_key(
 
 pub(super) fn build_ai_cache_key_and_lang(
     method: &str,
+    scenario: AiScenario,
     message_id: &MessageId,
     settings: &plume_core::AppSettings,
     target_language: Option<&str>,
     output_language: Option<&str>,
 ) -> (String, Option<String>) {
-    let backend_fingerprint = match settings.ai.backend {
+    let (effective_ai, temp_override) = settings.ai.resolved_for_scenario(scenario);
+    let temp_tag = temp_override
+        .map(|t| format!("t{:.2}", t))
+        .unwrap_or_else(|| "td".to_owned());
+    let backend_fingerprint = match effective_ai.backend {
         AiBackend::Api => format!(
-            "api:{:?}:{:?}:{}:{}",
-            settings.ai.api_protocol,
-            settings.ai.reasoning_effort,
-            settings.ai.base_url.trim(),
-            settings.ai.model.trim()
+            "api:{:?}:{:?}:{}:{}:{}",
+            effective_ai.api_protocol,
+            effective_ai.reasoning_effort,
+            temp_tag,
+            effective_ai.base_url.trim(),
+            effective_ai.model.trim()
         ),
         AiBackend::Cli => format!(
             "cli:{:?}:{:?}:{:?}:{}:{}",
-            settings.ai.cli_preset,
-            settings.ai.cli_protocol,
-            settings.ai.reasoning_effort,
-            settings.ai.cli_model.trim(),
-            settings.ai.cli_command.trim()
+            effective_ai.cli_preset,
+            effective_ai.cli_protocol,
+            effective_ai.reasoning_effort,
+            effective_ai.cli_model.trim(),
+            effective_ai.cli_command.trim()
         ),
     };
-    let output_lang = settings.ai.resolved_output_language(output_language);
+    let output_lang = effective_ai.resolved_output_language(output_language);
     let effective_lang = if method == "ai.translate" {
-        target_language.unwrap_or(&settings.ai.target_language)
+        target_language.unwrap_or(&effective_ai.target_language)
     } else {
         output_lang.as_deref().unwrap_or("auto")
     };
@@ -103,6 +109,47 @@ pub(super) fn chunk_text_for_demo(text: &str, chars_per_chunk: usize) -> Vec<Str
     chunks
 }
 
+fn build_demo_summary_reasoning(subject: &str, sender: &str, is_cjk: bool) -> String {
+    let subj = subject.trim();
+    let from = sender.trim();
+    if is_cjk {
+        format!(
+            "1. 解析主题《{subj}》与发件人（{from}）的核心诉求。\n2. 过滤寒暄与签名，提取核心结论、关键时间节点与待确认事项。\n3. 压缩为 1 句 TL;DR 与精炼要点，保持事实一致。"
+        )
+    } else {
+        format!(
+            "1. Parsing subject \"{subj}\" and sender ({from}) to identify the primary intent.\n2. Filtering greetings and signatures to isolate key facts, dates, and action signals.\n3. Condensing into a crisp TL;DR and grounded bullet takeaways."
+        )
+    }
+}
+
+fn build_demo_draft_reasoning(
+    subject: &str,
+    sender: &str,
+    instruction: Option<&str>,
+    is_cjk: bool,
+) -> String {
+    let subj = subject.trim();
+    let from = sender.trim();
+    if is_cjk {
+        let intent_step = match instruction {
+            Some(instr) => format!("2. 结合用户指示「{instr}」确定回应立场与礼貌语气。"),
+            None => "2. 判断需要礼貌确认并推进，设定清晰、简洁的商务语气。".to_owned(),
+        };
+        format!(
+            "1. 梳理来自 {from} 关于《{subj}》的原信上下文与回复焦点。\n{intent_step}\n3. 组织称呼、核心答复与落款，避免冗余表达。"
+        )
+    } else {
+        let intent_step = match instruction {
+            Some(instr) => format!("2. Aligning tone and key commitment with user instruction: \"{instr}\"."),
+            None => "2. Selecting a polite, concise confirmation tone matching the sender's context.".to_owned(),
+        };
+        format!(
+            "1. Reviewing thread context for \"{subj}\" from {from}.\n{intent_step}\n3. Structuring greeting, direct response, and sign-off without filler."
+        )
+    }
+}
+
 pub(super) async fn handle_ai_summarize_stream(
     state: &Arc<DaemonState>,
     id: &str,
@@ -124,6 +171,7 @@ pub(super) async fn handle_ai_summarize_stream(
     let settings = state.store.get_settings().await.unwrap_or_default();
     let (cache_key, output_lang) = build_ai_cache_key_and_lang(
         "ai.summarize",
+        AiScenario::Analysis,
         &p.message_id,
         &settings,
         None,
@@ -149,7 +197,7 @@ pub(super) async fn handle_ai_summarize_stream(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Analysis) {
             Ok(c) => c,
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
@@ -170,19 +218,36 @@ pub(super) async fn handle_ai_summarize_stream(
             let sid_delta = sid_bg.clone();
             let mid_delta = mid_bg.clone();
             let canceled_delta = Arc::clone(&canceled_bg);
+
+            let events_tx_r = st_bg.events_tx.clone();
+            let sid_r = sid_bg.clone();
+            let mid_r = mid_bg.clone();
+            let canceled_r = Arc::clone(&canceled_bg);
+
             let res = client
-                .summarize_stream(
+                .summarize_stream_with_reasoning(
                     &detail.summary.subject,
                     &detail.text_body,
                     output_lang.as_deref(),
                     move |delta| {
-                        if canceled_delta.load(Ordering::Relaxed) {
+                        if canceled_delta.load(Ordering::Relaxed) || delta.is_empty() {
                             return;
                         }
                         let _ = events_tx.send(DaemonEvent::AiStreamDelta {
                             stream_id: sid_delta.clone(),
                             message_id: mid_delta.clone(),
                             kind: "summarize".to_owned(),
+                            delta,
+                        });
+                    },
+                    move |delta| {
+                        if canceled_r.load(Ordering::Relaxed) || delta.is_empty() {
+                            return;
+                        }
+                        let _ = events_tx_r.send(DaemonEvent::AiStreamDelta {
+                            stream_id: sid_r.clone(),
+                            message_id: mid_r.clone(),
+                            kind: "summarize_reasoning".to_owned(),
                             delta,
                         });
                     },
@@ -208,7 +273,7 @@ pub(super) async fn handle_ai_summarize_stream(
                 return;
             }
             match res {
-                Ok(summary) => {
+                Ok((summary, _reasoning)) => {
                     let val = serde_json::to_value(&summary).unwrap_or(Value::Null);
                     let _ = st_bg
                         .store
@@ -275,6 +340,12 @@ pub(super) async fn handle_ai_summarize_stream(
                 detail.summary.from.display_label()
             )
         };
+        let demo_reasoning = build_demo_summary_reasoning(
+            &detail.summary.subject,
+            detail.summary.from.display_label(),
+            is_cjk,
+        );
+        let reasoning_chunks = chunk_text_for_demo(&demo_reasoning, 18);
         let chunks = chunk_text_for_demo(&full_text, 10);
 
         let st_bg = Arc::clone(state);
@@ -289,6 +360,21 @@ pub(super) async fn handle_ai_summarize_stream(
             prev.abort_handle.abort();
         }
         let handle = tokio::spawn(async move {
+            for delta in reasoning_chunks {
+                if canceled_bg.load(Ordering::Relaxed) {
+                    return;
+                }
+                let _ = st_bg.events_tx.send(DaemonEvent::AiStreamDelta {
+                    stream_id: sid_bg.clone(),
+                    message_id: mid_bg.clone(),
+                    kind: "summarize_reasoning".to_owned(),
+                    delta,
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    DEMO_AI_STREAM_CHUNK_DELAY_MS,
+                ))
+                .await;
+            }
             for delta in chunks {
                 if canceled_bg.load(Ordering::Relaxed) {
                     return;
@@ -378,9 +464,8 @@ pub(super) async fn handle_ai_draft_reply_stream(
         Err(e) => return map_store_err(id, e),
     };
     let settings = state.store.get_settings().await.unwrap_or_default();
-    let output_lang = settings
-        .ai
-        .resolved_output_language(p.output_language.as_deref());
+    let (effective_ai, _) = settings.ai.resolved_for_scenario(AiScenario::Compose);
+    let output_lang = effective_ai.resolved_output_language(p.output_language.as_deref());
     let reply_subject = reply_subject_for(&detail.summary.subject);
 
     if settings.ai.enabled {
@@ -389,7 +474,7 @@ pub(super) async fn handle_ai_draft_reply_stream(
             .api_key_vault_id
             .as_deref()
             .and_then(|k| state.vault.get(k).ok());
-        let client = match AiClient::new(settings.ai.clone(), api_key) {
+        let client = match AiClient::for_scenario(&settings.ai, api_key, AiScenario::Compose) {
             Ok(c) => c,
             Err(e) => return RpcResponse::err(id, ERR_INTERNAL, e.to_string()),
         };
@@ -411,21 +496,38 @@ pub(super) async fn handle_ai_draft_reply_stream(
             let sid_delta = sid_bg.clone();
             let mid_delta = mid_bg.clone();
             let canceled_delta = Arc::clone(&canceled_bg);
+
+            let events_tx_r = st_bg.events_tx.clone();
+            let sid_r = sid_bg.clone();
+            let mid_r = mid_bg.clone();
+            let canceled_r = Arc::clone(&canceled_bg);
+
             let res = client
-                .draft_reply_stream(
+                .draft_reply_stream_with_reasoning(
                     &detail.summary.subject,
                     detail.summary.from.display_label(),
                     &detail.text_body,
                     instruction.as_deref(),
                     output_lang.as_deref(),
                     move |delta| {
-                        if canceled_delta.load(Ordering::Relaxed) {
+                        if canceled_delta.load(Ordering::Relaxed) || delta.is_empty() {
                             return;
                         }
                         let _ = events_tx.send(DaemonEvent::AiStreamDelta {
                             stream_id: sid_delta.clone(),
                             message_id: mid_delta.clone(),
                             kind: "draft_reply".to_owned(),
+                            delta,
+                        });
+                    },
+                    move |delta| {
+                        if canceled_r.load(Ordering::Relaxed) || delta.is_empty() {
+                            return;
+                        }
+                        let _ = events_tx_r.send(DaemonEvent::AiStreamDelta {
+                            stream_id: sid_r.clone(),
+                            message_id: mid_r.clone(),
+                            kind: "draft_reply_reasoning".to_owned(),
                             delta,
                         });
                     },
@@ -451,7 +553,7 @@ pub(super) async fn handle_ai_draft_reply_stream(
                 return;
             }
             match res {
-                Ok((subject, body)) => {
+                Ok((subject, body, _reasoning)) => {
                     let val = serde_json::to_value(AiDraftReplyResult { subject, body })
                         .unwrap_or(Value::Null);
                     let _ = st_bg.events_tx.send(DaemonEvent::AiStreamCompleted {
@@ -534,6 +636,13 @@ pub(super) async fn handle_ai_draft_reply_stream(
                 detail.summary.subject
             )
         };
+        let demo_reasoning = build_demo_draft_reasoning(
+            &detail.summary.subject,
+            detail.summary.from.display_label(),
+            instr_note,
+            is_cjk,
+        );
+        let reasoning_chunks = chunk_text_for_demo(&demo_reasoning, 18);
         let chunks = chunk_text_for_demo(&body, 10);
 
         let st_bg = Arc::clone(state);
@@ -549,6 +658,21 @@ pub(super) async fn handle_ai_draft_reply_stream(
             prev.abort_handle.abort();
         }
         let handle = tokio::spawn(async move {
+            for delta in reasoning_chunks {
+                if canceled_bg.load(Ordering::Relaxed) {
+                    return;
+                }
+                let _ = st_bg.events_tx.send(DaemonEvent::AiStreamDelta {
+                    stream_id: sid_bg.clone(),
+                    message_id: mid_bg.clone(),
+                    kind: "draft_reply_reasoning".to_owned(),
+                    delta,
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    DEMO_AI_STREAM_CHUNK_DELAY_MS,
+                ))
+                .await;
+            }
             for delta in chunks {
                 if canceled_bg.load(Ordering::Relaxed) {
                     return;

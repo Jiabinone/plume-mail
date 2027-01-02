@@ -30,28 +30,37 @@ package struct ServiceFootprintAtlasSheetView: View {
 
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openSettings) var openSettings
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var statusOverrides: [String: ServiceMigrationStatus] = [:]
+    @State var statusOverrides: [String: ServiceMigrationStatus] = [:]
     @State private var viewMode: ViewMode = .byService
     @State private var selectedStatusTab: StatusTab = .all
     @State private var selectedCategory: ServiceCategory? = nil
     @State private var showPlusAliasesOnly: Bool = false
     @State private var searchQuery: String = ""
-    @State private var copiedTag: String? = nil
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
-    @State private var feedbackResetTask: Task<Void, Never>? = nil
+    @State var copiedTag: String? = nil
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
+    @State var feedbackResetTask: Task<Void, Never>? = nil
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    @State var showAiRiskCard: Bool = false
+    @State var aiAuditReport: ServiceFootprintAiAuditReport? = nil
+    @State var aiRiskFilter: FootprintAiRiskFilter = .all
+    @State var isRunningAiAudit: Bool = false
+    @State var aiAuditError: String? = nil
+    @State var activeDsarRecord: ServiceAccountRecord? = nil
 
-    private var isDemoActive: Bool {
+    var localeCode: String { store.effectiveLocaleCode }
+
+    var isDemoActive: Bool {
         store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
-    private var footprintStore: ServiceFootprintStore {
+    var footprintStore: ServiceFootprintStore {
         ServiceFootprintStore.shared(isDemoMode: isDemoActive)
     }
 
@@ -65,17 +74,24 @@ package struct ServiceFootprintAtlasSheetView: View {
         )
     }
 
-    private var effectiveRecords: [ServiceAccountRecord] { resolvedAtlas.records }
+    var effectiveRecords: [ServiceAccountRecord] { resolvedAtlas.records }
     private var isUsingDemoShowcase: Bool { resolvedAtlas.usesDemoShowcase }
     private var summary: ServiceFootprintSummary { ServiceFootprintEngine.summarize(effectiveRecords) }
 
-    private var filteredRecords: [ServiceAccountRecord] {
-        ServiceFootprintEngine.filterRecords(
+    var filteredRecords: [ServiceAccountRecord] {
+        let base = ServiceFootprintEngine.filterRecords(
             effectiveRecords,
             category: viewMode == .byService ? selectedCategory : nil,
             status: selectedStatusTab.statusFilter,
             query: searchQuery
         )
+        guard showAiRiskCard, aiRiskFilter == .criticalHigh, let report = aiAuditReport else {
+            return base
+        }
+        return base.filter { rec in
+            guard let level = report.assessment(for: rec.serviceDomain)?.riskLevel else { return false }
+            return level == .critical || level == .high
+        }
     }
 
     private var aliasBuckets: [AliasExposureBucket] {
@@ -109,6 +125,18 @@ package struct ServiceFootprintAtlasSheetView: View {
         .task {
             statusOverrides = footprintStore.allStatuses()
             footprintStore.recordScan()
+            await hydrateCachedAiAuditIfPresent()
+        }
+        .sheet(item: $activeDsarRecord) { record in
+            ServiceFootprintAiDsarSheetView(
+                store: store,
+                record: record,
+                assessment: aiAuditReport?.assessment(for: record.serviceDomain),
+                anchorMessageId: resolveDsarAnchorMessageId(for: record),
+                onCopiedFeedback: { msg in
+                    showFeedback(msg, isError: false)
+                }
+            )
         }
         .onDisappear {
             feedbackResetTask?.cancel()
@@ -146,6 +174,8 @@ package struct ServiceFootprintAtlasSheetView: View {
             }
 
             Spacer(minLength: PlumeMetrics.space2)
+
+            aiAuditHeaderButton
 
             viewModeSegmentedControl
 
@@ -399,6 +429,7 @@ package struct ServiceFootprintAtlasSheetView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 10) {
+                    aiRiskAuditCardSlot
                     if viewMode == .byService {
                         ForEach(filteredRecords) { serviceRowCard($0) }
                     } else {
@@ -421,6 +452,7 @@ package struct ServiceFootprintAtlasSheetView: View {
                         Text(record.displayName).plumeFont(PlumeTypography.cardTitle).foregroundStyle(palette.inkPrimary).lineLimit(1)
                         Text(record.serviceDomain).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary).lineLimit(1)
                         badgePill(text: record.category.localizedTitle(localeCode: localeCode), fg: palette.inkSecondary, bg: palette.surfaceSubtle)
+                        aiAssessmentPills(for: record)
                         if record.securitySignalCount > 0 {
                             badgePill(text: lf("footprint.row.security_count", Int64(record.securitySignalCount)), fg: palette.accentSuccess, bg: palette.accentSuccessSoft)
                         }
@@ -437,6 +469,7 @@ package struct ServiceFootprintAtlasSheetView: View {
                         .plumeFont(PlumeTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
                         .lineLimit(1)
+                    aiAssessmentRationaleRow(for: record)
                 }
             }
 
@@ -466,6 +499,7 @@ package struct ServiceFootprintAtlasSheetView: View {
                     Text("· \(l("footprint.row.welcome_signal"))").plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary)
                 }
                 Spacer()
+                dsarRowButton(for: record)
                 if let primaryAlias {
                     let isCopied = copiedTag == "alias:\(record.serviceDomain)"
                     Button {
@@ -632,124 +666,21 @@ package struct ServiceFootprintAtlasSheetView: View {
         .background(palette.canvasList)
     }
 
-    // MARK: - Actions
-
-    private func updateStatus(_ status: ServiceMigrationStatus, for domain: String) {
-        footprintStore.setStatus(status, for: domain)
-        PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) { statusOverrides = footprintStore.allStatuses() }
-    }
-
-    private func openMessage(id: String) {
-        let targetId = store.messages.contains(where: { $0.id == id }) ? id : (store.messages.first?.id ?? id)
-        store.openMessageInInbox(id: targetId)
-        bringMainMailboxWindowForward()
-    }
-
-    private func bringMainMailboxWindowForward() {
-        #if canImport(AppKit)
-        guard !NSApp.windows.isEmpty else { return }
-        if let mainWindow = NSApp.windows.first(where: {
-            let rawId = $0.identifier?.rawValue ?? ""
-            return rawId == "main" || rawId.hasPrefix("main-")
-        }) {
-            mainWindow.makeKeyAndOrderFront(nil)
-            return
-        }
-        if let fallback = NSApp.windows.first(where: {
-            let rawId = $0.identifier?.rawValue ?? ""
-            return $0.isVisible && !rawId.contains("settings") && $0 !== NSApp.keyWindow
-        }) {
-            fallback.makeKeyAndOrderFront(nil)
-        }
-        #endif
-    }
-
-    private func copyText(_ text: String, tag: String, feedback: String) {
-        #if canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
-        copiedTag = tag
-        showFeedback(feedback, isError: false)
-    }
-
-    private func copyMarkdownChecklist() {
-        let target = filteredRecords
-        guard !target.isEmpty else {
-            showFeedback(l("footprint.feedback.empty_export"), isError: true)
-            return
-        }
-        let md = ServiceFootprintEngine.exportMarkdownChecklist(target, localeCode: localeCode)
-        copyText(md, tag: "markdown", feedback: lf("footprint.feedback.copied_markdown", Int64(target.count)))
-    }
-
-    private func exportCSVReport() {
-        let target = filteredRecords
-        guard !target.isEmpty else {
-            showFeedback(l("footprint.feedback.empty_export"), isError: true)
-            return
-        }
-        #if canImport(AppKit)
-        let panel = NSSavePanel()
-        panel.title = l("footprint.export.csv_title")
-        panel.canCreateDirectories = true
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = l("footprint.export.csv_filename")
-        guard panel.runModal() == .OK, let destURL = panel.url else { return }
-
-        do {
-            let csv = ServiceFootprintEngine.exportCSV(target, includeUTF8BOM: true)
-            try Data(csv.utf8).write(to: destURL, options: .atomic)
-            showFeedback(lf("footprint.feedback.exported_csv", Int64(target.count), destURL.lastPathComponent), isError: false)
-        } catch {
-            showFeedback(lf("footprint.feedback.export_failed", error.localizedDescription), isError: true)
-        }
-        #endif
-    }
-
-    private func showFeedback(_ message: String, isError: Bool) {
-        feedbackMessage = message
-        feedbackIsError = isError
-        feedbackResetTask?.cancel()
-        feedbackResetTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.8))
-            guard !Task.isCancelled else { return }
-            feedbackMessage = nil
-            copiedTag = nil
-        }
-    }
-
     // MARK: - Formatting & Styling Helpers
 
-    private var hairlineDivider: some View { Rectangle().fill(palette.borderSubtle).frame(height: 1) }
+    var hairlineDivider: some View { Rectangle().fill(palette.borderSubtle).frame(height: 1) }
 
-    private func badgePill(text: String, fg: Color, bg: Color) -> some View {
+    func badgePill(text: String, fg: Color, bg: Color) -> some View {
         Text(text).font(.system(size: 10, weight: .semibold)).lineLimit(1)
             .foregroundStyle(fg).padding(.horizontal, 6).padding(.vertical, 2)
             .background(Capsule().fill(bg)).fixedSize(horizontal: true, vertical: false)
     }
 
-    private func roundedPill(radius: CGFloat, fill: Color, border: Color) -> some View {
+    func roundedPill(radius: CGFloat, fill: Color, border: Color) -> some View {
         PlumeMetrics.roundedShape(radius).fill(fill)
             .overlay(PlumeMetrics.roundedShape(radius).strokeBorder(border, lineWidth: 1))
     }
 
-    private func statusColors(_ status: ServiceMigrationStatus) -> (fg: Color, bg: Color) {
-        switch status {
-        case .unreviewed: (palette.inkSecondary, palette.surfaceSubtle)
-        case .keep: (palette.accentSuccess, palette.accentSuccessSoft)
-        case .migrate: (palette.accentWarning, palette.accentWarningSoft)
-        case .close: (palette.accentDanger, palette.accentDangerSoft)
-        }
-    }
-
-    private func relativeDate(ts: Int64) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = store.effectiveLocale
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: Date(timeIntervalSince1970: TimeInterval(ts)), relativeTo: Date())
-    }
-
-    private func l(_ key: String) -> String { ServiceFootprintL10n.string(key, localeCode: localeCode) }
-    private func lf(_ key: String, _ args: CVarArg...) -> String { ServiceFootprintL10n.formatArgs(key, localeCode: localeCode, arguments: args) }
+    func l(_ key: String) -> String { ServiceFootprintL10n.string(key, localeCode: localeCode) }
+    func lf(_ key: String, _ args: CVarArg...) -> String { ServiceFootprintL10n.formatArgs(key, localeCode: localeCode, arguments: args) }
 }

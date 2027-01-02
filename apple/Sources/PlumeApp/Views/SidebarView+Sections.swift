@@ -267,6 +267,7 @@ extension SidebarView {
             MeetingsAgendaSidebarRow(store: store)
             RecurringEmailsSidebarRow(store: store)
             UnifiedScheduleCalendarSidebarRow(store: store)
+            InboxEisenhowerMatrixSidebarRow(store: store)
         }
     }
 

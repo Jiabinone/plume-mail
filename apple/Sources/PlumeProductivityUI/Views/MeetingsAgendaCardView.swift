@@ -16,6 +16,7 @@ struct MeetingsAgendaCardView: View {
     let onExportIcs: () -> Void
     let onOpenEmail: () -> Void
     let onToggleDismissal: () -> Void
+    var onAiPrep: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -201,6 +202,9 @@ struct MeetingsAgendaCardView: View {
 
     @ViewBuilder
     private var secondaryActionButtons: some View {
+        if let onAiPrep {
+            aiPrepButton(action: onAiPrep)
+        }
         ForEach(Array(presentation.secondaryActions.enumerated()), id: \.offset) { _, action in
             switch action {
             case .exportIcs(let label):
@@ -305,6 +309,33 @@ struct MeetingsAgendaCardView: View {
         .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
         .focusEffectDisabled()
         .help("\(displayLabel): \(value)")
+    }
+
+    private func aiPrepButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text(AiMeetingPrepL10n.string("meeting_prep.entry.button", localeCode: localeCode))
+                    .plumeFont(PlumeTypography.caption)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.accentAi)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4.5)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(
+                roundedPill(
+                    radius: PlumeMetrics.radiusSm,
+                    fill: palette.accentAiSoft,
+                    border: palette.accentAi.opacity(palette.isDark ? 0.36 : 0.24)
+                )
+            )
+        }
+        .buttonStyle(PlumePressButtonStyle(pressedScale: 0.96))
+        .focusEffectDisabled()
+        .help(AiMeetingPrepL10n.string("meeting_prep.entry.help", localeCode: localeCode))
     }
 
     private func secondaryPillButton(_ title: String, _ systemImage: String, action: @escaping () -> Void) -> some View {

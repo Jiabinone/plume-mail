@@ -1,6 +1,8 @@
 import PlumeModels
 import PlumeAppCore
+import PlumeProductivityKit
 import PlumeTriageKit
+import PlumeTriageUI
 import SwiftUI
 
 /// Atelier Follow-Up Radar triage bar shown at the top of `--view follow_up`.
@@ -15,6 +17,9 @@ struct FollowUpRadarBarView: View {
     let onNudge: (MessageSummary, FollowUpNudgeTone) -> Void
     let onExtendDays: (MessageSummary, Int) -> Void
     let onDone: (MessageSummary) -> Void
+    var store: AppStore? = nil
+    var senderHintProvider: ((MessageSummary) -> FollowUpSenderHint?)? = nil
+    var onOpenAiComposeDraft: ((MessageSummary, String, String, TranslationTargetLanguage?) -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -223,6 +228,25 @@ struct FollowUpRadarBarView: View {
     @ViewBuilder
     private func followUpActions(for msg: MessageSummary) -> some View {
         nudgeSplitPill(for: msg)
+        if let store {
+            FollowUpAiChaseTriggerView(
+                store: store,
+                message: msg,
+                senderHint: senderHintProvider?(msg),
+                onOpenComposeDraft: { subject, body, targetLang in
+                    onOpenAiComposeDraft?(msg, subject, body, targetLang)
+                },
+                onFallbackNudge: {
+                    onNudge(msg, .gentle)
+                },
+                onExtendDays: { days in
+                    onExtendDays(msg, days)
+                },
+                onDone: {
+                    onDone(msg)
+                }
+            )
+        }
         ForEach(FollowUpRadarPresentation.extensionDays, id: \.self) { days in
             let key = days == 7 ? "followup.radar.action.extend_1w" : "followup.radar.action.extend_2d"
             compactActionPill(
@@ -403,6 +427,13 @@ extension MessageListView {
             },
             onDone: { msg in
                 Task { await store.dismissFollowUp(msg) }
+            },
+            store: store,
+            senderHintProvider: { msg in
+                followUpSenderHint(for: msg)
+            },
+            onOpenAiComposeDraft: { msg, subject, body, targetLang in
+                openAiChaseCompose(msg, subject: subject, body: body, targetLanguage: targetLang)
             }
         )
         .task(id: followUpAutoSelectKey) {
@@ -459,5 +490,56 @@ extension MessageListView {
         let nextTs = FollowUpRadarEngine.extendedFollowUpTimestamp(addDays: addDays)
         let targetDate = Date(timeIntervalSince1970: TimeInterval(nextTs))
         Task { await store.setFollowUp(msg, until: targetDate) }
+    }
+
+    private func followUpSenderHint(for msg: MessageSummary) -> FollowUpSenderHint? {
+        let ownAddresses = Set(
+            store.accounts.map { $0.email.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let recipient = FollowUpAiChaseEngine.resolveRecipient(for: msg, ownAddresses: ownAddresses)
+        let profileStore = SenderLanguageProfileStore.shared
+        guard profileStore.hasCustomProfile(for: recipient.address) else { return nil }
+        let profile = profileStore.profile(for: recipient.address)
+        let toneLabel = profile.translationTone == .inherit
+            ? nil
+            : profile.translationTone.localizedTitle(localeCode: store.effectiveLocaleCode)
+        return FollowUpSenderHint(
+            preferredReplyLanguage: profile.preferredReplyLanguage,
+            toneLabel: toneLabel,
+            culturalNote: profile.culturalEtiquetteNote
+        )
+    }
+
+    func openAiChaseCompose(
+        _ msg: MessageSummary,
+        subject: String,
+        body: String,
+        targetLanguage: TranslationTargetLanguage?
+    ) {
+        store.cancelActiveDraftStream()
+        let ownAddresses = Set(
+            store.accounts.map { $0.email.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let recipient = FollowUpAiChaseEngine.resolveRecipient(for: msg, ownAddresses: ownAddresses)
+        let accountId = store.accounts.contains(where: { $0.id == msg.accountId })
+            ? msg.accountId
+            : store.preferredAccountId
+        let bodyWithSignature = ComposeSignatureHelper.applyInitialSignature(
+            body: body,
+            signature: store.signatureForAccount(id: accountId, context: .reply)
+        )
+        store.composeState = ComposeDraftState(
+            accountId: accountId,
+            to: recipient.address,
+            cc: "",
+            bcc: "",
+            subject: subject,
+            body: bodyWithSignature,
+            inReplyTo: msg.messageIdHeader,
+            references: msg.messageIdHeader.map { [$0] } ?? [],
+            suggestedTranslateLanguage: targetLanguage
+        )
+        store.lastComposeError = nil
+        openWindow(id: "compose")
     }
 }

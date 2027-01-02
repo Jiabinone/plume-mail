@@ -2,6 +2,7 @@ import AppKit
 import PlumeModels
 import PlumeAppCore
 import PlumeAttachmentsKit
+import PlumeAttachmentsUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,27 +11,49 @@ import UniformTypeIdentifiers
 struct LocalArchiveInspectorSheetView: View {
     @Bindable var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
 
-    @State private var archiveResult: LocalArchiveParseResult? = nil
-    @State private var selectedMessageId: String? = nil
+    @State var archiveResult: LocalArchiveParseResult? = nil
+    @State var selectedMessageId: String? = nil
     @State private var searchQuery: String = ""
     @State private var attachmentsOnly: Bool = false
     @State private var sortOrder: LocalArchiveSort = .newest
     @State private var bodyMode: BodyDisplayMode = .safeText
     @State private var isDropTargeted: Bool = false
-    @State private var feedbackMessage: String? = nil
-    @State private var feedbackIsError: Bool = false
+    @State var feedbackMessage: String? = nil
+    @State var feedbackIsError: Bool = false
     @State private var feedbackResetTask: Task<Void, Never>? = nil
+
+    // AI Bilingual Historian & Instant Translation state
+    @State var showAiDrawer: Bool = false
+    @State var showAiHistorianSheet: Bool = false
+    @State var aiTargetLanguage: TranslationTargetLanguage = .zhHans
+    @State var aiTranslationLayout: LocalArchiveTranslationLayout = .bilingual
+    @State var aiLanguageInitialized: Bool = false
+    @State var aiMessageTranslations: [String: LocalArchiveMessageAiTranslation] = [:]
+    @State var aiMessageFromCache: [String: Bool] = [:]
+    @State var isRunningMessageTranslation: Bool = false
+    @State var aiDrawerErrorMessage: String? = nil
+    @State var aiHistorianTab: LocalArchiveHistorianTab = .dossier
+    @State var aiDossier: LocalArchiveHistorianDossier? = nil
+    @State var aiDossierFromCache: Bool = false
+    @State var isRunningHistorianDossier: Bool = false
+    @State var aiDossierErrorMessage: String? = nil
+    @State var aiQaTurns: [LocalArchiveQaTurn] = []
+    @State var isRunningQa: Bool = false
+    @State var aiTranslationTask: Task<Void, Never>? = nil
+    @State var aiHistorianTask: Task<Void, Never>? = nil
+    @State var aiQaTask: Task<Void, Never>? = nil
 
     private enum BodyDisplayMode {
         case safeText
         case rawSource
     }
 
-    private var localeCode: String { store.effectiveLocaleCode }
+    var localeCode: String { store.effectiveLocaleCode }
 
     private func l(_ key: String) -> String {
         LocalArchiveL10n.string(key, localeCode: localeCode)
@@ -40,7 +63,7 @@ struct LocalArchiveInspectorSheetView: View {
         String(format: l(key), locale: Locale(identifier: localeCode), arguments: args)
     }
 
-    private var filteredMessages: [LocalArchiveMessage] {
+    var filteredMessages: [LocalArchiveMessage] {
         guard let result = archiveResult else { return [] }
         return LocalArchiveParser.filterAndSort(
             result.messages,
@@ -50,7 +73,7 @@ struct LocalArchiveInspectorSheetView: View {
         )
     }
 
-    private var selectedMessage: LocalArchiveMessage? {
+    var selectedMessage: LocalArchiveMessage? {
         if let selectedMessageId,
            let exact = filteredMessages.first(where: { $0.id == selectedMessageId })
         {
@@ -88,14 +111,23 @@ struct LocalArchiveInspectorSheetView: View {
             handleDrop(providers)
         }
         .task {
+            if !aiLanguageInitialized {
+                aiLanguageInitialized = true
+                aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+            }
             if store.isDemoMode && archiveResult == nil {
                 loadDemoArchive(showFeedback: false)
             }
         }
+        .onChange(of: selectedMessage?.id) { _, _ in handleSelectedMessageChangeForAi() }
+        .onChange(of: aiTargetLanguage) { _, _ in handleAiTargetLanguageChange() }
+        .onChange(of: archiveResult?.sourceName) { _, _ in resetHistorianForArchiveChange() }
         .onDisappear {
             feedbackResetTask?.cancel()
             feedbackResetTask = nil
+            cancelAllAiTasks()
         }
+        .sheet(isPresented: $showAiHistorianSheet) { aiHistorianSheetContent }
     }
 
     // MARK: - Header Toolbar
@@ -142,6 +174,7 @@ struct LocalArchiveInspectorSheetView: View {
                 toolbarActionButton(icon: "sparkles.rectangle.stack", title: l("local_archive.action.load_sample")) {
                     loadDemoArchive(showFeedback: true)
                 }
+                aiHistorianToolbarButton
                 toolbarActionButton(icon: "square.and.arrow.up", title: l("local_archive.action.export_mbox"), action: exportFilteredMbox)
                     .disabled(filteredMessages.isEmpty)
 
@@ -453,6 +486,12 @@ struct LocalArchiveInspectorSheetView: View {
                     Divider().overlay(palette.borderSubtle)
                 }
 
+                if showAiDrawer {
+                    aiDrawerCard(for: msg)
+                        .frame(minHeight: 205, maxHeight: 270)
+                    Divider().overlay(palette.borderSubtle)
+                }
+
                 ScrollView {
                     Group {
                         if bodyMode == .safeText {
@@ -560,6 +599,7 @@ struct LocalArchiveInspectorSheetView: View {
 
             Spacer(minLength: PlumeMetrics.space2)
 
+            aiTranslateToggleButton(for: msg)
             toolbarActionButton(icon: "doc.on.doc", title: l("local_archive.action.copy_markdown")) {
                 copyMarkdown(for: msg)
             }
@@ -706,7 +746,7 @@ struct LocalArchiveInspectorSheetView: View {
         return true
     }
 
-    private func setFeedback(_ message: String, isError: Bool) {
+    func setFeedback(_ message: String, isError: Bool) {
         feedbackResetTask?.cancel()
         feedbackMessage = message
         feedbackIsError = isError

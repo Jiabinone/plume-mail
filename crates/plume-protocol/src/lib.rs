@@ -1,3 +1,11 @@
+mod ai_autopilot;
+mod ai_batch_stream;
+mod ai_benchmark;
+mod ai_complete_stream;
+mod ai_observability;
+mod ai_resilience;
+mod ai_translate_batch;
+mod batch_ai;
 mod events;
 mod insights;
 mod params;
@@ -7,7 +15,17 @@ mod rule_audit;
 mod search_health;
 mod storage_hogs;
 mod sync_activity;
+mod translation_glossary;
+mod translation_memory;
 
+pub use ai_autopilot::*;
+pub use ai_batch_stream::*;
+pub use ai_benchmark::*;
+pub use ai_complete_stream::*;
+pub use ai_observability::*;
+pub use ai_resilience::*;
+pub use ai_translate_batch::*;
+pub use batch_ai::*;
 pub use events::*;
 pub use insights::*;
 pub use params::*;
@@ -17,6 +35,8 @@ pub use rule_audit::*;
 pub use search_health::*;
 pub use storage_hogs::*;
 pub use sync_activity::*;
+pub use translation_glossary::*;
+pub use translation_memory::*;
 
 use plume_core::SmartFolderCounts;
 use serde::{Deserialize, Serialize};

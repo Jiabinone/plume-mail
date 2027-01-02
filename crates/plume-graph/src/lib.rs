@@ -7,6 +7,8 @@ use plume_core::{
 };
 use serde::Deserialize;
 
+mod search;
+
 pub struct GraphBackend {
     account: AccountConfig,
     access_token: SecretValue,
@@ -307,7 +309,7 @@ impl MailBackend for GraphBackend {
             .http
             .get(&url)
             .query(&[
-                ("$search", format!("\"{query}\"")),
+                ("$search", search::build_graph_search_param(query)),
                 ("$top", limit.to_string()),
             ])
             .bearer_auth(self.access_token.expose())

@@ -137,6 +137,18 @@ impl Store {
             .await
     }
 
+    pub async fn purge_expired_ai_cache(
+        &self,
+        now_ts: i64,
+        short_ttl_secs: i64,
+        default_ttl_secs: i64,
+    ) -> StoreResult<usize> {
+        self.exec(move |conn| {
+            ops::purge_expired_ai_cache(conn, now_ts, short_ttl_secs, default_ttl_secs)
+        })
+        .await
+    }
+
     pub async fn get_settings(&self) -> StoreResult<AppSettings> {
         self.exec(ops::get_settings).await
     }

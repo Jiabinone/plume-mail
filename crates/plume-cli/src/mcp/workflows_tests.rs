@@ -83,7 +83,9 @@ async fn prompts_list_and_get_cover_valid_and_invalid_cases() {
             "receipts_expense_digest",
             "security_privacy_review",
             "sender_briefing",
-            "automation_maintenance_audit"
+            "automation_maintenance_audit",
+            "bilingual_translate_and_reply",
+            "multilingual_batch_executive_brief"
         ]
     );
 

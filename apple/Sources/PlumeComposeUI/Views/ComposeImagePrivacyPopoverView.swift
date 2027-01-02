@@ -64,6 +64,11 @@ struct ComposeImagePrivacyChipButton: View {
     var onIsImageCleaned: ((UUID) -> Bool)? = nil
     var onLastImageOptimizationResult: ((UUID) -> ImageOptimizationResult?)? = nil
     var onOptimizeImage: ((UUID, ImagePrivacyOptions) async -> ImageOptimizationResult?)? = nil
+    var store: AppStore? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var loadSourceData: ((ComposeAttachment) -> Data?)? = nil
+    var onInsertCoverNote: ((String) -> Void)? = nil
     var onOptimizeAllImages: ((ImagePrivacyOptions) async -> (processed: Int, savedBytes: Int))? = nil
 
     @Environment(\.plumePalette) private var palette
@@ -137,6 +142,17 @@ struct ComposeImagePrivacyChipButton: View {
             ComposeImagePrivacyPopoverView(
                 imageAttachments: imageAttachments,
                 localeCode: localeCode,
+                store: store,
+                composeSubject: composeSubject,
+                composeBody: composeBody,
+                isShowingDemoPreview: isShowingDemoPreview,
+                loadSourceData: { att in
+                    if isShowingDemoPreview && att.id == ComposeImagePrivacyDemoState.demoPhotoId {
+                        return demoState.photoBytes
+                    }
+                    return loadSourceData?(att)
+                },
+                onInsertCoverNote: onInsertCoverNote,
                 inspectSummary: { inspectSummary(for: $0) },
                 isCleaned: { isCleaned(id: $0) },
                 lastResult: { attId in
@@ -169,6 +185,12 @@ struct ComposeImagePrivacyChipButton: View {
 struct ComposeImagePrivacyPopoverView: View {
     let imageAttachments: [ComposeAttachment]
     let localeCode: String
+    var store: AppStore? = nil
+    var composeSubject: String = ""
+    var composeBody: String = ""
+    var isShowingDemoPreview: Bool = false
+    var loadSourceData: ((ComposeAttachment) -> Data?)? = nil
+    var onInsertCoverNote: ((String) -> Void)? = nil
     let inspectSummary: (ComposeAttachment) -> ImagePrivacyMetadataSummary
     let isCleaned: (UUID) -> Bool
     let lastResult: (UUID) -> ImageOptimizationResult?
@@ -183,6 +205,15 @@ struct ComposeImagePrivacyPopoverView: View {
     @State private var processingAttachmentId: UUID? = nil
     @State private var statusMessage: String? = nil
     @State private var statusIsError: Bool = false
+    @State var ocrScanResults: [UUID: ComposeImageOcrScanResult] = [:]
+    @State var ocrAuditReports: [UUID: ComposeImageOcrAuditReport] = [:]
+    @State var selectedOcrAttachmentId: UUID? = nil
+    @State var ocrTargetLanguage: ComposeImageOcrTargetLanguage = .auto
+    @State var isOcrScanning: Bool = false
+    @State var isOcrAiAuditing: Bool = false
+    @State var isOcrTranslating: Bool = false
+    @State var ocrErrorMessage: String? = nil
+    @State var showOcrAiStudio: Bool = false
 
     private var summariesById: [UUID: ImagePrivacyMetadataSummary] {
         var map: [UUID: ImagePrivacyMetadataSummary] = [:]
@@ -227,6 +258,7 @@ struct ComposeImagePrivacyPopoverView: View {
             } else {
                 attachmentListSection
                 controlsCard
+                ocrGuardDrawerSection
                 footerSection
             }
         }
@@ -235,6 +267,12 @@ struct ComposeImagePrivacyPopoverView: View {
         .background(palette.surfaceFloating)
         .onChange(of: options.preset) { _, newPreset in
             options.jpegQuality = newPreset.defaultQuality
+        }
+        .task {
+            await runInitialOcrScanIfNeeded()
+        }
+        .sheet(isPresented: $showOcrAiStudio) {
+            ocrAiStudioSheet
         }
     }
 

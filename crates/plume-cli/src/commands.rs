@@ -12,11 +12,11 @@ use plume_core::{
     AccountId, AliasId, EmailAddress, FolderPath, MessageFlagsUpdate, MessageId, OutboxId,
     SendRequest, SmartFolder,
 };
+pub use crate::ai_cmd::AiAction;
 use plume_protocol::{
-    AccountIdParams, AiMessageParams, AttachmentDownloadParams, FollowUpSetParams,
-    MessageFlagsParams, MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams,
-    MessagesListParams, OutboxCancelParams, RpcRequest, SnoozeSetParams, TempAliasCreateParams,
-    TempAliasIdParams,
+    AccountIdParams, AttachmentDownloadParams, FollowUpSetParams, MessageFlagsParams,
+    MessageIdParams, MessageMoveParams, MessageReadParams, MessageSearchParams, MessagesListParams,
+    OutboxCancelParams, RpcRequest, SnoozeSetParams, TempAliasCreateParams, TempAliasIdParams,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -425,26 +425,6 @@ pub enum TempMailAction {
     },
 }
 
-#[derive(Debug, Subcommand)]
-pub enum AiAction {
-    Summarize {
-        message_id: String,
-    },
-    Translate {
-        message_id: String,
-        #[arg(long, default_value = "zh-CN")]
-        lang: String,
-    },
-    Todos {
-        message_id: String,
-    },
-    Reply {
-        message_id: String,
-        #[arg(long)]
-        instruction: Option<String>,
-    },
-}
-
 pub enum ExitCode {
     Ok = 0,
     Usage = 2,
@@ -698,47 +678,7 @@ pub(crate) fn build_rpc_request_with_now(
                 },
             )?,
         },
-        CliCommand::Ai { action } => match action {
-            AiAction::Summarize { message_id } => rpc_req(
-                "ai.summarize",
-                AiMessageParams {
-                    message_id: MessageId::new(message_id),
-                    target_language: None,
-                    output_language: None,
-                    instruction: None,
-                },
-            )?,
-            AiAction::Translate { message_id, lang } => rpc_req(
-                "ai.translate",
-                AiMessageParams {
-                    message_id: MessageId::new(message_id),
-                    target_language: Some(lang.clone()),
-                    output_language: None,
-                    instruction: None,
-                },
-            )?,
-            AiAction::Todos { message_id } => rpc_req(
-                "ai.extract_todos",
-                AiMessageParams {
-                    message_id: MessageId::new(message_id),
-                    target_language: None,
-                    output_language: None,
-                    instruction: None,
-                },
-            )?,
-            AiAction::Reply {
-                message_id,
-                instruction,
-            } => rpc_req(
-                "ai.draft_reply",
-                AiMessageParams {
-                    message_id: MessageId::new(message_id),
-                    target_language: None,
-                    output_language: None,
-                    instruction: instruction.clone(),
-                },
-            )?,
-        },
+        CliCommand::Ai { action } => crate::ai_cmd::build_ai_rpc_request(action)?,
         CliCommand::Sync { account } => rpc_req(
             "accounts.sync_now",
             AccountIdParams {

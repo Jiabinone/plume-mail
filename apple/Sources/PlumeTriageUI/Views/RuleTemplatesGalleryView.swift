@@ -10,12 +10,24 @@ import UniformTypeIdentifiers
 package struct RuleTemplatesGalleryView: View {
     @Bindable package var store: AppStore
     @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @Binding private var isExpanded: Bool
     @State private var installingTemplateId: String? = nil
+    @State var selectedAiTemplateId: String = MailRuleTemplate.builtInTemplates().first?.id ?? "invoices-star"
+    @State var aiSelectedLanguages: [RuleTemplateAiLanguagePack] = RuleTemplateAiLanguagePack.defaultSelection
+    @State var aiCustomPrompt: String = ""
+    @State var aiLocalizedPlan: RuleTemplateAiLocalizedPlan? = nil
+    @State var aiEnabledConditionIds: Set<String> = []
+    @State var isRunningAiLocalizer: Bool = false
+    @State var isInstallingAiRule: Bool = false
+    @State var aiLocalizerError: String? = nil
+    @State var aiInstallFeedback: String? = nil
+    @State var showAiDrawer: Bool = false
+    @State var showRuleTemplatesAiStudio: Bool = false
+    @State var aiLocalizerTask: Task<Void, Never>? = nil
 
-    private var locale: String { store.effectiveLocaleCode }
+    var locale: String { store.effectiveLocaleCode }
 
 
     package init(store: AppStore, isExpanded: Binding<Bool>) {
@@ -34,32 +46,40 @@ package struct RuleTemplatesGalleryView: View {
         let toggle = t(isExpanded ? "rules.gallery.toggle_collapse" : "rules.gallery.toggle_expand")
         let shape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
         VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-            Button {
-                PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                    isExpanded.toggle()
+            HStack(spacing: PlumeMetrics.space2) {
+                Button {
+                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: PlumeMetrics.space2) {
+                        Image(systemName: "square.grid.2x2")
+                            .foregroundStyle(palette.accentPrimary)
+                            .accessibilityHidden(true)
+                        Text(title)
+                            .plumeFont(PlumeTypography.callout)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.inkPrimary)
+                        Spacer(minLength: 4)
+                        Text(toggle)
+                            .plumeFont(PlumeTypography.caption)
+                            .foregroundStyle(palette.inkPrimary)
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: PlumeMetrics.space2) {
-                    Image(systemName: "square.grid.2x2")
-                        .foregroundStyle(palette.accentPrimary)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .plumeFont(PlumeTypography.callout)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.inkPrimary)
-                    Spacer(minLength: 4)
-                    Text(toggle)
-                        .plumeFont(PlumeTypography.caption)
-                        .foregroundStyle(palette.inkPrimary)
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.inkSecondary)
-                }
-                .frame(minHeight: 24)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title) · \(toggle)")
+
+                aiGalleryEntryButton
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(title) · \(toggle)")
+
+            if showAiDrawer {
+                ruleTemplatesAiDrawerSection
+            }
 
             if isExpanded {
                 Text(t("rules.gallery.subtitle"))
@@ -83,6 +103,12 @@ package struct RuleTemplatesGalleryView: View {
         .padding(.vertical, PlumeMetrics.space2)
         .background(shape.fill(palette.surfaceCard))
         .overlay(shape.strokeBorder(palette.increasedContrast ? palette.borderStrong : palette.borderSubtle, lineWidth: 1))
+        .sheet(isPresented: $showRuleTemplatesAiStudio) {
+            ruleTemplatesAiStudioSheet
+        }
+        .onDisappear {
+            aiLocalizerTask?.cancel()
+        }
     }
 
     private func templateCard(_ template: MailRuleTemplate) -> some View {
@@ -160,6 +186,8 @@ package struct RuleTemplatesGalleryView: View {
                 }
 
                 Spacer(minLength: PlumeMetrics.space1)
+
+                aiTemplateCardButton(for: template)
 
                 Button {
                     store.openRuleTemplateInEditor(template)

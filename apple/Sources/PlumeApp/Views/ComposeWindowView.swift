@@ -37,6 +37,10 @@ struct ComposeWindowView: View {
     @State var clarityAutoBreakSnapshot: (before: String, after: String)? = nil
     @State var deliverabilitySubjectSnapshot: (before: String, after: String)? = nil
     @State var hasAppliedDemoDeliverabilitySample: Bool = false
+    @State var showDeliverabilityAiCoach: Bool = false
+    @State var deliverabilityRewriteSnapshot: ComposeDeliverabilityRewriteSnapshot? = nil
+    @State var showClarityAiStudio: Bool = false
+    @State var clarityAiUndoSnapshot: ComposeClarityAiUndoSnapshot? = nil
     @State var showTableStudio: Bool = false
     @State var lastLinkSanitizeUndo: String? = nil
     @State var autoCleanLinksOnSend: Bool = false
@@ -68,19 +72,27 @@ struct ComposeWindowView: View {
     @State var mirroredDraftSignature: String? = nil
     @State var autocompleteRevision: Int = 0
 
-    // Compose Translation state
+    // Compose Translation & Cross-Language Verify state
     @State var selectedEngine: TranslationEngine = .system
     @State var targetLanguage: TranslationTargetLanguage = .en
+    @State var selectedCulturalRegister: ComposeCulturalRegister = .formal
     @State var includeSubject: Bool = true
     @State var isTranslating: Bool = false
     @State var translationError: String? = nil
-    @State var previewResult: ComposeTranslationPreview? = nil
+    @State var previewResult: ComposeCrossLangPreviewData? = nil
     @State var copiedPreview: Bool = false
     @State var undoSnapshot: ComposeUndoSnapshot? = nil
+    @State var backTranslation: ComposeBackTranslationVerification? = nil
+    @State var isBackTranslating: Bool = false
+    @State var backTranslationError: String? = nil
+    @State var backTranslationTask: Task<Void, Never>? = nil
+    @State var dismissedReplyLanguageBanner: String? = nil
+    @State var pendingAutoVerifyAfterTranslation: Bool = false
 
     // Cloud AI confirmation alert
     @State var showCloudConfirmAlert: Bool = false
     @State var pendingCloudTarget: TranslationTargetLanguage? = nil
+    @State var pendingCloudBackVerify: Bool = false
 
     // Compose AI Polish state
     @State var selectedPolishStyle: ComposePolishStyle = .clarity
@@ -94,17 +106,6 @@ struct ComposeWindowView: View {
     @State var pendingSystemRequest: PendingSystemComposeTranslation? = nil
     @State var aiTranslationTask: Task<Void, Never>? = nil
     @State var translationRequestId: Int = 0
-
-    struct ComposeTranslationPreview: Equatable {
-        let engine: TranslationEngine
-        let isLocalAI: Bool
-        let endpointHost: String
-        let targetLanguage: TranslationTargetLanguage
-        let originalSubject: String
-        let originalBody: String
-        let translatedSubject: String?
-        let translatedBody: String
-    }
 
     enum ApplyMode: Equatable {
         case replace(TranslationTargetLanguage)
@@ -155,8 +156,12 @@ struct ComposeWindowView: View {
         store.settings.ai.enabled && !isLocalEndpoint
     }
 
+    var isDemoOnlyAi: Bool {
+        (store.isDemoMode || CommandLine.arguments.contains("--demo")) && !store.settings.ai.enabled
+    }
+
     var isCloudBlockedByPrivacy: Bool {
-        store.composeTranslateLocalOnly && isCloudAi
+        store.composeTranslateLocalOnly && isRealCloudAi
     }
 
     var isPolishCloudBlockedByPrivacy: Bool {
@@ -165,6 +170,20 @@ struct ComposeWindowView: View {
 
     var canUseAiEngine: Bool {
         isAiConfigured && !isCloudBlockedByPrivacy
+    }
+
+    var activeReplyLanguageMismatch: ComposeReplyLanguageMismatch? {
+        guard !isTranslating, previewResult == nil, !store.polishPreviewVisible else {
+            return nil
+        }
+        guard let mismatch = ComposeCrossLangEngine.detectReplyLanguageMismatch(
+            body: store.composeState.body,
+            subject: store.composeState.subject,
+            suggestedTarget: store.composeState.suggestedTranslateLanguage
+        ) else {
+            return nil
+        }
+        return dismissedReplyLanguageBanner == mismatch.dismissKey ? nil : mismatch
     }
 
     var hasTranslatableContent: Bool {
@@ -199,7 +218,7 @@ struct ComposeWindowView: View {
         ).trailingSignatureBlock
     }
 
-    private var clarityReport: ComposeClarityReport {
+    var clarityReport: ComposeClarityReport {
         ComposeClarityEngine.analyze(
             subject: store.composeState.subject,
             body: store.composeState.body,
@@ -207,7 +226,7 @@ struct ComposeWindowView: View {
         )
     }
 
-    private var deliverabilityReport: ComposeDeliverabilityReport {
+    var deliverabilityReport: ComposeDeliverabilityReport {
         ComposeDeliverabilityEngine.analyze(
             subject: store.composeState.subject,
             body: store.composeState.body,
@@ -221,18 +240,6 @@ struct ComposeWindowView: View {
             isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
             localeCode: store.effectiveLocaleCode
         )
-    }
-
-    var privacyAccentColor: Color {
-        let activeEngine = previewResult?.engine ?? selectedEngine
-        let activeIsLocal = previewResult?.isLocalAI ?? isLocalEndpoint
-        if activeEngine == .system {
-            return palette.accentOtp
-        } else if activeIsLocal {
-            return palette.accentSuccess
-        } else {
-            return palette.accentWarning
-        }
     }
 
     var body: some View {
@@ -319,14 +326,41 @@ struct ComposeWindowView: View {
                 onLoadDeliverabilityDemoSample: {
                     applyDeliverabilityDemoSample()
                 },
+                onOpenDeliverabilityAiCoach: {
+                    showDeliverabilityAiCoach = true
+                },
+                onOpenAiClarityStudio: {
+                    showClarityAiStudio = true
+                },
                 onOpenTableStudio: {
                     showTableStudio = true
                 }
             )
 
+            if let mismatch = activeReplyLanguageMismatch {
+                ComposeReplyLanguageBannerView(
+                    mismatch: mismatch,
+                    register: selectedCulturalRegister,
+                    localeCode: store.effectiveLocaleCode,
+                    onConvertAndVerify: {
+                        convertReplyMismatchAndVerify(mismatch)
+                    },
+                    onDismiss: {
+                        dismissedReplyLanguageBanner = mismatch.dismissKey
+                    }
+                )
+                .padding(.horizontal, PlumeMetrics.space4)
+                .padding(.top, PlumeMetrics.space2)
+                .background(palette.canvasDetail)
+                .transition(PlumeMotion.revealTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
             // Body writing studio (Plain or Markdown Edit / Split / Preview)
             composeBodyStudio
-                .frame(minHeight: 110, maxHeight: .infinity)
+                .frame(
+                    minHeight: (isTranslating || translationError != nil || previewResult != nil || store.polishPreviewVisible) ? 72 : 110,
+                    maxHeight: .infinity
+                )
                 .layoutPriority(-1)
                 .background(palette.canvasDetail)
 
@@ -448,11 +482,15 @@ struct ComposeWindowView: View {
             autoCleanOnSend: $autoCleanLinksOnSend,
             undoBeforeBody: $lastLinkSanitizeUndo,
             onBodyCommitted: { draftSaved = false; scheduleDraftAutosave() },
-            onSwitchToMarkdownMode: { if formatMode == .plain { formatMode = .markdown } }
+            onSwitchToMarkdownMode: { if formatMode == .plain { formatMode = .markdown } },
+            store: store,
+            draftSubject: store.composeState.subject,
+            recipientAddresses: ComposeIdentityMatcher.extractNormalizedRecipients(to: store.composeState.to, cc: store.composeState.cc, bcc: store.composeState.bcc)
         )
 
         // Inline `/` Slash-Command Snippets, Interactive Variable Studio & Unresolved Placeholder Guard
         ComposeSlashSnippetBarView(
+            store: store,
             bodyText: $store.composeState.body,
             sessionId: store.composeState.sessionId,
             templates: effectiveSnippetTemplates,
@@ -528,6 +566,8 @@ struct ComposeWindowView: View {
                 showTemplatesPopover = false
                 clarityAutoBreakSnapshot = nil
                 deliverabilitySubjectSnapshot = nil
+                deliverabilityRewriteSnapshot = nil
+                clarityAiUndoSnapshot = nil
                 lastLinkSanitizeUndo = nil
                 showBccField = !store.composeState.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 resetTranslationStateForNewSession()
@@ -564,12 +604,13 @@ struct ComposeWindowView: View {
                 }
             }
             .onChange(of: store.composeTranslateLocalOnly) { _, localOnly in
-                if localOnly && selectedEngine == .ai && isCloudAi {
+                if localOnly && selectedEngine == .ai && isRealCloudAi {
                     cancelInFlightTranslation()
                     selectedEngine = .system
                 }
                 if localOnly && isRealCloudAi {
                     store.cancelComposePolishStream()
+                    cancelBackTranslation()
                 }
             }
             .onDisappear {
@@ -579,6 +620,8 @@ struct ComposeWindowView: View {
                 translationRequestId += 1
                 aiTranslationTask?.cancel()
                 aiTranslationTask = nil
+                backTranslationTask?.cancel()
+                backTranslationTask = nil
                 pendingSystemRequest = nil
                 translationConfiguration = nil
                 autosaveTask?.cancel()
@@ -618,6 +661,9 @@ struct ComposeWindowView: View {
                     if let target = pendingCloudTarget {
                         pendingCloudTarget = nil
                         runAiTranslation(target: target)
+                    } else if pendingCloudBackVerify, let preview = previewResult {
+                        pendingCloudBackVerify = false
+                        runBackTranslationVerification(for: preview)
                     }
                 }
                 Button(store.l("compose.translate.cloud_alert.confirm_remember")) {
@@ -625,10 +671,15 @@ struct ComposeWindowView: View {
                     if let target = pendingCloudTarget {
                         pendingCloudTarget = nil
                         runAiTranslation(target: target)
+                    } else if pendingCloudBackVerify, let preview = previewResult {
+                        pendingCloudBackVerify = false
+                        runBackTranslationVerification(for: preview)
                     }
                 }
                 Button(store.l("compose.translate.cloud_alert.cancel"), role: .cancel) {
                     pendingCloudTarget = nil
+                    pendingCloudBackVerify = false
+                    pendingAutoVerifyAfterTranslation = false
                 }
             } message: {
                 Text(store.lf("compose.translate.cloud_alert.message", endpointHost))
@@ -638,6 +689,7 @@ struct ComposeWindowView: View {
             }
             .sheet(isPresented: $showTableStudio) {
                 ComposeTableStudioSheetView(
+                    store: store,
                     localeCode: store.effectiveLocaleCode,
                     isDemoMode: store.isDemoMode || CommandLine.arguments.contains("--demo"),
                     onInsertMarkdown: { markdown in
@@ -645,6 +697,12 @@ struct ComposeWindowView: View {
                     }
                 )
                 .plumeThemeScope()
+            }
+            .sheet(isPresented: $showDeliverabilityAiCoach) {
+                deliverabilityAiCoachSheetView()
+            }
+            .sheet(isPresented: $showClarityAiStudio) {
+                clarityAiRewriterSheetView()
             }
     }
 
@@ -714,7 +772,7 @@ struct ComposeWindowView: View {
         applyDeliverabilityDemoSample()
     }
 
-    private func applyDeliverabilityDemoSample() {
+    func applyDeliverabilityDemoSample() {
         let sample = ComposeDeliverabilityEngine.demoSample(localeCode: store.effectiveLocaleCode)
         let split = ComposeSignatureHelper.splitBodyAndSignature(
             store.composeState.body,

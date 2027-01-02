@@ -13,7 +13,13 @@ package struct TriageSprintDeckCardView: View {
     package let inlineFeedback: String?
     package let remainingCount: Int
     package let localeCode: String
+    package let aiCopilotEnabled: Bool
+    package let aiState: TriageSprintAiLoadState
+    package let availableLabels: [MailLabel]
     package let onToggleStar: () -> Void
+    package let onAcceptAiAction: (TriageSprintAiAdvice) -> Void
+    package let onApplySuggestedLabel: (String) -> Void
+    package let onRefreshAi: () -> Void
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,7 +33,13 @@ package struct TriageSprintDeckCardView: View {
         inlineFeedback: String?,
         remainingCount: Int,
         localeCode: String,
-        onToggleStar: @escaping () -> Void
+        aiCopilotEnabled: Bool = false,
+        aiState: TriageSprintAiLoadState = .idle,
+        availableLabels: [MailLabel] = [],
+        onToggleStar: @escaping () -> Void,
+        onAcceptAiAction: @escaping (TriageSprintAiAdvice) -> Void = { _ in },
+        onApplySuggestedLabel: @escaping (String) -> Void = { _ in },
+        onRefreshAi: @escaping () -> Void = {}
     ) {
         self.message = message
         self.nextMessage = nextMessage
@@ -37,7 +49,13 @@ package struct TriageSprintDeckCardView: View {
         self.inlineFeedback = inlineFeedback
         self.remainingCount = remainingCount
         self.localeCode = localeCode
+        self.aiCopilotEnabled = aiCopilotEnabled
+        self.aiState = aiState
+        self.availableLabels = availableLabels
         self.onToggleStar = onToggleStar
+        self.onAcceptAiAction = onAcceptAiAction
+        self.onApplySuggestedLabel = onApplySuggestedLabel
+        self.onRefreshAi = onRefreshAi
     }
 
     package var body: some View {
@@ -78,6 +96,25 @@ package struct TriageSprintDeckCardView: View {
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
 
+                            if aiCopilotEnabled,
+                               let translated = aiState.advice?.translatedSubject?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !translated.isEmpty,
+                               translated.caseInsensitiveCompare(message.subject.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(TriageSprintAiL10n.string("sprint.ai.translated_subject_prefix", localeCode: localeCode))
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(palette.accentAi)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Capsule().fill(palette.accentAiSoft))
+                                    Text(translated)
+                                        .plumeFont(PlumeTypography.callout)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+
                             if !message.to.isEmpty {
                                 let recipients = message.to.map(\.displayLabel).joined(separator: ", ")
                                 Text(TriageSprintL10n.format("sprint.to_prefix", localeCode: localeCode, recipients))
@@ -88,6 +125,21 @@ package struct TriageSprintDeckCardView: View {
                         }
 
                         Rectangle().fill(palette.borderSubtle).frame(height: 1)
+
+                        if aiCopilotEnabled {
+                            let appliedSet = Set(
+                                message.labels.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                            )
+                            TriageSprintAiCopilotStripView(
+                                state: aiState,
+                                appliedLabelNames: appliedSet,
+                                availableLabels: availableLabels,
+                                localeCode: localeCode,
+                                onAcceptAction: onAcceptAiAction,
+                                onApplyLabel: onApplySuggestedLabel,
+                                onRefresh: onRefreshAi
+                            )
+                        }
 
                         scrollableBody
                     }

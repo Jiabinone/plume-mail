@@ -34,6 +34,12 @@ package final class SubscriptionFeedController {
     package var expandedHtmlById: [String: String] = [:]
     package var bodyModeById: [String: SubscriptionFeedBodyMode] = [:]
     package var loadingBodyIds: Set<String> = []
+    package var aiShowBriefIds: Set<String> = []
+    package var aiShowBilingualIds: Set<String> = []
+    package var aiTargetLanguageById: [String: TranslationTargetLanguage] = [:]
+    package var aiDisplayModeById: [String: NewsletterBilingualDisplayMode] = [:]
+    package var aiBriefByKey: [String: NewsletterAiBrief] = [:]
+    package var aiBilingualByKey: [String: NewsletterBilingualIssue] = [:]
 
     package func bodyMode(for id: String) -> SubscriptionFeedBodyMode {
         bodyModeById[id] ?? .cleanText
@@ -41,6 +47,44 @@ package final class SubscriptionFeedController {
 
     package func setBodyMode(_ mode: SubscriptionFeedBodyMode, for id: String) {
         bodyModeById[id] = mode
+    }
+
+    package func aiCacheKey(itemId: String, targetLanguage: TranslationTargetLanguage) -> String {
+        "\(itemId)|\(targetLanguage.rawValue)"
+    }
+
+    package func aiBrief(for itemId: String, targetLanguage: TranslationTargetLanguage) -> NewsletterAiBrief? {
+        aiBriefByKey[aiCacheKey(itemId: itemId, targetLanguage: targetLanguage)]
+    }
+
+    package func setAiBrief(_ brief: NewsletterAiBrief?, for itemId: String, targetLanguage: TranslationTargetLanguage) {
+        let key = aiCacheKey(itemId: itemId, targetLanguage: targetLanguage)
+        if let brief {
+            aiBriefByKey[key] = brief
+        } else {
+            aiBriefByKey.removeValue(forKey: key)
+        }
+    }
+
+    package func aiBilingual(for itemId: String, targetLanguage: TranslationTargetLanguage) -> NewsletterBilingualIssue? {
+        aiBilingualByKey[aiCacheKey(itemId: itemId, targetLanguage: targetLanguage)]
+    }
+
+    package func setAiBilingual(_ issue: NewsletterBilingualIssue?, for itemId: String, targetLanguage: TranslationTargetLanguage) {
+        let key = aiCacheKey(itemId: itemId, targetLanguage: targetLanguage)
+        if let issue {
+            aiBilingualByKey[key] = issue
+        } else {
+            aiBilingualByKey.removeValue(forKey: key)
+        }
+    }
+
+    package func aiTargetLanguage(for itemId: String, defaultLanguage: TranslationTargetLanguage) -> TranslationTargetLanguage {
+        aiTargetLanguageById[itemId] ?? defaultLanguage
+    }
+
+    package func aiDisplayMode(for itemId: String) -> NewsletterBilingualDisplayMode {
+        aiDisplayModeById[itemId] ?? .bilingual
     }
 
     private var rawMessages: [MessageSummary] = []

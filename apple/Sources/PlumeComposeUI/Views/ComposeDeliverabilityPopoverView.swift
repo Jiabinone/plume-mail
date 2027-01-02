@@ -14,6 +14,7 @@ struct ComposeDeliverabilityPillButton: View {
     var onNormalizeSubject: (() -> Void)? = nil
     var onUndoSubjectFix: (() -> Void)? = nil
     var onLoadDemoSample: (() -> Void)? = nil
+    var onOpenAiCoach: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -148,7 +149,15 @@ struct ComposeDeliverabilityPillButton: View {
                     isDemoMode: isDemoMode,
                     onNormalizeSubject: onNormalizeSubject,
                     onUndoSubjectFix: onUndoSubjectFix,
-                    onLoadDemoSample: onLoadDemoSample
+                    onLoadDemoSample: onLoadDemoSample,
+                    onOpenAiCoach: onOpenAiCoach.map { openAction in
+                        {
+                            isPopoverPresented = false
+                            DispatchQueue.main.async {
+                                openAction()
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -165,9 +174,10 @@ struct ComposeDeliverabilityPopoverView: View {
     var onNormalizeSubject: (() -> Void)? = nil
     var onUndoSubjectFix: (() -> Void)? = nil
     var onLoadDemoSample: (() -> Void)? = nil
+    var onOpenAiCoach: (() -> Void)? = nil
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     private var gradeColor: Color {
         switch report.grade {
@@ -201,6 +211,10 @@ struct ComposeDeliverabilityPopoverView: View {
             if (report.canFixSubject && onNormalizeSubject != nil)
                 || (canUndoSubjectFix && onUndoSubjectFix != nil) {
                 actionSection
+            }
+
+            if let onOpenAiCoach {
+                aiCoachStripSection(onOpenAiCoach: onOpenAiCoach)
             }
 
             footerSection

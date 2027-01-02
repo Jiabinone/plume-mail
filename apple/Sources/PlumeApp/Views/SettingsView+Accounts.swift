@@ -99,6 +99,8 @@ struct AccountsSettingsTab: View {
                         }
                     }
 
+                    AccountHealthAiSettingsCardView(store: store)
+
                     ContactsDirectorySettingsCard(store: store, showSheet: $showContactsDirectory)
                     WorkspaceSpaceSettingsCardView(store: store, showSheet: $showWorkspaceSpacesStudio)
                     SignatureStudioSettingsCard(store: store, showSheet: $showSignatureStudio)

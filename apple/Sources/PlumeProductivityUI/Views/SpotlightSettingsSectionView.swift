@@ -6,12 +6,13 @@ import SwiftUI
 package struct SpotlightSettingsSectionView: View {
     @Bindable package var store: AppStore
 
-    @Environment(\.plumePalette) private var palette
-    @State private var spotlight = SpotlightIndexingService.shared
+    @Environment(\.plumePalette) var palette
+    @State var spotlight = SpotlightIndexingService.shared
+    @State var showAiBilingualStudio: Bool = false
     @State private var actionFeedback: (message: String, isError: Bool)? = nil
     @State private var feedbackTask: Task<Void, Never>? = nil
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
@@ -189,6 +190,10 @@ package struct SpotlightSettingsSectionView: View {
                 }
             }
 
+            SettingsRowDivider()
+
+            aiBilingualEnrichmentStrip
+
             if spotlight.isDemoMode {
                 HStack(spacing: PlumeMetrics.space2) {
                     Image(systemName: "info.circle")
@@ -240,6 +245,9 @@ package struct SpotlightSettingsSectionView: View {
         .onDisappear {
             feedbackTask?.cancel()
             feedbackTask = nil
+        }
+        .sheet(isPresented: $showAiBilingualStudio) {
+            aiBilingualStudioSheet
         }
     }
 

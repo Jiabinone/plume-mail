@@ -101,7 +101,11 @@ extension MessageDetailView {
         EmailTableExtractorSheetView(
             tables: tables,
             subject: detail.summary.subject,
-            localeCode: store.effectiveLocaleCode
+            localeCode: store.effectiveLocaleCode,
+            store: store,
+            messageId: detail.summary.id,
+            senderName: detail.summary.from.name,
+            senderEmail: detail.summary.from.address
         )
     }
 }

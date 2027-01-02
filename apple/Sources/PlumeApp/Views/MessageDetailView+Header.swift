@@ -2,6 +2,7 @@ import PlumeModels
 import PlumeAppCore
 import PlumeProductivityUI
 import PlumePrivacyKit
+import PlumeReaderUI
 import SwiftUI
 
 extension MessageDetailView {
@@ -40,7 +41,7 @@ extension MessageDetailView {
                     autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
                     moreActionsExpanded: moreActionsExpanded
                 ) {
-                    detailActionReplyCluster(detail)
+                    detailActionReplyCluster(detail, spacing: 2)
                 }
             }
 
@@ -51,15 +52,13 @@ extension MessageDetailView {
                 }
 
                 ReaderActionRows {
-                    HStack(spacing: PlumeMetrics.space1) { detailActionReplyCluster(detail) }
-                    HStack(spacing: 1) { detailActionTriageCluster(detail) }
-                    HStack(spacing: 2) {
-                        detailActionUtilityCluster(
-                            detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
-                            autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
-                            showPaperToggleLabel: false, inlineTool: false
-                        )
-                    }
+                    detailActionReplyCluster(detail, spacing: PlumeMetrics.space1)
+                    HStack(spacing: 1) { detailActionTriageCluster(detail, spacing: 1) }
+                    detailActionUtilityCluster(
+                        detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
+                        autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
+                        showPaperToggleLabel: false, inlineTool: false, spacing: 2
+                    )
                 }
                 .padding(.horizontal, PlumeMetrics.space5)
             }
@@ -85,65 +84,23 @@ extension MessageDetailView {
         .messageRedactionSheetHost(store: store) {
             openWindow(id: "compose")
         }
+        .bilingualExportSheetHost(store: store)
+    }
+
+    private func detailActionReplyCluster(_ detail: MessageDetail, spacing: CGFloat = PlumeMetrics.space1) -> DetailActionReplyClusterView {
+        DetailActionReplyClusterView(
+            store: store,
+            detail: detail,
+            isDraft: isDraftDetail(detail),
+            spacing: spacing
+        )
     }
 
     @ViewBuilder
-    private func detailActionReplyCluster(_ detail: MessageDetail) -> some View {
-        // Cluster 1: Reply / Draft
-        if isDraftDetail(detail) {
-            Button {
-                store.prepareEditDraft(detail: detail)
-                openWindow(id: "compose")
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text(store.l("action.edit_draft"))
-                        .plumeFont(PlumeTypography.caption)
-                        .fontWeight(.semibold)
-                }
-                .foregroundStyle(palette.inkOnAccent)
-                .padding(.horizontal, PlumeMetrics.space3 - 2)
-                .frame(height: PlumeMetrics.iconButtonSize)
-                .background(
-                    PlumeMetrics.roundedShape(PlumeMetrics.radiusSm)
-                        .fill(palette.accentPrimary)
-                )
-            }
-            .buttonStyle(PlumePressButtonStyle())
-            .fixedSize()
-        } else {
-            PlumeIconButton(
-                systemImage: "arrowshape.turn.up.left",
-                helpText: store.l("action.reply_help")
-            ) {
-                store.prepareReply(detail: detail, replyAll: false)
-                openWindow(id: "compose")
-            }
-
-            PlumeIconButton(
-                systemImage: "arrowshape.turn.up.left.2",
-                helpText: store.l("action.reply_all")
-            ) {
-                store.prepareReply(detail: detail, replyAll: true)
-                openWindow(id: "compose")
-            }
-
-            PlumeIconButton(
-                systemImage: "arrowshape.turn.up.right",
-                helpText: store.l("action.forward")
-            ) {
-                store.prepareForward(detail: detail)
-                openWindow(id: "compose")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func detailActionTriageCluster(_ detail: MessageDetail) -> some View {
+    private func detailActionTriageCluster(_ detail: MessageDetail, spacing: CGFloat = PlumeMetrics.space1) -> some View {
         detailActionReminders(detail)
         detailActionStar(detail)
-        detailActionOrganization(detail)
+        detailActionOrganization(detail, spacing: spacing)
         detailActionArchiveAndDelete(detail)
     }
 
@@ -156,10 +113,11 @@ extension MessageDetailView {
         showPaperToggleLabel: Bool,
         compact: Bool = false
     ) -> some View {
-        HStack(spacing: compact ? 1 : PlumeMetrics.space1) {
-            detailActionReplyCluster(detail)
+        let clusterSpacing: CGFloat = compact ? 1 : PlumeMetrics.space1
+        return HStack(spacing: clusterSpacing) {
+            detailActionReplyCluster(detail, spacing: clusterSpacing)
             actionBarDivider
-            detailActionTriageCluster(detail)
+            detailActionTriageCluster(detail, spacing: clusterSpacing)
             Spacer(minLength: compact ? PlumeMetrics.space1 : PlumeMetrics.space2)
             detailActionUtilityCluster(
                 detail,
@@ -167,13 +125,13 @@ extension MessageDetailView {
                 effectiveForceLightPaper: effectiveForceLightPaper,
                 autoRecommendedLightPaper: autoRecommendedLightPaper,
                 hasHiddenStructuredCards: hasHiddenStructuredCards,
-                showPaperToggleLabel: showPaperToggleLabel
+                showPaperToggleLabel: showPaperToggleLabel,
+                spacing: clusterSpacing
             )
         }
         .padding(.horizontal, compact ? PlumeMetrics.space3 : PlumeMetrics.space5)
     }
 
-    @ViewBuilder
     private func detailActionUtilityCluster(
         _ detail: MessageDetail,
         showingHtmlBody: Bool,
@@ -181,15 +139,30 @@ extension MessageDetailView {
         autoRecommendedLightPaper: Bool,
         hasHiddenStructuredCards: Bool,
         showPaperToggleLabel: Bool = true,
-        inlineTool: Bool = true
-    ) -> some View {
-        detailActionReadingTools(detail, inlineTool: inlineTool)
-        detailActionViewControls(
-            detail, showingHtmlBody: showingHtmlBody, effectiveForceLightPaper: effectiveForceLightPaper,
-            autoRecommendedLightPaper: autoRecommendedLightPaper, hasHiddenStructuredCards: hasHiddenStructuredCards,
-            showPaperToggleLabel: showPaperToggleLabel
+        inlineTool: Bool = true,
+        spacing: CGFloat = PlumeMetrics.space1
+    ) -> DetailActionUtilityClusterView {
+        DetailActionUtilityClusterView(
+            store: store,
+            detail: detail,
+            isDraft: isDraftDetail(detail),
+            isDemoForReadAloud: isEffectiveDemoModeForActionTasks,
+            readAloudService: readAloudService,
+            visibleReaderTool: visibleReaderTool,
+            shouldShowAiResultCard: shouldShowAiResultCard,
+            showingHtmlBody: showingHtmlBody,
+            effectiveForceLightPaper: effectiveForceLightPaper,
+            autoRecommendedLightPaper: autoRecommendedLightPaper,
+            hasHiddenStructuredCards: hasHiddenStructuredCards,
+            showPaperToggleLabel: showPaperToggleLabel,
+            inlineTool: inlineTool,
+            spacing: spacing,
+            expandedTopCapsule: $expandedTopCapsule,
+            showDraftReplyPopover: $showDraftReplyPopover,
+            draftReplyInstruction: $draftReplyInstruction,
+            structuredCardsEnabled: $structuredCardsEnabled,
+            manualLightPaperOverride: $manualLightPaperOverride
         )
-        detailActionSharing(detail)
     }
 
     var actionBarDivider: some View {
@@ -431,6 +404,27 @@ extension MessageDetailView {
             if let recipients, showAllRecipients {
                 recipientDisclosureRows(recipients)
                     .padding(.leading, avatarSize + PlumeMetrics.space3 + 4)
+            }
+
+            if !isDraft {
+                ContractRedlineAiBannerView(store: store, detail: detail) { subject, body, targetLanguage in
+                    store.prepareReply(detail: detail, replyAll: false)
+                    let existing = store.composeState.body
+                    store.composeState.subject = subject
+                    let cleanedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let separator = existing.hasPrefix("\n\n") ? "" : "\n\n"
+                    let combined = cleanedBody + separator + existing
+                    let sig = store.signatureForAccount(id: detail.summary.accountId, context: .reply)
+                    let split = ComposeSignatureHelper.splitBodyAndSignature(combined, signature: sig)
+                    store.composeState.body = ComposeSignatureHelper.rejoin(
+                        editableBody: split.editableBody,
+                        trailingSignatureBlock: split.trailingSignatureBlock
+                    )
+                    if let targetLanguage {
+                        store.composeState.suggestedTranslateLanguage = targetLanguage
+                    }
+                    openWindow(id: "compose")
+                }
             }
         }
         .padding(.horizontal, PlumeMetrics.space6)

@@ -244,6 +244,8 @@ extension CommandPaletteView {
                 return CommandPaletteJumpL10n.string("palette.empty.messages_short", localeCode: localeCode)
             }
             return CommandPaletteJumpL10n.string("palette.empty.messages", localeCode: localeCode)
+        case .aiTranslate:
+            return CommandPaletteJumpL10n.string("palette.empty.ai_translate", localeCode: localeCode)
         case .all:
             return store.l("palette.empty")
         }

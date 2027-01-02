@@ -19,13 +19,23 @@ struct SentReplyRadarBarView: View {
     var openBounceCount: Int = 0
     var resolveOpenBounceCount: (() -> Int)? = nil
     var bounceSheetContent: (() -> BounceRecoverySheetView)? = nil
+    var allSentMessages: [MessageSummary] = []
+    var store: AppStore? = nil
+    var preferredLanguageResolver: ((String) -> String?)? = nil
+    var onOpenAiNudgeDraft: ((SentNudgeDraft) -> Void)? = nil
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Namespace private var filterNamespace
     @State private var hoveredFilter: SentReplyRadarFilter? = nil
     @State private var showBounceRadarSheet: Bool = false
     @State private var liveOpenBounceCount: Int? = nil
+    @State var showAiStrategistDrawer: Bool = false
+    @State var showAiNudgeSheet: Bool = false
+    @State var aiNudgeFocusMessage: MessageSummary? = nil
+    @State var aiPortfolioReport: SentReplyPortfolioReport? = nil
+    @State var isAuditingAiPortfolio: Bool = false
+    @State var aiAuditTask: Task<Void, Never>? = nil
 
     var body: some View {
         let cardShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 2)
@@ -33,6 +43,7 @@ struct SentReplyRadarBarView: View {
         VStack(alignment: .leading, spacing: 7) {
             filterSegmentedBar
             actionAndSortRow
+            aiStrategistDrawerSection
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -51,11 +62,14 @@ struct SentReplyRadarBarView: View {
                 bounceSheetContent()
             }
         }
+        .sheet(isPresented: $showAiNudgeSheet) { aiNudgeSheetContent }
+        .task(id: aiPortfolioFingerprint) { triggerAiPortfolioAudit(forceRefresh: false) }
         .onAppear {
             if let resolveOpenBounceCount {
                 liveOpenBounceCount = resolveOpenBounceCount()
             }
         }
+        .onDisappear { aiAuditTask?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: BounceRecoveryStore.didChangeNotification)) { _ in
             if let resolveOpenBounceCount {
                 liveOpenBounceCount = resolveOpenBounceCount()
@@ -226,6 +240,7 @@ struct SentReplyRadarBarView: View {
                         trackActionPill(for: msg)
                     }
                     nudgeActionPill(for: msg)
+                    aiStrategistTriggerButton
                     if bounceSheetContent != nil {
                         bounceRadarButton
                     }
@@ -241,6 +256,7 @@ struct SentReplyRadarBarView: View {
                             allowCompression: true
                         )
                         Spacer(minLength: 2)
+                        aiStrategistTriggerButton
                         if bounceSheetContent != nil {
                             bounceRadarButton
                         }
@@ -326,6 +342,8 @@ struct SentReplyRadarBarView: View {
             }
 
             Spacer(minLength: 4)
+
+            aiStrategistTriggerButton
 
             if bounceSheetContent != nil {
                 bounceRadarButton
@@ -507,6 +525,14 @@ extension MessageListView {
             resolveOpenBounceCount: computeOpenBounceCount,
             bounceSheetContent: {
                 BounceRecoverySheetView(store: store)
+            },
+            allSentMessages: store.messages,
+            store: store,
+            preferredLanguageResolver: { addr in
+                sentLanguageHint(for: addr)
+            },
+            onOpenAiNudgeDraft: { draft in
+                openSentAiNudgeDraft(draft)
             }
         )
         .task(id: sentThreadProbeKey) {

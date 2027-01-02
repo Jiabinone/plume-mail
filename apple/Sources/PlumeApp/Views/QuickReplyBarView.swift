@@ -47,10 +47,10 @@ struct QuickReplyBarView: View {
     let detail: MessageDetail
     let onExpandToCompose: (_ replyAll: Bool, _ body: String) -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var isExpanded: Bool = false
+    @State var isExpanded: Bool = false
     @State private var replyAll: Bool = false
     @State private var isSending: Bool = false
     @State private var showTemplatesPopover: Bool = false
@@ -61,17 +61,21 @@ struct QuickReplyBarView: View {
     @State private var pendingFocusWorkItem: DispatchWorkItem? = nil
     @State private var focusGeneration: Int = 0
     @State private var windowBox = WeakQuickReplyWindowBox()
+    @State var crossLangState = QuickReplyCrossLangState()
+    @State var crossLangTask: Task<Void, Never>? = nil
+    @State var aiChipsState = QuickReplyAiChipsState()
+    @State var aiChipsTask: Task<Void, Never>? = nil
     @FocusState private var isEditorFocused: Bool
 
-    private var messageId: String {
+    var messageId: String {
         detail.summary.id
     }
 
-    private var draftText: String {
+    var draftText: String {
         store.quickReplyDrafts[messageId] ?? ""
     }
 
-    private var draftBinding: Binding<String> {
+    var draftBinding: Binding<String> {
         Binding(
             get: { store.quickReplyDrafts[messageId] ?? "" },
             set: { newValue in
@@ -88,7 +92,7 @@ struct QuickReplyBarView: View {
         detail.summary.accountId.isEmpty ? store.preferredAccountId : detail.summary.accountId
     }
 
-    private var selfEmail: String? {
+    var selfEmail: String? {
         store.accounts.first(where: { $0.id == accountId })?.email.address
     }
 
@@ -109,7 +113,7 @@ struct QuickReplyBarView: View {
         replyAllRecipients.to != replyRecipients.to || replyAllRecipients.cc != replyRecipients.cc
     }
 
-    private var effectiveReplyAll: Bool {
+    var effectiveReplyAll: Bool {
         replyAll && canReplyAll
     }
 
@@ -130,7 +134,7 @@ struct QuickReplyBarView: View {
         !isSending && QuickReplyHelper.canSend(body: draftText, to: activePlan.to)
     }
 
-    private var smartReplyChips: [SmartReplyChip] {
+    var smartReplyChips: [SmartReplyChip] {
         SmartReplyChipEngine.suggestions(
             for: detail,
             selfEmail: selfEmail,
@@ -193,6 +197,8 @@ struct QuickReplyBarView: View {
         .background(QuickReplyWindowObserver(windowBox: windowBox))
         .onAppear {
             isViewMounted = true
+            syncCrossLangForCurrentMessage()
+            syncAiSmartChipsForCurrentMessage()
             syncExpansionForCurrentMessage(consumeLaunchFlag: true)
         }
         .onDisappear {
@@ -200,6 +206,10 @@ struct QuickReplyBarView: View {
             focusGeneration &+= 1
             pendingFocusWorkItem?.cancel()
             pendingFocusWorkItem = nil
+            crossLangTask?.cancel()
+            crossLangTask = nil
+            cancelAiSmartChipsTask()
+            unregisterActiveQuickReplyStream(cancelRemote: true)
         }
         .onChange(of: messageId) { _, _ in
             focusGeneration &+= 1
@@ -209,6 +219,8 @@ struct QuickReplyBarView: View {
             lastUsedTemplateId = nil
             isSending = false
             showTemplatesPopover = false
+            syncCrossLangForCurrentMessage()
+            syncAiSmartChipsForCurrentMessage()
             syncExpansionForCurrentMessage(consumeLaunchFlag: true)
         }
         .onChange(of: store.launchOpenQuickReply) { _, shouldOpen in
@@ -286,6 +298,8 @@ struct QuickReplyBarView: View {
             .focusEffectDisabled()
             .accessibilityLabel(spokenLabel)
 
+            collapsedCrossLangChip
+
             PlumeIconButton(
                 systemImage: "arrow.up.left.and.arrow.down.right",
                 size: 24,
@@ -329,6 +343,8 @@ struct QuickReplyBarView: View {
                 .fill(palette.borderSubtle)
                 .frame(height: 1)
 
+            quickReplyAiAssistantBar
+
             TextField(
                 store.l("quick_reply.placeholder"),
                 text: draftBinding,
@@ -356,6 +372,8 @@ struct QuickReplyBarView: View {
             } else if shouldShowSmartReplyChips {
                 smartReplyStrip
             }
+
+            quickReplyBackTranslationStrip
 
             bottomActionBar
         }
@@ -612,7 +630,7 @@ struct QuickReplyBarView: View {
         }
     }
 
-    private func expandAndFocus(consumeLaunchFlag: Bool) {
+    func expandAndFocus(consumeLaunchFlag: Bool) {
         if consumeLaunchFlag && store.launchOpenQuickReply {
             store.launchOpenQuickReply = false
             launchExpandedMessageId = messageId
@@ -636,16 +654,10 @@ struct QuickReplyBarView: View {
     }
 
     private var smartReplyStrip: some View {
-        QuickReplySmartChipsView(
-            chips: smartReplyChips,
-            localeCode: store.effectiveLocaleCode
-        ) { chip in
-            insertSmartReplyChip(chip)
-        }
-        .transition(PlumeMotion.revealTransition(edge: .bottom, reduceMotion: reduceMotion))
+        aiEnhancedSmartReplyStrip
     }
 
-    private func insertSmartReplyChip(_ chip: SmartReplyChip) {
+    func insertSmartReplyChip(_ chip: SmartReplyChip) {
         draftBinding.wrappedValue = chip.body
         expandAndFocus(consumeLaunchFlag: false)
     }
@@ -723,6 +735,7 @@ struct QuickReplyBarView: View {
         isSending = false
         if ok {
             lastUsedTemplateId = nil
+            resetCrossLangAfterSend()
             collapseEditor()
         }
     }

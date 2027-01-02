@@ -1,6 +1,7 @@
 import AppKit
-import PlumeModels
 import PlumeAppCore
+import PlumeClient
+import PlumeModels
 import PlumePrivacyKit
 import SwiftUI
 
@@ -10,13 +11,23 @@ package struct StructuredEntityCardView: View {
     @Binding package var isCollapsed: Bool
     package let onHideCards: () -> Void
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openWindow) var openWindow
+    @Environment(\.openSettings) var openSettings
 
     @State private var copiedFieldId: String? = nil
     @State private var copiedResetTask: Task<Void, Never>? = nil
+    @State var expandedAiEntityIds: Set<String> = []
+    @State var aiDecodeByEntityId: [String: StructuredEntityAiDecodeResult] = [:]
+    @State var loadingAiEntityIds: Set<String> = []
+    @State var aiErrorByEntityId: [String: String] = [:]
+    @State var aiTargetLangByEntityId: [String: StructuredEntityAiLanguage] = [:]
+    @State var showAiSecondaryBilingual: Bool = true
+    @State var studioTargetEntity: StructuredEntity? = nil
+    @State var aiDecodeTasks: [String: Task<Void, Never>] = [:]
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
@@ -38,9 +49,14 @@ package struct StructuredEntityCardView: View {
                 entityCard(entity)
             }
         }
+        .sheet(item: $studioTargetEntity) { entity in
+            aiStudioSheetContent(for: entity)
+        }
         .onDisappear {
             copiedResetTask?.cancel()
             copiedResetTask = nil
+            aiDecodeTasks.values.forEach { $0.cancel() }
+            aiDecodeTasks.removeAll()
         }
     }
 
@@ -66,6 +82,9 @@ package struct StructuredEntityCardView: View {
                     case .travel(let travel):
                         travelBody(travel, entityId: entity.id)
                     }
+
+                    aiDecoderFooterBar(for: entity)
+                    aiDecoderInlineSection(for: entity)
                 }
             }
         }
@@ -330,7 +349,7 @@ package struct StructuredEntityCardView: View {
         .help("\(labelText): \(value)")
     }
 
-    private func copyValue(_ value: String, fieldId: String) {
+    func copyValue(_ value: String, fieldId: String) {
         let toastLabel = StructuredEntityL10n.format(.toastCopiedValue, localeCode: localeCode, value)
         store.copyWithToast(value: value, label: toastLabel)
 

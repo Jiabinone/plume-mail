@@ -7,13 +7,15 @@ import SwiftUI
 
 struct InboxBriefingSheet: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.openWindow) var openWindow
     @Environment(\.plumePalette) var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState var askFieldFocused: Bool
 
-    @State private var handledOutcomes: [String: DailyBriefingTriageAction] = [:]
+    @State var handledOutcomes: [String: DailyBriefingTriageAction] = [:]
+    @State var bilingualStudioState = DailyBriefingBilingualStudioState()
     @State private var inFlightIds: Set<String> = []
     @State private var hideHandled: Bool = false
     @State private var copiedMarkdown: Bool = false
@@ -54,6 +56,9 @@ struct InboxBriefingSheet: View {
         }
         .frame(width: 720, height: 580)
         .background(palette.canvasDetail)
+        .sheet(isPresented: $bilingualStudioState.showHandoverSheet) {
+            bilingualHandoverSheetView
+        }
         .task(id: store.briefingMode) {
             guard store.briefingMode == .ask else { return }
             try? await Task.sleep(for: .milliseconds(50))
@@ -88,6 +93,7 @@ struct InboxBriefingSheet: View {
         }
         .onChange(of: store.dailyBriefing) { _, newBriefing in
             hydrateHandledOutcomes(from: newBriefing)
+            resetBilingualStudioForNewBriefing(newBriefing)
         }
     }
 
@@ -119,6 +125,8 @@ struct InboxBriefingSheet: View {
             modeSegmentedControl
 
             if store.briefingMode == .briefing {
+                bilingualStudioHeaderButton
+
                 Button {
                     Task { await store.loadDailyBriefing(forceRefresh: true) }
                 } label: {
@@ -236,6 +244,8 @@ struct InboxBriefingSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: PlumeMetrics.space4) {
                     briefingHeroCard(briefing)
+
+                    bilingualStudioInlineCard(for: briefing)
 
                     if let err = store.briefingError {
                         inlineErrorBanner(message: err)

@@ -259,7 +259,13 @@ package final class AppStore {
     var messagesSelection: SidebarSelection = .smart(.unifiedInbox)
     var messageOrderRevision = 0
     var publishedMessageOrder: VisibleMessageOrder?
-    package var selectedMessageId: String? = nil
+    package var selectedMessageId: String? = nil {
+        didSet {
+            if selectedMessageId != oldValue, activeTranslateStreamId != nil {
+                cancelActiveTranslateStream()
+            }
+        }
+    }
     package var selectedMessageIds: Set<String> = []
     package var selectedDetail: MessageDetail? = nil
 
@@ -445,13 +451,29 @@ package final class AppStore {
     package var composeCloudTranslateConfirmed: Bool = false
     package var otpQuickPasteHotkeyEnabled: Bool = true
     package var otpQuickPasteShortcut: OtpShortcut = .default
-    package var showTranslationBar: Bool = false
+    package var showTranslationBar: Bool = false {
+        didSet {
+            if !showTranslationBar {
+                if activeTranslateStreamId != nil {
+                    cancelActiveTranslateStream()
+                }
+                showTranslationGlossarySheet = false
+            }
+        }
+    }
     package var translationDisplayMode: TranslationDisplayMode = .original
     package var activeTranslationTarget: TranslationTargetLanguage = .zhHans
     package var activeTranslationEngine: TranslationEngine = .system
+    package var activeTranslationTone: TranslationTone = .natural
     package var activeTranslation: EmailTranslationResult? = nil
     package var translationLoading: Bool = false
     package var translationError: String? = nil
+    package var activeTranslateStreamId: String? = nil
+    package var showTranslationGlossarySheet: Bool = false
+    package var streamingTranslatedSegmentCount: Int = 0
+    package var streamingTotalSegmentCount: Int = 0
+    package var activeTranslateStreamContext: ActiveTranslateStreamContext? = nil
+    package var isStreamingTranslation: Bool { activeTranslateStreamId != nil }
     package var pendingSystemTranslation: PendingSystemTranslation? = nil
     package var systemTranslationRequestNonce: Int = 0
     package var translationCache = BoundedCache<String, EmailTranslationResult>(capacity: 64)
@@ -708,6 +730,10 @@ package final class AppStore {
         if let savedEngine = defaults.string(forKey: "plume.translationEngine"),
            let parsed = TranslationEngine(rawValue: savedEngine) {
             self.preferredTranslationEngine = parsed
+        }
+        if let savedTone = defaults.string(forKey: "plume.translationTone"),
+           let parsedTone = TranslationTone(rawValue: savedTone) {
+            self.activeTranslationTone = parsedTone
         }
         self.autoTranslateForeignEmails = defaults.bool(forKey: "plume.autoTranslateForeignEmails")
         self.composeTranslateLocalOnly = defaults.bool(forKey: "plume.composeTranslateLocalOnly")

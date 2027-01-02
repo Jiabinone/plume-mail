@@ -477,6 +477,8 @@ extension MessageDetailView {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+
+                scheduledOutboxAiCard(for: item)
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(PlumeMetrics.space6)

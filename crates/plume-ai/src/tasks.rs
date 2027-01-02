@@ -5,9 +5,10 @@ use crate::parsers::{
     parse_ai_otp_output, parse_polished_email_output, parse_streaming_summary, reply_subject_for,
     strip_code_fences,
 };
+use crate::translation::{build_glossary_prompt_section, describe_translation_tone};
 use crate::{
     AiClassification, AiClient, AiOtpResult, AiSubscriptionDigestOutput,
-    AiSubscriptionDigestOutputItem, SubscriptionDigestInput,
+    AiSubscriptionDigestOutputItem, SubscriptionDigestInput, TranslationGlossaryItem,
 };
 
 impl AiClient {
@@ -76,17 +77,46 @@ impl AiClient {
         body: &str,
         target_language: &str,
     ) -> Result<(String, String)> {
+        self.translate_with_options(subject, body, target_language, None, &[])
+            .await
+    }
+
+    /// Translates an email subject and body (or `[SEG N]` segmented payload) into `target_language`
+    /// while optionally enforcing a translation `tone` and structured `glossary` rules.
+    pub async fn translate_with_options(
+        &self,
+        subject: &str,
+        body: &str,
+        target_language: &str,
+        tone: Option<&str>,
+        glossary: &[TranslationGlossaryItem],
+    ) -> Result<(String, String)> {
+        let lang_desc = describe_language(target_language);
         let has_seg_markers = body.contains("[SEG 0]") || body.contains("[SEG ");
-        let system_prompt = if has_seg_markers {
-            "Translate the email subject and each [SEG N] text segment accurately into the target language. Preserve every `[SEG N]` marker verbatim at the start of its own line, keep the exact same index numbers, and do not merge, drop, or reorder segments. Return JSON strictly matching {\"translated_subject\": \"...\", \"translated_body\": \"...\"}."
+        let mut system_prompt = if has_seg_markers {
+            format!(
+                "Translate the email subject and each [SEG N] text segment accurately into {lang_desc}. Preserve every `[SEG N]` marker verbatim at the start of its own line, keep the exact same index numbers, and do not merge, drop, or reorder segments. Return JSON strictly matching {{\"translated_subject\": \"...\", \"translated_body\": \"...\"}}."
+            )
         } else {
-            "Translate the email subject and body accurately into the target language. Return JSON strictly matching {\"translated_subject\": \"...\", \"translated_body\": \"...\"}."
+            format!(
+                "Translate the email subject and body accurately into {lang_desc}. Return JSON strictly matching {{\"translated_subject\": \"...\", \"translated_body\": \"...\"}}."
+            )
         };
+        if let Some(tone_val) = tone.and_then(non_empty) {
+            system_prompt.push_str("\nStyle & Tone: ");
+            system_prompt.push_str(describe_translation_tone(tone_val));
+        }
+        let glossary_section = build_glossary_prompt_section(glossary);
+        if !glossary_section.is_empty() {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&glossary_section);
+        }
+
         let prompt = format!(
-            "Target language: {target_language}\nSubject: {subject}\n\nBody:\n{}",
+            "Target language: {lang_desc}\nSubject: {subject}\n\nBody:\n{}",
             body.chars().take(12000).collect::<String>()
         );
-        let raw = self.complete(system_prompt, &prompt).await?;
+        let raw = self.complete(&system_prompt, &prompt).await?;
         let cleaned = strip_code_fences(&raw);
         #[derive(Deserialize)]
         struct TransOut {
@@ -97,6 +127,48 @@ impl AiClient {
             return Ok((parsed.translated_subject, parsed.translated_body));
         }
         Ok((subject.to_owned(), raw))
+    }
+
+    /// Executes a non-translation completion or structured-JSON instruction prompt.
+    pub async fn complete_text(
+        &self,
+        system: Option<&str>,
+        prompt: &str,
+        output_language: Option<&str>,
+        response_format: Option<&str>,
+        glossary: &[TranslationGlossaryItem],
+    ) -> Result<String> {
+        let wants_json = response_format
+            .and_then(non_empty)
+            .is_some_and(|fmt| fmt.eq_ignore_ascii_case("json"));
+        let mut system_prompt = match system.and_then(non_empty) {
+            Some(custom) => custom.to_owned(),
+            None => "You are a precise, helpful AI assistant for Plume Mail. Follow the user's instructions accurately.".to_owned(),
+        };
+        if wants_json {
+            system_prompt.push_str(
+                "\nReturn ONLY valid JSON matching the exact schema requested in the user prompt. Do not translate the instructions, do not wrap in markdown fences, and do not add commentary outside the JSON.",
+            );
+        }
+        if let Some(lang) = output_language.and_then(non_empty) {
+            system_prompt.push_str(&format!(
+                "\nWrite human-readable prose fields in {} unless the prompt explicitly requests bilingual fields or another language.",
+                describe_language(lang)
+            ));
+        }
+        let glossary_section = build_glossary_prompt_section(glossary);
+        if !glossary_section.is_empty() {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&glossary_section);
+        }
+
+        let truncated_prompt: String = prompt.chars().take(16_000).collect();
+        let raw = self.complete(&system_prompt, &truncated_prompt).await?;
+        if wants_json {
+            Ok(strip_code_fences(&raw).trim().to_owned())
+        } else {
+            Ok(raw.trim().to_owned())
+        }
     }
 
     pub async fn extract_todos(

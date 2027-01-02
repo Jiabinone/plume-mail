@@ -25,15 +25,19 @@ package struct ComposeAttachmentBudgetBarView: View {
     package var onLastPdfEncryptResult: ((UUID) -> PdfEncryptResult?)? = nil
     package var onActivePdfPasswords: (() -> [(filename: String, password: String)])? = nil
     package var onEncryptPdfAttachment: ((UUID, PdfEncryptionOptions) async -> (result: PdfEncryptResult?, errorMessage: String?))? = nil
+    package var store: AppStore? = nil
+    package var onInsertCoverNote: ((String) -> Void)? = nil
 
-    @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     @State private var sortMode: ComposeAttachmentSortMode = .addedOrder
     @State private var dismissedDemoIds: Set<UUID> = []
-    @State private var demoImagePrivacy = ComposeImagePrivacyDemoState()
-    @State private var demoWatermark = ComposeWatermarkDemoState()
-    @State private var demoPdfEncrypt = ComposePdfEncryptDemoState()
+    @State var demoImagePrivacy = ComposeImagePrivacyDemoState()
+    @State var demoWatermark = ComposeWatermarkDemoState()
+    @State var demoPdfEncrypt = ComposePdfEncryptDemoState()
+    @State var showAiDrawer: Bool = false
+    @State var showAiStudioSheet: Bool = false
 
 
     package init(
@@ -57,7 +61,9 @@ package struct ComposeAttachmentBudgetBarView: View {
         onIsPdfEncrypted: ((UUID) -> Bool)? = nil,
         onLastPdfEncryptResult: ((UUID) -> PdfEncryptResult?)? = nil,
         onActivePdfPasswords: (() -> [(filename: String, password: String)])? = nil,
-        onEncryptPdfAttachment: ((UUID, PdfEncryptionOptions) async -> (result: PdfEncryptResult?, errorMessage: String?))? = nil
+        onEncryptPdfAttachment: ((UUID, PdfEncryptionOptions) async -> (result: PdfEncryptResult?, errorMessage: String?))? = nil,
+        store: AppStore? = nil,
+        onInsertCoverNote: ((String) -> Void)? = nil
     ) {
         self.attachments = attachments
         self.localeCode = localeCode
@@ -80,6 +86,8 @@ package struct ComposeAttachmentBudgetBarView: View {
         self.onLastPdfEncryptResult = onLastPdfEncryptResult
         self.onActivePdfPasswords = onActivePdfPasswords
         self.onEncryptPdfAttachment = onEncryptPdfAttachment
+        self.store = store
+        self.onInsertCoverNote = onInsertCoverNote
     }
     package static func isDemoBudgetPreviewEnabled(
         isDemoMode: Bool,
@@ -88,11 +96,11 @@ package struct ComposeAttachmentBudgetBarView: View {
         isDemoMode && environment["PLUME_DEMO_ATTACHMENTS"] == "budget"
     }
 
-    private var isShowingDemoPreview: Bool {
+    var isShowingDemoPreview: Bool {
         attachments.isEmpty && Self.isDemoBudgetPreviewEnabled(isDemoMode: isDemoMode)
     }
 
-    private var effectiveAttachments: [ComposeAttachment] {
+    var effectiveAttachments: [ComposeAttachment] {
         if !attachments.isEmpty {
             return attachments
         }
@@ -138,6 +146,7 @@ package struct ComposeAttachmentBudgetBarView: View {
         let activeList = effectiveAttachments
         if !activeList.isEmpty {
             let report = ComposeAttachmentBudgetEngine.analyze(activeList)
+            let aiAuditReport = computeAiAuditReport(activeList: activeList, budgetReport: report)
             let displayed = ComposeAttachmentBudgetEngine.sorted(activeList, mode: sortMode)
             let leakMatches = resolvePasswordLeaks(activeList: activeList)
             let containerShape = PlumeMetrics.roundedShape(PlumeMetrics.radiusMd)
@@ -146,7 +155,7 @@ package struct ComposeAttachmentBudgetBarView: View {
                 : palette.accentDanger.opacity(palette.isDark ? 0.50 : 0.40)
 
             VStack(alignment: .leading, spacing: PlumeMetrics.space2) {
-                headerRow(report: report, attachmentCount: activeList.count, activeList: activeList)
+                headerRow(report: report, aiAuditReport: aiAuditReport, attachmentCount: activeList.count, activeList: activeList)
 
                 if !leakMatches.isEmpty {
                     passwordLeakBanner(matches: leakMatches)
@@ -160,6 +169,10 @@ package struct ComposeAttachmentBudgetBarView: View {
                     }
                     .padding(.vertical, 1)
                 }
+
+                if showAiDrawer {
+                    aiAuditorDrawerSection(activeList: activeList, auditReport: aiAuditReport)
+                }
             }
             .padding(.horizontal, PlumeMetrics.space3)
             .padding(.vertical, PlumeMetrics.space2)
@@ -167,6 +180,9 @@ package struct ComposeAttachmentBudgetBarView: View {
             .overlay(
                 containerShape.strokeBorder(borderColor, lineWidth: 1)
             )
+            .sheet(isPresented: $showAiStudioSheet) {
+                aiAuditorStudioSheet(activeList: activeList, auditReport: aiAuditReport)
+            }
         }
     }
 
@@ -197,18 +213,21 @@ package struct ComposeAttachmentBudgetBarView: View {
 
     private func headerRow(
         report: ComposeAttachmentBudgetReport,
+        aiAuditReport: ComposeAttachmentAiAuditReport,
         attachmentCount: Int,
         activeList: [ComposeAttachment]
     ) -> some View {
         ViewThatFits(in: .horizontal) {
             headerRowContent(
                 report: report,
+                aiAuditReport: aiAuditReport,
                 attachmentCount: attachmentCount,
                 activeList: activeList,
                 compact: false
             )
             headerRowContent(
                 report: report,
+                aiAuditReport: aiAuditReport,
                 attachmentCount: attachmentCount,
                 activeList: activeList,
                 compact: true
@@ -218,6 +237,7 @@ package struct ComposeAttachmentBudgetBarView: View {
 
     private func headerRowContent(
         report: ComposeAttachmentBudgetReport,
+        aiAuditReport: ComposeAttachmentAiAuditReport,
         attachmentCount: Int,
         activeList: [ComposeAttachment],
         compact: Bool
@@ -273,6 +293,11 @@ package struct ComposeAttachmentBudgetBarView: View {
                     onIsImageCleaned: onIsImageCleaned,
                     onLastImageOptimizationResult: onLastImageOptimizationResult,
                     onOptimizeImage: onOptimizeImage,
+                    store: store,
+                    composeSubject: composeSubject,
+                    composeBody: composeBody,
+                    loadSourceData: onLoadWatermarkSourceData,
+                    onInsertCoverNote: onInsertCoverNote,
                     onOptimizeAllImages: onOptimizeAllImages
                 )
             }
@@ -285,6 +310,10 @@ package struct ComposeAttachmentBudgetBarView: View {
                     isShowingDemoPreview: isShowingDemoPreview,
                     demoState: demoWatermark,
                     recipientHint: watermarkRecipientHint,
+                    store: store,
+                    composeSubject: composeSubject,
+                    composeBody: composeBody,
+                    onInsertCoverNote: onInsertCoverNote,
                     onIsWatermarked: onIsAttachmentWatermarked,
                     onLastResult: onLastWatermarkResult,
                     onLoadSourceData: onLoadWatermarkSourceData,
@@ -304,12 +333,17 @@ package struct ComposeAttachmentBudgetBarView: View {
                     demoWatermarkBytes: demoWatermark.appliedIds.contains(ComposeWatermarkDemoState.demoPdfId)
                         ? demoWatermark.currentPdfBytes
                         : nil,
+                    store: store,
+                    recipientHint: watermarkRecipientHint,
+                    onInsertCoverNote: onInsertCoverNote,
                     onIsPdfEncrypted: onIsPdfEncrypted,
                     onLastPdfEncryptResult: onLastPdfEncryptResult,
                     onActivePdfPasswords: onActivePdfPasswords,
                     onEncryptPdf: onEncryptPdfAttachment
                 )
             }
+
+            aiAuditorHeaderChip(activeList: activeList, auditReport: aiAuditReport, compact: compact)
 
             if isShowingDemoPreview && !compact {
                 Text(ComposeAttachmentBudgetL10n.string("compose.budget.demo_badge", localeCode: localeCode))

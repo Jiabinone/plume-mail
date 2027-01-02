@@ -22,6 +22,9 @@ struct AttachmentsHubListView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showExpenseLedger: Bool = false
     @State private var showVersionDiff: Bool = false
+    @State var showAiCrossDocStudio: Bool = false
+    @State var showAiSemanticFinderStudio: Bool = false
+    @State var showAiBilingualPackStudio: Bool = false
 
     private func displayedHeaderCount(visibleCount: Int) -> Int64 {
         if store.hasActiveAttachmentFilters {
@@ -110,6 +113,15 @@ struct AttachmentsHubListView: View {
         }
         .sheet(isPresented: $showVersionDiff) {
             AttachmentVersionDiffSheetView(store: store)
+        }
+        .sheet(isPresented: $showAiCrossDocStudio) {
+            aiCrossDocStudioSheet
+        }
+        .sheet(isPresented: $showAiSemanticFinderStudio) {
+            aiSemanticFinderStudioSheet
+        }
+        .sheet(isPresented: $showAiBilingualPackStudio) {
+            aiBilingualPackStudioSheet
         }
     }
 
@@ -216,6 +228,9 @@ struct AttachmentsHubListView: View {
                 AttachmentIndexContentsButton(store: store)
                 expenseLedgerButton
                 versionDiffButton
+                aiCrossDocButton
+                aiSemanticFinderButton
+                aiBilingualPackButton
             }
 
             // Wrapping category pills — zero horizontal right-edge clipping

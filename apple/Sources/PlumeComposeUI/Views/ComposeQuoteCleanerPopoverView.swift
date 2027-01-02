@@ -4,7 +4,7 @@ import PlumeComposeKit
 import SwiftUI
 
 package struct ComposeQuoteCleanerButton: View {
-    private struct CleanupSnapshot: Equatable {
+    struct CleanupSnapshot: Equatable {
         let before: String
         let after: String
     }
@@ -14,18 +14,20 @@ package struct ComposeQuoteCleanerButton: View {
     package let onMutated: () -> Void
 
     @Environment(\.plumePalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    @State private var showPopover: Bool = false
+    @State var showPopover: Bool = false
+    @State var showAiCondenserStudio: Bool = false
+    @State var selectedAiMode: ComposeQuoteAiMode = .bilingualHandoff
     @State private var options: QuoteCleanupOptions = QuoteCleanupOptions()
-    @State private var lastCleanupSnapshot: CleanupSnapshot? = nil
+    @State var lastCleanupSnapshot: CleanupSnapshot? = nil
 
-    private var localeCode: String {
+    var localeCode: String {
         store.effectiveLocaleCode
     }
 
-    private var isDemoActive: Bool {
-        store.isDemoMode || CommandLine.arguments.contains("--demo")
+    var isDemoActive: Bool {
+        store.isDemoMode || store.launchDemoMode || CommandLine.arguments.contains("--demo")
     }
 
     private var analysisResult: QuoteCleanupResult {
@@ -36,7 +38,7 @@ package struct ComposeQuoteCleanerButton: View {
         )
     }
 
-    private var canUndo: Bool {
+    var canUndo: Bool {
         guard let snapshot = lastCleanupSnapshot else { return false }
         return snapshot.after == store.composeState.body
     }
@@ -118,7 +120,9 @@ package struct ComposeQuoteCleanerButton: View {
         .popover(isPresented: $showPopover, arrowEdge: .top) {
             ComposeQuoteCleanerPopoverView(
                 result: analysisResult,
+                quoteAiProfile: quoteAiProfile,
                 options: $options,
+                selectedAiMode: $selectedAiMode,
                 localeCode: localeCode,
                 canUndo: canUndo,
                 hasSnapshotMismatch: lastCleanupSnapshot != nil && !canUndo,
@@ -136,15 +140,7 @@ package struct ComposeQuoteCleanerButton: View {
                     }
                 },
                 onUndo: {
-                    guard let snapshot = lastCleanupSnapshot,
-                          snapshot.after == store.composeState.body else {
-                        return
-                    }
-                    PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
-                        store.composeState.body = snapshot.before
-                        lastCleanupSnapshot = nil
-                        onMutated()
-                    }
+                    undoLastCleanupOrCondense()
                 },
                 onLoadDemoSample: {
                     PlumeMotion.perform(PlumeMotion.snappy, reduceMotion: reduceMotion) {
@@ -154,15 +150,29 @@ package struct ComposeQuoteCleanerButton: View {
                         )
                         onMutated()
                     }
+                },
+                onLoadDemoMultilingualSample: {
+                    loadMultilingualDemoThread()
+                },
+                onOpenAiStudio: {
+                    showPopover = false
+                    DispatchQueue.main.async {
+                        showAiCondenserStudio = true
+                    }
                 }
             )
+        }
+        .sheet(isPresented: $showAiCondenserStudio) {
+            aiCondenserStudioSheet
         }
     }
 }
 
 struct ComposeQuoteCleanerPopoverView: View {
     let result: QuoteCleanupResult
+    let quoteAiProfile: ComposeQuoteChainProfile
     @Binding var options: QuoteCleanupOptions
+    @Binding var selectedAiMode: ComposeQuoteAiMode
     let localeCode: String
     let canUndo: Bool
     let hasSnapshotMismatch: Bool
@@ -170,6 +180,8 @@ struct ComposeQuoteCleanerPopoverView: View {
     let onApply: () -> Void
     let onUndo: () -> Void
     let onLoadDemoSample: () -> Void
+    let onLoadDemoMultilingualSample: () -> Void
+    let onOpenAiStudio: () -> Void
 
     @Environment(\.plumePalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -194,6 +206,7 @@ struct ComposeQuoteCleanerPopoverView: View {
             optionsCard
             kpiStrip
             findingsSection
+            aiCondenserSection
             footerActions
         }
         .padding(PlumeMetrics.space3 + 2)
@@ -403,7 +416,7 @@ struct ComposeQuoteCleanerPopoverView: View {
                     }
                 }
             }
-            .frame(maxHeight: 196)
+            .frame(maxHeight: 150)
         }
     }
 

@@ -13,6 +13,7 @@ INSTALL_ENABLED="${PLUME_INSTALL:-1}"
 INSTALL_DIR="${PLUME_INSTALL_DIR:-/Applications}"
 AUTO_OPEN="${PLUME_OPEN:-0}"
 BUILD_MODE="${PLUME_BUILD_MODE:-release}" # release | fast (debug) | dist (LTO)
+SKIP_BUILD="${PLUME_SKIP_BUILD:-0}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,9 +41,13 @@ while [ $# -gt 0 ]; do
       BUILD_MODE="dist"
       shift
       ;;
+    --skip-build|--repackage-only)
+      SKIP_BUILD=1
+      shift
+      ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: $0 [--install|--no-install] [--install-dir <path>] [--open] [--fast|--dist]" >&2
+      echo "Usage: $0 [--install|--no-install] [--install-dir <path>] [--open] [--fast|--dist] [--skip-build]" >&2
       exit 1
       ;;
   esac
@@ -81,42 +86,62 @@ if [ "$HALF_JOBS" -lt 2 ]; then
   HALF_JOBS=2
 fi
 
-echo "[1/${TOTAL_STEPS}] Building Rust plume (${BUILD_MODE}) and SwiftUI PlumeApp (${SWIFT_CONFIG}) in parallel (jobs=${HALF_JOBS}+${HALF_JOBS})..."
-BUILD_LOG_DIR="$(mktemp -d)"
-cleanup_build_logs() {
+if [ "$SKIP_BUILD" = "1" ]; then
+  echo "[1/${TOTAL_STEPS}] Skipping build (--skip-build); verifying existing binaries (${BUILD_MODE} / ${SWIFT_CONFIG})..."
+  REBUILD_FLAG=""
+  if [ "$BUILD_MODE" = "fast" ]; then
+    REBUILD_FLAG=" --fast"
+  elif [ "$BUILD_MODE" = "dist" ]; then
+    REBUILD_FLAG=" --dist"
+  fi
+  if [ ! -x "$RUST_BIN_PATH" ]; then
+    echo "Error: Missing or non-executable Rust daemon binary at ${RUST_BIN_PATH}." >&2
+    echo "Run without --skip-build first (e.g. $0${REBUILD_FLAG} --no-install) or build plume with cargo." >&2
+    exit 1
+  fi
+  if [ ! -x "$SWIFT_OUT_DIR/PlumeApp" ]; then
+    echo "Error: Missing or non-executable SwiftUI binary at ${SWIFT_OUT_DIR}/PlumeApp." >&2
+    echo "Run without --skip-build first (e.g. $0${REBUILD_FLAG} --no-install) or build PlumeApp with swift build." >&2
+    exit 1
+  fi
+else
+  echo "[1/${TOTAL_STEPS}] Building Rust plume (${BUILD_MODE}) and SwiftUI PlumeApp (${SWIFT_CONFIG}) in parallel (jobs=${HALF_JOBS}+${HALF_JOBS})..."
+  BUILD_LOG_DIR="$(mktemp -d)"
+  cleanup_build_logs() {
+    rm -rf "$BUILD_LOG_DIR"
+  }
+  trap cleanup_build_logs EXIT
+
+  RUST_LOG="$BUILD_LOG_DIR/rust.log"
+  SWIFT_LOG="$BUILD_LOG_DIR/swift.log"
+
+  CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$HALF_JOBS}" cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
+  RUST_PID=$!
+
+  swift build -c "$SWIFT_CONFIG" -j "$HALF_JOBS" ${SWIFT_EXTRA_ARGS[@]+"${SWIFT_EXTRA_ARGS[@]}"} --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
+  SWIFT_PID=$!
+
+  RUST_RC=0
+  SWIFT_RC=0
+  wait "$RUST_PID" || RUST_RC=$?
+  wait "$SWIFT_PID" || SWIFT_RC=$?
+
+  if [ "$RUST_RC" -ne 0 ] || [ "$SWIFT_RC" -ne 0 ]; then
+    if [ "$RUST_RC" -ne 0 ]; then
+      echo "--- Rust build failed (exit ${RUST_RC}) ---" >&2
+      cat "$RUST_LOG" >&2
+    fi
+    if [ "$SWIFT_RC" -ne 0 ]; then
+      echo "--- Swift build failed (exit ${SWIFT_RC}) ---" >&2
+      cat "$SWIFT_LOG" >&2
+    fi
+    exit 1
+  fi
+  cat "$RUST_LOG"
+  cat "$SWIFT_LOG"
   rm -rf "$BUILD_LOG_DIR"
-}
-trap cleanup_build_logs EXIT
-
-RUST_LOG="$BUILD_LOG_DIR/rust.log"
-SWIFT_LOG="$BUILD_LOG_DIR/swift.log"
-
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$HALF_JOBS}" cargo build ${RUST_PROFILE_ARGS[@]+"${RUST_PROFILE_ARGS[@]}"} --bin plume --manifest-path "$ROOT_DIR/Cargo.toml" >"$RUST_LOG" 2>&1 &
-RUST_PID=$!
-
-swift build -c "$SWIFT_CONFIG" -j "$HALF_JOBS" ${SWIFT_EXTRA_ARGS[@]+"${SWIFT_EXTRA_ARGS[@]}"} --package-path "$ROOT_DIR/apple" >"$SWIFT_LOG" 2>&1 &
-SWIFT_PID=$!
-
-RUST_RC=0
-SWIFT_RC=0
-wait "$RUST_PID" || RUST_RC=$?
-wait "$SWIFT_PID" || SWIFT_RC=$?
-
-if [ "$RUST_RC" -ne 0 ] || [ "$SWIFT_RC" -ne 0 ]; then
-  if [ "$RUST_RC" -ne 0 ]; then
-    echo "--- Rust build failed (exit ${RUST_RC}) ---" >&2
-    cat "$RUST_LOG" >&2
-  fi
-  if [ "$SWIFT_RC" -ne 0 ]; then
-    echo "--- Swift build failed (exit ${SWIFT_RC}) ---" >&2
-    cat "$SWIFT_LOG" >&2
-  fi
-  exit 1
+  trap - EXIT
 fi
-cat "$RUST_LOG"
-cat "$SWIFT_LOG"
-rm -rf "$BUILD_LOG_DIR"
-trap - EXIT
 
 echo "[2/${TOTAL_STEPS}] Assembling ${APP_NAME}.app bundle..."
 rm -rf "$APP_DIR"
@@ -214,7 +239,9 @@ if [ -f "$ROOT_DIR/LICENSE" ]; then
   cp "$ROOT_DIR/LICENSE" "$RESOURCES_DIR/LICENSE"
 fi
 
-cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
+GIT_COMMIT="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
+
+cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -277,6 +304,10 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Plume Mail exports action items extracted from your emails to Apple Reminders when you click Export to Reminders.</string>
     <key>NSRemindersUsageDescription</key>
     <string>Plume Mail exports action items extracted from your emails to Apple Reminders when you click Export to Reminders.</string>
+    <key>PlumeBuildMode</key>
+    <string>${BUILD_MODE}</string>
+    <key>PlumeGitCommit</key>
+    <string>${GIT_COMMIT}</string>
 </dict>
 </plist>
 PLIST
@@ -317,6 +348,7 @@ fi
 
 codesign --verify --deep --strict "$APP_DIR"
 echo "Built successfully: $APP_DIR"
+echo "Bundle metadata: commit=${GIT_COMMIT} mode=${BUILD_MODE}"
 
 if [ "$INSTALL_ENABLED" = "1" ]; then
   INSTALL_DIR="${INSTALL_DIR%/}"

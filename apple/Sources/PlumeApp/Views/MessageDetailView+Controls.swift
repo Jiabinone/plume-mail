@@ -230,6 +230,7 @@ struct ExportToolbarMenuButton: View {
     let markdownTitle: String
     let markdownThreadTitle: String
     let emlTitle: String
+    var bilingualExportTitle: String? = nil
     var redactShareTitle: String? = nil
     let showThreadOption: Bool
     let onPrint: () -> Void
@@ -237,6 +238,7 @@ struct ExportToolbarMenuButton: View {
     let onExportMarkdown: () -> Void
     let onExportMarkdownThread: () -> Void
     let onExportEML: () -> Void
+    var onBilingualExport: (() -> Void)? = nil
     var onRedactShare: (() -> Void)? = nil
 
     @Environment(\.plumePalette) private var palette
@@ -271,8 +273,18 @@ struct ExportToolbarMenuButton: View {
                 Label(emlTitle, systemImage: "envelope.open")
             }
 
-            if let redactShareTitle, let onRedactShare {
+            if let bilingualExportTitle, let onBilingualExport {
                 Divider()
+
+                Button(action: onBilingualExport) {
+                    Label(bilingualExportTitle, systemImage: "rectangle.split.2x1")
+                }
+            }
+
+            if let redactShareTitle, let onRedactShare {
+                if bilingualExportTitle == nil || onBilingualExport == nil {
+                    Divider()
+                }
 
                 Button(action: onRedactShare) {
                     Label(redactShareTitle, systemImage: "checkmark.shield")

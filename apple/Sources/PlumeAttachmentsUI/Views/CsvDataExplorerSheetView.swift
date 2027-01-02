@@ -3,24 +3,34 @@ import PlumeModels
 import PlumeAppCore
 import PlumeAttachmentsKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 package struct CsvDataExplorerSheetView: View {
     package let item: IndexedAttachmentItem
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.openSettings) var openSettings
 
-    @State private var rawData: Data?; @State private var report: CsvExplorationReport?
-    @State private var activeTab: CsvExplorerTab = .dataGrid; @State private var delimiterMode: CsvDelimiterMode = .auto
-    @State private var searchQuery = ""; @State private var hiddenColumns: Set<Int> = []
-    @State private var sortOrder: CsvSortOrder?; @State private var highlightedRowIndex: Int?
-    @State private var scrollTargetRowIndex: Int?; @State private var isLoading = true
-    @State private var errorMessage: String?; @State private var feedbackMessage: String?; @State private var feedbackIsError = false
+    @State private var rawData: Data?; @State var report: CsvExplorationReport?
+    @State var activeTab: CsvExplorerTab = .dataGrid; @State private var delimiterMode: CsvDelimiterMode = .auto
+    @State var searchQuery = ""; @State var hiddenColumns: Set<Int> = []
+    @State private var sortOrder: CsvSortOrder?; @State var highlightedRowIndex: Int?
+    @State var scrollTargetRowIndex: Int?; @State private var isLoading = true
+    @State private var errorMessage: String?; @State var feedbackMessage: String?; @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+        @State var aiLanguage: CsvAiLanguageOption = .zhCN
+    @State var aiBrief: CsvAiBriefReport?; @State var aiBriefFromCache = false
+    @State var isLoadingAiBrief = false; @State var aiBriefError: String?
+    @State var headerTranslations: [CsvAiHeaderTranslation] = []; @State var headersFromCache = false
+    @State var isTranslatingHeaders = false; @State var headersError: String?; @State var showBilingualHeaders = true
+    @State var aiQaTurns: [CsvAiQaTurn] = []; @State var aiQuestionInput = ""
+    @State var isAskingAi = false; @State var aiAskError: String?
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    var isAiLive: Bool { store.settings.ai.enabled }
+    var canRunAi: Bool { isAiLive || isDemoActive }
 
     private var visibleColumnIndices: [Int] {
         guard let report else { return [] }
@@ -32,7 +42,7 @@ package struct CsvDataExplorerSheetView: View {
         return Dictionary(uniqueKeysWithValues: report.findings.map { ($0.id, $0) })
     }
 
-    private var filteredAndSortedRows: [(originalIndex: Int, cells: [String])] {
+    var filteredAndSortedRows: [(originalIndex: Int, cells: [String])] {
         guard let report else { return [] }
         let visibleCols = visibleColumnIndices
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -103,6 +113,7 @@ package struct CsvDataExplorerSheetView: View {
                     case .dataGrid: dataGridTab(report)
                     case .columnProfile: columnProfileTab(report)
                     case .formulaAudit: formulaAuditTab(report)
+                    case .aiAnalyst: aiAnalystTab(report)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,8 +213,13 @@ package struct CsvDataExplorerSheetView: View {
             HStack(spacing: 4) {
                 ForEach(CsvExplorerTab.allCases) { tab in
                     let isSelected = activeTab == tab
+                    let activeFg = tab == .aiAnalyst ? palette.accentAi : palette.accentPrimary
+                    let activeBg = tab == .aiAnalyst ? palette.accentAiSoft : palette.accentPrimarySoft
                     Button { activeTab = tab } label: {
                         HStack(spacing: 5) {
+                            if tab == .aiAnalyst {
+                                Image(systemName: "sparkles").font(.system(size: 10.5, weight: .semibold))
+                            }
                             Text(l("csv_explorer.tab.\(tab.rawValue)")).plumeFont(PlumeTypography.caption).fontWeight(isSelected ? .semibold : .medium)
                             if tab == .formulaAudit && !report.findings.isEmpty {
                                 Text("\(report.findings.count)")
@@ -213,9 +229,9 @@ package struct CsvDataExplorerSheetView: View {
                                     .background(Capsule().fill(severityColors(report.overallSeverity).1))
                             }
                         }
-                        .foregroundStyle(isSelected ? palette.accentPrimary : palette.inkSecondary)
+                        .foregroundStyle(isSelected ? activeFg : palette.inkSecondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(isSelected ? palette.accentPrimarySoft : Color.clear))
+                        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).fill(isSelected ? activeBg : Color.clear))
                     }.buttonStyle(.plain)
                 }
             }
@@ -309,6 +325,14 @@ package struct CsvDataExplorerSheetView: View {
                 Text(lf("csv_explorer.grid.match_count", Int64(rows.count), Int64(report.rowCount)))
                     .plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkTertiary)
                 Spacer()
+                if !headerTranslations.isEmpty {
+                    Toggle(isOn: $showBilingualHeaders) {
+                        Text(CsvAiAnalystL10n.string("csv_ai.controls.bilingual_headers", localeCode: localeCode))
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.accentAi)
+                    }
+                    .toggleStyle(.checkbox)
+                }
             }
             .padding(.horizontal, PlumeMetrics.space4).padding(.vertical, 5).background(palette.canvasList.opacity(0.6))
             Divider().overlay(palette.borderSubtle)
@@ -347,36 +371,64 @@ package struct CsvDataExplorerSheetView: View {
     }
 
     private func gridHeaderRow(report: CsvExplorationReport, visibleCols: [Int], widths: [Int: CGFloat]) -> some View {
-        HStack(spacing: 0) {
+        let hasBilingualSubtitles = showBilingualHeaders && visibleCols.contains {
+            translatedHeaderSubtitle($0, original: displayHeader($0, in: report)) != nil
+        }
+        let headerHeight: CGFloat = hasBilingualSubtitles ? 42 : 30
+        return HStack(spacing: 0) {
             Text("#").font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(palette.inkTertiary).frame(width: 48, alignment: .trailing).padding(.trailing, 8)
-            Rectangle().fill(palette.borderSubtle).frame(width: 1, height: 30)
+            Rectangle().fill(palette.borderSubtle).frame(width: 1, height: headerHeight)
 
             ForEach(visibleCols, id: \.self) { colIdx in
                 let profile = report.columnProfiles[safe: colIdx]
                 let isSorted = sortOrder?.columnIndex == colIdx
                 let headerFinding = findingLookup["-1:\(colIdx)"]
+                let originalTitle = displayHeader(colIdx, in: report)
+                let subtitle = translatedHeaderSubtitle(colIdx, original: originalTitle)
                 Button { toggleSort(columnIndex: colIdx) } label: {
-                    HStack(spacing: 5) {
-                        if let icon = profile?.inferredType.systemImage {
-                            Image(systemName: icon).font(.system(size: 10)).foregroundStyle(palette.inkTertiary)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 5) {
+                            if let icon = profile?.inferredType.systemImage {
+                                Image(systemName: icon).font(.system(size: 10)).foregroundStyle(palette.inkTertiary)
+                            }
+                            Text(originalTitle).plumeFont(PlumeTypography.caption).fontWeight(.semibold)
+                                .foregroundStyle(headerFinding != nil ? severityColors(headerFinding!.severity).0 : palette.inkPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            if isSorted, let asc = sortOrder?.ascending {
+                                Image(systemName: asc ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 9.5, weight: .bold)).foregroundStyle(palette.accentPrimary)
+                            }
                         }
-                        Text(displayHeader(colIdx, in: report)).plumeFont(PlumeTypography.caption).fontWeight(.semibold)
-                            .foregroundStyle(headerFinding != nil ? severityColors(headerFinding!.severity).0 : palette.inkPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 2)
-                        if isSorted, let asc = sortOrder?.ascending {
-                            Image(systemName: asc ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 9.5, weight: .bold)).foregroundStyle(palette.accentPrimary)
+                        if let subtitle {
+                            Text(subtitle)
+                                .plumeFont(PlumeTypography.timestamp)
+                                .foregroundStyle(palette.accentAi)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
-                    .padding(.horizontal, 10).frame(width: widths[colIdx] ?? 150, height: 30, alignment: .leading)
+                    .padding(.horizontal, 10).frame(width: widths[colIdx] ?? 150, height: headerHeight, alignment: .leading)
                     .background(isSorted ? palette.accentPrimarySoft.opacity(0.45) : Color.clear)
                 }.buttonStyle(.plain)
-                Rectangle().fill(palette.borderSubtle).frame(width: 1, height: 30)
+                Rectangle().fill(palette.borderSubtle).frame(width: 1, height: headerHeight)
             }
         }
         .background(palette.surfaceSubtle)
+    }
+
+    private func translatedHeaderSubtitle(_ colIdx: Int, original: String) -> String? {
+        guard showBilingualHeaders,
+              let translation = headerTranslations.first(where: { $0.columnIndex == colIdx }) else {
+            return nil
+        }
+        let translated = translation.translatedHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !translated.isEmpty,
+              translated.caseInsensitiveCompare(original.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame else {
+            return nil
+        }
+        return translated
     }
 
     private func gridDataRow(originalIndex: Int, cells: [String], visibleCols: [Int], widths: [Int: CGFloat]) -> some View {
@@ -548,81 +600,7 @@ package struct CsvDataExplorerSheetView: View {
         .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusMd).strokeBorder(fg.opacity(0.28), lineWidth: 1))
     }
 
-    // MARK: - Footer & Helpers
-
-    private var footerBar: some View {
-        HStack(spacing: PlumeMetrics.space2) {
-            Button { exportDelimitedOrJson(.safeCsv) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "shield.checkered").font(.system(size: 11.5, weight: .semibold))
-                    Text(l("csv_explorer.action.export_safe_csv")).plumeFont(PlumeTypography.caption).fontWeight(.semibold)
-                }
-                .foregroundStyle(palette.inkOnAccent).padding(.horizontal, PlumeMetrics.space3 + 2).padding(.vertical, 6.5)
-                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).fill(palette.accentPrimary))
-            }.buttonStyle(PlumePressButtonStyle()).focusEffectDisabled().disabled(report == nil)
-
-            ForEach([(CsvExportFormat.tsv, "csv_explorer.action.export_tsv"),
-                     (.json, "csv_explorer.action.export_json")], id: \.0) { fmt, key in
-                Button { exportDelimitedOrJson(fmt) } label: {
-                    Text(l(key)).plumeFont(PlumeTypography.caption).fontWeight(.medium)
-                        .foregroundStyle(palette.inkPrimary).padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 6.5)
-                        .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).fill(palette.surfaceSubtle))
-                        .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).strokeBorder(palette.borderSubtle, lineWidth: 1))
-                }.buttonStyle(PlumePressButtonStyle()).focusEffectDisabled().disabled(report == nil)
-            }
-
-            Button { copyMarkdownTable() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "doc.on.doc").font(.system(size: 11, weight: .semibold))
-                    Text(l("csv_explorer.action.copy_markdown")).plumeFont(PlumeTypography.caption).fontWeight(.medium)
-                }
-                .foregroundStyle(palette.inkPrimary).padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 6.5)
-                .background(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).fill(palette.surfaceSubtle))
-                .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm + 1).strokeBorder(palette.borderSubtle, lineWidth: 1))
-            }.buttonStyle(PlumePressButtonStyle()).focusEffectDisabled().disabled(report == nil)
-
-            Spacer()
-
-            Button { dismiss() } label: {
-                Text(l("csv_explorer.action.close")).plumeFont(PlumeTypography.caption).fontWeight(.medium)
-                    .foregroundStyle(palette.inkSecondary).padding(.horizontal, PlumeMetrics.space3).padding(.vertical, 6.5)
-            }.buttonStyle(PlumePressButtonStyle()).focusEffectDisabled()
-        }
-        .padding(.horizontal, PlumeMetrics.space4).padding(.vertical, PlumeMetrics.space3).background(palette.canvasDetail)
-    }
-
-    private var loadingState: some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            Spacer(); ProgressView().controlSize(.regular)
-            Text(l("csv_explorer.loading")).plumeFont(PlumeTypography.callout).foregroundStyle(palette.inkSecondary); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func errorState(_ message: String) -> some View {
-        VStack(spacing: PlumeMetrics.space3) {
-            Spacer(); Image(systemName: "exclamationmark.triangle").font(.system(size: 28, weight: .medium)).foregroundStyle(palette.accentWarning)
-            Text(message).plumeFont(PlumeTypography.callout).foregroundStyle(palette.inkSecondary).multilineTextAlignment(.center).frame(maxWidth: 420); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(PlumeMetrics.space5)
-    }
-
-    private func emptyPlaceholder(icon: String, text: String) -> some View {
-        VStack(spacing: PlumeMetrics.space2) {
-            Spacer(); Image(systemName: icon).font(.system(size: 22)).foregroundStyle(palette.inkTertiary)
-            Text(text).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkSecondary).multilineTextAlignment(.center); Spacer()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(PlumeMetrics.space4)
-    }
-
-    private func feedbackBar(_ message: String, isError: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 11.5)).foregroundStyle(isError ? palette.accentDanger : palette.accentSuccess)
-            Text(message).plumeFont(PlumeTypography.caption).foregroundStyle(palette.inkPrimary).lineLimit(1); Spacer()
-            Button { feedbackMessage = nil } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.inkTertiary)
-            }.buttonStyle(.plain)
-        }.padding(.horizontal, PlumeMetrics.space4).padding(.vertical, 6)
-        .background(isError ? palette.accentDangerSoft : palette.accentSuccessSoft)
-    }
+    // MARK: - Helpers
 
     private func kpiPill(label: String, value: String, valueColor: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -655,7 +633,7 @@ package struct CsvDataExplorerSheetView: View {
         .overlay(PlumeMetrics.roundedShape(PlumeMetrics.radiusSm).strokeBorder(palette.borderSubtle, lineWidth: 1))
     }
 
-    private func tagBadge(_ text: String, fg: Color, bg: Color) -> some View {
+    func tagBadge(_ text: String, fg: Color, bg: Color) -> some View {
         Text(text).font(.system(size: 10, weight: .semibold)).foregroundStyle(fg)
             .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(bg)).fixedSize(horizontal: true, vertical: false)
     }
@@ -732,7 +710,10 @@ package struct CsvDataExplorerSheetView: View {
               ) else {
             errorMessage = l("csv_explorer.error.invalid_csv"); isLoading = false; return
         }
-        rawData = data; report = parsed; isLoading = false
+        rawData = data; report = parsed
+        aiLanguage = CsvAiLanguageOption.defaultFor(settingsTarget: store.settings.ai.targetLanguage, localeCode: localeCode)
+        resetAiAnalystState()
+        isLoading = false
     }
 
     private func reparseWithDelimiter(_ delimiter: CsvDelimiter?) {
@@ -741,49 +722,18 @@ package struct CsvDataExplorerSheetView: View {
             data: data, filename: item.filename, delimiterOverride: delimiter, isDemoSample: report?.isDemoSample ?? false
         ) {
             report = parsed; sortOrder = nil; hiddenColumns.removeAll()
+            resetAiAnalystState()
         }
     }
 
-    private func exportDelimitedOrJson(_ format: CsvExportFormat) {
-        guard let report else { return }
-        let exportRows = filteredAndSortedRows.map(\.cells)
-        let baseName = (report.filename as NSString).deletingPathExtension
-        let safeBase = baseName.isEmpty ? "table" : baseName
-        let panel = NSSavePanel(); panel.canCreateDirectories = true
-
-        let content: String
-        switch format {
-        case .safeCsv:
-            panel.title = l("csv_explorer.save_panel.safe_csv"); panel.nameFieldStringValue = "\(safeBase)-safe.csv"
-            panel.allowedContentTypes = [.commaSeparatedText]; content = CsvDataExplorerEngine.exportSafeCsv(report: report, rows: exportRows)
-        case .tsv:
-            panel.title = l("csv_explorer.save_panel.tsv"); panel.nameFieldStringValue = "\(safeBase).tsv"
-            panel.allowedContentTypes = [.tabSeparatedText]; content = CsvDataExplorerEngine.exportTsv(report: report, rows: exportRows)
-        case .json:
-            panel.title = l("csv_explorer.save_panel.json"); panel.nameFieldStringValue = "\(safeBase).json"
-            panel.allowedContentTypes = [.json]; content = CsvDataExplorerEngine.exportJson(report: report, rows: exportRows)
-        case .markdown: return
-        }
-
-        guard panel.runModal() == .OK, let destURL = panel.url else { return }
-        do {
-            try Data(content.utf8).write(to: destURL, options: .atomic)
-            feedbackMessage = lf("csv_explorer.feedback.exported", Int64(exportRows.count), destURL.lastPathComponent); feedbackIsError = false
-        } catch {
-            feedbackMessage = lf("csv_explorer.feedback.save_failed", error.localizedDescription); feedbackIsError = true
-        }
+    private func resetAiAnalystState() {
+        aiBrief = nil; aiBriefFromCache = false; aiBriefError = nil
+        headerTranslations = []; headersFromCache = false; headersError = nil
+        aiQaTurns = []; aiAskError = nil
     }
 
-    private func copyMarkdownTable() {
-        guard let report else { return }
-        let exportRows = filteredAndSortedRows.map(\.cells)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(CsvDataExplorerEngine.exportMarkdownTable(report: report, rows: exportRows), forType: .string)
-        feedbackMessage = lf("csv_explorer.feedback.copied_markdown", Int64(min(exportRows.count, 100))); feedbackIsError = false
-    }
-
-    private func l(_ key: String) -> String { CsvDataExplorerL10n.string(key, localeCode: localeCode) }
-    private func lf(_ key: String, _ args: CVarArg...) -> String {
+    func l(_ key: String) -> String { CsvDataExplorerL10n.string(key, localeCode: localeCode) }
+    func lf(_ key: String, _ args: CVarArg...) -> String {
         String(format: CsvDataExplorerL10n.string(key, localeCode: localeCode), locale: Locale(identifier: localeCode), arguments: args)
     }
 }

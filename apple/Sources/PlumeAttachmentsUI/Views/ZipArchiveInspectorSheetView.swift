@@ -9,22 +9,41 @@ package struct ZipArchiveInspectorSheetView: View {
     package let item: IndexedAttachmentItem
     @Bindable package var store: AppStore
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.plumePalette) private var palette
+    @Environment(\.dismiss) var dismiss
+    @Environment(\.plumePalette) var palette
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.openSettings) var openSettings
 
     @State private var archiveData: Data?
-    @State private var report: ZipArchiveInspectionReport?
+    @State var report: ZipArchiveInspectionReport?
     @State private var searchQuery = ""
     @State private var activeFilter: ZipEntryFilter = .all
-    @State private var selectedEntryId: Int?
+    @State var selectedEntryId: Int?
     @State private var isLoading = true
     @State private var isExtracting = false
     @State private var errorMessage: String?
-    @State private var feedbackMessage: String?
-    @State private var feedbackIsError = false
+    @State var feedbackMessage: String?
+    @State var feedbackIsError = false
 
-    private var localeCode: String { store.effectiveLocaleCode }
-    private var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
+    // AI Bilingual Manifest, Deliverable Audit & Reply Studio state
+    @State var showAiDrawer = false
+    @State var aiDrawerTab: ZipAiDrawerTab = .audit
+    @State var showInlineBilingualPaths = true
+    @State var aiTargetLanguage: TranslationTargetLanguage = .en
+    @State var aiLanguageInitialized = false
+    @State var aiBrief: ZipAiManifestBrief?
+    @State var aiTranslation: ZipAiFilenameTranslation?
+    @State var isRunningAiBrief = false
+    @State var isRunningAiTranslation = false
+    @State var aiErrorMessage: String?
+    @State var selectedFollowUpEntryIds: Set<Int> = []
+    @State var selectedFollowUpCheckIds: Set<String> = []
+    @State var showAiReplySheet = false
+    @State var aiBriefTask: Task<Void, Never>?
+    @State var aiTranslationTask: Task<Void, Never>?
+
+    var localeCode: String { store.effectiveLocaleCode }
+    var isDemoActive: Bool { store.isDemoMode || store.launchDemoMode }
 
     private var filteredEntries: [ZipEntryInfo] {
         guard let report else { return [] }
@@ -71,20 +90,32 @@ package struct ZipArchiveInspectorSheetView: View {
             } else if let errorMessage {
                 errorState(errorMessage)
             } else if let report {
-                verdictAndKpiStrip(report)
-                Divider().overlay(palette.borderSubtle)
-                if report.isDemoSample {
-                    demoBanner
-                    Divider().overlay(palette.borderSubtle)
-                }
-                searchAndFilterBar(report)
-                Divider().overlay(palette.borderSubtle)
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        verdictAndKpiStrip(report)
+                        Divider().overlay(palette.borderSubtle)
+                        if report.isDemoSample {
+                            demoBanner
+                            Divider().overlay(palette.borderSubtle)
+                        }
+                        searchAndFilterBar(report)
+                        Divider().overlay(palette.borderSubtle)
 
-                HStack(alignment: .top, spacing: 0) {
-                    entriesColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Rectangle().fill(palette.borderSubtle).frame(width: 1)
-                    selectedEntryColumn.frame(width: 286).frame(maxHeight: .infinity)
+                        HStack(alignment: .top, spacing: 0) {
+                            entriesColumn.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                            selectedEntryColumn.frame(width: 286).frame(maxHeight: .infinity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if showAiDrawer {
+                        Rectangle().fill(palette.borderSubtle).frame(width: 1)
+                        aiManifestDrawerPane(report)
+                            .frame(width: 310)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             if let feedbackMessage {
@@ -94,10 +125,14 @@ package struct ZipArchiveInspectorSheetView: View {
             Divider().overlay(palette.borderSubtle)
             footerBar
         }
-        .frame(width: 760, height: 540)
+        .frame(width: showAiDrawer ? 1060 : 760, height: 560)
         .background(palette.canvasDetail)
         .onExitCommand { dismiss() }
         .task(id: item.id) { await loadAndInspect() }
+        .onChange(of: aiTargetLanguage) { _, _ in handleAiTargetLanguageChange() }
+        .onChange(of: aiDrawerTab) { _, newTab in handleAiDrawerTabChange(newTab) }
+        .onDisappear { cancelAiTasks() }
+        .sheet(isPresented: $showAiReplySheet) { aiReplySheetContent }
     }
 
     // MARK: - Header & Verdict Strip
@@ -122,6 +157,7 @@ package struct ZipArchiveInspectorSheetView: View {
                 Text(l("zip_inspector.sheet.subtitle")).plumeFont(PlumeTypography.timestamp).foregroundStyle(palette.inkSecondary).lineLimit(1)
             }
             Spacer(minLength: PlumeMetrics.space2)
+            aiManifestToggleButton
             PlumeIconButton(
                 systemImage: "xmark", size: 26, iconSize: 11,
                 helpText: l("zip_inspector.action.close"), accessibilityLabelText: l("zip_inspector.action.close")
@@ -260,6 +296,22 @@ package struct ZipArchiveInspectorSheetView: View {
                     if entry.isEncrypted {
                         Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(palette.accentWarning)
                     }
+                }
+                if showInlineBilingualPaths,
+                   let translatedPath = aiTranslation?.translatedPathsByEntryId[entry.id],
+                   !translatedPath.isEmpty,
+                   translatedPath != entry.entryPath {
+                    HStack(spacing: 4) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.accentAi)
+                        Text(translatedPath)
+                            .plumeFont(PlumeTypography.timestamp)
+                            .foregroundStyle(palette.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.leading, 14)
                 }
                 HStack(spacing: 6) {
                     if entry.isDirectory {
@@ -515,6 +567,11 @@ package struct ZipArchiveInspectorSheetView: View {
     // MARK: - Actions
 
     private func loadAndInspect() async {
+        if !aiLanguageInitialized {
+            aiTargetLanguage = TranslationTargetLanguage.from(code: localeCode)
+            aiLanguageInitialized = true
+        }
+        resetAiStateForReload()
         isLoading = true; errorMessage = nil; feedbackMessage = nil
         var resolvedData: Data?; var resolvedDemo = false
 
